@@ -1,0 +1,63 @@
+# cargo-deny: license, crate bị cấm, lỗ hổng. Chạy: cargo deny check
+# Quy tắc nguồn: cấm egui, WebView, JS runtime; giấy phép (MIT OR Apache-2.0).
+
+[graph]
+all-features = true
+
+[licenses]
+# Chỉ license dễ dãi, tương thích MIT OR Apache-2.0. Thêm mục mới phải có lý do trong PR.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# Ngoại lệ THEO TÊN CRATE, không thêm BSL-1.0 vào `allow` chung (ADR 0016 QĐ-9 và mục 9.1).
+# Lý do: `arboard` (MIT OR Apache-2.0, clipboard văn bản) kéo hai crate BSL-1.0 trên Windows. BSL-1.0 được OSI duyệt,
+# dễ dãi, không bắt ghi công trong bản nhị phân. Bản sau của hai crate đổi giấy phép thì `cargo deny` vẫn báo.
+exceptions = [
+    { name = "clipboard-win", allow = ["BSL-1.0"] },
+    { name = "error-code", allow = ["BSL-1.0"] },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true # dependency nội bộ theo path trong workspace
+deny = [
+    # Engine không được phụ thuộc UI (ADR 0009).
+    { name = "pavo-ui" },
+    # GUI/WebView/JS runtime bị cấm.
+    { name = "egui" },
+    { name = "eframe" },
+    { name = "wry" },
+    { name = "tauri" },
+    { name = "webview2-com" },
+    { name = "webkit2gtk" },
+    { name = "deno_core" },
+    { name = "rquickjs" },
+    { name = "boa_engine" },
+]
+
+[advisories]
+# Quét cả crate gián tiếp. cargo-deny >= 0.22.0 đổi mặc định `unmaintained` từ "all" sang "workspace" (chỉ phụ thuộc
+# trực tiếp), nên CI (cargo-deny-action@v2 = 0.22.x) xanh còn cargo-deny cục bộ 0.20.x đỏ cho cùng mã. Đặt rõ để mọi
+# phiên bản cho cùng kết quả.
+unmaintained = "all"
+ignore = [
+    # ttf-parser 0.25.1 không còn được bảo trì (informational = "unmaintained", chưa có CVE, không có bản vá).
+    # Đường phụ thuộc duy nhất: pavo-engine -> cosmic-text 0.19.0 -> fontdb 0.23.0 -> ttf-parser 0.25.1; không tắt được bằng feature.
+    # Phạm vi: fontdb dùng ttf-parser để đọc bảng font khi nạp font hệ thống/font người dùng (đầu vào ngoài tin cậy một phần).
+    # Gỡ khi cosmic-text đang dùng không còn kéo ttf-parser: fontdb 0.24.0 đã bỏ nó, nhưng cosmic-text 0.19.0 (bản mới nhất khi kiểm ngày 2026-12-25) còn đòi fontdb ^0.23. Xem lại trước 2027-03-10.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, chỉ qua cosmic-text -> fontdb; chờ bản cosmic-text dùng fontdb 0.24 trở lên" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

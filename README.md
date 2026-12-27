@@ -1,0 +1,135 @@
+# Pavo
+
+A native graphics and application stack in Rust: a GPU engine, a declarative UI framework and an SDK for building applications, in one repository. It is built on [wgpu](https://wgpu.rs), [winit](https://github.com/rust-windowing/winit) and [cosmic-text](https://github.com/pop-os/cosmic-text).
+
+Version 1.0.0 is the first release of the three parts together. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
+
+## Layout
+
+| Directory | Crate | What it is |
+|------|-------|------------|
+| [`engine/`](engine/README.md) | `pavo-engine` | Window loop, headless driver with virtual time, GPU rendering, text, platform services. Knows nothing about widgets. |
+| [`ui/`](ui/README.md) | `pavo-ui` | Elements, layout, themes, interaction and widgets. An application implements `Ui`: state, `update`, `view`. |
+| [`sdk/`](sdk/README.md) | `pavo-sdk` (library `pavo`) | The entry point for application developers: a curated API on top of `pavo-ui`. |
+
+The dependencies go one way: `pavo-sdk` -> `pavo-ui` -> `pavo-engine`. Applications should start with `pavo-sdk`.
+
+Each directory is a Cargo workspace of its own, with its own `Cargo.lock`. There is no workspace at the root, so run Cargo inside one of the three.
+
+## What is in it
+
+**Engine**
+
+- Rectangles with rounded corners and borders, box shadows, linear and radial gradients.
+- Filled and stroked paths, optional 4x MSAA.
+- Text with shaping, bidirectional layout and font fallback; images from application textures (PNG decoding).
+- Zooming text and paths without laying out or tessellating again, experimental.
+- Basic 3D, experimental: meshes, a camera and a light.
+- Event-driven windows, offscreen rendering to images, headless runs for tests.
+- Clipboard text, file drag and drop, window options.
+
+**UI**
+
+Widgets: `button`, `canvas`, `checkbox`, `dock`, `image`, `label`, `list`, `menu`, `modal`, `panel`, `popup`, `progress`, `radio`, `rich_text`, `scroll`, `select`, `slider`, `split`, `switch`, `table`, `tabs`, `text_area`, `text_input`, `tooltip`, `virtual_list`, with light and dark themes.
+
+**SDK**
+
+A prelude, constructors and layout helpers, and an application facade: window, title, shortcuts, start and close, error reports, several screens, the system theme, copy and paste in text fields.
+
+## Requirements
+
+- Rust 1.101.0 or newer, edition 2024. `ui/` and `sdk/` pin 1.101.0 in `rust-toolchain.toml`; `engine/` uses the stable channel.
+- A GPU with a Vulkan, DirectX 12 or Metal driver, or a software adapter (WARP on Windows, lavapipe on Linux), and system fonts.
+
+## Build and run
+
+From the root of the repository; each example opens a window:
+
+```sh
+(cd engine && cargo run -p pavo-engine --example runtime_window)
+(cd ui && cargo run -p pavo-ui --example hello)
+(cd sdk && cargo run -p pavo-sdk --example form)
+```
+
+The tests of one part, for example the SDK:
+
+```sh
+(cd sdk && cargo test --workspace --locked)
+```
+
+## Quick start
+
+Create a project with `cargo new` and add the SDK to its `Cargo.toml`. It brings in the engine and the UI by itself; the library is called `pavo`. It needs Rust 1.101 or newer.
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.0.0" }
+```
+
+```rust
+use pavo::prelude::*;
+
+#[derive(Clone)]
+enum Msg {
+    Increment,
+}
+
+struct Counter {
+    count: u32,
+}
+
+impl Ui for Counter {
+    type Msg = Msg;
+
+    fn update(&mut self, msg: Msg) {
+        match msg {
+            Msg::Increment => self.count += 1,
+        }
+    }
+
+    fn view(&self) -> Element<Msg> {
+        column([
+            label(format!("Count: {}", self.count)).title(),
+            button("Increment", Msg::Increment)
+                .primary()
+                .with_key("increment"),
+        ])
+        .padding(Insets::all(16.0))
+        .gap(8.0)
+    }
+}
+
+fn main() -> Result<(), pavo::Error> {
+    Application::new("Counter", Counter { count: 0 })
+        .size(480.0, 320.0)
+        .run()
+}
+```
+
+[`sdk/docs/GUIDE.md`](sdk/docs/GUIDE.md) goes from `cargo new` to an application with tabs, a scrolling list, a dialog, a timer and a background thread.
+
+## Platform status
+
+| Platform | State |
+|----------|-------|
+| Windows 11 (NVIDIA, Vulkan; WARP) | Main target. Checked by hand in real windows on development builds, only partly for some features; not repeated on 1.0.0. |
+| Linux | Automated tests on a software GPU, and one short window run on a virtual display. No window on a physical display. |
+| Web (`wasm32`) | Experimental, engine only. Earlier builds ran in Edge and once in Chrome, on one Windows machine. For `pavo-ui`, CI only checks that the library compiles. |
+| Android | Experimental. An earlier build of the engine ran on one phone; CI only checks that it compiles. |
+| iOS | Compile check only. Never run. |
+| macOS | Compile check only. Never run. |
+
+Intel and AMD GPUs have not been checked on Windows.
+
+## Documents
+
+- [`engine/docs/SDK.md`](engine/docs/SDK.md): how to use the engine (in Vietnamese).
+- [`engine/docs/ARCHITECTURE.md`](engine/docs/ARCHITECTURE.md): the layers, the path of a frame, resource lifetimes (in Vietnamese).
+- [`sdk/docs/GUIDE.md`](sdk/docs/GUIDE.md), [`sdk/docs/ARCHITECTURE.md`](sdk/docs/ARCHITECTURE.md) and [`sdk/API-POLICY.md`](sdk/API-POLICY.md): the SDK, and what a new version may change.
+- [`engine/docs/adr/`](engine/docs/adr/README.md), `engine/docs/research/` and `ui/docs/research/`: design records and measurements, in Vietnamese.
+
+## License
+
+Licensed under either of [Apache License, Version 2.0](LICENSE-APACHE) or [MIT license](LICENSE-MIT), at your option. Fonts in the test and example directories have licences of their own, next to the files.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

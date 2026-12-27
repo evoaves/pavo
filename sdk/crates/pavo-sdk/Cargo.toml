@@ -1,0 +1,22 @@
+[package]
+# The package is `pavo-sdk`, the library is `pavo`.
+name = "pavo-sdk"
+description = "Official SDK for building native applications with Pavo"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+readme = "../../README.md"
+keywords = ["gui", "ui", "desktop", "native", "gpu"]
+categories = ["gui"]
+
+[lib]
+# Application code still writes `use pavo::prelude::*;`.
+name = "pavo"
+
+[lints]
+workspace = true
+
+[dependencies]
+pavo-ui = { workspace = true }

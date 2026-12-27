@@ -1,0 +1,202 @@
+# API policy
+
+## Versioning
+
+The SDK, pavo-ui and pavo-engine are in one repository and are released together, with one version number. From 1.0.0 on,
+all three follow [Semantic Versioning](https://semver.org) in the way Cargo reads it: a dependency on `1.0` accepts every
+later 1.x, so an application that compiles with one 1.x release compiles with every later one.
+
+| Release | What it may do to the public API |
+|---|---|
+| Patch, 1.0.x | Nothing. It repairs behaviour that does not match the documentation |
+| Minor, 1.x.0 | Add items, deprecate items, and raise the minimum Rust version |
+| Major, 2.0.0 | Remove or change items |
+
+**This holds for every public item**, inside and outside the prelude, whether or not its documentation says "experimental".
+Because the SDK re-exports upstream types, an incompatible change of an upstream item is an incompatible change of the SDK,
+even when no SDK file changed. That includes types of other crates that the engine shows, such as `AndroidApp` of
+`android-activity`: a new incompatible version of such a crate waits for a major release.
+
+**Experimental** in the documentation of an item says how much it was tried, not what may happen to it: it is new, or was
+checked on few machines, and a better replacement may come. The replacement is added beside it, and the old item stays,
+deprecated, until the next major release.
+
+### What is not API
+
+- Items marked `#[doc(hidden)]`. In pavo-ui these are the modules `capture`, `invalidation` and `paint`, and a few functions.
+- The contents of `tests/`, `examples/` and `tools/`.
+- The exact pixels an application draws, the texts of errors, `Debug` output, and the form of the text that
+  `pavo::testing::dump_display_list` returns.
+- Performance, and the numbers of the built-in themes.
+
+### Additions that are compatible
+
+An application has to leave room for these, as for any crate that follows Semantic Versioning:
+
+- A new variant of an enum, or a new field of a struct or a variant, that is `#[non_exhaustive]`. A `match` needs a `_` arm and
+  a pattern needs `..`; values are built with functions, such as `PlatformEvent::pointer_moved` and
+  `Modifiers::new().with_ctrl(true)`. Types without the attribute, such as `Point` and `Color`, stay as they are.
+- A new method of `Ui` or another trait, with a default body.
+- A new name in the prelude. A name of the application takes precedence over a glob import; the changelog lists every new name.
+
+## Deprecation
+
+1. Add the replacement first, in the same release or an earlier one.
+2. Mark the old item `#[deprecated(since = "...", note = "use ... instead")]` and list it in the changelog.
+3. Keep it until the next major release.
+
+## Re-exports
+
+1. **By name, never by glob.** `pub use pavo_ui::...::*` would make every upstream addition part of the SDK
+   without a decision. `tests/policy.rs` rejects it.
+2. **With a reason.** The source gives one for each re-export: the contract needs it, or a public builder takes
+   or returns it.
+3. **The item itself, not a copy.** No wrapper types and no parallel widget tree. `tests/prelude.rs` checks
+   that each re-exported prelude name is the same type as upstream. The types of the SDK itself are `Application` and
+   `Error`; [their rules](#application-facade) are below.
+4. **Through public upstream paths only**, and pavo-engine only through pavo-ui (`pavo_ui::engine`). The SDK
+   has no direct dependency on pavo-engine.
+5. **A small prelude.** It holds what almost every application needs; the rest stays in its module. Adding a name
+   is compatible, removing one is not. Each name is the
+   contract, a way to run it, a constructor, or an argument of the common builders. `UiCx` stays in `pavo::app`,
+   because an application whose messages only change its state does not need it.
+6. **Engine types are listed.** [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md#engine-types-in-the-public-api)
+   names every engine type the SDK exposes; adding one needs a reason there.
+
+## Additions of the SDK
+
+These rules are for the constructors and `ElementExt`. The application facade has [its own](#application-facade).
+
+1. **Short forms only.** A constructor or a method of `ElementExt` calls public pavo-ui API and nothing else. A
+   constructor takes at least what the pavo-ui function behind it takes. `screen` is the one constructor that has no
+   single function behind it; [its rules](#screens) are below.
+2. **Equivalence.** `tests/equivalence` compares every one with its pavo-ui form, and fails when a new one has no case.
+3. **`ElementExt` is sealed.** Only `Element` implements it, so a new method is a compatible change for implementors.
+   It can still collide with a method of the same name in another trait that an application uses on `Element`; the
+   changelog lists every new name.
+4. **Short names are in the prelude** because they are meant to replace `Element::..` in every view. A local function or
+   variable of the same name takes precedence over a glob import.
+
+Examples use only `pavo`. The compiler would not object to more, because examples share the dependencies of the
+package, so `tests/policy.rs` checks it.
+
+### Children
+
+`column`, `row`, `stack` and `panel` take `impl IntoIterator<Item = Element<Msg>>`, where pavo-ui takes a `Vec`. That
+is a commitment: an array, a `Vec` and an iterator of elements stay accepted, in their order, and a constructor added
+later that takes a list of children takes it in the same way. Going back to one collection type is an incompatible
+change.
+
+`tests/equivalence/arguments.rs` compares each form with the tree of pavo-ui. Forms that do not compile today (a bare
+`.collect()` or `.into()`, a list without children where nothing names the message type) are not part of the commitment.
+
+### Screens
+
+`screen(key, content)` returns a stack without a key that fills its container, with `content` as its only child, filled
+and with the key `key`. This is a commitment, because applications write paths to widgets:
+
+| Subject | Commitment |
+|---|---|
+| Path | The returned element, then `key`, then the content. At the root: `WidgetId::from_keys([key, ..])` |
+| Identity | Two screens with different keys at the same place share no state. A screen that leaves the view is forgotten |
+| Size | The returned element fills its container. The content fills that element as far as its own `min_size` and `max_size` allow; its width and height are replaced |
+| Key of the content | Replaced by `key` |
+
+`tests/screen.rs` checks this with the behaviour of pavo-ui, and shows that the two obvious forms without `screen` fail.
+
+### Application facade
+
+`Application` has behaviour of its own, so it cannot be a short form. Its rules:
+
+1. **The contract stays.** `Ui` is the trait of pavo-ui, and `run(WindowConfig, app)` keeps working. `Application` is a
+   second way to run the same state, not another kind of application.
+2. **Nothing unasked.** An `Application` without options behaves like the `UiApp` of pavo-ui, except that failures are
+   reported. Shortcuts that are not pressed change nothing either. `src/app/tests.rs` sends the same events to both and
+   compares layout, painting, state and focus after each.
+3. **Every method of `Ui` is forwarded**, with its answer. A test covers each method, and a clippy lint rejects a method
+   that is missing.
+4. **Public API only.** The facade uses public items of pavo-ui and, through it, of pavo-engine. When it would have to
+   repeat a rule of pavo-ui, the change belongs there.
+5. **One option, one method** that takes and returns the `Application`. The last call wins, except that each call of
+   `shortcut` adds one. A new option is a compatible change and changes nothing for applications that do not use it.
+   An option for the window takes the value that `WindowConfig` takes, not a `WindowConfig`: that would set the title and
+   the size a second time. So `frame` takes a `WindowFrame`, which can also be set back, and `icon` a `DecodedImage`.
+   `min_size` takes a width and a height, like `size`, and `msaa` takes an `Msaa`. `min_size`, `resizable`, `icon` and
+   `msaa` are experimental, like the options of the engine behind them, and the engine decides which values are errors of
+   `run`.
+6. **`Error` is the only error type of the SDK.** It is `non_exhaustive`, so a new variant is compatible. Its variants
+   hold upstream errors, so an incompatible change of those is one of the SDK. The texts are not API.
+7. **Failures are not silent.** What does not end the application is reported once, when it starts. A mistake in a
+   shortcut is an error of `run`, before the window opens. The SDK does not panic because of a mistake of the application
+   and does not catch panics.
+8. **Free when unused.** An event that starts no failure and sends no message of the facade costs no allocation more than
+   in pavo-ui alone, with the two exceptions that follow. The title costs what its closure allocates, after each view and
+   after each event that the application receives and that is no input of the user. And a character outside ASCII with Ctrl, Alt or the logo key costs one allocation for each character that a shortcut binds with the
+   same modifiers; other keys that are no shortcut cost nothing. **A message costs one `clone`** each time a shortcut or
+   `on_close` sends it: what `Clone` of the message type allocates, so nothing for a message without owned data and
+   one allocation for a `String` with text. `on_start` sends its message without a copy. A failure that starts costs one
+   copy of the error, which is kept to recognise it when it comes again, and what the report allocates.
+   `screen` costs what one more key in the path of a widget costs in pavo-ui, which copies these paths at almost every
+   event: [the numbers](docs/P2-DESIGN.md#budget). An application without it pays nothing.
+   `tools/allocations` counts all of this except the start message, whose copies a test in `src/app/tests.rs` counts, and
+   the default report.
+
+### Messages of the facade
+
+`shortcut`, `on_start` and `on_close` take a message and send it to `Ui::on_message`, like a widget. The method of the
+application comes first every time. These rules are part of the API:
+
+| Subject | Commitment |
+|---|---|
+| Text of a chord | What `KeyChord::parse` of pavo-ui reads: modifiers and one key with `+` between them, in any case. A chord that is accepted today stays accepted and keeps its meaning |
+| Match | The same key, whatever its case, with exactly the same modifiers. Once for each press, not for repeats |
+| Order | `Ui::on_key` of the application, the shortcuts, then the widgets. So shortcuts work in a text field, which gets no text, and over a modal |
+| Errors | A chord that cannot be read or is bound twice, and a character without Ctrl, Alt or the logo key. Accepting such a character later would be compatible. `focus_escape`, which is experimental, reads its chord by the same rules |
+| `on_start` | Once, at the first size of the window and before the first `view`, whatever `Ui::on_platform_event` answers to that size |
+| `on_close` | Each time the user asks, unless `Ui::on_platform_event` handled the request. The window closes only by `UiCx::exit`. Without `on_close` it closes when `Ui::on_platform_event` answers `Continue`, and stays open when that handled the request. `UiCx::exit` is no request and sends nothing, so a close button of the application sends the message itself. It sends no command to the window: an application that asks sends `WindowCommand::Raise` itself |
+
+Not promised: which character a keyboard layout reports. Some systems report AltGr as Ctrl and Alt, and a digit or a sign
+with Shift can arrive as another character.
+
+### Theme of the system
+
+`UiCx::system_theme` and `SystemTheme` are experimental. The SDK reports the mode and never changes `Ui::theme` by itself,
+so an application that ignores it looks the same in both modes. `None` means that the system does not tell, not that it is
+light. `SystemTheme` is `non_exhaustive`, so a new mode is compatible.
+
+### Drawing in a canvas
+
+`pavo::drawing` is experimental. Its names are the items of pavo-engine, without helpers of the SDK. A path or a line
+width that cannot be built is an `EngineError` where it is made, not a panic, and a painter leaves out that path only. A
+path that was built can still be left out by the renderer, without an error: too large at the scale of the window, for
+example, or over the resource budget.
+[ARCHITECTURE.md](docs/ARCHITECTURE.md#what-a-canvas-can-draw) says which names are left out and why. A new one needs an
+application that cannot do without it. `tests/paths.rs` checks the errors, so a change of them in the engine is noticed.
+
+## Upstream crates
+
+`Cargo.toml` names pavo-ui by its path in this repository, and `Cargo.lock` is committed. pavo-engine only comes in through
+pavo-ui. One commit holds all three, so a change of pavo-ui or pavo-engine reaches the SDK at once.
+
+After a change of the public API of pavo-ui:
+
+1. Look for removed or changed items the SDK re-exports, and for **new inherent methods of `Element` with the name of an SDK
+   extension method**: the inherent one silently wins. Look also for **new methods of `Ui` with a default body**:
+   `Application` has to forward them, or the method of the application never runs. The code compiles without that. The lint
+   `clippy::missing_trait_methods` on the shell in `src/app/application.rs` stops CI; add the method there, and to
+   `every_method_of_ui_is_forwarded` in `src/app/tests.rs`. Two smaller checks for `src/app/`: a new variant of
+   `ChordParseError` needs an English text in `error.rs`; and `message_of` in `application.rs` takes for granted that
+   `KeyChord::matches` never takes one ASCII character for another, except for its case.
+2. Update the changelog, and the table below when a version changes. `tests/policy.rs` fails when the row is missing.
+3. Run the checks of CI, on Windows and Linux, and the allocation counter (`tools/allocations/Cargo.toml`).
+
+## Compatibility
+
+| SDK | pavo-ui | pavo-engine | Rust |
+|---|---|---|---|
+| 1.0.0 | 1.0.0 | 1.0.0 | 1.101.0 |
+
+The Rust column is the minimum supported version, `rust-version` in `Cargo.toml`. It is the toolchain of
+`rust-toolchain.toml`, the only one that is tested, and `tests/policy.rs` checks that the two are the same. Cargo refuses
+to build the SDK with an older one. A newer one probably works. The minimum moves with the toolchain, and the changelog
+says so.

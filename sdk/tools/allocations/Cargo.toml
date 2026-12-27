@@ -1,0 +1,27 @@
+# Counts the heap allocations of the application facade. A package of its own, outside the workspace, so that the
+# counting allocator is not a dependency of the SDK and does not enter its `Cargo.lock`. Never published.
+#
+# Run it from the directory `sdk`, with the versions of the workspace:
+#
+#     cp Cargo.lock tools/allocations/Cargo.lock
+#     cargo run --manifest-path tools/allocations/Cargo.toml --target-dir target
+#
+# Cargo adds `stats_alloc` to the copy, which git ignores. The exact version below is the pin.
+
+[workspace]
+
+[package]
+name = "pavo-sdk-allocations"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+# The crate that the workspace uses, which a package outside it cannot inherit. `tests/policy.rs` compares the two.
+pavo-ui = { path = "../../../ui/crates/pavo-ui" }
+# The global allocator that counts. It has the `unsafe` that such an allocator needs, so this repository has none. MIT,
+# no dependencies.
+stats_alloc = "=0.1.10"
+
+[lints.rust]
+unsafe_code = "forbid"

@@ -1,0 +1,17 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false # Chưa kiểm tra tên crate trên crates.io và nhãn hiệu; bỏ khi sẵn sàng phát hành.
+
+[workspace.dependencies]
+# Engine nằm cùng repo, ở workspace `engine/`.
+pavo-engine = { path = "../engine/crates/pavo-engine" }
+
+[workspace.lints.rust]
+unsafe_code = "forbid" # Chưa chốt giữa forbid và deny; gỡ cho từng crate cần lý do rõ ràng.
+missing_docs = "warn"

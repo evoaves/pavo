@@ -1,0 +1,61 @@
+# cargo-deny: license, crate bị cấm, lỗ hổng. Chạy: cargo deny check
+# Quy tắc nguồn: cấm egui, WebView, JS runtime; giấy phép (MIT OR Apache-2.0).
+
+[graph]
+all-features = true
+
+[licenses]
+# Chỉ license dễ dãi, tương thích MIT OR Apache-2.0. Thêm mục mới phải có lý do trong PR.
+# Một số mục chưa khớp crate nào hiện tại (cảnh báo `license-not-encountered`, chấp nhận được): giữ sẵn cho các crate
+# engine kéo vào (wgpu, winit...) để việc đổi phụ thuộc của pavo-engine không làm cargo deny đỏ.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+# Ngoại lệ THEO TÊN CRATE, không thêm BSL-1.0 vào `allow` chung: cùng quyết định với pavo-engine/deny.toml (ADR 0016 QĐ-9 và
+# mục 9.1). `arboard` (MIT OR Apache-2.0, clipboard văn bản) vào qua pavo-engine và
+# kéo hai crate BSL-1.0 trên Windows. Bản sau của hai crate đổi giấy phép thì `cargo deny` vẫn báo.
+exceptions = [
+    { name = "clipboard-win", allow = ["BSL-1.0"] },
+    { name = "error-code", allow = ["BSL-1.0"] },
+]
+
+[bans]
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true # dependency nội bộ theo path trong workspace
+deny = [
+    # GUI/WebView/JS runtime bị cấm.
+    { name = "egui" },
+    { name = "eframe" },
+    { name = "wry" },
+    { name = "tauri" },
+    { name = "webview2-com" },
+    { name = "webkit2gtk" },
+    { name = "deno_core" },
+    { name = "rquickjs" },
+    { name = "boa_engine" },
+]
+
+[advisories]
+# Quét cả crate gián tiếp (cargo-deny >= 0.22.0 đổi mặc định `unmaintained` sang "workspace"; đặt rõ để mọi phiên bản
+# cho cùng kết quả, giống pavo-engine).
+unmaintained = "all"
+ignore = [
+    # ttf-parser 0.25.1 không còn được bảo trì (chưa có CVE, không có bản vá). Chỉ vào qua pavo-engine ->
+    # cosmic-text 0.19.0 -> fontdb 0.23.0 -> ttf-parser 0.25.1; cùng quyết định với pavo-engine/deny.toml.
+    # Gỡ khi fontdb/cosmic-text bỏ ttf-parser. Xem lại trước 2027-03-10.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, chỉ qua pavo-engine -> cosmic-text -> fontdb; chờ fontdb chuyển sang skrifa" },
+]
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

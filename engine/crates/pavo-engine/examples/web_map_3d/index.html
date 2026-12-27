@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Pavo Engine: web_map_3d</title>
+  <style>
+    body { margin: 1.5rem; font: 16px/1.5 system-ui, sans-serif; background: #f4f4f6; color: #1c1c22; }
+    /* Viền và chỗ kéo đổi cỡ nằm ở khung ngoài: canvas không được có viền hay đệm, toạ độ con trỏ sẽ lệch. */
+    #frame { width: 100%; height: 540px; box-sizing: border-box; padding-bottom: 16px; border: 1px solid #b8b8c0;
+             resize: both; overflow: hidden; }
+    /* Engine ghi cỡ ban đầu vào `style` của canvas; `!important` để canvas theo khung ngoài. */
+    canvas { display: block; outline: none; width: 100% !important; height: 100% !important; }
+    #status[data-failed] { color: #b00020; }
+    dl { display: grid; grid-template-columns: max-content 1fr; gap: 0 1rem; }
+    dd { margin: 0; font-variant-numeric: tabular-nums; }
+    .key { display: inline-block; width: 1em; height: 1em; margin: 0 0.3em 0 1em; vertical-align: -0.1em; }
+    #below { height: 120vh; }
+  </style>
+</head>
+<body>
+  <h1>Bản đồ nhà 3D (dữ liệu bịa)</h1>
+  <p>
+    <button id="small">Gửi 60 lô</button>
+    <button id="large">Gửi 2.000 lô</button>
+    <button id="shuffle">Đổi tình trạng</button>
+    <button id="empty">Gửi danh sách rỗng</button>
+    <button id="broken">Gửi JSON hỏng</button>
+  </p>
+  <p>
+    <button id="close" disabled>Gỡ bản đồ</button>
+    <button id="open" disabled>Mở lại</button>
+  </p>
+  <div id="frame"><canvas id="pavo"></canvas></div>
+  <p id="status" role="status">Đang tải…</p>
+  <dl>
+    <dt>Lô vừa bấm</dt><dd id="clicked">chưa bấm</dd>
+    <dt>Lần gửi gần nhất</dt><dd id="sent">chưa gửi</dd>
+    <dt>Canvas</dt><dd id="pixels"></dd>
+    <dt>Font</dt><dd id="font">đang tải…</dd>
+  </dl>
+  <p>Kéo để dịch, cuộn trên bản đồ để phóng quanh con trỏ, giữ chuột phải rồi kéo để xoay, chụm hai ngón để phóng, bấm một nhà để chọn.</p>
+  <p><span class="key" style="background: #1a7333"></span>còn trống
+     <span class="key" style="background: #d9730d"></span>đang giữ
+     <span class="key" style="background: #8c141a"></span>đã bán</p>
+  <div id="below">Phần trang bên dưới, để thử cuộn trang.</div>
+
+  <script type="module">
+    const ID = "pavo";
+    const element = (id) => document.getElementById(id);
+    const status = element("status");
+    // Canvas đang ở trong trang; `null` khi bản đồ đã gỡ. Giữ chính phần tử, không tìm lại theo id: mở lại là một canvas khác cùng id.
+    let canvas = element(ID);
+    const fail = (message) => {
+      status.dataset.failed = "";
+      status.textContent = `Lỗi: ${message}`;
+    };
+
+    // Engine ghi trạng thái của ứng dụng lên canvas (xem rustdoc của `platform::run_on_canvas`).
+    const alive = (canvas) => ["starting", "ready"].includes(canvas?.dataset.pavoState);
+    /** Đợi canvas `stopped`. Kết thúc cả khi nó `failed`: từ đó không còn thay đổi nào. */
+    const stopped = (canvas) => new Promise((done) => {
+      const check = () => {
+        if (!["failed", "stopped"].includes(canvas.dataset.pavoState)) return;
+        watch.disconnect();
+        done();
+      };
+      const watch = new MutationObserver(check);
+      watch.observe(canvas, { attributes: true, attributeFilter: ["data-pavo-state"] });
+      check();
+    });
+
+    const showState = () => {
+      const state = canvas?.dataset.pavoState;
+      element("close").disabled = !alive(canvas);
+      element("open").disabled = alive(canvas);
+      if (state === "failed") return fail(canvas.dataset.pavoError);
+      delete status.dataset.failed;
+      status.textContent = { starting: "Đang xin GPU…", ready: "Đang chạy." }[state] ?? "Đã gỡ.";
+    };
+    const watchState = (canvas) => new MutationObserver(showState)
+      .observe(canvas, { attributes: true, attributeFilter: ["data-pavo-state"] });
+
+    // Nét khi số pixel của canvas bằng cỡ hiển thị nhân tỷ lệ.
+    const showPixels = () => {
+      if (!canvas) {
+        element("pixels").textContent = "không có";
+        return;
+      }
+      const box = canvas.getBoundingClientRect();
+      const ratio = window.devicePixelRatio;
+      const want = `${Math.round(box.width * ratio)} × ${Math.round(box.height * ratio)}`;
+      element("pixels").textContent =
+        `${canvas.width} × ${canvas.height} pixel, cần ${want} (tỷ lệ ${Math.round(ratio * 100)} %)`;
+    };
+    setInterval(showPixels, 500);
+
+    const STATES = ["free", "held", "sold"];
+    // Mép trái và bề rộng (mét) của năm lô liền nhau, đủ ba cỡ nhà; mỗi dãy lặp lại bốn lần.
+    const LOTS = [[0, 4], [4.5, 4], [9, 5.5], [15, 5.5], [21, 8.5]];
+    // Khu dân cư tưởng tượng: từng dãy 20 lô, hai dãy một đường.
+    const makeLots = (count) => Array.from({ length: count }, (_, index) => {
+      const column = index % 20;
+      const row = Math.floor(index / 20);
+      const [left, width] = LOTS[column % 5];
+      return {
+        id: `${String.fromCharCode(65 + (row % 26))}${Math.floor(row / 26) || ""}-${column + 1}`,
+        x: left + Math.floor(column / 5) * 30 + (column >= 10 ? 8 : 0),
+        y: row * 18 + Math.floor(row / 2) * 8,
+        w: width,
+        h: 17,
+        state: STATES[(index * 7 + row) % 3],
+      };
+    });
+    // `x`, `y` là tâm nhãn, `size` là cỡ chữ, đều bằng mét. NFC: mỗi chữ có dấu là một ký tự.
+    const LABELS = [
+      { text: "Bến Suối · Trạm y tế", x: 30, y: 39.5, size: 5 },
+      { text: "Trung tâm", x: 97, y: 39.5, size: 5 },
+      { text: "Bờ sông", x: 63.5, y: 8.5, size: 3 },
+      { text: "Khu công nghiệp", x: 63.5, y: 64, size: 4 },
+    ].map((label) => ({ ...label, text: label.text.normalize("NFC") }));
+
+    const loadFont = async () => {
+      const reply = await fetch("./BeVietnamPro-Regular.ttf");
+      if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
+      return new Uint8Array(await reply.arrayBuffer());
+    };
+
+    if (!navigator.gpu) {
+      fail("trình duyệt này không có WebGPU, hoặc trang không mở qua https hay localhost.");
+    } else {
+      try {
+        // Bắt đầu tải font song song với module; bản đồ không đợi nó.
+        const fontReply = loadFont();
+        fontReply.catch(() => {});
+        const { default: init, startMap, stopMap, setLots, setFont, onLotClick } = await import("./web_map_3d.js");
+        await init();
+        // Để gõ thử trong Console (README, phần kiểm tay).
+        window.pavo = { startMap, stopMap };
+
+        let lots = [];
+        let font = null;
+        let times = 0;
+        const send = (json) => {
+          try {
+            const count = setLots(json);
+            times += 1;
+            element("sent").textContent = `lần ${times}: ${count} lô`;
+            return true;
+          } catch (error) {
+            element("sent").textContent = `bị từ chối: ${error.message}`;
+            return false;
+          }
+        };
+        const show = (next) => {
+          if (send(JSON.stringify({ lots: next, labels: LABELS }))) lots = next;
+        };
+
+        /** Mở bản đồ trên một canvas mới. Mỗi lần mở là một ứng dụng mới: gửi lại dữ liệu và font. */
+        const openMap = () => {
+          canvas?.remove();
+          canvas = document.createElement("canvas");
+          canvas.id = ID;
+          element("frame").append(canvas);
+          watchState(canvas);
+          startMap(ID);
+          show(lots);
+          if (font) setFont(font);
+        };
+        /** Gỡ bản đồ, đợi engine trả xong mọi thứ rồi mới bỏ canvas. */
+        const closeMap = async () => {
+          const old = canvas;
+          if (stopMap(ID)) await stopped(old);
+          old.remove();
+          if (canvas === old) canvas = null;
+          showState();
+        };
+
+        onLotClick((id) => {
+          const lot = lots.find((lot) => lot.id === id);
+          element("clicked").textContent = lot ? `${lot.id} (${lot.state})` : "chỗ trống";
+        });
+        element("small").onclick = () => show(makeLots(60));
+        element("large").onclick = () => show(makeLots(2000));
+        element("shuffle").onclick = () => show(lots.map((lot) =>
+          ({ ...lot, state: STATES[(STATES.indexOf(lot.state) + 1) % 3] })));
+        element("empty").onclick = () => show([]);
+        element("broken").onclick = () => send('{"lots":[{"id":"X"}]}');
+        const guard = (action) => async () => {
+          try {
+            await action();
+          } catch (error) {
+            fail(error);
+          }
+        };
+        element("close").onclick = guard(closeMap);
+        element("open").onclick = guard(openMap);
+
+        // Dữ liệu gửi ngay, không đợi `ready`: gói này chờ tới khi ứng dụng chạy.
+        lots = makeLots(60);
+        openMap();
+        try {
+          font = await fontReply;
+          setFont(font);
+          element("font").textContent = `${font.length.toLocaleString("vi")} byte`;
+        } catch (error) {
+          font = null;
+          element("font").textContent = `không có, bản đồ không có nhãn (${error.message})`;
+          console.error("font:", error);
+        }
+      } catch (error) {
+        fail(error);
+      }
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,1277 @@
+# CODEMAP: pavo-engine
+
+<!-- Sinh tự động bởi `tools/generate_codemap.py` cùng `docs/CODEMAP.json`: KHÔNG sửa tay. Sinh lại: `python tools/generate_codemap.py`; CI chạy `--check` và đỏ nếu một trong hai tệp lệch mã. -->
+
+Pavo Engine: nền tảng runtime và đồ họa dùng chung.
+
+Tổng quan kiến trúc (viết tay: các tầng, hành trình một khung, vòng đời tài nguyên, ranh giới, trạng thái tính năng): [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md). Tệp này là bảng tra cứu sinh từ mã.
+
+## Mục lục theo nhóm chức năng
+
+- Ứng dụng, vòng lặp và nền tảng: [`runtime`](#runtime), [`platform`](#platform), [`headless`](#headless), [`time`](#time)
+- Mô tả cảnh (dữ liệu thuần, theo dp): [`display_list`](#display_list), [`geometry`](#geometry), [`graphics`](#graphics), [`text`](#text), [`text_index`](#text_index)
+- Vẽ (GPU, offscreen, damage phía CPU): [`gpu`](#gpu), [`offscreen`](#offscreen), [`damage`](#damage)
+- Tài nguyên, bộ nhớ và chẩn đoán: [`resource`](#resource), [`memory`](#memory), [`profile`](#profile), [`error`](#error)
+- Shader: [Shader (WGSL)](#shader-wgsl) (20 tệp `.wgsl`)
+
+Nguồn: cây module của `crates/pavo-engine/src` (theo `mod x;` từ `lib.rs`: `foo.rs` cùng thư mục `foo/`, `foo/mod.rs`, tệp nạp bằng `#[path]`) và `crates/pavo-engine/tests/*.rs`; không gồm `target/` hay dependency ngoài. Đường dẫn tương đối thư mục crate.
+
+Cách đọc:
+
+- Nhãn: tệp, mục hay phương thức không ghi nhãn là `production`; `test-only` là phạm vi của `cfg(test)`: mục sau `#[cfg(test)]`, thân khối có `#![cfg(test)]` ở đầu khối, cả tệp khi `#![cfg(test)]` ở đầu tệp, và mọi tệp con của module khai báo trong các phạm vi đó; tệp nạp ở nhiều module có mặt ở từng module, nhãn theo ngữ cảnh nạp của module đó; `experimental` là `#[doc(hidden)]` hoặc dòng `//! Trạng thái: experimental` đầu tệp. Không có nhãn `planned` (mã chưa có quy ước TODO/ADR liên kết để suy ra).
+- Trách nhiệm: đoạn đầu của `//!` ở tệp gốc; nếu đoạn đầu kết thúc bằng `:` và đoạn kế là danh sách thì danh sách đó đi kèm (cùng quy ước cho mô tả tệp).
+- Tệp: theo đường dẫn; module có bảng nhóm (`FILE_GROUPS` trong `tools/generate_codemap.py`, hiện là `gpu`) liệt kê tệp theo nhóm chức năng, bảng lệch cây mã thì bộ sinh dừng.
+- API: mục `pub` cấp tệp gốc của module (module nội bộ: mọi `pub(..)`) và lá `pub use`, kèm dòng là liên kết tương đối tới dòng mã (dạng `[L12](<tệp>#L12)`, mở được trên GitHub).
+- Phương thức: `impl Type` liệt kê phương thức hiển thị như API; `impl Trait for Type` liệt kê mọi `fn`. Chỉ khối `impl` cấp tệp trong tệp không phải test-only (với module nội tuyến `mod m { }` ở `lib.rs`: khối `impl` trực tiếp trong thân khối).
+- Phụ thuộc: cạnh `a -> b` khi mã không phải test của `a` nhắc tới `b` qua `crate::b` (cả trong biểu thức), nhóm `use crate::{..}`, `super::`/`self::`, bí danh `use .. as x`, tên re-export ở `lib.rs`, `$crate::b`, `pub use`. `tools/check_boundaries.py` dùng chung bộ quét này nhưng ở chế độ bảo thủ (thêm module theo vị trí tệp và tên viết sau `crate::`), nên đồ thị của cổng kiến trúc có thể có thêm cạnh không có ở đây.
+- Test đơn vị: số `#[test]` trong mọi tệp của module (kể cả test-only); test tích hợp ghép theo tên tệp hoặc theo import `pavo_engine::x`.
+
+Giới hạn (quét văn bản, không phải parser Rust): mục và đường dẫn do macro sinh không thấy (trừ `$crate::x` viết sẵn); `use crate::x::*` tính là cạnh tới `x`; bí danh có hiệu lực cả tệp; `cfg` khác `#[cfg(test)]` không được đánh giá; `impl` lồng trong hàm hay `mod { }` không được liệt kê, trừ `impl` trực tiếp trong thân module nội tuyến cấp cao `mod m { }` ở `lib.rs`; không xét hiển thị của kiểu khi liệt kê phương thức; test ghép theo import chỉ cho biết có dùng, không phải bao phủ; ghi: nguyên tử theo từng tệp, không nguyên tử giữa hai tệp và không có khoá, hai lượt ghi đồng thời vào cùng đích có thể để cặp lệch: chạy một lượt tại một thời điểm; `--check` phát hiện lệch (so hai tệp trên đĩa, không so commit).
+
+## Dữ liệu máy đọc (`docs/CODEMAP.json`)
+
+Sinh cùng lúc và từ cùng mô hình dữ liệu với tệp này; khoá sắp xếp, LF, không dấu thời gian. `schema_version` 1:
+
+- gốc: `schema_version` (int), `crate`, `doc` (str), `modules` (list), `missing_docs` (list str), `module_groups` (list `{title, modules (list str)}`: mục lục theo nhóm chức năng, nhóm cuối `Chưa xếp nhóm` nếu có module ngoài bảng), `shaders` (list, xem dưới), `unmatched_integration_tests` (list `{file, tests}`), `src_tests` (int: số `#[test]` trong mọi tệp `.rs` dưới `src/`, mỗi tệp một lần, gồm `lib.rs`; khác tổng `tests.unit` của các module, vốn đếm theo thân khối và theo từng module nạp tệp).
+- `modules[]`: `name`, `visibility` (`pub` | `private` | `undeclared`), `doc` (đoạn đầu `//!` của tệp gốc, rỗng nếu thiếu), `doc_items` (list str: danh sách liền sau đoạn đầu khi đoạn đầu kết thúc bằng `:`, ngược lại rỗng), `root` (tệp gốc), `files[]` `{path, class, doc, doc_items, declared}`, `file_groups[]` `{title, files (list str)}` (rỗng nếu module không có bảng nhóm; không gồm tệp gốc), `api[]` `{kind, name, path, line, class, vis}`, `methods[]` `{impl (inherent | trait), type, trait (str | null), path, line, class, methods[] {name, line, class, vis}}`, `reexported_at_crate_root` (list str), `depends_on`, `used_by` (list str), `tests` `{unit (int), integration[] {file, tests, match (name | import)}}`.
+- `shaders[]`: `path` (tệp `.wgsl` dưới `src/`), `doc` (đoạn đầu chú thích `//` đầu tệp), `entry_points[]` `{stage (vertex | fragment | compute), name, line}`, `used_by[]` `{path, line, module, item, class}` (mỗi `include_str!` trỏ tới tệp; `item`: `fn`/`const` bao quanh, kèm `Type::` trong `impl`, rỗng nếu không thấy).
+- `class`: `production` | `test-only` | `experimental`. Bỏ hay đổi kiểu một khoá thì tăng `schema_version`; thêm khoá thì không (người đọc bỏ qua khoá không biết).
+
+## Mục lục
+
+Tra cứu theo tên (thứ tự chữ cái):
+
+- [`damage`](#damage): `mod` (nội bộ)
+- [`display_list`](#display_list): `pub mod`
+- [`error`](#error): `pub mod`
+- [`geometry`](#geometry): `pub mod`
+- [`gpu`](#gpu): `mod` (nội bộ)
+- [`graphics`](#graphics): `pub mod`
+- [`headless`](#headless): `pub mod`
+- [`memory`](#memory): `pub mod`
+- [`offscreen`](#offscreen): `pub mod`
+- [`platform`](#platform): `pub mod`
+- [`profile`](#profile): `pub mod`
+- [`resource`](#resource): `mod` (nội bộ)
+- [`runtime`](#runtime): `mod` (nội bộ)
+- [`text`](#text): `pub mod`
+- [`text_index`](#text_index): `pub mod`
+- [`time`](#time): `pub mod`
+
+## Thiếu tài liệu module
+
+Tệp được kiểm: mọi tệp của các module dưới `src/`. Ngoại lệ (không kiểm): tệp tên `tests.rs` (test đơn vị; `//!` là quy ước, không bị lint ép, xem CONTRIBUTING.md) và tệp ngoài `src/` nạp bằng `#[path]`.
+
+Không thiếu `//!` trong các tệp được kiểm.
+
+## damage
+
+- Hiển thị: `mod` (nội bộ)
+- Trách nhiệm: Damage phía CPU (ADR 0017 QĐ-8, QĐ-10): biên pixel của quad đã phát, bản ghi khung trước, diff theo segment, các điều kiện rơi về toàn khung và gộp vùng ([`merge`]).
+- Tệp:
+  - `src/damage.rs`: (gốc module, mô tả ở trên)
+  - `src/damage/cells.rs`: Bản ghi ô 3D của một khung (ADR 0020 QĐ-8, ADR 0015 QĐ-13 và QĐ-15): vùng pixel, số mẫu đã vẽ và các vật của từng ô.
+  - `src/damage/clips.rs`: Danh tính của tập clip bo góc trong damage: bảng đổi GIÁ TRỊ của tập (đủ bit của các số `f32`) thành một số nguyên sống qua khung, để mục segment chỉ mang thêm 4 byte thay vì cả tập (`damage::Child` lớn thêm 8 byte vì căn lề).
+  - `src/damage/images.rs`: Bản ghi ảnh của một khung (ADR 0015 QĐ-13): mỗi texture đã vẽ và các hộp pixel phụ thuộc nó.
+  - `src/damage/merge.rs`: Gộp vùng damage (ADR 0017 QĐ-8 "Gộp vùng"): biến danh sách hình chữ nhật hỏng (pixel vật lý, đã là cũ ∪ mới) thành nhiều nhất K hình. Chỉ phía CPU, không đổi cách vẽ.
+  - `src/damage/merge/tests.rs` (test-only): (test đơn vị)
+  - `src/damage/model.rs` (test-only): Cảnh ngẫu nhiên có thể đột biến cho test damage (chỉ test): PRNG tự viết (splitmix64, hạt cố định), cây lệnh gồm hình, chữ, ảnh (tuỳ chọn), viewport, nhóm clip và segment lồng; mỗi segment giữ `Arc<DisplayList>` của lần dựng trước cho tới khi nhánh của nó bị sửa, nên khung sau dùng lại đúng con trỏ như lớp UI có cache. Dùng chung cho mô hình CPU (`gpu/damage_tests.rs`) và test GPU (`offscreen.rs`).
+  - `src/damage/tests.rs` (test-only): (test đơn vị)
+- API (mục `pub` cấp tệp gốc `src/damage.rs`):
+  - struct: `Damage` [L290](../crates/pavo-engine/src/damage.rs#L290), `DamageTracker` [L468](../crates/pavo-engine/src/damage.rs#L468), `FrameEnv` [L250](../crates/pavo-engine/src/damage.rs#L250), `FrameEvents` [L281](../crates/pavo-engine/src/damage.rs#L281), `PixelBox` [L73](../crates/pavo-engine/src/damage.rs#L73)
+  - enum: `FullReason` [L224](../crates/pavo-engine/src/damage.rs#L224), `Mutation` [L1410](../crates/pavo-engine/src/damage.rs#L1410) (test-only)
+  - fn: `add_glyph_ink` [L201](../crates/pavo-engine/src/damage.rs#L201), `quad_box` [L164](../crates/pavo-engine/src/damage.rs#L164), `quad_misses` [L187](../crates/pavo-engine/src/damage.rs#L187), `rect_raster_quad` [L211](../crates/pavo-engine/src/damage.rs#L211), `union_area` [L1342](../crates/pavo-engine/src/damage.rs#L1342), `union_opt` [L138](../crates/pavo-engine/src/damage.rs#L138)
+  - const: `RECT_AA_PX` [L152](../crates/pavo-engine/src/damage.rs#L152)
+  - mod: `merge` [L1461](../crates/pavo-engine/src/damage.rs#L1461), `model` [L1463](../crates/pavo-engine/src/damage.rs#L1463) (test-only), `stack_probe` [L1059](../crates/pavo-engine/src/damage.rs#L1059) (test-only)
+  - `pub use`: `CellId` [L59](../crates/pavo-engine/src/damage.rs#L59), `ClipKey` [L62](../crates/pavo-engine/src/damage.rs#L62), `ClipShapeId` [L62](../crates/pavo-engine/src/damage.rs#L62)
+- Phương thức (`impl Type`):
+  - `PixelBox` (`src/damage.rs:80`): `new` L90, `full` L99, `intersect` L104, `union` L114, `area` L124, `contains` L132 (test-only)
+  - `FrameEnv` (`src/damage.rs:258`): `new` L259
+  - `DamageTracker` (`src/damage.rs:511`): `begin` L515, `clip_shape` L545, `enter` L552, `leaf` L737, `clip_group` L747, `leave` L754, `image` L797, `texture_changed` L804, `cell` L814, `cell_samples` L820, `mesh_changed` L826, `forget` L835, `finish` L855, `recorded` L1013 (test-only)
+  - `CellRecord` (`src/damage/cells.rs:38`): `insert` L40, `set_samples` L52, `mark` L58, `changed_areas` L85, `clear` L113
+  - `ClipKey` (`src/damage/clips.rs:24`): `new` L26
+  - `ClipInterner` (`src/damage/clips.rs:55`): `is_over` L57, `clear` L62, `begin` L67, `finish` L72, `intern` L79, `len` L90 (test-only)
+  - `ImageRecord` (`src/damage/images.rs:39`): `insert` L41, `mark` L74, `changed_areas` L86, `clear` L104
+- `impl Trait for Type`:
+  - `Default for MergeConfig` (`src/damage/merge.rs:75`): `default`
+- Phụ thuộc: `display_list`, `geometry`, `graphics`
+- Được dùng bởi: `gpu`, `profile`
+- Test đơn vị trong module (`#[test]`): 24
+- Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
+
+## display_list
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Display list: dữ liệu thuần mô tả những gì cần vẽ, theo đơn vị logic (dp).
+- Tệp:
+  - `src/display_list.rs`: (gốc module, mô tả ở trên)
+  - `src/display_list/layer.rs`: Lớp (`Primitive::Layer`, ADR 0019 QĐ-3): một nhóm lệnh vẽ vào target tạm rồi ghép một lần với opacity nhóm và hình tuỳ chọn. Tệp này chỉ có mô hình dữ liệu: độ sâu lớp (`MAX_LAYER_DEPTH`, `DisplayList::layer_depth`), số lớp (`DisplayList::layer_count`) và các nhánh `Layer` của display list. Bộ vẽ vẽ lớp một tầng (`gpu/draw/layer.rs`, bảng D-L): target tạm và ghép không hình, làm phẳng, cull, phương án lùi; lớp lồng, viewport trong lớp và hình (mặt nạ) chưa vẽ được.
+  - `src/display_list/layer/effect_tests.rs` (test-only): Test danh sách hiệu ứng của lớp (`LayerPrimitive::with_effects`, `effects()`, `==`): thuần dữ liệu, không GPU. Luật cấu trúc theo thẻ (`check_chain`) có test ở `graphics/effect.rs`.
+  - `src/display_list/layer_tests.rs` (test-only): Test của lớp: mô hình dữ liệu của lớp trong display list. ADR 0019 X1 phần opacity; X2 trừ các ca lỗi của `with_effects` (hoãn sang blur): độ sâu lớp xuyên `Clip`, `Segment`, `Viewport` (gồm `ViewportPrimitive::content` gán thẳng), độ sâu clip xuyên `Layer`, trần lồng chung có định danh hai đầu, ca stack 10 000 tầng trên luồng 1 MiB, ca vượt trần lớp, mô hình tham chiếu không kẹp mở rộng thêm nút lớp, và các đột biến `DEPTH_MUTATION` của X2; cộng `layer_count`. Phần "vẽ" của X2 (ca stack vẽ, `nested_too_deep` khi vẽ) chờ bộ vẽ có lớp: ở đây chỉ kiểm dữ liệu.
+- API (mục `pub` cấp tệp gốc `src/display_list.rs`):
+  - struct: `Border` [L95](../crates/pavo-engine/src/display_list.rs#L95), `ClipGroup` [L648](../crates/pavo-engine/src/display_list.rs#L648), `DisplayList` [L1101](../crates/pavo-engine/src/display_list.rs#L1101), `ImagePrimitive` [L866](../crates/pavo-engine/src/display_list.rs#L866), `PathPrimitive` [L361](../crates/pavo-engine/src/display_list.rs#L361), `RectPrimitive` [L155](../crates/pavo-engine/src/display_list.rs#L155), `SegmentKey` [L727](../crates/pavo-engine/src/display_list.rs#L727), `SegmentPrimitive` [L782](../crates/pavo-engine/src/display_list.rs#L782), `TextPrimitive` [L452](../crates/pavo-engine/src/display_list.rs#L452), `ViewportPrimitive` [L519](../crates/pavo-engine/src/display_list.rs#L519)
+  - enum: `ClipShape` [L565](../crates/pavo-engine/src/display_list.rs#L565), `ImageSampling` [L830](../crates/pavo-engine/src/display_list.rs#L830), `Primitive` [L953](../crates/pavo-engine/src/display_list.rs#L953)
+  - const: `MAX_CLIP_DEPTH` [L44](../crates/pavo-engine/src/display_list.rs#L44), `MAX_ROUNDED_CLIP_DEPTH` [L51](../crates/pavo-engine/src/display_list.rs#L51), `MAX_SEGMENT_DEPTH` [L90](../crates/pavo-engine/src/display_list.rs#L90)
+- Phương thức (`impl Type`):
+  - `RectPrimitive` (`src/display_list.rs:180`): `new` L182, `with_paint` L220, `with_shadow` L249, `with_inner_shadow` L257, `rounded` L264, `bordered` L271, `effective_corner_radius` L282, `effective_border_width` L287
+  - `PathPrimitive` (`src/display_list.rs:378`): `fill` L380, `stroke` L385, `with_paint` L403, `with_offset` L416, `with_zoom` L431
+  - `TextPrimitive` (`src/display_list.rs:469`): `new` L471, `with_zoom` L491, `with_spans` L498
+  - `ViewportPrimitive` (`src/display_list.rs:528`): `new` L530
+  - `ClipShape` (`src/display_list.rs:579`): `rounded_rect` L618
+  - `ClipGroup` (`src/display_list.rs:657`): `new` L662, `shape` L713, `content` L718
+  - `SegmentPrimitive` (`src/display_list.rs:790`): `new` L793, `key` L804, `content` L809
+  - `ImagePrimitive` (`src/display_list.rs:879`): `new` L881, `with_source` L892, `with_sampling` L898, `with_opacity` L904
+  - `DisplayList` (`src/display_list.rs:1213`): `new` L1215, `push` L1224, `push_rect` L1253, `push_text` L1258, `push_path` L1263, `push_image` L1288, `push_quads` L1293, `push_viewport` L1298, `push_clip` L1303, `push_segment` L1308, `depth` L1319, `iter` L1425, `iter_flat` L1471, `len` L1499, `is_empty` L1504, `clear` L1509
+- `impl Trait for Type`:
+  - `PartialEq for SegmentPrimitive` (`src/display_list.rs:814`): `eq`
+  - `Drop for DisplayList` (`src/display_list.rs:1119`): `drop`
+  - `PartialEq for DisplayList` (`src/display_list.rs:1149`): `eq`
+  - `Iterator for FlatIter` (`src/display_list.rs:1564`): `next`
+  - `PartialEq for LayerPrimitive` (`src/display_list/layer.rs:241`): `eq`
+- Phụ thuộc: `error`, `geometry`, `graphics`, `text`
+- Được dùng bởi: `damage`, `gpu`, `headless`, `offscreen`, `runtime`
+- Test đơn vị trong module (`#[test]`): 58
+- Test tích hợp (`tests/`):
+  - `alpha_pixels.rs` (theo import; 11 test)
+  - `budget.rs` (theo import; 11 test)
+  - `budget_final.rs` (theo import; 4 test)
+  - `budget_peak.rs` (theo import; 1 test)
+  - `budget_slots.rs` (theo import; 6 test)
+  - `budget_total.rs` (theo import; 3 test)
+  - `clip.rs` (theo import; 13 test)
+  - `hardening_repro.rs` (theo import; 16 test)
+  - `hardening_repro2.rs` (theo import; 10 test)
+  - `headless.rs` (theo import; 8 test)
+  - `image.rs` (theo import; 8 test)
+  - `lifecycle.rs` (theo import; 6 test)
+  - `limits.rs` (theo import; 6 test)
+  - `multi_layer_budget.rs` (theo import; 4 test)
+  - `offscreen.rs` (theo import; 30 test)
+  - `resource_snapshot.rs` (theo import; 4 test)
+  - `scene3d_api.rs` (theo import; 2 test)
+  - `text_color.rs` (theo import; 20 test)
+  - `text_layout.rs` (theo import; 12 test)
+  - `text_rtl_golden.rs` (theo import; 2 test)
+  - `text_spans_render.rs` (theo import; 3 test)
+  - `viewport_text.rs` (theo import; 4 test)
+  - `web_map.rs` (theo import; 23 test)
+
+## error
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Lỗi của engine. Không để lộ kiểu của `winit` hay `wgpu`.
+- Tệp: `src/error.rs`
+- API (mục `pub` cấp tệp gốc `src/error.rs`):
+  - enum: `Error` [L42](../crates/pavo-engine/src/error.rs#L42)
+- Re-export ở lib.rs: `Error`
+- `impl Trait for Type`:
+  - `fmt::Display for Error` (`src/error.rs:87`): `fmt`
+  - `std::error::Error for Error` (`src/error.rs:113`): (không có `fn`)
+- Phụ thuộc: (không module nào trong crate)
+- Được dùng bởi: `display_list`, `gpu`, `graphics`, `headless`, `offscreen`, `platform`, `resource`, `runtime`, `text`
+- Test đơn vị trong module (`#[test]`): 3
+- Test tích hợp (`tests/`):
+  - `alpha_pixels.rs` (theo import; 11 test)
+  - `budget.rs` (theo import; 11 test)
+  - `budget_final.rs` (theo import; 4 test)
+  - `budget_peak.rs` (theo import; 1 test)
+  - `budget_total.rs` (theo import; 3 test)
+  - `font_resolution.rs` (theo import; 24 test)
+  - `hardening_repro.rs` (theo import; 16 test)
+  - `headless.rs` (theo import; 8 test)
+  - `headless_clipboard.rs` (theo import; 7 test)
+  - `headless_script.rs` (theo import; 21 test)
+  - `image.rs` (theo import; 8 test)
+  - `image_decode.rs` (theo import; 20 test)
+  - `limits.rs` (theo import; 6 test)
+  - `multi_layer_budget.rs` (theo import; 4 test)
+  - `offscreen.rs` (theo import; 30 test)
+  - `resource_snapshot.rs` (theo import; 4 test)
+  - `scene3d_api.rs` (theo import; 2 test)
+  - `text_color.rs` (theo import; 20 test)
+  - `texture_context.rs` (theo import; 5 test)
+  - `viewport_text.rs` (theo import; 4 test)
+
+## geometry
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Kiểu hình học theo đơn vị logic (dp).
+- Tệp: `src/geometry.rs`
+- API (mục `pub` cấp tệp gốc `src/geometry.rs`):
+  - struct: `Color` [L162](../crates/pavo-engine/src/geometry.rs#L162), `EdgeInsets` [L32](../crates/pavo-engine/src/geometry.rs#L32), `Point` [L5](../crates/pavo-engine/src/geometry.rs#L5), `Rect` [L23](../crates/pavo-engine/src/geometry.rs#L23), `Size` [L14](../crates/pavo-engine/src/geometry.rs#L14), `Zoom` [L111](../crates/pavo-engine/src/geometry.rs#L111)
+- Phương thức (`impl Type`):
+  - `Point` (`src/geometry.rs:43`): `new` L45
+  - `Size` (`src/geometry.rs:50`): `new` L52
+  - `Rect` (`src/geometry.rs:57`): `new` L59, `contains` L64
+  - `EdgeInsets` (`src/geometry.rs:72`): `new` L77
+  - `Zoom` (`src/geometry.rs:116`): `new` L121, `with_detail` L130, `factor` L136, `detail` L141
+  - `Color` (`src/geometry.rs:173`): `new` L180, `rgb` L185
+- `impl Trait for Type`:
+  - `Default for Zoom` (`src/geometry.rs:154`): `default`
+- Phụ thuộc: (không module nào trong crate)
+- Được dùng bởi: `damage`, `display_list`, `gpu`, `graphics`, `headless`, `offscreen`, `platform`, `runtime`, `text`
+- Test đơn vị trong module (`#[test]`): 2
+- Test tích hợp (`tests/`):
+  - `alpha_pixels.rs` (theo import; 11 test)
+  - `api_hygiene.rs` (theo import; 18 test)
+  - `budget.rs` (theo import; 11 test)
+  - `budget_final.rs` (theo import; 4 test)
+  - `budget_peak.rs` (theo import; 1 test)
+  - `budget_slots.rs` (theo import; 6 test)
+  - `budget_total.rs` (theo import; 3 test)
+  - `clip.rs` (theo import; 13 test)
+  - `font_resolution.rs` (theo import; 24 test)
+  - `hardening_repro.rs` (theo import; 16 test)
+  - `hardening_repro2.rs` (theo import; 10 test)
+  - `headless.rs` (theo import; 8 test)
+  - `headless_clipboard.rs` (theo import; 7 test)
+  - `headless_script.rs` (theo import; 21 test)
+  - `image.rs` (theo import; 8 test)
+  - `lifecycle.rs` (theo import; 6 test)
+  - `limits.rs` (theo import; 6 test)
+  - `multi_layer_budget.rs` (theo import; 4 test)
+  - `offscreen.rs` (theo import; 30 test)
+  - `resource_snapshot.rs` (theo import; 4 test)
+  - `scene3d_api.rs` (theo import; 2 test)
+  - `text_align.rs` (theo import; 10 test)
+  - `text_bidi.rs` (theo import; 15 test)
+  - `text_bidi_marks.rs` (theo import; 4 test)
+  - `text_caret.rs` (theo import; 15 test)
+  - `text_color.rs` (theo import; 20 test)
+  - `text_layout.rs` (theo import; 12 test)
+  - `text_line_breaks.rs` (theo import; 6 test)
+  - `text_rtl_golden.rs` (theo import; 2 test)
+  - `text_scripts.rs` (theo import; 7 test)
+  - `text_spans_render.rs` (theo import; 3 test)
+  - `texture_context.rs` (theo import; 5 test)
+  - `viewport_text.rs` (theo import; 4 test)
+  - `web_map.rs` (theo import; 23 test)
+  - `web_map_3d.rs` (theo import; 22 test)
+
+## gpu
+
+- Hiển thị: `mod` (nội bộ)
+- Trách nhiệm: Toàn bộ phần GPU của engine (wgpu), chia theo trách nhiệm:
+  - `context`: thiết bị, hàng đợi và trạng thái riêng của một bộ vẽ (`Gpu`); `draw`: dựng và submit một lớp.
+  - `surface`: bề mặt cửa sổ (`Renderer`); `recovery`: phản ứng khi mất khung; `frame`: kết quả một khung; `unpremultiply`: pass cuối chia alpha cho bề mặt `PostMultiplied`.
+  - `release`: thả device của một GPU đã mất mà không làm sập hay treo tiến trình.
+  - `backend`: backend đồ hoạ xin của wgpu (`WGPU_BACKEND`).
+  - `scope`: error scope đồng bộ (hết bộ nhớ, validation) quanh một khung.
+  - `pipeline`, `batch`, `instance`, `target`, `clip`: pipeline dùng chung, gộp lượt vẽ, mã hoá instance, kích thước đích, vùng clip (scissor). Clip bo góc: `clip::rounded` là số học, luật bỏ hình thừa và bản ghi; `clip::pipelines` là biến thể có clip của mọi pipeline (`clip.wgsl`).
+  - `paint`: buffer paint của gradient (mã hoá, dedupe trong lớp, trần stop của khung, lý do lùi).
+  - `image`: đặt quad ảnh, kẹp vùng nguồn, toạ độ texel, instance; pipeline và sampler của ảnh.
+  - `path`: phần CPU của bộ vẽ path (cache lưới, tolerance, cull, ngân sách tessellation của khung, ghi đỉnh và chỉ số).
+  - `shadow`: bóng giải tích của hình chữ nhật (quy về pixel, điều kiện bỏ, instance của `shadow.wgsl`).
+  - `effect_bounds`: biên cộng dồn của chuỗi hiệu ứng (`effect_chain_bounds`, ADR 0019 QĐ-12), nguồn duy nhất của lề hiệu ứng: quad bóng của hình và lề `Blur`/`DropShadow` của lớp. `blur_plan` (thuần CPU): σ px, bậc hạ mẫu, nhân Gaussian, tầm theo bậc và `reach`. `effect_plan` (thuần CPU): chuỗi hiệu dụng, target `T` và thang hạ của một lớp có hiệu ứng; `effect_passes`: target trung gian và danh sách pass của nó trong kế hoạch khung. `effect_draw`: ô uniform, pipeline và encode các pass đó (`effect.wgsl`). `draw::layer` gọi chúng cho lớp không hình; lớp có hình chờ mặt nạ của lớp.
+  - `backdrop_plan` (thuần CPU, chưa nối vào bộ vẽ): vùng thu, hàm đọc gốc, byte, hạng, bảng quyết định và thang hạ của một lớp có `Backdrop`. `backdrop_pass` (chưa nối vào bộ vẽ): uniform và pipeline của lệnh ghép tầng nền. `compose` (chưa nối vào bộ vẽ): đuôi `ColorMatrix`/`Noise`, lệnh ghép lớp không `Backdrop` và pass riêng của hai bộ lọc đó (`compose.wgsl`, `effect.wgsl`, hàm chung ở `filter.wgsl`).
+  - `text_render`, `timer`: atlas glyph, đo thời gian GPU đồng bộ (benchmark offscreen); `frame_timer`: vòng timestamp không chặn của profiler (ADR 0017 QĐ-15).
+  - `textures`: kho texture của ứng dụng (ADR 0013), byte qua sổ của chính kho.
+  - `meshes` (ADR 0020): kho lưới 3D của ứng dụng, byte qua sổ của chính kho; `scene3d`: pass 3D có depth, vẽ các lưới đó vào target tạm (`scene3d.wgsl`).
+  - `quads` (ADR 0023): kho nhóm tứ giác của ứng dụng và pipeline của chúng (`quads.wgsl`, `quads_edges.wgsl`); lệnh vẽ ở `draw/quads.rs`.
+  - `reclaim`: kho texture, kho lưới 3D và kho nhóm tứ giác lấy lại byte chờ GPU của nhau khi thiếu ngân sách.
+  - `retained`: render target bền vững `R` (ADR 0017 QĐ-9): máy trạng thái thuần (`retained::policy`), texture và cache `pavo.scene_target` trong sổ cái bộ nhớ; `admit`: phép nhận chỗ duy nhất của bộ vẽ (thả `R` trước khi tạo tài nguyên hay bỏ primitive).
+  - `partial`: lượt vẽ của đường P (chỉ vùng hỏng của `R`: xoá rồi vẽ lại các lượt cắt vùng, `clear.wgsl`).
+  - `scene_output`: đưa `R` lên đích của khung (chép, hoặc blit `scene_blit.wgsl`) và đường cửa sổ có `R`, sau cờ nội bộ; `window_scene_tests` (chỉ test): ảnh của nó so từng byte với vẽ thẳng.
+  - `plan`, `targets`: kế hoạch khung kiểm trên CPU trước khi encode (`FramePlan`, luật K1–K13) và pool target (`TargetPool`: texture viewport, attachment nhiều mẫu, pipeline ghép) dựng trên sổ thuần CPU `targets::book`.
+  - `samples`: chọn số mẫu của khung theo ngân sách (nhánh N1–N4, thuần CPU) và thời gian chờ sau khi cấp attachment lỗi.
+  - `layer_bounds`, `layer_decide` (thuần CPU): lượt biên nội dung của một lớp (`content_bounds`) và bảng quyết định D-L (`decide`); bộ vẽ gọi chúng ở `draw::layer` (vẽ lớp một tầng); `layer_plan_tests` (chỉ test): cây target hậu tố của kế hoạch so với mô hình CPU độc lập và số đo lượt biên.
+  - `retry` (thuần CPU, chưa nối vào khung): lịch thử lại chất lượng của lớp bị lùi hay hạ (bảng R-L); `retry::book`: lịch theo từng phần tử (bảng R-E).
+  - `effect_budget` (thuần CPU, chưa nối vào khung): ngân sách hiệu dụng của target hiệu ứng sau OOM thật (`B_eff`, ADR 0019 8.2).
+  - `web`: hai luật mà các kho theo khi chạy trên WebGPU của trình duyệt (không chờ GPU, huỷ đối tượng ngay).
+  - `lock`: khoá toàn cục tuần tự hoá vòng đời device (offscreen và test đơn vị tạo device).
+  - `limits_probe` (chỉ test): ĐO-WEBGPU, nhu cầu storage buffer của gradient so với `Limits::default()`.
+  - `msaa_probe_tests` (chỉ test): dò khả năng 4 mẫu của adapter bằng wgpu thuần (định dạng, vị trí mẫu, resolve sRGB, scissor), nạp phép dò scissor dùng chung ở `tests/common/scissor_probe.rs`.
+  - `srgb_probe_tests` (chỉ test): đo sai số giải mã và làm tròn sRGB của adapter phần mềm.
+  - `damage_tests` (chỉ test): mô hình CPU tham chiếu của damage, đi cùng đường hình học với `draw`.
+  - `format_tests` (chỉ test): trần cứng với đích 8 byte mỗi pixel (`Rgba16Float`), byte theo định dạng thật.
+  - `frame_fault` (chỉ test): lỗi GPU tiêm vào từng chặng của một lượt vẽ.
+  - `pipeline_tests` (chỉ test): bảng pipeline theo số mẫu (`PerSamples`) và số pipeline bộ vẽ tạo ở cấu hình `Off`.
+  - `window_fault_tests` (chỉ test): khung cửa sổ gặp lỗi GPU báo đúng loại và không làm hỏng các khung sau.
+  - `window_msaa_tests` (chỉ test): đường cửa sổ ở `Msaa::X4` không cần cửa sổ thật: khả năng 4 mẫu của định dạng bề mặt thật, attachment tạo trong khung lỗi, bề mặt `PostMultiplied` (ảnh so với `Off`, đích trung gian và attachment rảnh).
+  - `service`: `ResourceService` cho `Gpu`, để `Context` của cửa sổ gọi được kho texture; `service_tests` (chỉ test): ma trận trạng thái × lời gọi của hợp đồng.
+  - `window_texture_tests` (chỉ test): kho texture trên đường cửa sổ: đầu lần thử vẽ (phân giải rồi lấy damage).
+- Tệp theo nhóm chức năng (bảng `FILE_GROUPS` của `tools/generate_codemap.py`):
+  - `src/gpu/mod.rs`: (gốc module, mô tả ở trên)
+  - Ngữ cảnh thiết bị, khoá vòng đời, error scope:
+    - `src/gpu/backend.rs`: Backend đồ hoạ mà engine xin của wgpu. Biến môi trường `WGPU_BACKEND` chọn backend; các biến `WGPU_*` khác không được đọc.
+    - `src/gpu/context.rs`: Ngữ cảnh GPU: thiết bị, hàng đợi, pipeline hình và trạng thái riêng của một bộ vẽ (atlas chữ, pool target, kế toán ngân sách, chẩn đoán). Việc vẽ nằm ở `draw.rs`, bề mặt cửa sổ ở `surface.rs`.
+    - `src/gpu/context/replay.rs`: Hạch toán khi phát lại nội dung lớp: một lớp cần target có thể dựng nội dung nhiều lần trong một khung (dựng lại với `V'`, lùi sau dựng phát lại vào cha), nhưng chỉ lần cuối là nội dung được giữ. Trước lần dựng đầu bộ vẽ chụp TOÀN BỘ trạng thái hạch toán của khung ([`Gpu::replay_mark`]); trước mỗi lần phát lại trả về bản chụp đó ([`Gpu::begin_replay`]); sau lần phát lại trả phần "không cộng" về giá trị ngay trước nó ([`Gpu::end_replay`]).
+    - `src/gpu/lock.rs`: Khóa toàn cục tuần tự hoá vòng đời GPU (tạo/dùng/huỷ device) trong một tiến trình.
+    - `src/gpu/scope.rs`: Error scope đồng bộ quanh MỘT khung: gom lỗi hết bộ nhớ và lỗi validation của mọi lệnh GPU chạy trong closure (cấu hình lại bề mặt, lấy texture, cấp phát, vẽ), để báo đúng khung thay vì chỉ in ra stderr.
+  - Bề mặt cửa sổ và kết quả khung:
+    - `src/gpu/frame.rs`: Kết quả của MỘT khung vẽ, thống nhất cho đường cửa sổ và đường offscreen. Chỉ chứa phép ánh xạ thuần (không gọi GPU) để test trực tiếp; nơi vẽ ở `gpu/surface.rs` và `offscreen.rs`.
+    - `src/gpu/recovery.rs`: Phục hồi khi không lấy được khung từ bề mặt, và giới hạn vẽ lại (bề mặt, atlas glyph).
+    - `src/gpu/release.rs`: Thả device của một GPU đã mất mà không làm sập hay treo tiến trình (ADR 0014 mục 9.13.3).
+    - `src/gpu/service.rs`: `ResourceService` của đường cửa sổ: các lời gọi texture và lưới 3D của `Context` đi thẳng xuống `Gpu`. Không lấy khoá GPU, như khung của cửa sổ.
+    - `src/gpu/surface.rs`: Bề mặt cửa sổ wgpu: khởi tạo, cấu hình lại khi resize hoặc mất bề mặt, present.
+    - `src/gpu/unpremultiply.rs`: Đầu ra cho bề mặt `PostMultiplied` (ADR 0015 QĐ-8, "Surface — alpha mode"): trình ghép tự nhân alpha nên bề mặt phải chứa alpha THẲNG, còn mọi pipeline ghi premultiplied tuyến tính. Khung được vẽ vào một đích trung gian cỡ bề mặt, cùng định dạng (pipeline dựng cho định dạng đó), rồi pass cuối (`unpremultiply.wgsl`) chia RGB cho alpha trong không gian tuyến tính khi chép lên bề mặt. Chỉ bề mặt `PostMultiplied` dùng module này; mode khác vẽ thẳng lên bề mặt như trước.
+  - Dựng một khung: instance, lượt vẽ, clip, kích thước đích:
+    - `src/gpu/batch.rs`: Gộp lệnh vẽ liên tiếp cùng loại thành lượt vẽ (giữ thứ tự lớp) và chia instance thành các buffer không vượt giới hạn của device.
+    - `src/gpu/clip.rs`: Vùng clip theo pixel vật lý cho scissor và trạng thái clip của một lệnh.
+    - `src/gpu/clip/pipelines.rs`: Clip bo góc trên GPU: biến thể có mặt nạ của mọi pipeline vẽ, layout và bind group của các bản ghi clip.
+    - `src/gpu/clip/pipelines/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/clip/rounded.rs`: Clip bo góc, phần CPU: số học của hình ở pixel ([`clip_px`]), luật thu scissor và bỏ hình thừa ([`ClipSet`]), bản ghi clip của một lớp ([`ClipRecords`]) và giới hạn buffer của nó.
+    - `src/gpu/clip/rounded/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/draw.rs`: Vẽ một khung: dựng instance từ display list (hình, chữ, viewport lồng nhau), gộp lượt vẽ, dựng và kiểm kế hoạch khung (`FramePlan`), ghi buffer và encode mọi pass vào một encoder, submit một lần. Dùng chung cho bề mặt cửa sổ và vẽ offscreen.
+    - `src/gpu/draw/effect_tests.rs` (test-only): Test GPU của pass hiệu ứng: kế hoạch của `effect_passes` đi qua `Gpu::encode_plan` thật, không cần bộ vẽ lớp (nội dung là một nút dựng sẵn, target do test cấp).
+    - `src/gpu/draw/layer.rs`: Vẽ lớp `Primitive::Layer` MỘT TẦNG: lượt biên (`gpu/layer_bounds.rs`), quyết định theo bảng D-L (`gpu/layer_decide.rs`, nguồn duy nhất), dựng nội dung vào target lớp với gốc toạ độ `g`, ghép không hình (blit, tint `(1, 1, 1, o)`) lên cha, làm phẳng, cull và phương án lùi (`alpha_scale`).
+    - `src/gpu/draw/quads.rs`: Lệnh vẽ nhóm tứ giác (`Primitive::Quads`, ADR 0023): mỗi lệnh góp một bản ghi camera vào lớp, tứ giác nằm sẵn trong kho (`gpu/quads.rs`). Lượt vẽ `BatchKind::QuadGroup` hay `QuadEdges` thứ `k` của lớp vẽ nhóm thứ `k` bằng bản ghi thứ `k`.
+    - `src/gpu/draw/scene3d.rs`: Ô 3D (`Primitive::Scene3d`, ADR 0020) trong khung 2D: chọn chỗ và cấp target lúc dựng, ghép ảnh kết quả vào lớp cha như ảnh của viewport, và ghi pass lúc encode.
+    - `src/gpu/image.rs`: Quad ảnh: phần CPU đặt đích trên lưới pixel, cắt theo clip, kẹp vùng nguồn và dựng instance cho `image.wgsl`; [`ImageState`] giữ pipeline và sampler.
+    - `src/gpu/image/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/instance.rs`: Dữ liệu gửi lên GPU: đổi màu sRGB sang tuyến tính và mã hoá instance (16 f32) của hình chữ nhật.
+    - `src/gpu/target.rs`: Kích thước đích vẽ theo pixel vật lý: đổi từ dp (một lần), kiểm giới hạn texture, đặt viewport.
+  - Kế hoạch khung (`FramePlan`):
+    - `src/gpu/plan.rs`: Kế hoạch khung (ADR 0015 QĐ-7): danh sách pass dựng trên CPU, kiểm trước khi encode (luật K1–K11 và K13 của MSAA, K14 của ADR 0020, K15 của pool của lớp, K16 của backdrop), khoảng sống và đỉnh byte của target tạm, và máy trạng thái một lần thử.
+    - `src/gpu/plan/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/plan/tests/cut_tests.rs` (test-only): Lớp chính bị cắt thành nhiều đoạn: kế hoạch, chép hộp con (K8), attachment tiếp nối (K13), và K16.
+  - Pipeline:
+    - `src/gpu/pipeline.rs`: Pipeline render dùng chung: hình chữ nhật (màu đặc, và gradient với pipeline riêng), bóng giải tích (pipeline riêng), path (lưới tam giác) và quad có texture (atlas glyph, viewport). Mỗi hàm `create_*_pipeline` nhận số mẫu của đích; chủ của pipeline giữ các biến thể trong một bảng [`PerSamples`]. Tham số `clip` là layout của bản ghi clip bo góc: có thì hàm tạo biến thể nhân mặt nạ clip (`gpu/clip/pipelines.rs`), không thì pipeline thường.
+    - `src/gpu/pipeline_tests.rs` (test-only): Pipeline vẽ theo số mẫu: bảng `PerSamples` tạo mỗi biến thể (1 hoặc 4 mẫu) đúng một lần và chỉ khi được hỏi; bộ vẽ ở cấu hình `Msaa::Off` chỉ tạo biến thể 1 mẫu, mỗi loại một lần. Số pipeline đếm bằng bộ đếm chỉ có ở bản test của `gpu::pipeline` (`created_pipelines`): mỗi lời gọi `create_render_pipeline` của các hàm `create_*_pipeline` cộng một, theo số mẫu. Mỗi hàm `create_*_pipeline` dựng được pipeline dùng trong pass có đúng số mẫu được hỏi (đường vẽ 4 mẫu: `offscreen::msaa_tests`).
+  - Gradient và bóng:
+    - `src/gpu/paint.rs`: Buffer paint của gradient: mã hoá gradient của hình chữ nhật thành mảng `u32` mà fragment shader `paint_rect.wgsl` đọc (storage buffer chỉ đọc), dedupe trong một lớp, trần stop của khung và lý do lùi.
+    - `src/gpu/shadow.rs`: Bóng giải tích của hình chữ nhật (ADR 0019 QĐ-2, mục 4.2): quy bóng về pixel vật lý của lớp, điều kiện bỏ và mã hoá instance cho `shadow.wgsl`. Biên (quad bóng `⌈3σ⌉ + 1` px, culling, damage) tính ở hàm chung `effect_chain_bounds` của `gpu/effect_bounds.rs` (ADR 0019 QĐ-12; chuyển sang ở blur).
+    - `src/gpu/shadow/model.rs` (test-only): Mô hình CPU của `fs_shadow` (chỉ test): cùng thuật toán, cùng phép và cùng thứ tự với `shadow.wgsl`, viết một lần, chạy bằng `f32` (mô hình của shader, đọc đúng instance do bộ mã hoá sinh, `n = SEGMENTS`) và bằng `f64` (mô hình của thuật toán, số đoạn `n` là tham số; `n` rất lớn thì gần tích phân đúng).
+    - `src/gpu/shadow/tests.rs` (test-only): (test đơn vị)
+  - Path:
+    - `src/gpu/path.rs`: Bộ vẽ path, phần CPU: khoá cache, cache lưới qua khung có ghim tập đang dùng, tolerance hiệu lực, cull, ngân sách công tessellation của khung (hoãn path), van redraw tự xin cho path hoãn, ghi đỉnh NDC/chỉ số đã cộng gốc, và liên kết của cache với sổ bộ nhớ (mức áp lực, byte ghi nhận).
+  - Nhóm tứ giác và camera 2D:
+    - `src/gpu/quads.rs`: Kho nhóm tứ giác của ứng dụng (ADR 0023): hai buffer mỗi nhóm (hình học, màu) sống qua khung, byte qua sổ `ResourceLedger` của chính kho, cùng vòng đời với kho lưới 3D (`meshes`). Khác kho lưới: nhóm sửa được từng đoạn, và lỗi GPU lúc tạo hay ghi là lỗi của chính lời gọi (trên web nó tới sau, ở khung kế tiếp; xem `scope`).
+    - `src/gpu/quads/margin_tests.rs`: Phần nới của tứ giác ở 1 mẫu (`margin_reaches` của `quads.wgsl`): bản hẹp cho ảnh giống từng byte với bản rộng dùng ở 4 mẫu, và vẽ ít fragment hơn. Cả pipeline có cạnh riêng.
+  - Cảnh 3D:
+    - `src/gpu/meshes.rs`: Kho lưới 3D của ứng dụng (ADR 0020 QĐ-4): buffer đỉnh và buffer chỉ số sống qua khung, byte qua sổ `ResourceLedger` của chính kho (`ResourceKind::AppMesh`). Cùng hợp đồng với kho texture (`textures`), trừ các điểm sau:
+      - Lưới bất biến: không có cập nhật, không có hàng báo cáo; chỉ huỷ mới sinh damage. Trạng thái chỉ để đọc.
+      - Kết quả GPU của lần tạo biết ngay trong lời gọi (error scope đồng bộ), nên kho chưa bao giờ đặt `MeshStatus::Pending` trên native. Trên web lưới là `Pending` tới khi trình duyệt trả lời scope của nó ([`MeshStore::settle_answers`]; mới kiểm bằng giả lập, chưa chạy trên trình duyệt).
+      - Dữ liệu ghi theo khối [`UPLOAD_CHUNK`], nên byte CPU tạm không tăng theo cỡ lưới.
+    - `src/gpu/meshes/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/meshes/window_tests.rs` (test-only): Kho lưới trong bộ vẽ của cửa sổ: ngân sách chung với texture và khung, byte về theo submit, khung bị từ chối, mất device.
+    - `src/gpu/scene3d.rs`: Pass 3D (ADR 0020): vẽ một cảnh vào target tạm có depth, để lớp cha ghép ảnh đó như ảnh của viewport.
+    - `src/gpu/scene3d/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/scene3d/tests/fit.rs` (test-only): `SceneCell::hold` và `SceneCell::raise` (ADR 0020 QĐ-6): mô hình cộng bằng `u128` quanh mọi ngưỡng của thang, tràn số, và số byte đã xin so với số byte pool cấp thật.
+    - `src/gpu/scene3d/tests/timing_tests.rs` (test-only): Phép đo của mốc 1.5: thời gian một ô 3D với 100, 1.000, 10.000 vật và với lưới ở trần 2²².
+  - Chữ (atlas glyph):
+    - `src/gpu/glyph_images.rs`: Ảnh glyph COLR v1 giữ ở CPU trong lúc atlas glyph không chứa hết một khung (ADR 0022).
+    - `src/gpu/text_render.rs`: Vẽ chữ: atlas glyph R8 (xếp theo kệ) + pipeline quad có mặt nạ alpha, và atlas RGBA8 (tạo lười, tính vào ngân sách) cho glyph màu (emoji bitmap, COLR).
+  - Pool target và MSAA:
+    - `src/gpu/format_tests.rs` (test-only): Test GPU của byte theo định dạng thật: bộ vẽ dựng thẳng bằng `Gpu::new` với đích `Rgba16Float` (8 byte mỗi pixel). Đích offscreen công khai luôn `Rgba8UnormSrgb` và chưa có máy nào cho surface 8 B/px, nên đây là chỗ duy nhất kiểm trần cứng với đích rộng.
+    - `src/gpu/msaa_probe_tests.rs` (test-only): Dò khả năng 4 mẫu của adapter bằng wgpu thuần, không gọi và không đổi mã sản phẩm. Mỗi phép dò chạy trên từng adapter mà bộ vẽ offscreen có thể chọn (cùng yêu cầu như `OffscreenRenderer::new`: `force_fallback_adapter` bật và tắt, bỏ trùng theo tên và backend) và in một dòng ổn định `MEASURED msaa-<phép dò> adapter="..." backend=...`, ghi thẳng vào stderr nên đọc được trong log CI cả khi không có `--nocapture` (lavapipe ở job `gpu-linux`, WARP ở job `check` Windows):
+      - `msaa-format`: cờ khả năng của các định dạng; `Rgba8UnormSrgb` (đích offscreen, `offscreen.rs` `FORMAT`) và `Bgra8UnormSrgb` (định dạng sRGB thường gặp của surface) phải có `MULTISAMPLE_X4` và `MULTISAMPLE_RESOLVE` (WebGPU Core bảo đảm); định dạng khác chỉ in.
+      - `msaa-positions`: vị trí từng mẫu (đơn vị 1/16 pixel), so với bảng chuẩn (6, 2), (14, 6), (2, 10), (10, 14) (`graphics::golden_cpu::STANDARD_POSITIONS`). Lệch bảng chuẩn là phát hiện, chỉ in; mẫu không định vị được (ngoài pixel, không đơn điệu) là phép dò hỏng.
+      - `msaa-resolve`: phủ 1/4..4/4 mẫu màu trắng trên nền đen; sRGB phải ra mức của tham chiếu CPU (`golden_cpu::resolve_levels`, trung bình tuyến tính: 137/188/225/255) ± 1, `Unorm` 64/128/191/255 ± 1.
+      - `msaa-scissor`: phép dò ở `tests/common/scissor_probe.rs` (nạp bằng `#[path]`). `Clean` ⇒ in `PASS`; `KnownLeak` ⇒ in một dòng `SKIPPED-CAPABILITY: msaa-scissor-leak` kèm bốn bằng chứng của 3.9, test vẫn xanh; `Other` ⇒ đỏ.
+      - `msaa-edges`: nửa mặt phẳng và tam giác ngẫu nhiên (hạt giống cố định) vẽ ở 4 mẫu, so từng pixel với tham chiếu CPU của cạnh (`golden_cpu::edge_image`), dung sai 1/255. Adapter có vị trí mẫu khác bảng chuẩn thì đỏ: tham chiếu không áp được ở đó (đã đo: llvmpipe LLVM 15 và 22, WARP đều đúng bảng).
+    - `src/gpu/samples.rs`: Chọn số mẫu của khung theo ngân sách: phần thuần CPU, không `wgpu`, chỉ đọc sổ của pool và [`Accounting`]. Hành động theo kết quả (thả ô, thả `R`, cấp attachment, đếm hạ mẫu) ở `draw.rs` (`Gpu::grant_attachments`).
+    - `src/gpu/samples/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/targets.rs`: Pool target của bộ vẽ (ADR 0015 QĐ-7): `TargetPool` giữ texture, view và bind group của từng ô cùng pipeline ghép viewport; sổ thuần CPU (`book`) quyết ô nào được cấp, giữ hay thả. Thay `ViewportPool` Render target bền vững `R` cũng là một ô của pool: ô bền `TargetOwner::Scene`, do `Retained` quyết sống chết; pool giữ texture của nó và đếm byte của nó đúng một lần (B-1).
+    - `src/gpu/targets/alias.rs`: Gán ô vật lý cho target tạm theo khoảng sống trong khung.
+    - `src/gpu/targets/alias/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/targets/book.rs`: Sổ của pool target (bảng trạng thái 4.2): phần thuần CPU của `TargetPool`. Sổ giữ mô tả, trạng thái và cờ đặt trước của từng ô; đối tượng GPU (texture, view, bind group) do `TargetPool` giữ trong một mảng song song cùng chỉ số. Không `wgpu`, không đọc đồng hồ: thời điểm vào qua tham số `now` do host truyền (C-5), kiểu `crate::time::Instant` (ADR 0018 QĐ-2), và sổ gọi nó tối đa một lần mỗi `end_frame`/`fit_to_quota`, chỉ khi có ô tạm (P-11). Hạn mức đọc qua trait [`Quota`] (cài cho `EngineCache`; test cài sổ giả); đặt trước và trả hạn mức chỉ đi qua sổ bóng của pool (`shadow`), chủ duy nhất của chúng.
+    - `src/gpu/targets/progress.rs`: Tiến độ GPU của sổ pool và hẹn bảo trì nội bộ (Q-P16): khi nào byte chờ GPU của ô đã thả được trả, và khi nào vòng lặp cửa sổ phải thức để trả chúng dù không có khung nào.
+    - `src/gpu/targets/shadow.rs`: Sổ tài nguyên của pool target, chế độ bóng: mỗi ô của [`PoolBook`] có đúng một mục trong một [`ResourceLedger`] riêng của pool, cùng chỉ số. Sổ này không từ chối gì (trần `u64::MAX`) và không đổi quyết định nào của pool; nó hạch toán byte theo loại, byte chờ GPU của ô đã thả, và là chủ DUY NHẤT của hạn mức mềm `pavo.viewport_pool` (`retain`, `unretain`).
+    - `src/gpu/targets/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/targets/tests/ledger.rs` (test-only): Sổ bóng của pool, phần CPU: I-L1…I-L4 trên chuỗi thao tác ngẫu nhiên so với một sổ tham chiếu tự cộng từ mảng ô, và từng luật trên ca cố định. Tiến độ GPU ở đây do test báo.
+    - `src/gpu/window_msaa_tests.rs` (test-only): Đường cửa sổ ở `Msaa::X4`, kiểm không cần cửa sổ thật: máy đo và CI không có màn hình, nên mọi test ở đây gọi đúng các hàm mà `Renderer` gọi, trên adapter phần mềm và texture đại diện cho bề mặt.
+    - `tests/common/scissor_probe.rs` (test-only): Phép dò adapter bằng wgpu thuần cho MSAA: vẽ vài cảnh nhỏ ở 1 và 4 mẫu, đọc ảnh đã resolve về và phân loại scissor 4 mẫu thành `Clean` (sạch), `KnownLeak` (lọt đúng một hàng trên và một cột trái, như llvmpipe) hoặc `Other` (mọi sai khác còn lại).
+  - Render target bền vững `R`, vẽ một phần và phép nhận chỗ:
+    - `src/gpu/admit.rs`: Phép nhận chỗ duy nhất của bộ vẽ (bất biến "thả `R` trước" của target `R`).
+    - `src/gpu/admit/attachment_tests.rs` (test-only): Test CPU của ô rảnh trong phép nhận chỗ: attachment nhiều mẫu rảnh của khung trước, rồi ô rảnh khác, bị thả trước `R`, chỉ khi thiếu chỗ GPU, và chỗ được tính lại trước khi bỏ bước hay cắt chữ.
+    - `src/gpu/admit/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/partial.rs`: Đường P: chỉ vẽ lại vùng hỏng của `R` (ADR 0017 QĐ-9 "Đường P", QĐ-10).
+    - `src/gpu/retained.rs`: Render target bền vững `R` của một bộ vẽ (ADR 0017 QĐ-9, QĐ-9.1, QĐ-9.2; ADR 0015 QĐ-9).
+    - `src/gpu/retained/policy.rs`: Máy trạng thái của render target bền vững `R` và bộ chọn đường vẽ (ADR 0017 QĐ-9.1, QĐ-9.2).
+    - `src/gpu/retained/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/scene_output.rs`: Đưa `R` lên đích của khung (pass `Copy` của kế hoạch), và đường vẽ của cửa sổ có `R` (ADR 0017 QĐ-9.2).
+    - `src/gpu/scene_reads.rs`: Đếm trước tấm nền sẽ đọc cảnh (`R`) của một khung (Q-K14: `R` phải có trước khi dựng khung).
+    - `src/gpu/scene_reads/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/window_scene_tests.rs` (test-only): Đường cửa sổ có `R` (`gpu/scene_output.rs`): mỗi khung phải bằng TỪNG BYTE khung của bộ vẽ cờ tắt.
+    - `src/gpu/window_scene_tests/cut_tests.rs` (test-only): Pass của lớp chính bị cắt và chép hộp con trên GPU. Chỗ cắt đặt qua `Gpu::test_cuts` tới khi bộ vẽ cắt tại tấm.
+    - `src/gpu/window_scene_tests/panel_tests.rs` (test-only): `R` của cửa sổ khi có tấm nền mà cờ damage rendering TẮT (ADR 0015 QĐ-4 bước 3): cấp trước khi dựng khung, giữ suốt khung, thả sau tấm cuối. Bộ vẽ so sánh vẽ cùng lớp nhưng không có bộ lọc nền, nên không bao giờ có `R`.
+    - `src/gpu/window_scene_tests/timing_tests.rs` (test-only): Phép đo ngưỡng (ADR 0017 QĐ-9.2): thời gian một khung theo đường D, F, P và C ở nhiều mức damage, để chốt `T_partial`. Đăng ký 2026-12-25, TRƯỚC lần chạy đầu.
+    - `src/gpu/window_scene_tests/zoom_tests.rs` (test-only): Dừng phóng đúng lúc atlas glyph đầy ở cửa sổ (offscreen vẽ lại ngay trong một lời gọi nên không thấy khung này): chữ vẫn hiện bằng ảnh cỡ cũ kéo giãn, khung sau mới nét.
+  - Lớp (thuần CPU, chưa nối vào bộ vẽ):
+    - `src/gpu/effect_budget.rs`: Ngân sách hiệu dụng `B_eff` của target hiệu ứng sau OOM thật: máy trạng thái Bình thường → Hạ sau OOM thật → Phục hồi, nhãn ngân sách của khung và quy tắc xét kết quả tới muộn.
+    - `src/gpu/effect_budget/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/layer_bounds.rs`: Lượt biên của lớp: biên nội dung bảo thủ của một display list, tính trên CPU trước khi dựng instance hay cấp target, cùng hộp pixel và lớp của hình lớp. Kết quả là [`ContentBounds`] của bảng D-L (`gpu/layer_decide.rs`): `E_p` (biên đã chứng minh), `E_t` (ước lượng chữ) và cờ có chữ.
+    - `src/gpu/layer_bounds/effect_tests.rs` (test-only): Test phần hiệu ứng của lượt biên: lớp con có `E*` khác rỗng nở biên mà lớp cha thấy, và gốc neo của lưới hạ mẫu.
+    - `src/gpu/layer_decide.rs`: Quyết định cho mỗi lớp lúc vẽ: kiểu kết quả của lượt biên ([`ContentBounds`], tính ở `gpu/layer_bounds.rs`), mực sau dựng ([`Ink`]), dữ kiện của một lớp ([`LayerFacts`]) và hàm thuần [`decide`].
+    - `src/gpu/layer_decide/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/layer_plan_tests.rs` (test-only): Test CPU của lớp: cây target hậu tố của kế hoạch khung so với một mô hình độc lập, lượt biên so với mực của từng lá, và số đo lượt biên trên S20.
+    - `src/gpu/retry.rs`: Lịch thử lại chất lượng của lớp (QĐ-15 tối thiểu, bảng R-L): khung nào là khung thử, và khi nào phải đánh thức vòng lặp cho lần thử kế. Một lịch chung cho mọi phần tử còn thiếu.
+    - `src/gpu/retry/book.rs`: Lịch thử lại theo từng phần tử (QĐ-15 đầy đủ, bảng R-E). Khác [`RetrySchedule`](super::RetrySchedule): mỗi phần tử có số lượt và hạn riêng, khung thử chỉ vẽ lại phần tử đến hạn, và ngân sách đổi chỉ gây thử khi chi phí đầy đủ của phần tử vừa chỗ trống.
+    - `src/gpu/retry/book/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/retry/tests.rs` (test-only): (test đơn vị)
+  - Hiệu ứng (biên bóng của hình đã nối vào bộ vẽ; blur trên lớp thuần CPU, chờ tích hợp):
+    - `src/gpu/backdrop_pass.rs`: Lệnh ghép của lớp có `Backdrop`: dữ liệu uniform ([`BackdropParams`]) và pipeline của `compose.wgsl` ([`BackdropPipelines`]). Chưa có bộ vẽ gọi; test chạy shader với texture dựng sẵn và so với `graphics/backdrop_ref.rs`.
+    - `src/gpu/backdrop_pass/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/backdrop_pass/tests/glass.rs` (test-only): Test của hai số hạng kính trong `fs_backdrop`: hạt và viền sáng, với texture dựng sẵn. Tham chiếu là `glass_ref` (`f64`) và khoảng 8 bit của `backdrop_ref`.
+    - `src/gpu/backdrop_plan.rs`: Kế hoạch tầng nền của một lớp có `Backdrop`, thuần CPU: hộp ghép `Ŝ` ([`composite_box`]), vùng thu `A` ([`capture_region`]), hàm đọc gốc ([`ReadRule`]), byte và số pass theo bảng P-K ([`backdrop_level`]), hạng ([`BackdropRank`]), bảng D-K ([`decide_backdrop`]) và thang hạ H-K ([`plan_backdrop_layer`]).
+    - `src/gpu/backdrop_plan/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/blur_plan.rs`: Hằng và hàm thuần của làm mờ trên lớp: σ ở pixel vật lý, bậc hạ mẫu `d_σ`, bán kính nhân `K`, trọng số Gaussian, tầm theo bậc và `reach`. Nguồn duy nhất của các số này cho biên (`gpu/effect_bounds.rs`), kế hoạch khung và shader của các bước sau.
+    - `src/gpu/blur_plan/footprint.rs` (test-only): Mô hình vết lấy mẫu một trục của cài đặt làm mờ (chỉ test; bản Rust của `footprint`/`extents` ở phụ lục A.1), số học hữu tỉ chính xác trên số nguyên, viết từ văn bản kế hoạch, không gọi hàm nào của `blur_plan`.
+    - `src/gpu/blur_plan/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/compose.rs`: Bộ lọc nội dung `ColorMatrix`, `Noise` của lớp và lệnh ghép lớp không `Backdrop`.
+    - `src/gpu/compose/kit_tests.rs` (test-only): Dụng cụ của test lệnh ghép: ảnh mã 8 bit dựng sẵn và một lượt vẽ đọc ngược, không qua bộ vẽ.
+    - `src/gpu/compose/layer_tests.rs` (test-only): Lượt ghép lớp có hình (`layer.wgsl`) với nội dung là texture dựng sẵn, không cần bộ vẽ lớp: mặt nạ theo `layer_ref::RoundedBox` nới `EPS_M`, ghi có trộn theo trần của adapter đang chạy.
+    - `src/gpu/compose/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/effect_bounds.rs`: Biên cộng dồn của chuỗi hiệu ứng (ADR 0019 QĐ-12): hàm DUY NHẤT [`effect_chain_bounds`] tính lề của mọi bước hiệu ứng, gồm bóng của `RectPrimitive` (quad bóng, culling, damage) và bộ lọc nội dung của lớp (`Blur`, `DropShadow`; lớp dùng ở `effect_plan`). Không chỗ nào khác được tự cộng `3σ`, `reach` hay `offset`.
+    - `src/gpu/effect_bounds/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/effect_draw.rs`: Vẽ pass hiệu ứng của kế hoạch khung: tham số mỗi pass, bố trí ô uniform, pipeline tạo lười, và encode một `PassWork::Effect`. Danh sách pass: `gpu/effect_passes.rs`; shader: `gpu/effect.wgsl`.
+    - `src/gpu/effect_draw/backdrop_tests.rs` (test-only): Chuỗi nền mờ thật trên GPU với texture dựng sẵn: `Down`, `H`, `V` của `effect.wgsl` rồi `fs_backdrop`, sáu cảnh của 6.1. Chưa nối vào bộ vẽ: gốc là texture cỡ vùng thu `A`, đã kẹp theo `read_P` ở CPU, vì shader chưa có cờ đọc gốc.
+    - `src/gpu/effect_draw/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/effect_passes.rs`: Pass hiệu ứng của một lớp trong kế hoạch khung (bảng P-B): từ các bước đã chọn bậc (`effect_plan`) và target đã khai tới danh sách `PassWork::Effect`. Thuần dữ liệu; `FramePlan::validate` kiểm như pass vẽ.
+    - `src/gpu/effect_passes/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/effect_plan.rs`: Kế hoạch hiệu ứng của một lớp, thuần CPU: chuỗi hiệu dụng `E*` ([`effective_chain`]), target `T` ([`effect_target`]), byte và số pass theo bảng P-B, thang hạ H-B ([`plan_effects`]).
+    - `src/gpu/effect_plan/tests.rs` (test-only): (test đơn vị)
+    - `src/gpu/srgb_probe_tests.rs` (test-only): Đo sai số sRGB của adapter phần mềm bằng wgpu thuần: `δ` khi `textureLoad` giải mã một texel `*Srgb`, `ε_q` khi ghi target `*Srgb` không trộn và có trộn. Đây là đầu vào của các mô hình khoảng 8 bit; test nào so ảnh GPU với một mô hình lấy bộ số của adapter đang chạy ở [`adapter_errors`]. Cách vẽ có target mờ `Rgba16Float` thêm sai số ghi của định dạng đó ([`half_errors`]).
+  - Texture của ứng dụng, lấy lại byte giữa các kho:
+    - `src/gpu/reclaim.rs`: Lấy lại byte chờ GPU giữa các kho tài nguyên của ứng dụng (ADR 0023 QĐ-5). Byte của tài nguyên đã huỷ chỉ về sổ khi GPU xong; một kho chỉ tự lấy lại byte của chính nó. Ở đây một kho đang thiếu chỗ dùng được cả byte chờ của các kho kia.
+    - `src/gpu/reclaim/tests.rs`: (test đơn vị)
+    - `src/gpu/textures.rs`: Kho texture thật của một bộ vẽ (ADR 0013, ADR 0015 QĐ-3..QĐ-5): phần GPU (`wgpu::Texture`) của kho thuần CPU `graphics::texture::Textures`, byte qua sổ `ResourceLedger` của chính kho.
+    - `src/gpu/web.rs`: Hai chỗ backend WebGPU của wgpu 31 khác native mà các kho tài nguyên phải biết: không chờ GPU được, và thả một đối tượng không trả bộ nhớ của nó.
+    - `src/gpu/web/tests.rs` (test-only): (test đơn vị)
+  - Đo thời gian GPU:
+    - `src/gpu/frame_timer.rs`: Đo thời gian GPU mỗi lần thử khung KHÔNG CHẶN (ADR 0017 QĐ-15), dùng cho cả cửa sổ lẫn offscreen ở mức `ProfileLevel::GpuTimings`.
+    - `src/gpu/timer.rs`: Đo thời gian GPU của các render pass bằng timestamp query. Chỉ để benchmark: mặc định tắt, và chỉ có khi adapter hỗ trợ `TIMESTAMP_QUERY`. Bật thì mỗi lần `render` chờ GPU xong để đọc số (offscreen vốn chờ lúc đọc ảnh về); đừng bật trong ứng dụng thật.
+  - Mô hình và phép đo chỉ cho test:
+    - `src/gpu/damage_tests.rs` (test-only): Mô hình CPU tham chiếu của damage (chỉ test; ADR 0017 QĐ-8).
+    - `src/gpu/frame_fault.rs` (test-only): Lỗi GPU tiêm vào một lượt vẽ (chỉ test): làm hỏng đúng một chặng của khung mà không cần GPU hết bộ nhớ thật, tất định trên mọi adapter.
+    - `src/gpu/growth_tests.rs`: Vẽ lâu ở trạng thái ổn định thì không gì của engine lớn dần: đường cửa sổ, và phần đếm dùng chung với đường offscreen (`offscreen/growth_tests.rs`).
+    - `src/gpu/limits_probe.rs` (test-only): ĐO-WEBGPU (ADR 0019 mục 8.1, chỉ test): nhu cầu storage buffer của gradient có nằm trong `Limits::default()` của wgpu không, và giới hạn thật của adapter phần mềm.
+    - `src/gpu/pool_harness.rs` (test-only): Bộ vẽ của cửa sổ trên adapter phần mềm, không bề mặt, cho test hẹn bảo trì của vòng lặp (`platform/maintenance`): vẽ khung có viewport, thả texture của nó, và đọc hay điều khiển tiến độ GPU của pool. Device, callback và `poll` đều thật.
+    - `src/gpu/service_tests.rs`: T30 và T46: ma trận trạng thái × lời gọi, qua `Context::service` xuống `Gpu` của cửa sổ, và lượt phát `PlatformEvent::TextureStatus` trên `Gpu` đó.
+    - `src/gpu/submit_index_tests.rs`: Mỗi khung gửi lên queue bao nhiêu lần, tính cả những lần wgpu tự gửi: đường cửa sổ, và phép đếm dùng chung với đường offscreen (`offscreen/submit_tests.rs`).
+    - `src/gpu/window_fault_tests.rs` (test-only): Đường cửa sổ khi một khung gặp lỗi GPU: khung đó báo đúng loại kết quả, byte GPU đang giữ về giá trị trước khung, và MỌI khung sau vẽ đúng ảnh của bộ vẽ chưa gặp lỗi. Lỗi tiêm bằng `frame_fault`.
+    - `src/gpu/window_recovery_tests.rs` (test-only): Thay bộ vẽ của cửa sổ sau khi mất GPU: bộ vẽ mới vẽ đúng ảnh cũ, nhận phần chép sang, và không gì còn giữ device cũ.
+    - `src/gpu/window_texture_tests.rs` (test-only): Kho texture trên đường cửa sổ, không cần cửa sổ: bộ vẽ dựng bằng `window_gpu` như `Renderer::new`, khung chạy các hàm mà `Renderer::render` gọi, lên texture đại diện cho bề mặt. Việc `render` gọi `Gpu::open_texture_attempt` đúng chỗ kiểm bằng quét nguồn.
+- API (mục `pub` cấp tệp gốc `src/gpu/mod.rs`):
+  - fn: `non_test_lines` [L237](../crates/pavo-engine/src/gpu/mod.rs#L237) (test-only)
+  - mod: `damage_tests` [L86](../crates/pavo-engine/src/gpu/mod.rs#L86) (test-only), `frame_fault` [L97](../crates/pavo-engine/src/gpu/mod.rs#L97) (test-only), `growth_tests` [L101](../crates/pavo-engine/src/gpu/mod.rs#L101), `msaa_probe_tests` [L113](../crates/pavo-engine/src/gpu/mod.rs#L113) (test-only), `pool_harness` [L124](../crates/pavo-engine/src/gpu/mod.rs#L124) (test-only), `submit_index_tests` [L143](../crates/pavo-engine/src/gpu/mod.rs#L143)
+  - `pub use`: `AdmitItem` [L164](../crates/pavo-engine/src/gpu/mod.rs#L164), `Card` [L226](../crates/pavo-engine/src/gpu/mod.rs#L226), `CreateError` [L226](../crates/pavo-engine/src/gpu/mod.rs#L226), `ENCODES` [L116](../crates/pavo-engine/src/gpu/mod.rs#L116) (test-only), `FRAME_TESSELLATION_UNITS` [L192](../crates/pavo-engine/src/gpu/mod.rs#L192), `Fault` [L250](../crates/pavo-engine/src/gpu/mod.rs#L250) (test-only), `FaultPoint` [L250](../crates/pavo-engine/src/gpu/mod.rs#L250) (test-only), `FramePlan` [L198](../crates/pavo-engine/src/gpu/mod.rs#L198) (test-only), `Gpu` [L170](../crates/pavo-engine/src/gpu/mod.rs#L170), `LayerCheck` [L173](../crates/pavo-engine/src/gpu/mod.rs#L173) (test-only), `LayerDenial` [L173](../crates/pavo-engine/src/gpu/mod.rs#L173) (test-only), `LayerRow` [L183](../crates/pavo-engine/src/gpu/mod.rs#L183) (test-only), `MAPPED_BYTES` [L80](../crates/pavo-engine/src/gpu/mod.rs#L80) (test-only), `MAX_CHAIN_RESTARTS` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195) (test-only), `MAX_FRAME_RETRIES` [L203](../crates/pavo-engine/src/gpu/mod.rs#L203) (test-only), `MAX_PENDING_UPLOAD_BYTES` [L250](../crates/pavo-engine/src/gpu/mod.rs#L250) (test-only), `MSAA_SAMPLES` [L229](../crates/pavo-engine/src/gpu/mod.rs#L229) (test-only), `MUTATION` [L213](../crates/pavo-engine/src/gpu/mod.rs#L213) (test-only), `Mutation` [L213](../crates/pavo-engine/src/gpu/mod.rs#L213) (test-only), `Observed` [L232](../crates/pavo-engine/src/gpu/mod.rs#L232), `PARTIAL_MUTATION` [L191](../crates/pavo-engine/src/gpu/mod.rs#L191) (test-only), `PaintFallback` [L189](../crates/pavo-engine/src/gpu/mod.rs#L189) (test-only), `PartialMutation` [L191](../crates/pavo-engine/src/gpu/mod.rs#L191) (test-only), `PassWork` [L198](../crates/pavo-engine/src/gpu/mod.rs#L198) (test-only), `PathCaps` [L213](../crates/pavo-engine/src/gpu/mod.rs#L213) (test-only), `PathCounters` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195) (test-only), `PlanFault` [L173](../crates/pavo-engine/src/gpu/mod.rs#L173) (test-only), `REFUSE_DROP` [L205](../crates/pavo-engine/src/gpu/mod.rs#L205), `RETRY_AFTER_FRAMES` [L213](../crates/pavo-engine/src/gpu/mod.rs#L213) (test-only), `ROOT_RECT_ALLOCS` [L80](../crates/pavo-engine/src/gpu/mod.rs#L80) (test-only), `RedrawValve` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195) (test-only), `Released` [L209](../crates/pavo-engine/src/gpu/mod.rs#L209), `Renderer` [L226](../crates/pavo-engine/src/gpu/mod.rs#L226), `SCENE_TARGET_NAME` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `STUCK_DRIVER` [L207](../crates/pavo-engine/src/gpu/mod.rs#L207), `SceneCounters` [L173](../crates/pavo-engine/src/gpu/mod.rs#L173) (test-only), `TargetDesc` [L229](../crates/pavo-engine/src/gpu/mod.rs#L229) (test-only), `TargetFormat` [L229](../crates/pavo-engine/src/gpu/mod.rs#L229) (test-only), `TargetRef` [L198](../crates/pavo-engine/src/gpu/mod.rs#L198) (test-only), `TargetUsage` [L229](../crates/pavo-engine/src/gpu/mod.rs#L229) (test-only), `abandon_release` [L209](../crates/pavo-engine/src/gpu/mod.rs#L209), `adapter_errors` [L225](../crates/pavo-engine/src/gpu/mod.rs#L225) (test-only), `admit_log` [L166](../crates/pavo-engine/src/gpu/mod.rs#L166) (test-only), `admit_probe` [L168](../crates/pavo-engine/src/gpu/mod.rs#L168) (test-only), `arm_fault` [L250](../crates/pavo-engine/src/gpu/mod.rs#L250) (test-only), `check_card` [L226](../crates/pavo-engine/src/gpu/mod.rs#L226), `checked_target_size` [L227](../crates/pavo-engine/src/gpu/mod.rs#L227), `drawn_outcome` [L177](../crates/pavo-engine/src/gpu/mod.rs#L177), `effect_hooks` [L176](../crates/pavo-engine/src/gpu/mod.rs#L176) (test-only), `effective_tolerance` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195) (test-only), `layer_hooks` [L173](../crates/pavo-engine/src/gpu/mod.rs#L173) (test-only), `lock_gpu` [L184](../crates/pavo-engine/src/gpu/mod.rs#L184), `lock_gpu_unless_stuck` [L209](../crates/pavo-engine/src/gpu/mod.rs#L209), `measure_errors` [L225](../crates/pavo-engine/src/gpu/mod.rs#L225) (test-only), `measure_exact_blend` [L225](../crates/pavo-engine/src/gpu/mod.rs#L225) (test-only), `offscreen_result` [L177](../crates/pavo-engine/src/gpu/mod.rs#L177), `panel` [L200](../crates/pavo-engine/src/gpu/mod.rs#L200) (test-only), `panic_text` [L209](../crates/pavo-engine/src/gpu/mod.rs#L209), `plain_layer` [L200](../crates/pavo-engine/src/gpu/mod.rs#L200) (test-only), `presented_attempt_outcome` [L180](../crates/pavo-engine/src/gpu/mod.rs#L180) (test-only), `recovery_after` [L203](../crates/pavo-engine/src/gpu/mod.rs#L203) (test-only), `require_msaa` [L230](../crates/pavo-engine/src/gpu/mod.rs#L230), `retained_mutated` [L213](../crates/pavo-engine/src/gpu/mod.rs#L213) (test-only), `safe_to_drop` [L209](../crates/pavo-engine/src/gpu/mod.rs#L209), `scene_drop_log` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `scene_readers` [L220](../crates/pavo-engine/src/gpu/mod.rs#L220), `scene_select_log` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `set_destroy_hook` [L187](../crates/pavo-engine/src/gpu/mod.rs#L187) (test-only), `set_lock_hook` [L187](../crates/pavo-engine/src/gpu/mod.rs#L187) (test-only), `set_reserve_first` [L218](../crates/pavo-engine/src/gpu/mod.rs#L218) (test-only), `set_test_blit_tint` [L173](../crates/pavo-engine/src/gpu/mod.rs#L173) (test-only), `shadow_model` [L223](../crates/pavo-engine/src/gpu/mod.rs#L223) (test-only), `surface_attempt_outcome` [L180](../crates/pavo-engine/src/gpu/mod.rs#L180) (test-only), `surface_failure_outcome` [L180](../crates/pavo-engine/src/gpu/mod.rs#L180) (test-only), `test_gpu` [L187](../crates/pavo-engine/src/gpu/mod.rs#L187) (test-only), `test_watchdog` [L187](../crates/pavo-engine/src/gpu/mod.rs#L187) (test-only), `wgpu_instance` [L169](../crates/pavo-engine/src/gpu/mod.rs#L169), `write_mesh` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195) (test-only)
+- Phương thức (`impl Type`):
+  - `Admit` (`src/gpu/admit.rs:106`): `new` L108, `absent` L114, `reclaim` L139, `room` L172, `admit` L179
+  - `BackdropParams` (`src/gpu/backdrop_pass.rs:56`): `encode` L58
+  - `BackdropPipelines` (`src/gpu/backdrop_pass.rs:119`): `new` L121
+  - `ReadRule` (`src/gpu/backdrop_plan.rs:77`): `texel` L79
+  - `BackdropRank` (`src/gpu/backdrop_plan.rs:156`): `seen` L159 (test-only), `enter` L165
+  - `BuildSpare` (`src/gpu/batch.rs:106`): `give_back` L109
+  - `BatchPlan` (`src/gpu/batch.rs:124`): `reusing` L126, `has_path` L135, `push_image` L141, `image_source` L150, `push_rect` L157, `push` L167
+  - `InstanceBuffers` (`src/gpu/batch.rs:330`): `create` L333, `shared` L365, `draw` L394
+  - `ClipSetId` (`src/gpu/clip.rs:13`): `offset` L23
+  - `ClipState` (`src/gpu/clip.rs:37`): `scissor_only` L39
+  - `PixelRect` (`src/gpu/clip.rs:75`): `new` L76, `full` L81, `from_clip` L95, `from_box` L132, `pixel_box` L150, `intersect` L160, `scissor` L169
+  - `ClipPipelines` (`src/gpu/clip/pipelines.rs:77`): `new` L79, `distrust` L88, `ensure` L94, `get` L152, `bind_group` L162, `created` L184 (test-only)
+  - `ClipPx` (`src/gpu/clip/rounded.rs:47`): `outer_box` L57, `in_domain` L76
+  - `ClipSet` (`src/gpu/clip/rounded.rs:115`): `shapes` L117, `key` L122, `enter_rounded` L149, `enter_rect` L160
+  - `ClipRecords` (`src/gpu/clip/rounded.rs:197`): `at` L199, `push` L208, `needs_record` L222, `get` L227, `bytes` L232, `parts` L238
+  - `FilterTail` (`src/gpu/compose.rs:50`): `count` L52, `words` L57
+  - `ShapeMask` (`src/gpu/compose.rs:104`): `of` L111 (test-only)
+  - `ComposeParams` (`src/gpu/compose.rs:149`): `encode` L151
+  - `FilterParams` (`src/gpu/compose.rs:181`): `encode` L183
+  - `Fullscreen` (`src/gpu/compose.rs:273`): `pipeline` L275
+  - `ComposePipeline` (`src/gpu/compose.rs:323`): `new` L325
+  - `FilterPipelines` (`src/gpu/compose.rs:363`): `new` L365, `of` L399
+  - `Gpu` (`src/gpu/context.rs:218`): `new` L221, `with_health` L237, `create_benchmark_timer` L341, `begin_attempt` L347, `times` L374, `legacy_timer` L380, `next_timed_pass` L387, `pass_timestamps` L400, `begin_plan` L412, `advance` L422, `open_frame` L435, `hold_frame` L450, `timer_mark` L456, `encode_in_frame` L462, `submit_frame` L479, `discard_frame` L514, `note_transient_peak` L559, `collect_legacy_timer` L565, `timed` L574, `end_attempt` L589, `attach_memory` L657, `scene_pool` L681, `fit_memory` L695, `maintenance_deadline` L705, `maintain_idle` L713, `targets_gpu_idle` L720, `drain_target_progress` L725, `set_gpu_done_hook` L731, `fit_cpu_memory` L740, `memory_over_quota` L746, `idle_deadline` L752, `admit` L758, `release_due_scene` L771, `scene_events` L780, `check_device` L791, `budget_key` L799, `holds_scene` L806, `scene_hold` L811, `finish_scene` L819, `finish_attachments` L831, `drop_frame_timer` L839, `distrust_frame_resources` L848, `release_idle_attachments` L881, `release_next_idle` L886, `attachments_wait` L892 (test-only), `release_idle_viewports` L898, `gpu_bytes_held` L906, `held_without_scene` L914, `held_outside_pool` L920, `create_texture` L963, `update_texture` L971, `create_texture_blocking` L985, `update_texture_blocking` L997, `destroy_texture` L1009, `reclaim_textures` L1015, `texture_info` L1024, `open_texture_attempt` L1033, `take_texture_damage` L1045, `settle_textures` L1056, `next_texture_report` L1061, `frame_timer_pairs` L1067 (test-only), `has_scene_texture` L1073 (test-only), `pool_held_and_quota` L1080 (test-only), `pool_slots_scanned` L1087 (test-only), `pool_ledger_held` L1093 (test-only), `pool_bytes` L1099 (test-only), `set_msaa` L1112, `set_samples` L1119 (test-only), `ensure_scene_pipelines` L1124, `ensure_thin_rect_pipeline` L1135, `set_transient_attachments` L1144 (test-only), `msaa_targets` L1150 (test-only), `release_scene_while_pinned` L1163 (test-only), `plan_retired` L1180 (test-only), `damage_reused` L1186 (test-only), `fill_glyph_atlas` L1192 (test-only), `drop_mark` L1210, `set_path_frame_budget` L1226, `wants_path_frame` L1231, `paint_fallbacks` L1238 (test-only), `shadow_pipeline_created` L1244 (test-only), `shadow_budget_fallbacks` L1252 (test-only), `path_counters` L1258 (test-only), `path_frame_keys` L1264 (test-only), `path_valve` L1270 (test-only), `set_path_buffer_limit` L1277 (test-only), `set_paint_byte_cap` L1283 (test-only), `spare_rect_capacity` L1289 (test-only), `stale_glyphs` L1295 (test-only), `path_room_drops` L1301 (test-only), `four_sample_pipelines` L1308 (test-only), `layer_flags_capacity` L1326 (test-only), `path_pipeline_created` L1332 (test-only), `paint_pipeline_created` L1340 (test-only), `pipelines_made_in_frames` L1349 (test-only), `restore_diagnostics` L1378, `handover` L1393, `take_over` L1401, `stats` L1406
+  - `Gpu` (`src/gpu/context/replay.rs:73`): `replay_mark` L76, `begin_replay` L183, `end_replay` L215, `refund_frame_stops` L233
+  - `Gpu` (`src/gpu/draw.rs:527`) (test-only): `path_room_base` L530, `probe_path_room` L540, `probe_add_path` L572
+  - `Gpu` (`src/gpu/draw.rs:860`): `draw` L867, `release_idle_over_budget` L881, `draw_with_scene` L889, `draw_frame` L931
+  - `LayerCounters` (`src/gpu/draw/layer.rs:152`): `begin_draw` L154, `begin_replay` L164, `denied` L193 (test-only)
+  - `Gpu` (`src/gpu/draw/layer.rs:239`): `skip_nested` L241, `add_layer` L253
+  - `QuadDraws` (`src/gpu/draw/quads.rs:25`): `bytes` L27
+  - `Gpu` (`src/gpu/draw/quads.rs:104`): `add_quads` L106, `prepare_quads` L172, `draw_quads` L207
+  - `Gpu` (`src/gpu/draw/scene3d.rs:134`): `add_scene3d` L137, `release_cells` L212, `settle_scene3d` L328, `count_scene3d` L390, `count_viewport_scene3d` L421, `count_layer_scene3d` L433, `encode_scene3d` L443, `scene3d_used` L486 (test-only), `targets_created` L492 (test-only)
+  - `Insets` (`src/gpu/effect_bounds.rs:65`): `uniform` L70, `plus` L80, `swapped` L90, `grow` L100
+  - `EffectStep` (`src/gpu/effect_bounds.rs:153`): `box_shadow_outer` L155, `insets` L164
+  - `ShapeBounds` (`src/gpu/effect_bounds.rs:271`): `paint` L274
+  - `BudgetLabel` (`src/gpu/effect_budget.rs:47`): `budget` L49, `is_probe` L54
+  - `EffectBudget` (`src/gpu/effect_budget.rs:114`): `plan` L118, `settle` L141, `device_lost` L209, `outside_budget_changed` L223, `next_retry_at` L228, `generation` L250, `counters` L255
+  - `EffectState` (`src/gpu/effect_draw.rs:315`): `new` L316, `distrust` L325, `built` L351 (test-only)
+  - `Gpu` (`src/gpu/effect_draw.rs:383`): `effect_uniforms` L386, `encode_effect` L443
+  - `NodeEffects` (`src/gpu/effect_passes.rs:32`): `shown` L34, `push` L47
+  - `StepPx` (`src/gpu/effect_plan.rs:45`): `is_sharp` L62
+  - `EffectTargets` (`src/gpu/effect_plan.rs:268`): `count` L270, `try_map` L275
+  - `GroupTimes` (`src/gpu/frame_timer.rs:66`): `total_ns` L68
+  - `FrameTimer` (`src/gpu/frame_timer.rs:117`): `new` L119, `begin` L163, `next_pass` L182, `mark` L203, `rewind` L216, `writes` L226, `finish_recording` L239, `encode_resolve` L258, `after_submit` L266, `release` L294, `take_untimed` L299, `in_flight` L304, `harvest` L313
+  - `GlyphImages` (`src/gpu/glyph_images.rs:41`): `new` L42, `attach` L57, `detach` L63, `begin_frame` L68, `end_frame` L74, `fit_memory` L82, `take` L88, `keep` L99
+  - `ImageState` (`src/gpu/image.rs:73`): `new` L75, `distrust` L84, `ensure_pipeline` L91, `pipeline` L111, `sampler_layout` L116, `sampler` L121
+  - `ImageQuad` (`src/gpu/image.rs:139`): `visible` L141, `place` L147, `instance` L157
+  - `Nesting` (`src/gpu/layer_bounds.rs:69`): `draws` L73
+  - `ContentBounds` (`src/gpu/layer_decide.rs:45`): `merge` L47
+  - `OpacityClass` (`src/gpu/layer_decide.rs:70`): `of` L72
+  - `LayerShapeBox` (`src/gpu/layer_decide.rs:102`): `class` L104, `pixel_box` L113
+  - `LayerFacts` (`src/gpu/layer_decide.rs:154`): `geometry` L156, `effective_ink` L178
+  - `GpuMesh` (`src/gpu/meshes.rs:48`): `vertices` L76, `indices` L81, `index_count` L85
+  - `MeshStore` (`src/gpu/meshes.rs:132`): `new` L134, `set_waker` L149, `bytes` L174, `create` L193, `poll_progress` L229, `helped_by_gpu_room` L238, `status` L291, `drawable` L300, `destroy` L313, `note_submit` L330, `pending_release` L342, `submit_release` L348, `drain_progress` L358, `gpu_idle` L371
+  - `Gpu` (`src/gpu/meshes.rs:399`): `create_mesh` L402, `destroy_mesh` L425, `settle_meshes` L438, `set_mesh_status` L446 (test-only), `drain_meshes` L459, `mesh_bytes` L465, `mesh_status` L470
+  - `PaintFallback` (`src/gpu/paint.rs:81`): `index` L83
+  - `EncodedPaint` (`src/gpu/paint.rs:131`): `stop_count` L133, `bytes` L138, `flags` L143
+  - `PaintLayer` (`src/gpu/paint.rs:353`): `find` L355, `push` L363, `len` L381, `push_record` L387
+  - `PaintState` (`src/gpu/paint.rs:436`): `new` L437, `supported` L455, `storage` L462, `byte_cap` L467, `set_byte_cap` L477 (test-only), `begin_frame` L482, `record_fallback` L487, `fallbacks` L492, `replay_mark` L498, `begin_replay` L521, `refund_stops` L532, `distrust` L537, `ensure_pipeline` L545, `ensure_path_pipeline` L556, `pipeline` L567, `path_pipeline` L572, `layout` L577
+  - `ClearState` (`src/gpu/partial.rs:206`): `new` L207, `distrust` L216, `begin` L227, `draw` L253
+  - `Cost` (`src/gpu/partial.rs:346`) (test-only): `of` L347
+  - `PathKey` (`src/gpu/path.rs:91`): `new` L94
+  - `PathRequest` (`src/gpu/path.rs:153`): `new` L156 (test-only), `zoomed` L170, `offset_pixels` L190, `conservative_box` L238
+  - `CachedMesh` (`src/gpu/path.rs:290`): `mesh` L292, `bounds` L297
+  - `PathCache` (`src/gpu/path.rs:515`): `new` L517, `with_cap` L522, `begin_frame` L543, `screen` L562, `draw` L592 (test-only), `draw_screened` L605, `end_frame` L846, `set_pressure` L907, `bytes` L929, `entries` L934, `frame_keys` L940, `counters` L945, `replay_mark` L955
+  - `RedrawValve` (`src/gpu/path.rs:1083`): `frame` L1086, `wants` L1119
+  - `PathState` (`src/gpu/path.rs:1149`): `new` L1151, `attach` L1166, `detach` L1172, `fit_memory` L1179, `replay_mark` L1205, `begin_replay` L1228, `end_replay` L1235, `begin_frame` L1240, `end_frame` L1249, `submitted` L1261, `discarded` L1268
+  - `PerSamples` (`src/gpu/pipeline.rs:38`): `ensure` L51, `drop_multisampled` L63, `get` L68
+  - `PassGroup` (`src/gpu/plan.rs:149`): `index` L155
+  - `NodeKind` (`src/gpu/plan.rs:256`): `target` L258, `group` L267, `targets` L276, `is_2d` L285
+  - `Lifetimes` (`src/gpu/plan.rs:432`): `span` L436, `peak_bytes` L441
+  - `FramePlan` (`src/gpu/plan.rs:456`): `new` L458, `limited` L464 (test-only), `declare` L473, `push` L491, `passes` L496, `passes_mut` L502 (test-only), `transients` L507, `viewport` L515 (test-only), `node` L536, `tree` L611, `draw_last_through` L687, `root_samples` L695, `root` L715, `root_cut` L772, `spans` L845, `validate` L880
+  - `PlanPhase` (`src/gpu/plan.rs:1257`): `step` L1259
+  - `QuadGroup` (`src/gpu/quads.rs:52`): `origin` L65, `has_edges` L70, `buffers` L76, `draw` L81
+  - `QuadState` (`src/gpu/quads.rs:257`): `new` L259, `bytes` L284, `pending_release` L306, `drawable` L587, `note_submit` L595, `submit_release` L607, `poll_progress` L617, `drain_progress` L626, `gpu_idle` L636, `ensure_pipelines` L662, `distrust` L683, `pipeline` L690, `edge_pipeline` L695, `layout` L700
+  - `Gpu` (`src/gpu/quads.rs:850`): `create_quads` L852, `update_quads` L877, `set_quad_colors` L889, `set_quad_edges` L902, `destroy_quads` L928, `quad_bytes_uploaded` L935 (test-only), `quad_pipeline_created` L941 (test-only), `quad_edge_pipeline_created` L947 (test-only)
+  - `Gpu` (`src/gpu/reclaim.rs:24`): `pending_in_stores` L35, `wait_for_stores` L48, `pending_elsewhere` L57, `reclaim_for` L67, `reclaim_for_texture` L86
+  - `FrameFailures` (`src/gpu/recovery.rs:84`): `before` L86, `note` L94, `exhausted` L102
+  - `SuboptimalSurface` (`src/gpu/recovery.rs:115`): `after_present` L117
+  - `Running` (`src/gpu/release.rs:101`): `start` L102
+  - `Retired` (`src/gpu/release.rs:137`): `may_leave_thread` L141, `release` L146
+  - `Retained` (`src/gpu/retained.rs:124`): `new` L126, `set_enabled` L143, `enabled` L167, `scene_reads` L172, `state` L177, `bytes` L183, `counters` L187, `attach` L193, `detach` L202, `held_and_quota` L210, `over_quota` L216, `leave_ledger` L226, `event` L232, `fit_to_quota` L241, `frame_events` L259, `begin_frame` L288, `ensure_for_scene_reads` L305, `check_wait` L329, `take_rebuild` L345, `spend_rebuild` L352, `give_way` L357, `note_drawn` L371, `release_at` L379, `release_due` L389, `in_use` L403, `select` L409, `record` L445, `settle_pending` L456, `end_attempt` L471, `ledger_held` L510 (test-only)
+  - `FrameDamage` (`src/gpu/retained/policy.rs:116`): `full` L118, `fraction` L143
+  - `Decision` (`src/gpu/retained/policy.rs:172`): `direct` L174, `writes_scene` L191
+  - `SceneMachine` (`src/gpu/retained/policy.rs:292`): `new` L294, `scene_reads` L317, `state` L322, `size` L332, `bytes` L338, `counters` L343, `streak` L349 (test-only), `device_lost` L355, `drop_if_unwanted` L377, `event` L416, `begin_frame` L442, `ensure_for_scene_reads` L469, `forget_scene_reads` L497, `select` L504, `budget_key` L631, `current_budget` L639, `frame_size` L644, `end_attempt` L652, `finish` L694
+  - `FrameTicket` (`src/gpu/retry.rs:68`): `is_retry` L70
+  - `RetrySchedule` (`src/gpu/retry.rs:92`): `plan` L94, `settle` L120, `device_lost` L156, `wake` L163, `deficient` L172
+  - `BookTicket` (`src/gpu/retry/book.rs:58`): `damage` L60
+  - `RetryBook` (`src/gpu/retry/book.rs:108`): `plan` L111, `settle` L148, `budget_changed` L191, `device_lost` L204, `wake` L212
+  - `SampleChoice` (`src/gpu/samples.rs:41`): `samples` L44
+  - `AttachmentRetry` (`src/gpu/samples.rs:152`): `begin_attempt` L154, `blocks` L159, `waits` L174 (test-only), `created` L179, `end_attempt` L184
+  - `SceneCell` (`src/gpu/scene3d.rs:94`): `hold` L109, `raise` L125, `least_demand` L150, `check` L161, `acquire_result` L169, `acquire_slots` L180, `plan` L201 (test-only)
+  - `ScenePass` (`src/gpu/scene3d.rs:283`): `new` L285, `has_pipeline` L294 (test-only), `ensure` L301, `distrust` L308, `encode` L313
+  - `SceneOutput` (`src/gpu/scene_output.rs:56`): `new` L57, `distrust` L67
+  - `Gpu` (`src/gpu/scene_output.rs:121`): `draw_to_surface` L125, `begin_window_scene` L161, `settle_window_scene` L176, `yield_scene` L186, `output_scene` L199
+  - `ScopeErrors` (`src/gpu/scope.rs:21`): `then` L23
+  - `OpErrors` (`src/gpu/scope.rs:105`): `ask` L107
+  - `Skip` (`src/gpu/shadow.rs:124`): `counted` L127
+  - `ShadowState` (`src/gpu/shadow.rs:336`): `new` L337, `distrust` L346, `ensure_pipeline` L352, `pipeline` L360, `record_budget_fallback` L365, `budget_fallbacks` L370, `replay_mark` L376, `begin_replay` L390
+  - `Card` (`src/gpu/surface.rs:48`): `of` L49
+  - `Renderer` (`src/gpu/surface.rs:122`): `new` L128, `may_leave_thread` L144, `retire` L149, `open` L160, `release_surface` L244, `restore_surface` L252, `resize` L269, `attach_memory` L298, `fit_memory` L306, `maintenance_deadline` L312, `maintain_idle` L317, `drain_progress` L322, `on_gpu_done` L328, `set_budget` L333, `handover` L338, `take_over` L343, `card` L348, `broken` L353, `resources` L359, `texture_turns` L364, `enable_damage_rendering` L370, `scene_probe` L389 (test-only), `stats` L396, `begin_attempt` L401, `end_attempt` L407, `wants_path_frame` L413, `has_deferred_paths` L419, `on_device_lost` L425, `lose` L432 (test-only), `watch` L447 (test-only), `take_loss_report` L452, `surface_stalled` L457, `refused` L464, `render` L475
+  - `Gpu` (`src/gpu/surface.rs:711`): `shrinks_glyphs_next` L713, `wants_atlas_retry` L718
+  - `TargetPool` (`src/gpu/targets.rs:150`): `new` L153, `ensure_pipeline` L184, `msaa_desc` L200, `attach` L211, `detach` L228, `begin_frame` L234, `acquire` L244, `ensure_scene` L267, `drop_scene` L300, `scene_bytes` L309, `scene_view` L321, `copy_scene_to` L327, `release_idle` L440, `release_next_idle` L452, `idle_reclaimable` L460, `release_idle_msaa` L465, `unreserve_msaa` L475, `hold_depth` L480, `unhold_depth` L485, `holds_depth` L490, `note_submit` L495, `watch` L502, `drain_progress` L507, `gpu_idle` L512, `maintenance_deadline` L517, `maintain_idle` L526, `set_gpu_done_hook` L537, `end_frame` L545, `fit_to_quota` L557, `idle_deadline` L563, `over_quota` L569, `format` L574, `texture_format` L579, `set_transient_attachments` L590 (test-only), `withhold_reports` L596 (test-only), `progress_counts` L602 (test-only), `progress_cell` L608 (test-only), `slot_of` L614 (test-only), `output` L624, `bytes` L629, `bytes_transient` L634, `viewport_count` L639, `created` L644, `viewport_created` L649, `book` L654, `view` L666, `bind_group` L671
+  - `TargetFormat` (`src/gpu/targets/book.rs:61`): `bytes_per_pixel` L63
+  - `TargetUsage` (`src/gpu/targets/book.rs:79`): `union` L97, `contains` L102
+  - `TargetDesc` (`src/gpu/targets/book.rs:116`): `viewport` L118, `backdrop_copy` L129, `scene` L139, `msaa` L154, `depth` L167, `checked_bytes` L180, `bytes` L188
+  - `TargetOwner` (`src/gpu/targets/book.rs:199`): `kind` L201
+  - `FramePins` (`src/gpu/targets/book.rs:254`): `insert` L262, `contains` L271, `pin_scene` L276, `scene` L281
+  - `Slot` (`src/gpu/targets/book.rs:345`): `serial` L356, `lifetime` L361, `reserved_bytes` L369
+  - `PoolBook` (`src/gpu/targets/book.rs:533`): `new` L535, `detach` L558, `attach` L574, `begin_frame` L590, `acquire` L598, `hold_depth` L654, `unhold_depth` L676, `holds_depth` L692, `ensure_persistent` L721, `drop_persistent` L752, `persistent` L764, `release_idle` L770, `release_idle_msaa` L779, `unreserve_msaa` L788, `note_submit` L804, `ledger` L813, `ledger_mut` L818, `idle_reclaimable` L830, `end_frame` L872, `fit_to_quota` L914, `idle_deadline` L942, `over_quota` L947, `quota` L955 (test-only), `held` L960, `bytes` L970, `bytes_of` L975, `bytes_transient` L983, `transient_bytes` L989, `has_idle` L1009, `transient_count` L1017, `created` L1026, `viewport_created` L1031, `slot` L1036, `slot_count` L1041, `msaa_slots` L1047 (test-only), `slots_scanned` L1053 (test-only)
+  - `Progress` (`src/gpu/targets/progress.rs:42`): `new` L43, `set_hook` L60, `cell` L66 (test-only), `issue` L71, `note_device_lost` L77, `watch` L96, `drain` L113, `gpu_idle` L125, `deadline` L133, `maintain_idle` L155
+  - `PoolLedger` (`src/gpu/targets/shadow.rs:55`): `new` L56, `create` L65, `commit_created` L89, `retain` L106, `unretain` L112, `release` L125, `note_submit` L147, `compact` L159, `ledger` L163, `ledger_mut` L167, `assert_matches` L172
+  - `ShelfPacker` (`src/gpu/text_render.rs:57`): `new` L58, `allocate` L68 (test-only), `reset` L103
+  - `TextRenderer` (`src/gpu/text_render.rs:339`): `new` L340, `ensure_pipelines` L411, `color_atlas_bytes` L442, `color_bind_group` L450, `glyphs_dropped` L454, `glyphs_unsupported` L458, `texts_skipped` L462, `uploaded_bytes` L467, `set_counters` L471, `replay_mark` L479, `begin_replay` L547, `end_replay` L598, `stale_glyphs` L604 (test-only), `cache_entries` L609, `reset_if_overflowed` L637, `shrinks_next` L679, `kept_text_overflowed` L692, `end_frame` L697, `distrust` L766, `overflowed` L773, `fill_atlas` L780 (test-only), `queue_text` L797
+  - `SubmitMarks` (`src/gpu/textures.rs:124`): `next` L126, `issued` L131, `issue` L136, `cell` L142, `add_upload` L147, `over_cap` L158, `waiting` L176, `drain` L182, `finish` L188, `device_lost` L195, `upload_total` L203 (test-only)
+  - `TextureStore` (`src/gpu/textures.rs:219`): `new` L221, `set_waker` L243, `bytes` L249, `pending_release` L271, `live_bytes` L276, `max_dimension` L281, `device_lost` L286, `lost_message` L291, `simulate_device_lost` L296, `health` L302 (test-only), `swap_failures` L342, `create` L388, `create_blocking` L419, `note_submit` L469, `submit_release` L484, `poll_progress` L496, `drain_progress` L507, `reclaim` L519, `wait_gpu` L533, `helped_by_gpu_room` L547, `update` L597, `update_blocking` L659, `destroy` L692, `info` L719, `status` L727, `wait_submitted` L736, `settle` L743, `drawable` L788, `bind_layout` L797, `bind` L802, `withhold_results` L808 (test-only), `flush` L814, `take_damage` L828, `report_mark` L833, `has_turn_work` L838, `next_report` L843, `gpu_idle` L849, `upload_pending` L861 (test-only), `idle_count` L867 (test-only), `gpu_texture` L873 (test-only), `revision` L879 (test-only), `len` L884, `ledger` L890 (test-only), `observe` L896, `metadata_len` L912 (test-only)
+  - `Observed` (`src/gpu/textures.rs:937`): `before_create` L939, `since` L946
+  - `GpuTimer` (`src/gpu/timer.rs:72`): `new` L75, `reserve` L98, `distrust` L114, `next_pass` L121, `writes` L129, `rewind` L138, `resolve` L144, `collect` L169, `take_total_ns` L210
+  - `PostMultipliedOutput` (`src/gpu/unpremultiply.rs:67`): `new` L70, `held_bytes` L136, `resized` L150, `settle` L165, `staging` L185, `refusal` L244, `draw` L260, `resolve` L294
+  - `Emulated` (`src/gpu/web.rs:69`): `start` L70, `answer` L76
+- `impl Trait for Type`:
+  - `Wake for HookWaker` (`src/gpu/context.rs:47`): `wake`
+  - `FrameRoom for LayerRoom` (`src/gpu/draw.rs:487`): `fits`, `admit`
+  - `SceneStore for SceneRoom` (`src/gpu/draw.rs:822`): `pool`
+  - `SceneBudget for SceneRoom` (`src/gpu/draw.rs:828`): `hard_fits`, `reserve`, `release`, `drop_texture`, `evict_idle`
+  - `Drop for GpuLock` (`src/gpu/lock.rs:26`) (test-only): `drop`
+  - `Drop for Watchdog` (`src/gpu/lock.rs:309`) (test-only): `drop`
+  - `Drop for GpuMesh` (`src/gpu/meshes.rs:90`): `drop`
+  - `Default for PerSamples` (`src/gpu/pipeline.rs:29`): `default`
+  - `Drop for QuadGroup` (`src/gpu/quads.rs:154`): `drop`
+  - `Drop for Running` (`src/gpu/release.rs:108`): `drop`
+  - `SceneBudget for ScenePool` (`src/gpu/retained.rs:52`): `hard_fits`, `reserve`, `release`, `drop_texture`, `evict_idle`
+  - `SceneStore for ScenePool` (`src/gpu/retained.rs:66`): `pool`
+  - `super::admit::SceneHolder for SceneHold` (`src/gpu/retained.rs:529`): `scene_bytes`, `shed_scene`, `keep_scene`, `shed_idle`
+  - `SceneBudget for LedgerOnly` (`src/gpu/retained.rs:563`): `hard_fits`, `reserve`, `release`, `drop_texture`, `evict_idle`
+  - `Answer for T` (`src/gpu/scope.rs:73`): (không có `fn`)
+  - `ResourceService for Gpu` (`src/gpu/service.rs:14`): `create_texture`, `update_texture`, `destroy_texture`, `texture_info`, `texture_status`, `create_texture_blocking`, `update_texture_blocking`, `max_texture_dimension`, `create_mesh`, `destroy_mesh`, `mesh_status`, `create_quads`, `update_quads`, `set_quad_colors`, `set_quad_edges`, `destroy_quads`
+  - `TextureTurns for Gpu` (`src/gpu/service.rs:107`): `open_turn`, `next_event`, `has_work`
+  - `std::fmt::Display for Card` (`src/gpu/surface.rs:59`): `fmt`
+  - `From<Error> for CreateError` (`src/gpu/surface.rs:73`): `from`
+  - `Drop for GpuTarget` (`src/gpu/targets.rs:117`): `drop`
+  - `Quota for EngineCache` (`src/gpu/targets/book.rs:297`): `quota`, `cache`, `report`
+  - `PoolState for PoolBook` (`src/gpu/targets/book.rs:1268`): `lent`, `persistent_desc`
+  - `Drop for Emulated` (`src/gpu/web.rs:86`): `drop`
+- Phụ thuộc: `damage`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
+- Được dùng bởi: `offscreen`, `platform`
+- Test đơn vị trong module (`#[test]`): 803
+- Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
+
+## graphics
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Graphics 2D: logic vẽ riêng từng tính năng, tách khỏi `gpu/`.
+- Tệp:
+  - `src/graphics/backdrop_ref.rs` (test-only): Tham chiếu CPU của `Backdrop` (chỉ test, không thuộc API, không gọi mã nào của `gpu/`). Viết từ **văn bản** kế hoạch (3.3–3.8) và ADR 0019. Phần mờ và target nội dung dùng lại `blur_ref`.
+  - `src/graphics/backdrop_ref/scenes.rs` (test-only): Sáu cảnh, bốn lọc màu và chấm nội dung của cổng G-K2, dùng chung cho test của tham chiếu và test GPU.
+  - `src/graphics/backdrop_ref/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/blur_ref.rs` (test-only): Tham chiếu và mô hình CPU của `Blur`/`DropShadow` trên lớp (chỉ test, không thuộc API, không gọi mã nào của `gpu/`). Viết từ **văn bản** kế hoạch (3.3–3.7, phụ lục A), không đọc mã sản phẩm của blur (`gpu/blur_plan.rs` chưa có ở bước này).
+  - `src/graphics/blur_ref/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/clip_ref.rs` (test-only): Tham chiếu CPU của clip bo góc (chỉ test, không thuộc API, không gọi mã vẽ của engine).
+  - `src/graphics/clip_ref/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/effect.rs`: Tham số hiệu ứng vẽ (ADR 0019 mục 4): hiện có bóng giải tích của hình chữ nhật ([`BoxShadow`]), gắn vào hình bằng `RectPrimitive::with_shadow` (bóng ngoài, CSS `box-shadow`) và `RectPrimitive::with_inner_shadow` (bóng trong, CSS `inset`). Bộ lọc nội dung của lớp (`Effect`: `Blur`, `DropShadow`) chưa công khai: mới có kiểu dữ liệu và luật danh sách.
+  - `src/graphics/effect/color_matrix.rs`: [`ColorMatrix`]: ma trận màu 4×5 trên nội dung của lớp (ADR 0019 QĐ-6), chưa công khai.
+  - `src/graphics/effect/entry.rs`: Danh sách hiệu ứng NỘI BỘ của lớp: [`EffectEntry`] gồm mọi [`Effect`] cộng các hiệu ứng chưa công khai: [`BackdropFilter`], [`ColorMatrix`] và [`Noise`]. Rust không cho một biến thể của enum công khai visibility riêng, nên hiệu ứng chưa vẽ được nằm ở đây tới bước công khai của nó, không nằm trong [`Effect`].
+  - `src/graphics/glass_ref.rs` (test-only): Tham chiếu CPU của vật liệu kính (chỉ test, không thuộc API, không gọi mã nào của `gpu/`). Viết từ **văn bản** của ADR 0019 (QĐ-3, QĐ-5, QĐ-6).
+  - `src/graphics/glass_ref/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/golden_cpu.rs` (test-only): Ảnh tham chiếu sinh bằng CPU cho gradient và path (chỉ test). Tất định, không cần GPU, chạy ở mọi job CI. Ảnh nằm trong `tests/golden/cpu/` và là đích so sánh (dung sai 3/255 mỗi kênh, như golden hiện có) cho bộ vẽ GPU. Ảnh gradient đã là đích của bộ vẽ GPU (`tests/offscreen/paint.rs` dựng lại tám ô bằng `RectPrimitive::with_paint`); ảnh path chưa là đích của bộ vẽ GPU. Test này khoá bộ nội suy gradient và bộ tessellation path khỏi thay đổi ngoài ý muốn (dung sai CPU với CPU là 1/255 cho khác biệt `powf` giữa nền tảng).
+  - `src/graphics/gradient.rs`: Gradient: kiểu, kiểm tra dữ liệu và bộ nội suy chuẩn trên CPU. Vẽ qua display list bằng `RectPrimitive::with_paint` (bộ vẽ GPU, xem tài liệu của `RectPrimitive`).
+  - `src/graphics/image.rs`: Ảnh làm nguồn vẽ, phần thuần CPU: giải mã PNG có giới hạn và tay cầm có generation.
+  - `src/graphics/layer_ref.rs` (test-only): Tham chiếu CPU của lớp (`Primitive::Layer`): ghép nhóm có opacity, lồng, lùi, mặt nạ SDF của hình (chỉ test, không thuộc API, không gọi mã vẽ của engine).
+  - `src/graphics/layer_ref/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/mod.rs`: (gốc module, mô tả ở trên)
+  - `src/graphics/msaa.rs`: Khử răng cưa nhiều mẫu (MSAA) của bộ vẽ: lựa chọn công khai [`Msaa`]. Chỉ là dữ liệu; cấp attachment và vẽ ở `gpu/`.
+  - `src/graphics/path.rs`: Path 2D, phần thuần CPU: dựng path có kiểm tra và tessellation bằng `lyon_tessellation`. Bộ vẽ (`gpu/path.rs`) giữ lưới qua khung và vẽ path của `Primitive::Path`.
+  - `src/graphics/path/dash.rs`: Nét đứt: mẫu nét/khoảng của [`StrokeStyle`](super::StrokeStyle) và phép cắt path thành từng nét ở pixel vật lý, trước khi lyon dựng lưới.
+  - `src/graphics/path/dash_tests.rs` (test-only): Test nét đứt. Đối chiếu: path tự cắt bằng tay từng nét rồi vẽ nét liền (so lưới bằng nhau từng số), và với đường cong là phép đi dọc đường bằng dây cung rất mịn, không dùng chung mã với phép cắt.
+  - `src/graphics/path/split_tests.rs` (test-only): Một path tô gộp nhiều hình nằm sát nhau. Ảnh đối chiếu là từng hình tô riêng trên tham chiếu CPU ([`Raster`]), so từng mẫu.
+  - `src/graphics/path/tees.rs`: Hàn đỉnh chữ T của path tô vượt trần: đỉnh của đa giác này nằm giữa cạnh của đa giác kia, như tường gạch so le. Snap về nút 1/256 px dời cạnh dài khác với hai cạnh ngắn ở phía bên kia, nên hai đa giác hở hay lẹm nhau tới một nút. Chèn đỉnh đó vào cạnh dài thì hai phía có đúng cùng các cạnh, và mỗi đa giác tô riêng được mà không hở, không phủ hai lần.
+  - `src/graphics/path_ref.rs` (test-only): Tham chiếu CPU của path, rasterize như phần cứng.
+  - `src/graphics/quads.rs`: Retained groups of rotated quads and the 2D camera that draws them (**Experimental**).
+  - `src/graphics/scene3d.rs`: Dữ liệu 3D ở CPU (ADR 0020): các kiểu công khai của ô 3D, lưới có kiểm hợp lệ, camera, đèn, vật. **Experimental**.
+  - `src/graphics/scene3d/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/scene3d_ref.rs` (test-only): Bộ vẽ 3D chuẩn ở CPU (chỉ cho test, ADR 0020 QĐ-9): ảnh mà pass 3D trên GPU phải khớp.
+  - `src/graphics/scene3d_ref/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/shadow_ref.rs` (test-only): Tham chiếu CPU cho bóng đổ của hình chữ nhật bo góc (chỉ test, không thuộc API công khai, không đổi hành vi sản phẩm). Tất định, tính bằng `f64`, không cần GPU, không thêm phụ thuộc. Là đích so sánh cho bóng giải tích của bộ vẽ GPU (bóng ngoài/bóng trong của hình chữ nhật bo góc) và cho các test biên của chuỗi hiệu ứng.
+  - `src/graphics/shadow_ref/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/texture.rs`: Texture của ứng dụng (ADR 0013): các kiểu công khai ([`TextureHandle`], [`TextureStatus`], [`TextureFailure`], [`TextureInfo`]; dùng qua `OffscreenRenderer::create_texture` và các hàm cùng nhóm), và phần thuần CPU của kho: kiểm kích thước, nhân alpha CPU, vòng đời tạo/cập nhật/huỷ với trạng thái và `content_revision` của ADR 0013 QĐ-5 trên `ResourceTable` và `ResourceLedger` (ADR 0015 QĐ-2, QĐ-4, QĐ-13).
+  - `src/graphics/texture/ownership_model.rs` (test-only): Mô hình sở hữu ngẫu nhiên (kiểm chứng độc lập): viết từ các bất biến của ADR 0015 (QĐ-4, QĐ-5) và ADR 0013 (QĐ-5), **không** từ cấu trúc của `ResourceLedger` hay `Textures`.
+  - `src/graphics/texture/tests.rs` (test-only): (test đơn vị)
+- API (mục `pub` cấp tệp gốc `src/graphics/mod.rs`):
+  - mod: `effect` [L3](../crates/pavo-engine/src/graphics/mod.rs#L3), `gradient` [L4](../crates/pavo-engine/src/graphics/mod.rs#L4), `image` [L5](../crates/pavo-engine/src/graphics/mod.rs#L5), `msaa` [L6](../crates/pavo-engine/src/graphics/mod.rs#L6), `path` [L7](../crates/pavo-engine/src/graphics/mod.rs#L7), `quads` [L8](../crates/pavo-engine/src/graphics/mod.rs#L8), `texture` [L12](../crates/pavo-engine/src/graphics/mod.rs#L12)
+  - `pub use`: `Camera3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Light3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshData` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshFailure` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshHandle` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshStatus` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Object3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Scene3dPrimitive` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17)
+- Phương thức (`impl Type`):
+  - `BoxShadow` (`src/graphics/effect.rs:99`): `new` L101, `css` L112, `with_spread` L124
+  - `ColorMatrix` (`src/graphics/effect/color_matrix.rs:35`): `new` L47, `saturate` L52, `brightness` L63, `contrast` L72, `grayscale` L82, `then` L89
+  - `BackdropFilter` (`src/graphics/effect/entry.rs:64`): `new` L66, `css` L80, `glass` L85, `with_noise` L95, `with_highlight` L102, `with_saturation` L109, `with_brightness` L116, `with_tint` L123, `with_fallback` L130, `effective_fallback` L136
+  - `Noise` (`src/graphics/effect/entry.rs:165`): `new` L167, `with_seed` L173
+  - `GradientStop` (`src/graphics/gradient.rs:45`): `new` L47
+  - `LinearGradient` (`src/graphics/gradient.rs:193`): `new` L196, `start` L222, `end` L227, `stops` L232, `spread` L237, `interpolation` L242, `sample` L261
+  - `RadialGradient` (`src/graphics/gradient.rs:281`): `new` L284, `center` L310, `radius` L315, `stops` L320, `spread` L325, `interpolation` L330, `sample` L349
+  - `DecodeLimits` (`src/graphics/image.rs:72`): `new` L75, `with_max_workspace_bytes` L85, `total_budget_bytes` L92
+  - `DecodedImage` (`src/graphics/image.rs:115`): `from_rgba8` L118, `width` L134, `height` L139, `rgba` L144
+  - `PathBuilder` (`src/graphics/path.rs:190`): `new` L192, `move_to` L238, `line_to` L264, `quad_to` L272, `cubic_to` L283, `close` L294, `finish` L304
+  - `Path` (`src/graphics/path.rs:445`): `segment_count` L447
+  - `StrokeStyle` (`src/graphics/path.rs:1507`): `new` L1511, `with_dash` L1528, `with_join` L1535, `with_cap` L1542, `with_miter_limit` L1548
+  - `Dash` (`src/graphics/path/dash.rs:51`): `new` L56, `with_offset` L78
+  - `Quad` (`src/graphics/quads.rs:30`): `new` L32, `with_rotation` L43
+  - `QuadEdges` (`src/graphics/quads.rs:66`): `with` L82, `without` L88, `contains` L93
+  - `Camera2d` (`src/graphics/quads.rs:164`): `new` L166, `with_rotation` L176, `to_screen` L182, `to_map` L193
+  - `QuadGroupPrimitive` (`src/graphics/quads.rs:280`): `new` L282, `with_seamless` L317, `with_min_size` L360, `with_outline` L404, `with_outline_dash` L436
+  - `MeshData` (`src/graphics/scene3d.rs:134`): `new` L145
+  - `Camera3d` (`src/graphics/scene3d.rs:615`): `new` L626
+  - `Light3d` (`src/graphics/scene3d.rs:668`): `new` L670
+  - `Object3d` (`src/graphics/scene3d.rs:717`): `new` L719, `with_transform` L729
+  - `Scene3dPrimitive` (`src/graphics/scene3d.rs:794`): `new` L796, `with_background` L813
+- `impl Trait for Type`:
+  - `From<Blur> for Effect` (`src/graphics/effect.rs:217`): `from`
+  - `From<DropShadow> for Effect` (`src/graphics/effect.rs:223`): `from`
+  - `From<Effect> for EffectEntry` (`src/graphics/effect/entry.rs:234`): `from`
+  - `From<BackdropFilter> for EffectEntry` (`src/graphics/effect/entry.rs:240`): `from`
+  - `From<ColorMatrix> for EffectEntry` (`src/graphics/effect/entry.rs:246`): `from`
+  - `From<Noise> for EffectEntry` (`src/graphics/effect/entry.rs:252`): `from`
+  - `From<Color> for Paint` (`src/graphics/gradient.rs:369`): `from`
+  - `From<LinearGradient> for Paint` (`src/graphics/gradient.rs:375`): `from`
+  - `From<RadialGradient> for Paint` (`src/graphics/gradient.rs:381`): `from`
+  - `Default for DecodeLimits` (`src/graphics/image.rs:98`): `default`
+  - `PartialEq for Path` (`src/graphics/path.rs:410`): `eq`
+  - `Default for Bounds` (`src/graphics/path.rs:812`): `default`
+  - `GeometryBuilder for Collector` (`src/graphics/path.rs:1642`): `add_triangle`
+  - `FillGeometryBuilder for Collector` (`src/graphics/path.rs:1655`): `add_fill_vertex`
+  - `StrokeGeometryBuilder for Collector` (`src/graphics/path.rs:1664`): `add_stroke_vertex`
+  - `From<Error> for Stop` (`src/graphics/path.rs:2199`): `from`
+  - `Default for QuadEdges` (`src/graphics/quads.rs:103`): `default`
+  - `std::ops::BitOr for QuadEdges` (`src/graphics/quads.rs:109`): `bitor`
+  - `From<MeshError> for Error` (`src/graphics/scene3d.rs:54`): `from`
+  - `fmt::Display for MeshError` (`src/graphics/scene3d.rs:60`): `fmt`
+  - `From<CameraError> for Error` (`src/graphics/scene3d.rs:328`): `from`
+  - `fmt::Display for CameraError` (`src/graphics/scene3d.rs:334`): `fmt`
+  - `Default for ByTexture` (`src/graphics/texture.rs:228`): `default`
+  - `Drop for AbandonOnUnwind` (`src/graphics/texture.rs:756`): `drop`
+- Phụ thuộc: `error`, `geometry`, `resource`
+- Được dùng bởi: `damage`, `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `runtime`
+- Test đơn vị trong module (`#[test]`): 418
+- Test tích hợp (`tests/`):
+  - `api_hygiene.rs` (theo import; 18 test)
+  - `clip.rs` (theo import; 13 test)
+  - `headless_script.rs` (theo import; 21 test)
+  - `image.rs` (theo import; 8 test)
+  - `image_decode.rs` (theo import; 20 test)
+  - `lifecycle.rs` (theo import; 6 test)
+  - `resource_snapshot.rs` (theo import; 4 test)
+  - `scene3d_api.rs` (theo import; 2 test)
+  - `texture_context.rs` (theo import; 5 test)
+  - `web_map_3d.rs` (theo import; 22 test)
+
+## headless
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Chạy một `App` không cửa sổ: cùng trait `App`, cùng `Context`, cùng `LoopState`/hẹn giờ/`Proxy` với đường cửa sổ. Dùng cho test animation, screenshot và CI không có màn hình.
+- Tệp:
+  - `src/headless.rs`: (gốc module, mô tả ở trên)
+  - `src/headless/resource_tests.rs`: T31–T49: bộ vẽ tạo lười của headless, thứ tự ngân sách so với lời gọi texture, và lượt phát `PlatformEvent::TextureStatus`; T56, số đo qua API công khai.
+  - `src/headless/resources.rs`: Bộ vẽ của một lần chạy headless, tạo lười: ở khung đầu, hoặc ở lời gọi tạo texture hay lưới 3D đầu tiên của ứng dụng (H1 và H2). GPU mất thì bộ vẽ được thay theo quy tắc của cửa sổ (`platform/gpu_slot.rs`; ADR 0014 xem [`GpuRecovery`]): thả cái cũ TRƯỚC, tạo cái mới SAU, lúc nào thử là việc của [`GpuRecovery`].
+- API (mục `pub` cấp tệp gốc `src/headless.rs`):
+  - struct: `HeadlessConfig` [L70](../crates/pavo-engine/src/headless.rs#L70), `HeadlessRunner` [L1083](../crates/pavo-engine/src/headless.rs#L1083), `InputScript` [L376](../crates/pavo-engine/src/headless.rs#L376)
+  - enum: `TimeMode` [L48](../crates/pavo-engine/src/headless.rs#L48)
+  - fn: `run` [L1143](../crates/pavo-engine/src/headless.rs#L1143)
+  - const: `DEFAULT_MAX_EVENTS` [L91](../crates/pavo-engine/src/headless.rs#L91), `MAX_SCRIPT_EVENTS` [L98](../crates/pavo-engine/src/headless.rs#L98)
+- Phương thức (`impl Type`):
+  - `HeadlessConfig` (`src/headless.rs:100`): `new` L126, `with_scale_factor` L140, `with_time` L147, `with_duration` L154, `with_prefer_software` L161, `with_max_events` L168, `with_msaa` L176
+  - `InputScript` (`src/headless.rs:491`): `new` L493, `push` L534, `with` L603, `type_text` L628, `with_key` L704, `with_ime_commit` L752, `with_gpu_loss` L800, `with_texture_failure` L839, `len` L970, `is_empty` L975
+  - `HeadlessRunner` (`src/headless.rs:1088`): `new` L1090, `with_script` L1098, `run` L1114
+- `impl Trait for Type`:
+  - `Waker for HeadlessWaker` (`src/headless.rs:191`): `wake`
+  - `Pacer for RealPacer` (`src/headless.rs:212`): `now`, `wait`
+  - `Pacer for VirtualPacer` (`src/headless.rs:247`): `now`, `wait`
+  - `App for Steps` (`src/headless/resource_tests.rs:52`): `event`
+  - `ResourceService for HeadlessResources` (`src/headless/resources.rs:321`): `create_texture`, `update_texture`, `destroy_texture`, `texture_info`, `texture_status`, `create_texture_blocking`, `update_texture_blocking`, `max_texture_dimension`, `create_mesh`, `destroy_mesh`, `mesh_status`, `create_quads`, `update_quads`, `set_quad_colors`, `set_quad_edges`, `destroy_quads`
+  - `TextureTurns for HeadlessResources` (`src/headless/resources.rs:440`): `open_turn`, `next_event`, `has_work`
+- Phụ thuộc: `display_list`, `error`, `geometry`, `graphics`, `memory`, `offscreen`, `profile`, `resource`, `runtime`, `text`, `time`
+- Được dùng bởi: (không module nào trong crate)
+- Test đơn vị trong module (`#[test]`): 116
+- Test tích hợp (`tests/`):
+  - `headless.rs` (theo tên; 8 test)
+  - `headless_clipboard.rs` (theo tên; 7 test)
+  - `headless_script.rs` (theo tên; 21 test)
+  - `alpha_pixels.rs` (theo import; 11 test)
+  - `api_hygiene.rs` (theo import; 18 test)
+  - `image.rs` (theo import; 8 test)
+  - `texture_context.rs` (theo import; 5 test)
+  - `web_map.rs` (theo import; 23 test)
+
+## memory
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Sổ cái bộ nhớ cache dùng chung (ADR 0017 QĐ-12, QĐ-12.1–12.4): đăng ký cache, đặt trước byte trước khi cấp phát, chia hạn mức theo loại, hồ sơ bộ nhớ và mức áp lực. Dữ liệu thuần, không gọi `wgpu`/`winit`.
+- Tệp:
+  - `src/memory/mod.rs`: (gốc module, mô tả ở trên)
+  - `src/memory/tests.rs` (test-only): (test đơn vị)
+- API (mục `pub` cấp tệp gốc `src/memory/mod.rs`):
+  - struct: `CacheDesc` [L198](../crates/pavo-engine/src/memory/mod.rs#L198), `CacheHandle` [L264](../crates/pavo-engine/src/memory/mod.rs#L264), `CacheStats` [L339](../crates/pavo-engine/src/memory/mod.rs#L339), `KindStats` [L365](../crates/pavo-engine/src/memory/mod.rs#L365), `MemoryLedger` [L780](../crates/pavo-engine/src/memory/mod.rs#L780), `MemoryStats` [L382](../crates/pavo-engine/src/memory/mod.rs#L382)
+  - enum: `CacheError` [L279](../crates/pavo-engine/src/memory/mod.rs#L279), `CacheKind` [L61](../crates/pavo-engine/src/memory/mod.rs#L61), `MemoryPressure` [L102](../crates/pavo-engine/src/memory/mod.rs#L102), `MemoryProfile` [L48](../crates/pavo-engine/src/memory/mod.rs#L48), `Reservation` [L318](../crates/pavo-engine/src/memory/mod.rs#L318)
+  - fn: `limit_for` [L158](../crates/pavo-engine/src/memory/mod.rs#L158)
+  - const: `TEXT_LAYOUT_INTERIM_LIMIT` [L39](../crates/pavo-engine/src/memory/mod.rs#L39)
+- Phương thức (`impl Type`):
+  - `CacheDesc` (`src/memory/mod.rs:211`): `new` L213, `with_instance` L225, `with_weight` L232, `with_min_bytes` L239
+  - `Reservation` (`src/memory/mod.rs:329`): `is_granted` L331
+  - `MemoryStats` (`src/memory/mod.rs:401`): `cache` L403, `kind` L410
+  - `MemoryLedger` (`src/memory/mod.rs:804`): `new` L806, `with_profile` L811, `register_cache` L855, `unregister_cache` L880, `set_cache_weight` L892, `try_reserve` L902, `release` L907, `report_cache` L913, `cache_quota` L918, `memory_profile` L923, `set_memory_profile` L930, `memory_pressure` L939, `set_memory_pressure` L945, `kind_limit` L954, `sweep_orphans` L960, `memory_stats` L965
+- `impl Trait for Type`:
+  - `fmt::Display for CacheError` (`src/memory/mod.rs:294`): `fmt`
+  - `std::error::Error for CacheError` (`src/memory/mod.rs:313`): (không có `fn`)
+  - `fmt::Debug for MemoryLedger` (`src/memory/mod.rs:784`): `fmt`
+  - `Default for MemoryLedger` (`src/memory/mod.rs:798`): `default`
+  - `Drop for CacheLink` (`src/memory/mod.rs:1062`): `drop`
+- Phụ thuộc: (không module nào trong crate)
+- Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `resource`, `runtime`, `text`
+- Test đơn vị trong module (`#[test]`): 22
+- Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
+
+## offscreen
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Vẽ display list ra ảnh RGBA không cần cửa sổ (screenshot, ảnh golden).
+- Tệp:
+  - `src/offscreen.rs`: (gốc module, mô tả ở trên)
+  - `src/offscreen/clip_tests.rs` (test-only): Clip bo góc (`ClipShape::RoundedRect`) trên adapter thật: mọi loại lệnh, mép so với hình bo góc, hình trên lưới, damage khi đổi bán kính, thiếu ngân sách và vòng đời buffer. Golden ở `tests/clip.rs`.
+  - `src/offscreen/cull_tests.rs` (test-only): Hình và chữ nằm hẳn ngoài vùng cắt: không ghi instance, không chiếm ngân sách hay trần stop của phần nhìn thấy, và ảnh không đổi một pixel nào ở mép.
+  - `src/offscreen/fault_tests.rs` (test-only): Lượt vẽ gặp lỗi GPU ở từng chặng: `render` phải trả đúng loại `Err`, không panic, không trả ảnh; byte GPU đang giữ về giá trị trước lượt; lượt kế tiếp vẽ đúng (hoặc báo mất device, nếu lỗi là mất device). Lỗi tiêm bằng `gpu::frame_fault`, không cần GPU hết bộ nhớ thật. Mỗi chặng chạy ở hai trạng thái ([`Start`]): bộ vẽ mới, và bộ vẽ đã vẽ đúng một khung nên đang giữ viewport, atlas, `R`, attachment, timer.
+  - `src/offscreen/frame_cost_tests.rs` (test-only): Giá của một khung chỉ có 2D, bằng số cố định (ADR 0020 QĐ-8). Các số ghi trước khi API 3D vào: đổi một số ở đây là khung 2D tốn thêm (hay bớt) pass, lượt vẽ, buffer, texture hoặc byte. Byte instance của hai cảnh có viewport bớt 448 so với số ghi lúc đó: 7 trong 20 hình của viewport nằm ngoài nó và không còn ghi instance.
+  - `src/offscreen/glyph_budget_tests.rs` (test-only): Glyph màu bị từ chối vì atlas màu không vừa ngân sách: hỏi ngân sách trước khi rasterize lại, và quên khoá đúng lúc.
+  - `src/offscreen/glyph_image_tests.rs` (test-only): Atlas màu đầy ở mọi khung: ảnh glyph COLR v1 được giữ ở CPU, không vẽ lại mỗi khung (ADR 0022).
+  - `src/offscreen/growth_tests.rs`: Vẽ offscreen lâu ở trạng thái ổn định thì không gì của engine lớn dần. Cảnh, phép đếm và giới hạn của phép đếm: `gpu/growth_tests.rs`.
+  - `src/offscreen/idle_budget_tests.rs` (test-only): Texture rảnh của pool không bao giờ làm bỏ nội dung: khi ngân sách GPU thiếu, bộ vẽ thả chúng trước khi bỏ hình, chữ, bóng, gradient, path, ảnh, clip hay viewport nào, ở mọi mức MSAA. Vì vậy khung chỉ phụ thuộc list, cỡ và ngân sách, không phụ thuộc lịch sử: bộ vẽ đã dùng vẽ và đếm như bộ vẽ mới tạo cùng ngân sách. Ô 3D cũng vậy: chỗ giữ cho depth của nó không bị texture rảnh lấy mất, và không làm bỏ phần 2D.
+  - `src/offscreen/idle_tests.rs` (test-only): Chính sách mục rảnh của pool target trên GPU: `N_IDLE = 2`, `T_IDLE = 1 s`, tuổi đo bằng nguồn thời gian của host (`render_attempt` nhận `now`), ở đây là đồng hồ giả. Bảng kịch bản trên GPU phải bằng dòng "Mô hình" của kế hoạch (cũng là số của mô hình CPU, `gpu::targets::tests`); T-idle-first: ô rảnh quá `T_IDLE` bị thả ở khung kế dù `idle ≤ N_IDLE`. Sau mỗi khung phần pool giữ ≤ hạn mức (P-1). Mỗi ca in một dòng `MEASURED idle`
+  - `src/offscreen/image_tests.rs` (test-only): Ảnh (`Primitive::Image`) trên adapter thật: bảng vẽ hay bỏ, pixel so với tham chiếu CPU `f64`, ngân sách, vẽ lại vì atlas glyph đầy, MSAA và số lượt vẽ; damage khi texture đổi và đường vẽ của `R` khi đó.
+  - `src/offscreen/layer_tests.rs` (test-only): Vẽ lớp một tầng trên GPU: golden opacity (X5), bộ đếm (X7, I-L9), làm phẳng (I-L2), cull (I-L3), gốc toạ độ của target lớp, dựng lại một lần, ước lượng chữ, lùi (`alpha_scale`), bỏ nội dung lồng và dùng lại target qua các khung.
+  - `src/offscreen/layer_tests/effect_tests.rs` (test-only): `Blur` của lớp trên GPU: khoảng 8 bit (G-B2), bất biến dịch và clip, số pass, ô uniform của nhiều lớp, chia khối. `DropShadow` ở `shadow_tests`; hai bất biến ở đây chạy cả hai loại.
+  - `src/offscreen/layer_tests/effect_tests/shadow_tests.rs` (test-only): `DropShadow` của lớp không hình trên GPU: khoảng 8 bit (G-B2) của bóng sắc, bóng mờ ở mọi bậc và chuỗi tới bốn bước, bộ đếm, byte, lùi. Oracle là `graphics::blur_ref` như ở module cha: cả `T`, số pass và byte target cũng tính bằng mô hình, không bằng mã `gpu/`.
+  - `src/offscreen/layer_tests/leaf_kinds.rs` (test-only): Các lá thêm sau (nhóm tứ giác, ô 3D, nét đứt, glyph COLR v1) trong nội dung lớp, ở mọi đường của bảng D-L, và đổi hệ chữ khi có lớp.
+  - `src/offscreen/msaa_budget_tests.rs` (test-only): Ngân sách của vẽ 4 mẫu offscreen: khung xin chỗ cho attachment qua bốn nhánh N1–N4, hạ cả khung xuống 1 mẫu khi thiếu chỗ (đếm một lần mỗi lần thử), attachment rảnh không bao giờ làm bỏ primitive, và tổng byte giữ không vượt trần ở thời điểm nào. Bật 4 mẫu bằng `OffscreenConfig::with_msaa`; ca đổi số mẫu giữa hai khung gọi thẳng `Gpu::set_samples`.
+  - `src/offscreen/msaa_random_tests.rs` (test-only): Bộ ngẫu nhiên GPU của MSAA: 2.000 ca, hạt giống cố định [`SEED`], mỗi ca vẽ cùng một display list ở `Off` và `X4`. Cảnh: hình (bo góc, viền, alpha), gradient tuyến tính và xuyên tâm, bóng ngoài và trong, chữ, 0–4 viewport (cỡ trùng nhau, trùng cỡ đích, và khác nhau; có chữ và clip bên trong), clip lồng tới ba mức (cả quanh viewport), bốn scale, nền đục và trong suốt, cờ `R`. Ngân sách theo sáu loại: đủ, thiếu vừa, thiếu nhiều, `R` vừa khít và `R` thiếu một byte (hai điều kiện của 6.5, trên cảnh có viewport và ô rảnh của khung trước), và ngẫu nhiên quanh các ngưỡng. Làn `R` lặp lại nguyên khung trước ở nửa số khung: cảnh mới mỗi khung là damage lớn liên tiếp, engine vẽ thẳng và bỏ `R` (`N_LARGE_STREAK`), nên không có ca 6.5 nào nếu không lặp. Cỡ chữ lấy từ một tập nhỏ để atlas glyph không đầy (khung vẽ lại thì `instance_bytes` cộng cả lần vẽ bỏ dở).
+  - `src/offscreen/msaa_scene_tests.rs` (test-only): Vẽ 4 mẫu offscreen khi khung có viewport hoặc có `R`: attachment theo cỡ dùng chung, đường F resolve vào `R`, `R` và ngân sách, hạn mức lớp, đổi số mẫu giữa hai khung, và chuỗi khung ngẫu nhiên. Bật 4 mẫu như `msaa_budget_tests`.
+  - `src/offscreen/msaa_tests.rs` (test-only): Vẽ 4 mẫu offscreen: đường D vẽ lớp chính vào MỘT attachment 4 mẫu của pool rồi resolve vào đích 1 mẫu trong cùng pass; số pass, submit; đường lùi của kế hoạch; ảnh so với `Off`; clip. Khung có viewport hoặc `R` có thêm `msaa_scene_tests`. Bật bằng cấu hình công khai (`OffscreenConfig::with_msaa`).
+  - `src/offscreen/paint_tests.rs` (test-only): Phương án lùi của gradient trên adapter thật, phần cần đọc trạng thái trong crate: lý do lùi theo bộ đếm nội bộ (`PaintFallback`), device không có storage buffer (móc test xin device với giới hạn 0: device thật, giới hạn thật), và damage: lùi vì ngân sách hay vì trần stop làm khung "thiếu" (toàn khung); lùi vì device thì không (tất định theo từng hình và device). Thêm damage khi chỉ đổi giá trị stop: có damage phủ mọi pixel đổi, cùng nội dung ở `Arc` khác con trỏ thì không.
+  - `src/offscreen/panel_tests.rs` (test-only): Tấm nền ở renderer offscreen khi `with_retained_target` tắt: khung có `R` (PK-28), `R` thả theo đồng hồ của host, và lần thử cấp lại sau khi thiếu chỗ theo `T_RETRY` (ADR 0015 QĐ-15).
+  - `src/offscreen/partial_tests.rs` (test-only): Đường P (chỉ vẽ lại vùng hỏng) và C (chỉ chép `R`) trên adapter thật (ADR 0017 QĐ-9, QĐ-10): mỗi khung phải bằng TỪNG BYTE ảnh của bộ vẽ cờ tắt vẽ cả list. Cảnh ngẫu nhiên có mọi loại lệnh: hình, viền, bóng ngoài/trong, gradient, path, ảnh, chữ, chữ màu, clip chữ nhật và bo góc, viewport (có path trong đó), segment lồng, ô 3D (ở lớp chính và trong viewport), lớp (có target, làm phẳng, và lớp chứa viewport cùng ô 3D mà bộ vẽ một tầng bỏ).
+  - `src/offscreen/path_msaa_tests.rs` (test-only): Path ở 4 mẫu trên adapter thật: sáu ô golden ở `Msaa::X4` và `Msaa::Auto` so với tham chiếu CPU 4 mẫu cùng lưới (G-1) và thống kê so ảnh 16 điểm (G-3), bốn ca cạnh của 3.14 và một trạng thái snap ở `X4`, clip 4 mẫu theo quy tắc scissor của MSAA, `Auto` chỉ cấp attachment (và pipeline 4 mẫu) cho pass có path, hạ về 1 mẫu khi thiếu chỗ (ảnh giống `Off`, đếm một lần), và đổi 4 → 1 mẫu vẽ lại mọi path. Khung không path ở `Auto` có đủ bộ đếm I-P1 như `Off` trên đồng hồ ảo, và cờ lớp không được đặt ở `Off` hay chép khi khung không có attachment.
+  - `src/offscreen/path_paint_tests.rs` (test-only): Gradient trên path ở `Msaa::Off`: ảnh so với tham chiếu CPU (`graphics::path_ref`) của **cùng lưới**, màu nguồn `sample(tâm pixel)` trong hệ của path; gradient dịch cùng `offset`; thứ tự quyết định (chỗ cho bản ghi 32 B trước gradient; lùi về `color` vì trần stop, ngân sách hay device không hỗ trợ) và bộ đếm `effects_skipped`, `paths_dropped`.
+  - `src/offscreen/path_tests.rs` (test-only): Path trên adapter thật ở `Msaa::Off`: ảnh so với tham chiếu CPU (`graphics::path_ref`) của **cùng lưới** mà cache dựng, bốn ca cạnh của 3.14, một trạng thái snap cho cạnh nằm giữa hai nút, khoảng trộn khi nhiều lớp mờ, gộp lượt vẽ, ngân sách và bộ đếm của 3.15, `offset`, damage và `R`, headless (hoãn path, van redraw tự xin) và offscreen không áp công tối đa mỗi khung.
+  - `src/offscreen/path_tests/random.rs` (test-only): Ngẫu nhiên GPU của path: bộ sinh tất định, Oracle 1 và bộ đếm trong khung trên GPU, Oracle 2 và Oracle 4 trên CPU. Đặt trong thư viện vì Oracle 1 cần lưới của cache (`Path::fill_mesh`/`stroke_mesh`, `pub(crate)`) và tham chiếu `cfg(test)` (`graphics::path_ref`): test tích hợp ở `tests/offscreen/` không thấy chúng. Phần chỉ cần API công khai (Oracle 3 ngoài miền) nằm ở `tests/offscreen/path_random.rs`.
+  - `src/offscreen/path_tests/random/generator.rs` (test-only): Bộ sinh của Oracle 1–4: PRNG tất định, đoạn path, loại hình, lớp, ca và chọn một ca bằng `PAVO_PATH_RANDOM_CASE`. Mỗi ca có hạt riêng theo (scale, chỉ số) nên tái hiện được một mình.
+  - `src/offscreen/path_tests/random/leaving.rs` (test-only): Cạnh ra ngoài đích: phép dò cắt theo khối cắt trên chính device mà Oracle 1 dùng để chọn mô hình tham chiếu ([`clipping_on`]), ca tối giản một render (giả thuyết: GPU cắt tam giác, sinh đỉnh mới) và phép so đỉnh gửi lên GPU với đỉnh tham chiếu (CPU).
+  - `src/offscreen/path_tests/random/reference.rs` (test-only): Dựng tham chiếu và so của Oracle 1: list của một lần vẽ, scissor và vùng lọt của clip, lớp đặt trên đích theo mô hình cắt của adapter, tham chiếu `path_ref::Frame` theo thứ tự list, và phép so G-1/G-2/G-4.
+  - `src/offscreen/path_tests/random/winding_oracle.rs` (test-only): Oracle 2 và Oracle 4 của bộ ngẫu nhiên (CPU, cùng bộ sinh, `offset = 0`): số vòng quấn và khoảng cách tới đường tâm làm phẳng ở `τ_o` theo đúng khoảng an toàn của 6.4; lưới tô bội ≤ 1; lưới nét: in phần trăm mẫu bội > 1. Tách khỏi `random.rs`; hàm hình học dùng chung (làm phẳng, khoảng cách, số vòng quấn) là `pub(super)` cho Oracle 1 và nhãn hình của bộ sinh.
+  - `src/offscreen/plan_tests.rs` (test-only): Khung vẽ qua kế hoạch: kế toán instance khi hoãn encode, đường lùi của bản phát hành khi `FramePlan::validate` từ chối, và nguồn thời gian của host nối vào pool (3.2 "Đồng hồ", P-11).
+  - `src/offscreen/quad_tests.rs` (test-only): Nhóm tứ giác và camera (`Primitive::Quads`, ADR 0023) trên adapter thật: ảnh so với tham chiếu CPU, thứ tự vẽ, clip, byte tải lên, damage và đường vẽ lại một phần, ngân sách, tay cầm chết, mất device.
+  - `src/offscreen/quad_tests/dash.rs` (test-only): Viền nét đứt của lệnh vẽ nhóm (`with_outline_dash`, ADR 0023 mục 9): vị trí từng nét, tham chiếu CPU `Placed::dashes`, nét nối qua hai lô, nét nhỏ hơn pixel, và giá trị không có tác dụng hay sai.
+  - `src/offscreen/quad_tests/edges.rs` (test-only): Cạnh có viền của từng tứ giác (`set_quad_edges`, ADR 0023 mục 8): ảnh so với tham chiếu CPU `reference_with`, nhà nhiều lô không có vạch giữa, và cái giá khi dùng hay không dùng.
+  - `src/offscreen/quad_tests/look.rs` (test-only): Cỡ nhỏ nhất và viền của lệnh vẽ nhóm (`with_min_size`, `with_outline`, ADR 0023 mục 7), so với tham chiếu CPU `reference_with`.
+  - `src/offscreen/quad_tests/seamless.rs` (test-only): `QuadGroupPrimitive::seamless` (ADR 0023, mục 6): hình đục chung cạnh không lộ nền, và những gì tuỳ chọn không được đổi.
+  - `src/offscreen/retained_tests.rs` (test-only): Render target bền vững `R` trên adapter thật (lavapipe/WARP; `PAVO_REQUIRE_GPU=1` ở CI): oracle ảnh (bộ vẽ có `R` và bộ vẽ cờ tắt cho cùng ảnh từng byte), cờ tắt không đổi gì, byte `R` trong sổ cái, các sự kiện thật của bảng QĐ-9.1 (đổi cỡ, mất device, hạn mức tụt, trần cứng, lỗi scope, lỗi cấp `R`, atlas đầy), thứ tự trần cứng/sổ, trạng thái ổn định; phép nhận chỗ (`gpu/admit.rs`): `R` bị thả TRƯỚC khi tạo atlas màu / texture viewport / texture của ứng dụng hay bỏ primitive, kiểm bằng nhật ký thứ tự và đỉnh tổng GPU, cùng đột biến.
+  - `src/offscreen/scene3d_tests.rs` (test-only): Ô 3D (`Primitive::Scene3d`, ADR 0020) trong khung 2D thật: ảnh so với bộ vẽ chuẩn ở CPU, thứ tự với phần 2D, thang ngân sách, damage, bộ đếm, và khung không có 3D không đụng gì tới 3D. Dung sai ảnh là luật ở `//!` của `graphics/scene3d_ref.rs`, không nới thêm cho khung.
+  - `src/offscreen/scene3d_tests/damage_tests.rs` (test-only): Damage của ô 3D (ADR 0020 QĐ-8, ADR 0015 QĐ-13 và QĐ-15): cảnh, lưới và số mẫu không đổi thì ô không hỏng và đường C không vẽ nó; đổi thì hỏng đúng hộp của ô (cũ ∪ mới). Mọi pixel đổi phải nằm trong damage đã gộp ([`assert_patch`]), và đường P thật chỉ vẽ lại ô nằm trong đó. Chuỗi có cả ô 3D và mọi loại lệnh 2D: `offscreen/partial_tests.rs`.
+  - `src/offscreen/scene3d_tests/map_tests.rs` (test-only): Khung có cả bản đồ (`Primitive::Quads`, ADR 0023) và ô 3D (ADR 0020): thứ tự đè, bộ đếm, profiler, ngân sách, mất device. Cùng cặp đó qua mọi đường của cửa sổ: `gpu/window_scene_tests.rs`; byte chờ giữa các kho: `gpu/reclaim/tests.rs`.
+  - `src/offscreen/scene3d_tests/thread_tests.rs` (test-only): Lưới 3D dùng từ nhiều luồng: nhiều `OffscreenRenderer` chung một GPU, mỗi bộ vẽ được nhiều luồng thay nhau dùng.
+  - `src/offscreen/scene_pool_tests.rs` (test-only): `R` là ô bền của pool target: byte `R` nằm trong pool và được đếm đúng một lần (B-1), `R` bị pin suốt khung dùng nó (C-18), yêu cầu thả hay đổi cỡ `R` lúc đang bị pin được hoãn tới khi pin nhả ( P-12, `scene_release_pending`). Mỗi ca in một dòng `MEASURED r_pool`
+  - `src/offscreen/shadow_random_tests.rs` (test-only): Ngẫu nhiên GPU của bóng: 2.000 ca (500 ca × 4 scale), mỗi ca một ô 24 × 24 dp trên canvas 600 × 480 dp, bọc trong một `ClipGroup` đúng bằng ô (phần bóng ra ngoài ô bị cắt nên các ô không ảnh hưởng nhau). Mỗi scale vẽ HAI lần: nền đục `BG` và nền trong suốt (alpha 0).
+  - `src/offscreen/shadow_tests.rs` (test-only): Golden GPU của bóng: ảnh bộ vẽ offscreen (lavapipe ở máy đo/CI) so tham chiếu CPU `graphics::shadow_ref` (rect sắc: lời giải đóng erf; rect bo góc: phép chập số) tính tại chỗ trên nền đục, 4 scale; X11 (σ = 0 và ba ca bỏ), X4 (lùi vì ngân sách), bộ đếm bộ nhớ, ngưỡng `SIGMA_IDENTITY_PX`, damage và `R`. Thêm: spread hữu hạn rất lớn (kẹp), gradient chắc chắn lùi không giữ byte paint của bóng, thang lùi bóng → paint → hình ở ngân sách sát mép (P-7), `R` bị thả khi nhận chỗ cho bóng, damage qua segment, hai hình có bóng chồng nhau. Thêm: bóng trên đích trong suốt (so RGB alpha thẳng ở `a >= 0,25` và alpha). Dòng `MEASURED` in lệch tối đa thật (đơn vị 1/255, sRGB 8 bit).
+  - `src/offscreen/solid_panel_tests.rs` (test-only): Nền đặc của tấm nền ở mọi ca lùi. Ảnh đúng dựng từ hình thường: nền đặc là hình chữ nhật bo góc màu lùi đục nằm dưới nội dung, và opacity áp cho cả nhóm.
+  - `src/offscreen/stats_tests.rs` (test-only): Ba trường `FrameStats` của kế hoạch khung (QĐ-12, QĐ-14): `targets_created`, `transient_peak_bytes`, `pinned_over_quota_bytes`; và D-1: nợ hạn mức của ô bị pin được trả cuối lần thử, trước khung sau. Mỗi ca in một dòng `MEASURED stats`
+  - `src/offscreen/submit_tests.rs` (test-only): Số lần gửi lệnh lên queue của một lần thử offscreen: bộ đếm nội bộ `FrameWork::submits`, đếm ở `Gpu::submit_frame`. Mọi việc của một lần thử (mọi pass, chép `R`, resolve timestamp của profiler và của timer cũ, chép ảnh về) nằm trong một encoder, một submit; lần vẽ bị bỏ vì atlas đầy không submit. Mỗi trường hợp in một dòng `MEASURED submits`.
+  - `src/offscreen/texture_status_tests.rs`: Bốn phương thức của texture qua `Context` (`texture_status`, `flush_resources`, `create_texture_blocking`, `update_texture_blocking`) và hợp đồng mất device qua `OffscreenRenderer`, trên adapter thật như `texture_tests`. Không có trên `wasm32`: hai bản blocking chỉ có trên native.
+  - `src/offscreen/texture_tests.rs` (test-only): Texture của ứng dụng trên adapter thật (lavapipe/WARP; `PAVO_REQUIRE_GPU=1` ở CI): V4, V5, V6 của ADR 0013, ngân sách, kết quả GPU thật gắn với từng thao tác (lỗi validation thật tiêm trong scope của thao tác), hợp đồng của `make` thật, 1.000 vòng tạo/huỷ, 100.000 vòng tạo/huỷ không vẽ.
+  - `src/offscreen/zoom_tests.rs` (test-only): Hệ số phóng của chữ và path (`geometry::Zoom`) trên bộ vẽ offscreen: cỡ hình, không dựng lại khi chỉ đổi mức phóng, giữ bản cũ khi lưới nét chưa xong, và các đường vẽ khác (clip bo góc, lớp, damage) với hình đã phóng.
+- API (mục `pub` cấp tệp gốc `src/offscreen.rs`):
+  - struct: `Image` [L271](../crates/pavo-engine/src/offscreen.rs#L271), `OffscreenConfig` [L153](../crates/pavo-engine/src/offscreen.rs#L153), `OffscreenRenderer` [L354](../crates/pavo-engine/src/offscreen.rs#L354)
+- Phương thức (`impl Type`):
+  - `OffscreenConfig` (`src/offscreen.rs:166`): `new` L178, `with_prefer_software` L189, `with_profile_level` L207, `with_retained_target` L244, `with_msaa` L261
+  - `Image` (`src/offscreen.rs:280`): `pixel` L282, `max_channel_diff` L297, `encode_png` L323, `write_png` L335
+  - `OffscreenRenderer` (`src/offscreen.rs:365`): `new` L379, `set_profile_level` L498, `last_frame_stats` L505, `resource_stats` L510, `set_gpu_timing` L517, `take_gpu_time_ns` L528, `adapter_name` L533, `render` L556, `set_budget` L865, `create_texture` L903, `create_mesh` L921, `destroy_mesh` L931, `mesh_status` L941, `update_texture` L957, `destroy_texture` L970, `create_quads` L983, `update_quads` L993, `set_quad_colors` L1005, `set_quad_edges` L1024, `destroy_quads` L1036, `texture_info` L1043, `texture_status` L1068, `flush_resources` L1103, `create_texture_blocking` L1128, `update_texture_blocking` L1166, `max_texture_dimension` L1177
+- `impl Trait for Type`:
+  - `std::ops::Deref for Serialized` (`src/offscreen.rs:100`): `deref`
+  - `std::ops::DerefMut for Serialized` (`src/offscreen.rs:107`): `deref_mut`
+  - `Drop for Serialized` (`src/offscreen.rs:113`): `drop`
+- Phụ thuộc: `display_list`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
+- Được dùng bởi: `headless`
+- Test đơn vị trong module (`#[test]`): 572
+- Test tích hợp (`tests/`):
+  - `offscreen.rs` (theo tên; 30 test)
+  - `alpha_pixels.rs` (theo import; 11 test)
+  - `api_hygiene.rs` (theo import; 18 test)
+  - `budget.rs` (theo import; 11 test)
+  - `clip.rs` (theo import; 13 test)
+  - `hardening_repro.rs` (theo import; 16 test)
+  - `hardening_repro2.rs` (theo import; 10 test)
+  - `headless.rs` (theo import; 8 test)
+  - `image.rs` (theo import; 8 test)
+  - `lifecycle.rs` (theo import; 6 test)
+  - `limits.rs` (theo import; 6 test)
+  - `multi_layer_budget.rs` (theo import; 4 test)
+  - `release_paths.rs` (theo import; 1 test)
+  - `resource_snapshot.rs` (theo import; 4 test)
+  - `text_color.rs` (theo import; 20 test)
+  - `text_spans_render.rs` (theo import; 3 test)
+  - `viewport_text.rs` (theo import; 4 test)
+
+## platform
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Cửa sổ và vòng lặp sự kiện. Event-driven: chỉ vẽ khi có `RedrawRequested`.
+- Tệp:
+  - `src/platform/alarm.rs`: Chuông báo hẹn giờ cho lúc vòng lặp của winit không quay.
+  - `src/platform/android.rs`: Điểm vào trên Android: winit đòi `AndroidApp` để tạo vòng lặp sự kiện. Chỉ biên dịch cho Android. CI chỉ kiểm biên dịch.
+  - `src/platform/clipboard.rs`: Clipboard văn bản và danh sách tệp của hệ điều hành qua `arboard` (ADR 0016 QĐ-9, phương án A). Chỉ đường cửa sổ dùng; quy tắc (cử chỉ, focus, giới hạn byte, chuẩn hoá kết quả) nằm ở `runtime::clipboard`, ở đây chỉ gọi OS và đổi lỗi.
+  - `src/platform/file_drop.rs`: Kéo thả tệp: winit phát từng tệp một, ở đây gom thành một `PlatformEvent` cho mỗi lần rê vào hoặc thả. Không chạm cửa sổ.
+  - `src/platform/gpu_slot.rs`: Chỗ giữ bộ vẽ của cửa sổ, và việc thay nó khi GPU mất: thả bộ vẽ cũ TRƯỚC, tạo bộ vẽ mới SAU (D3D12 chỉ cho một device mỗi card trong một tiến trình, và một cửa sổ chỉ nhận một swapchain).
+  - `src/platform/input.rs`: Ánh xạ input của winit sang kiểu của Pavo (chỗ DUY NHẤT đổi kiểu winit thành input của engine).
+  - `src/platform/maintenance.rs`: Hẹn bảo trì nội bộ của vòng lặp cửa sổ (Q-P16): cửa sổ đứng yên vẫn trả byte của target đã thả khi GPU xong, dù không có khung nào. Lần thức vì hẹn này không phát sự kiện nào cho ứng dụng và không xin khung.
+  - `src/platform/maintenance/tests.rs` (test-only): (test đơn vị)
+  - `src/platform/menu.rs`: Mở menu hệ thống NGOÀI handler sự kiện của winit.
+  - `src/platform/mod.rs`: (gốc module, mô tả ở trên)
+  - `src/platform/opening.rs`: Việc bất đồng bộ do vòng lặp winit hỏi vòng (ADR 0018 QĐ-3): trên web, bộ vẽ được tạo mà không chặn luồng và không cần bộ chạy tác vụ riêng. Future gọi `Waker` khi có tiến triển; `Waker` gửi một sự kiện vào vòng lặp, và vòng lặp hỏi lại.
+  - `src/platform/page.rs`: Quyết định của `web.rs` về `<canvas>` của trang, tách ra để test được trên native (`web.rs` chỉ biên dịch cho `wasm32`).
+  - `src/platform/pinch.rs`: Chụm hai ngón (`WindowConfig::with_pinch`): theo dõi mọi ngón đang chạm và đổi cặp ngón đầu thành `PlatformEvent::Pinch`.
+  - `src/platform/release.rs`: Việc thả một bộ vẽ đã mất GPU, chạy ở luồng riêng nếu được: driver treo trong lúc thả thì vòng lặp cửa sổ vẫn chạy (issue). Lúc đóng ứng dụng thì vòng lặp đã dừng: chờ, có hạn.
+  - `src/platform/safe_area.rs`: Vùng an toàn của cửa sổ di động: đổi số hệ điều hành báo thành lề, và quyết định khi nào báo ứng dụng.
+  - `src/platform/suspend.rs`: Hệ điều hành treo ứng dụng rồi cho chạy lại (Android, iOS): thứ tự các bước với bộ vẽ và sự kiện tới ứng dụng. Như `gpu_slot`, vòng lặp đi qua một trait nên thứ tự đó được test không cần cửa sổ.
+  - `src/platform/teardown.rs`: Dừng ứng dụng theo lời của trang (`stop_on_canvas`). Chỉ web có lời đó; quyết định nằm ở đây, không biết trình duyệt, để test được trên native.
+  - `src/platform/theme.rs`: Theme (sáng/tối) của hệ thống: đọc lúc có cửa sổ, rồi theo sự kiện của winit.
+  - `src/platform/touch.rs`: Cảm ứng thành sự kiện con trỏ (Windows, Android, iOS, web): ngón chạm đầu tiên đóng vai nút chính của chuột. Ứng dụng bật chụm thì ngón thứ hai huỷ vai đó và mở cử chỉ của `pinch.rs`.
+  - `src/platform/web.rs`: Cửa sổ trên trình duyệt (ADR 0018, chỉ `wasm32`): gắn vào một `<canvas>` có sẵn trong trang, chạy vòng lặp của trình duyệt, báo trạng thái ra trang, và dừng theo lời của trang. Kiểu của `web-sys` lấy qua `wgpu` (cùng bản mà `wgpu` và `winit` dùng).
+  - `src/platform/window_frame.rs`: Khung cửa sổ tự vẽ: thuộc tính theo hệ điều hành, áp `WindowCommand`, trạng thái phóng to và dải đổi cỡ ở mép. Phần quyết định không chạm cửa sổ thật mà qua `FrameWindow`, nên test được bằng cửa sổ giả.
+  - `src/platform/window_frame_tests.rs` (test-only): Test của `window_frame` bằng cửa sổ giả ghi lại lời gọi.
+  - `src/platform/window_loss_tests.rs` (test-only): Mất GPU và đóng ứng dụng với cửa sổ thật: vòng lặp `Runner` thật, `Renderer::new` thật, bề mặt thật. Chỉ việc mất device (`device.destroy()`) và driver treo lúc thả (`STUCK_DRIVER`) là giả lập, nên driver bên dưới vẫn khoẻ.
+  - `src/platform/window_options.rs`: Thuộc tính cửa sổ lúc mở, lấy từ `WindowConfig`: cỡ, cỡ nhỏ nhất, đổi cỡ được hay không, biểu tượng, mã ứng dụng, kiểu khung. Chỉ dựng giá trị, không chạm cửa sổ thật.
+- API (mục `pub` cấp tệp gốc `src/platform/mod.rs`):
+  - fn: `run` [L348](../crates/pavo-engine/src/platform/mod.rs#L348)
+  - mod: `android` [L19](../crates/pavo-engine/src/platform/mod.rs#L19)
+  - `pub use`: `App` [L65](../crates/pavo-engine/src/platform/mod.rs#L65), `Context` [L63](../crates/pavo-engine/src/platform/mod.rs#L63), `PlatformEvent` [L65](../crates/pavo-engine/src/platform/mod.rs#L65), `RedrawMode` [L65](../crates/pavo-engine/src/platform/mod.rs#L65), `SystemTheme` [L72](../crates/pavo-engine/src/platform/mod.rs#L72), `WindowCommand` [L72](../crates/pavo-engine/src/platform/mod.rs#L72), `WindowConfig` [L65](../crates/pavo-engine/src/platform/mod.rs#L65), `WindowFrame` [L72](../crates/pavo-engine/src/platform/mod.rs#L72), `run_on_canvas` [L53](../crates/pavo-engine/src/platform/mod.rs#L53), `stop_on_canvas` [L53](../crates/pavo-engine/src/platform/mod.rs#L53)
+- `impl Trait for Type`:
+  - `Drop for Alarm` (`src/platform/alarm.rs:119`): `drop`
+  - `ClipboardBackend for UnavailableClipboard` (`src/platform/clipboard.rs:28`): `get_text`, `set_text`, `get_files`
+  - `ClipboardBackend for ArboardBackend` (`src/platform/clipboard.rs:63`): `get_text`, `set_text`, `get_files`
+  - `WindowRenderer for Renderer` (`src/platform/gpu_slot.rs:51`): `broken`, `take_loss_report`, `handover`, `take_over`, `close`, `closes_explicitly`, `release_surface`, `restore_surface`, `set_budget`, `stats`, `card`, `resources`, `texture_turns`
+  - `Maintained for Renderer` (`src/platform/maintenance.rs:15`): `maintenance_deadline`, `maintain_idle`
+  - `Clone for MenuQueue` (`src/platform/menu.rs:33`): `clone`
+  - `Default for MenuQueue` (`src/platform/menu.rs:41`): `default`
+  - `FrameWindow for MenuWindow` (`src/platform/menu.rs:136`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
+  - `Waker for WinitWaker` (`src/platform/mod.rs:390`): `wake`
+  - `std::task::Wake for WinitWaker` (`src/platform/mod.rs:400`): `wake`
+  - `Drop for Gfx` (`src/platform/mod.rs:434`): `drop`
+  - `GpuHost for WindowHost` (`src/platform/mod.rs:1148`): `slot`, `now`, `exiting`, `create`, `dispatch`, `request_frame`
+  - `StopHost for WindowHost` (`src/platform/mod.rs:1188`): `stop_requested`, `opening`, `running`, `ended`, `tell_app`, `leave`
+  - `SuspendHost for WindowHost` (`src/platform/mod.rs:1216`): `mark_suspended`, `cancel_touch`, `restart_opening`, `measure`, `update_pressure`, `arm_alarm`
+  - `MessageHost for WindowHost` (`src/platform/mod.rs:1253`): `menu`, `take_requests`, `leaving`, `serve_deadlines`, `set_alarm`
+  - `ApplicationHandler for Runner` (`src/platform/mod.rs:1294`): `resumed`, `suspended`, `user_event`, `new_events`, `about_to_wait`, `exiting`, `window_event`
+  - `Drop for Ended` (`src/platform/web.rs:148`): `drop`
+  - `Drop for WheelPosition` (`src/platform/web.rs:212`): `drop`
+  - `FrameWindow for Window` (`src/platform/window_frame.rs:40`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
+- Phụ thuộc: `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
+- Được dùng bởi: (không module nào trong crate)
+- Test đơn vị trong module (`#[test]`): 308
+- Test tích hợp (`tests/`):
+  - `alpha_pixels.rs` (theo import; 11 test)
+  - `api_hygiene.rs` (theo import; 18 test)
+  - `headless.rs` (theo import; 8 test)
+  - `headless_clipboard.rs` (theo import; 7 test)
+  - `headless_script.rs` (theo import; 21 test)
+  - `image.rs` (theo import; 8 test)
+  - `texture_context.rs` (theo import; 5 test)
+  - `web_map.rs` (theo import; 23 test)
+  - `web_map_3d.rs` (theo import; 22 test)
+
+## profile
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Profiler khung (ADR 0017 QĐ-14, QĐ-14.1, QĐ-15): số đo của MỘT lần thử khung ([`FrameStats`]), mức đo ([`ProfileLevel`]) và bảng p50/p95/p99 dựng từ một chuỗi `FrameStats` ([`FrameReport`]).
+- Tệp: `src/profile.rs`
+- API (mục `pub` cấp tệp gốc `src/profile.rs`):
+  - struct: `FrameReport` [L794](../crates/pavo-engine/src/profile.rs#L794), `FrameStats` [L235](../crates/pavo-engine/src/profile.rs#L235), `GpuSample` [L216](../crates/pavo-engine/src/profile.rs#L216), `Percentiles` [L729](../crates/pavo-engine/src/profile.rs#L729)
+  - enum: `DirectReason` [L175](../crates/pavo-engine/src/profile.rs#L175), `FrameAttemptOutcome` [L73](../crates/pavo-engine/src/profile.rs#L73), `ProfileLevel` [L35](../crates/pavo-engine/src/profile.rs#L35), `RenderPath` [L160](../crates/pavo-engine/src/profile.rs#L160), `SceneTargetState` [L200](../crates/pavo-engine/src/profile.rs#L200)
+- Phương thức (`impl Type`):
+  - `FrameAttemptOutcome` (`src/profile.rs:101`): `presented` L124, `as_str` L132
+  - `Percentiles` (`src/profile.rs:742`): `of` L752
+  - `FrameReport` (`src/profile.rs:837`): `from_stats` L839
+- `impl Trait for Type`:
+  - `fmt::Display for FrameReport` (`src/profile.rs:918`): `fmt`
+- Phụ thuộc: `damage`, `text`, `time`
+- Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `runtime`
+- Test đơn vị trong module (`#[test]`): 12
+- Test tích hợp (`tests/`):
+  - `api_hygiene.rs` (theo import; 18 test)
+  - `headless.rs` (theo import; 8 test)
+  - `image.rs` (theo import; 8 test)
+  - `lifecycle.rs` (theo import; 6 test)
+  - `offscreen.rs` (theo import; 30 test)
+
+## resource
+
+- Hiển thị: `mod` (nội bộ)
+- Trách nhiệm: Kế toán tài nguyên GPU/CPU của một bộ vẽ: ngân sách, bộ đếm bỏ/chẩn đoán, số liệu công khai. Chỉ chứa dữ liệu và phép tính thuần (không gọi wgpu), để test trực tiếp; đồ họa ở `gpu/`.
+- Tệp:
+  - `src/resource/ledger.rs`: Sổ byte duy nhất của một bộ vẽ (ADR 0015 QĐ-4): tầng 1 và tầng 3, một đường cấp, chỗ tạm RAII, một vòng đời giải phóng.
+  - `src/resource/ledger/tests.rs` (test-only): (test đơn vị)
+  - `src/resource/mod.rs`: (gốc module, mô tả ở trên)
+  - `src/resource/table.rs`: Bảng tay cầm có thế hệ dùng chung cho tài nguyên của một bộ vẽ (ADR 0015 QĐ-2).
+  - `src/resource/table/tests.rs` (test-only): (test đơn vị)
+- API (mục `pub` cấp tệp gốc `src/resource/mod.rs`):
+  - struct: `Accounting` [L427](../crates/pavo-engine/src/resource/mod.rs#L427), `AccountingMark` [L447](../crates/pavo-engine/src/resource/mod.rs#L447), `Demand` [L483](../crates/pavo-engine/src/resource/mod.rs#L483), `Diagnostics` [L116](../crates/pavo-engine/src/resource/mod.rs#L116), `GpuHealth` [L359](../crates/pavo-engine/src/resource/mod.rs#L359), `Handover` [L321](../crates/pavo-engine/src/resource/mod.rs#L321), `ResourceBudget` [L58](../crates/pavo-engine/src/resource/mod.rs#L58), `ResourceStats` [L205](../crates/pavo-engine/src/resource/mod.rs#L205)
+  - enum: `Admission` [L502](../crates/pavo-engine/src/resource/mod.rs#L502)
+  - fn: `admission_calls` [L637](../crates/pavo-engine/src/resource/mod.rs#L637) (test-only), `surface_bytes_estimate` [L330](../crates/pavo-engine/src/resource/mod.rs#L330)
+  - const: `BYTES_PER_QUAD` [L19](../crates/pavo-engine/src/resource/mod.rs#L19), `FLOATS_PER_QUAD` [L17](../crates/pavo-engine/src/resource/mod.rs#L17)
+  - mod: `ledger` [L11](../crates/pavo-engine/src/resource/mod.rs#L11), `table` [L13](../crates/pavo-engine/src/resource/mod.rs#L13)
+- Re-export ở lib.rs: `Diagnostics`, `ResourceBudget`, `ResourceStats`
+- Phương thức (`impl Type`):
+  - `ResourceKind` (`src/resource/ledger.rs:185`): `index` L200, `ladder_step` L216
+  - `EngineCache` (`src/resource/ledger.rs:233`): `new` L235, `same` L240, `quota` L245, `report` L250, `link` L256 (test-only), `held` L262 (test-only)
+  - `ResourceId` (`src/resource/ledger.rs:303`): `placeholder` L307
+  - `Refusal` (`src/resource/ledger.rs:366`): `to_error` L368
+  - `ReserveRequest` (`src/resource/ledger.rs:397`): `new` L399, `with_cpu_scratch` L410
+  - `ReleaseTicket` (`src/resource/ledger.rs:427`): `id` L429
+  - `Eviction` (`src/resource/ledger.rs:450`): `id` L452
+  - `ResourceLedger` (`src/resource/ledger.rs:1034`): `new` L1037, `id` L1070, `budget` L1075, `set_budget` L1081, `apply_budget` L1087, `try_reserve` L1098, `epoch` L1123, `touch` L1128, `retain` L1143, `unretain` L1162, `begin_release` L1182, `confirm_released` L1196, `accepts` L1204, `note_completed` L1210, `complete_up_to` L1215, `maintain` L1222, `trim_cache` L1232, `held_cache` L1253, `device_lost` L1262, `set_max_entries` L1273 (test-only), `take_evictions` L1279, `held` L1284, `reserved` L1289, `pending_release` L1294, `used` L1299, `snapshot` L1306
+  - `ResourceGrant` (`src/resource/ledger.rs:1386`): `gpu_bytes` L1402, `cpu_scratch_bytes` L1407, `soft_quota_bytes` L1412, `release_scratch` L1417, `object_created` L1429, `abort_before_object` L1437
+  - `HeldGrant` (`src/resource/ledger.rs:1468`): `gpu_bytes` L1470, `cpu_scratch_bytes` L1475, `soft_quota_bytes` L1480, `release_scratch` L1485, `commit` L1492, `begin_release` L1499
+  - `ResourceBudget` (`src/resource/mod.rs:65`): `new` L75, `with_max_gpu_bytes` L84, `with_max_cpu_bytes` L91
+  - `ResourceStats` (`src/resource/mod.rs:245`): `continuing` L248
+  - `GpuHealth` (`src/resource/mod.rs:365`): `record_lost` L373, `on_lost` L388, `is_lost` L399, `lost_message` L404, `record_uncaptured` L412, `uncaptured_count` L419
+  - `Accounting` (`src/resource/mod.rs:451`): `replay_mark` L454, `begin_replay` L475
+  - `Demand` (`src/resource/mod.rs:490`): `instance` L492
+  - `Accounting` (`src/resource/mod.rs:515`): `admission` L525, `checked_admission` L546, `gpu_short` L567, `fits` L574, `headroom` L598, `headroom_split` L606, `gpu_over_budget` L618, `clear_reservations` L623
+  - `ResourceTable` (`src/resource/table.rs:115`): `new` L117, `set_max_occupied` L132 (test-only), `context` L137, `len` L142, `is_empty` L147, `slot_count` L152, `last_revision` L157, `reserve_revision` L171, `set_last_revision` L182 (test-only), `is_full` L188, `reserve_slot` L194, `reserve_guarded` L220, `insert_reserved` L245, `cancel_reservation` L265, `retire_reserved` L281, `insert` L300, `get` L332, `get_mut` L337, `revision` L342, `bump_revision` L348, `remove` L360, `iter` L379
+  - `ReservedSlot` (`src/resource/table.rs:405`): `insert` L407
+- `impl Trait for Type`:
+  - `fmt::Debug for EngineCache` (`src/resource/ledger.rs:267`): `fmt`
+  - `Evictable for NoPins` (`src/resource/ledger.rs:327`): `can_evict`
+  - `Evictable for F` (`src/resource/ledger.rs:333`): `can_evict`
+  - `fmt::Debug for ResourceLedger` (`src/resource/ledger.rs:1022`): `fmt`
+  - `fmt::Debug for ResourceGrant` (`src/resource/ledger.rs:1380`): `fmt`
+  - `Drop for ResourceGrant` (`src/resource/ledger.rs:1444`): `drop`
+  - `fmt::Debug for HeldGrant` (`src/resource/ledger.rs:1462`): `fmt`
+  - `Default for ResourceBudget` (`src/resource/mod.rs:97`): `default`
+  - `Drop for ReservedSlot` (`src/resource/table.rs:415`): `drop`
+- Phụ thuộc: `error`, `memory`
+- Được dùng bởi: `gpu`, `graphics`, `headless`, `offscreen`, `platform`, `runtime`
+- Test đơn vị trong module (`#[test]`): 63
+- Test tích hợp (`tests/`):
+  - `resource_snapshot.rs` (theo tên; 4 test)
+  - `api_hygiene.rs` (theo import; 18 test)
+  - `budget.rs` (theo import; 11 test)
+  - `budget_final.rs` (theo import; 4 test)
+  - `budget_peak.rs` (theo import; 1 test)
+  - `budget_slots.rs` (theo import; 6 test)
+  - `budget_total.rs` (theo import; 3 test)
+  - `image.rs` (theo import; 8 test)
+  - `lifecycle.rs` (theo import; 6 test)
+  - `multi_layer_budget.rs` (theo import; 4 test)
+  - `text_color.rs` (theo import; 20 test)
+  - `texture_context.rs` (theo import; 5 test)
+
+## runtime
+
+- Hiển thị: `mod` (nội bộ)
+- Trách nhiệm: Runtime dùng chung cho mọi backend (cửa sổ winit, headless): hẹn giờ, vòng lặp, input. Không biết `winit`/`wgpu`. Đồng hồ và `Instant` nằm ở module lá `crate::time` (ADR 0018 QĐ-2) để `profile`, mà runtime dùng, cũng lấy được mà không tạo vòng phụ thuộc.
+- Tệp:
+  - `src/runtime/clipboard.rs`: Clipboard: văn bản (ADR 0016 QĐ-8) và đọc danh sách tệp. Kiểu lỗi, giới hạn byte, cổng cử chỉ người dùng + focus và logic áp lệnh sau `App::event`. Hàm thuần, không biết `winit` hay clipboard của hệ điều hành: phần gọi OS nằm ở `platform`, headless dùng clipboard trong bộ nhớ, nên mọi quy tắc test được trên mọi nền.
+  - `src/runtime/conformance.rs` (test-only): App và chuỗi sự kiện chuẩn dùng chung cho test "đường cửa sổ mô phỏng" và "headless" nhận cùng một chuỗi sự kiện.
+  - `src/runtime/context.rs`: `Context`: công cụ ứng dụng dùng trong `App::event`. Không biết `winit`.
+  - `src/runtime/event.rs`: Sự kiện nền tảng theo kiểu của Pavo, `App` và cấu hình cửa sổ. Không biết `winit`.
+  - `src/runtime/frame.rs`: Kết quả của MỘT khung vẽ (kiểu dữ liệu thuần, không biết wgpu): runtime báo cho ứng dụng bằng `PlatformEvent::Frame`; phép ánh xạ từ kết quả GPU nằm ở `gpu/frame.rs`.
+  - `src/runtime/gpu_recovery.rs`: Máy trạng thái tự phục hồi GPU: lúc nào thử tạo lại bộ vẽ, lúc nào thôi. Thuần tính toán, không biết `wgpu` hay cửa sổ; thời gian do người gọi đưa vào.
+  - `src/runtime/input.rs`: Input thô theo kiểu của Pavo (không lộ `winit`). Vị trí và delta cuộn tính bằng dp.
+  - `src/runtime/loop_state.rs`: Trạng thái vòng lặp (khi nào xin khung mới), lệnh của ứng dụng và hẹn giờ đến hạn. Không biết `winit`: test bằng bộ đếm khung mà không cần cửa sổ.
+  - `src/runtime/mod.rs`: (gốc module, mô tả ở trên)
+  - `src/runtime/resources.rs`: `ResourceService`: seam giữa `Context` và bộ vẽ giữ texture của ứng dụng. Chỉ kiểu dữ liệu thuần, không biết GPU: `gpu` (đường cửa sổ) và `headless` cài trait này. Lưới 3D (ADR 0020 QĐ-4) đi cùng đường.
+  - `src/runtime/resources/tests.rs` (test-only): (test đơn vị)
+  - `src/runtime/scheduler.rs`: Hẹn giờ một lần theo deadline. Thuần `std`, không biết winit; chỉ dùng trong luồng vòng lặp.
+  - `src/runtime/title.rs`: Tiêu đề cửa sổ: lọc chuỗi không tin cậy và quyết định "đổi thì áp". Hàm thuần, không biết `winit`, nên test không cần cửa sổ.
+  - `src/runtime/window.rs`: Khung cửa sổ, lệnh cửa sổ do ứng dụng gửi (thanh tiêu đề tự vẽ) và theme của hệ thống. Không biết `winit`.
+- API (mục `pub` cấp tệp gốc `src/runtime/mod.rs`):
+  - mod: `clipboard` [L5](../crates/pavo-engine/src/runtime/mod.rs#L5), `conformance` [L7](../crates/pavo-engine/src/runtime/mod.rs#L7) (test-only), `context` [L8](../crates/pavo-engine/src/runtime/mod.rs#L8), `event` [L9](../crates/pavo-engine/src/runtime/mod.rs#L9), `frame` [L10](../crates/pavo-engine/src/runtime/mod.rs#L10), `gpu_recovery` [L11](../crates/pavo-engine/src/runtime/mod.rs#L11), `input` [L12](../crates/pavo-engine/src/runtime/mod.rs#L12), `loop_state` [L13](../crates/pavo-engine/src/runtime/mod.rs#L13), `resources` [L14](../crates/pavo-engine/src/runtime/mod.rs#L14), `scheduler` [L15](../crates/pavo-engine/src/runtime/mod.rs#L15), `title` [L16](../crates/pavo-engine/src/runtime/mod.rs#L16), `window` [L17](../crates/pavo-engine/src/runtime/mod.rs#L17)
+- Re-export ở lib.rs: `FrameOutcome`, `RetryReason`, `clipboard`, `input`, `scheduler`
+- Phương thức (`impl Type`):
+  - `EventOrigin` (`src/runtime/clipboard.rs:171`): `of` L173
+  - `Context` (`src/runtime/context.rs:58`): `new` L60, `service` L84, `into_commands` L94
+  - `Context` (`src/runtime/context.rs:103`): `request_redraw` L105, `proxy` L110, `request_redraw_after` L116, `request_redraw_at` L121, `set_timer_after` L126, `set_timer_at` L131, `cancel_timer` L136, `set_redraw_mode` L141, `safe_area_insets` L154, `system_theme` L167, `resource_stats` L174, `set_budget` L181, `create_texture` L220, `update_texture` L246, `destroy_texture` L275, `create_quads` L299, `update_quads` L310, `set_quad_colors` L321, `set_quad_edges` L339, `destroy_quads` L350, `texture_info` L369, `texture_status` L387, `create_mesh` L434, `destroy_mesh` L447, `mesh_status` L458, `max_texture_dimension` L474, `create_texture_blocking` L497, `update_texture_blocking` L532, `frame_stats` L548, `frame_attempt_id` L556, `set_profile_level` L562, `exit` L567, `draw` L575, `clear` L580, `set_cursor` L585, `set_title` L601, `window_command` L610, `set_ime_cursor_area` L620, `set_ime_allowed` L650, `set_clipboard_text` L670, `request_clipboard_text` L736, `request_clipboard_files` L780, `measure_text` L785, `layout_text` L804, `load_font` L823, `font_by_name` L830, `system_font` L865, `is_monospace` L871, `set_generic` L877, `set_font_config` L883, `text_generation` L912, `register_cache` L1011, `unregister_cache` L1017, `set_cache_weight` L1023, `try_reserve` L1028, `release` L1033, `report_cache` L1038, `cache_quota` L1043, `memory_profile` L1048, `set_memory_profile` L1056, `memory_pressure` L1061, `memory_stats` L1066
+  - `WindowConfig` (`src/runtime/event.rs:96`): `new` L109, `with_title` L126, `with_size` L136, `with_msaa` L156, `with_frame` L172, `with_min_size` L196, `with_resizable` L218, `with_icon` L244, `with_pinch` L267, `with_app_id` L292, `check` L298
+  - `PlatformEvent` (`src/runtime/event.rs:966`): `key` L1010, `key_with_physical` L1044, `resized` L1073, `safe_area_changed` L1087, `system_theme_changed` L1100, `pointer_moved` L1116, `pointer_button` L1134, `scroll` L1159, `ime_preedit` L1174, `texture_status` L1191, `pinch` L1209, `files_hovered` L1226, `files_dropped` L1239, `with_text` L1266
+  - `FrameOutcome` (`src/runtime/frame.rs:51`): `wants_redraw` L53, `into_failure` L58, `should_report` L63
+  - `GpuRecovery` (`src/runtime/gpu_recovery.rs:63`): `lost` L65, `next_attempt` L83, `due` L95, `restored` L110, `failed` L123, `abandon` L143, `nudge` L155, `suspend` L162, `is_suspended` L167, `resume` L173
+  - `ScrollDelta` (`src/runtime/input.rs:62`): `lines` L71, `points` L83
+  - `Modifiers` (`src/runtime/input.rs:122`): `new` L133, `with_shift` L144, `with_ctrl` L151, `with_alt` L158, `with_logo` L165
+  - `PhysicalKey` (`src/runtime/input.rs:625`): `us_layout_for_char` L629, `for_named` L690, `guess_from_logical` L745
+  - `TextDedup` (`src/runtime/input.rs:854`): `accept_key` L855, `accept_ime` L859, `key_released` L864, `may_drop_key_text` L871
+  - `LoopState` (`src/runtime/loop_state.rs:98`): `apply` L101, `admit_redraw` L123, `frame_attempted` L139, `frame_refused` L157, `app_released` L204, `set_window_size` L213, `surface_renewed` L241, `held_until` L248, `take_held_redraw` L253, `leave` L260, `is_leaving` L265, `has_exited` L270, `is_continuous` L274, `wants_continuous_frame` L278, `set_surface_stalled` L286, `is_hidden` L291, `set_occluded` L297, `set_minimized` L310, `set_suspended` L317, `is_suspended` L327, `memory_pressure` L342, `hidden_wakeup` L355, `alarm_deadline` L365, `sync_hidden` L409
+  - `Scheduler` (`src/runtime/scheduler.rs:30`): `new` L32, `after` L37, `at` L45, `cancel` L59, `next_deadline` L78, `peek` L84, `pop_next` L95, `issued` L103, `take_due` L108, `len` L125, `is_empty` L130
+  - `Timers` (`src/runtime/scheduler.rs:151`): `after` L152, `at` L163, `cancel` L169, `next_deadline` L174, `peek` L179, `pop_next` L184, `issued` L190, `take_due` L196, `fire` L201
+  - `Proxy` (`src/runtime/scheduler.rs:251`): `new` L252, `wake` L332, `request_redraw` L337, `device_lost` L342, `gpu_done` L348, `stop` L355, `stop_requested` L369, `take` L374, `close` L385
+  - `WindowCommand` (`src/runtime/window.rs:103`): `show_menu` L114
+- `impl Trait for Type`:
+  - `fmt::Display for ClipboardError` (`src/runtime/clipboard.rs:87`): `fmt`
+  - `std::error::Error for ClipboardError` (`src/runtime/clipboard.rs:106`): (không có `fn`)
+  - `ClipboardBackend for MemoryClipboard` (`src/runtime/clipboard.rs:136`): `get_text`, `set_text`
+  - `fmt::Debug for PendingWrite` (`src/runtime/clipboard.rs:151`): `fmt`
+  - `Shareable for T` (`src/runtime/resources.rs:17`): (không có `fn`)
+  - `Shareable for T` (`src/runtime/resources.rs:22`): (không có `fn`)
+  - `ResourceService for LostGpu` (`src/runtime/resources.rs:134`): `create_texture`, `update_texture`, `destroy_texture`, `texture_info`, `texture_status`, `max_texture_dimension`, `create_quads`, `update_quads`, `set_quad_colors`, `set_quad_edges`, `destroy_quads`, `create_texture_blocking`, `update_texture_blocking`, `create_mesh`, `destroy_mesh`, `mesh_status`
+  - `std::fmt::Debug for Proxy` (`src/runtime/scheduler.rs:236`): `fmt`
+- Phụ thuộc: `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `text`, `time`
+- Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`
+- Test đơn vị trong module (`#[test]`): 106
+- Test tích hợp (`tests/`):
+  - `api_hygiene.rs` (theo import; 18 test)
+  - `headless.rs` (theo import; 8 test)
+  - `headless_clipboard.rs` (theo import; 7 test)
+  - `headless_script.rs` (theo import; 21 test)
+  - `web_map.rs` (theo import; 23 test)
+  - `web_map_3d.rs` (theo import; 22 test)
+
+## text
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Đo và dàn chữ bằng cosmic-text. Kiểu của cosmic-text không lộ ra ngoài module này và `render`.
+- Tệp:
+  - `examples/term_grid_bench/workload.rs` (test-only): Tải giả lập lưới terminal cho `term_grid_bench`: chỉ dùng `std`, tất định (không ngẫu nhiên thật).
+  - `src/text/bench_draw.rs` (test-only): Bench CPU của đường VẼ chữ (`spans_for_draw` + `layout_spans`, đúng như bộ vẽ GPU gọi) trên tải lưới terminal của ví dụ `term_grid_bench`, ở scale tuỳ ý (API công khai chỉ dàn ở scale 1).
+  - `src/text/bench_first_use.rs` (test-only): Bench CPU: chi phí LẦN ĐẦU dùng từng độ đậm/kiểu nghiêng, có và không có ký tự phải lấy từ font dự phòng.
+  - `src/text/cache.rs`: Bộ nhớ đệm các bố cục đã shape: LRU bảng băm (vùng chính) cộng vùng thử nhỏ cho chuỗi thấy lần đầu khi đã đầy; giới hạn tổng theo số mục và theo byte thật; tra cứu không cấp phát. Gắn sổ cái bộ nhớ (ADR 0017 QĐ-12) thì đặt trước byte trước khi lưu mục, tự đuổi LRU khi bị từ chối, và vẫn bị từ chối thì không lưu.
+  - `src/text/cache_tests.rs` (test-only): Test bộ nhớ đệm layout: tương đương hành vi bản cũ (`Vec` tuyến tính), LRU, giới hạn byte, khoá, vùng thử và bộ lọc "đã thấy" chống chuỗi dùng một lần.
+  - `src/text/caret.rs`: Caret, hit test và vùng chọn tính từ glyph đã dàn của một `TextLayout` (cosmic-text không có caret theo affinity dùng được).
+  - `src/text/caret/direction_trial.rs` (test-only): Bản thử (chỉ test, không có API) cho `TextDirection` của ADR 0016 QĐ-15: ép hướng đoạn với cosmic-text 0.19 bằng LRM/RLM chèn vào BẢN SAO nội bộ của từng dòng cứng, rồi đưa bảng điểm dừng về chỉ số của chuỗi gốc. Con trỏ, `hit_test` và vùng chọn chạy bằng mã thật trên bảng đó.
+  - `src/text/color.rs`: Nhận biết glyph màu mà swash KHÔNG vẽ được: COLR v1 và SVG. Swash chỉ hỗ trợ COLR v0, CBDT/sbix (bitmap); với COLR v1/SVG nó trả ảnh mặt nạ của glyph nền (hoặc rỗng), tức là một hình đơn sắc sai, im lặng. Ta tự đọc hai bảng (chỉ đọc, kiểm biên, không `unsafe`) để biết glyph thuộc loại nào: COLR v1 vẽ bằng `colr.rs`, SVG đếm là "không hỗ trợ" thay vì vẽ sai.
+  - `src/text/colr.rs`: Vẽ glyph COLR v1 (cây paint: gradient, biến đổi, trộn lớp) thành ảnh RGBA8 đã nhân alpha, trên CPU. Swash chỉ vẽ COLR v0. Ở đây `skrifa` (cosmic-text re-export) đi cây paint, `zeno` (swash re-export) tô mặt nạ của từng hình.
+  - `src/text/colr/graph_tests.rs` (test-only): Test giới hạn của `colr.rs` trên cây paint dựng tay: bộ đi thử phải đi như `skrifa`, và công phải bị chặn. Kiểm bằng số bước và số đơn vị công, không bằng thời gian.
+  - `src/text/colr/real_font_tests.rs` (test-only): Quét một font COLR v1 thật (không có trong repo). Đường dẫn font ở `PAVO_COLRV1_FONT`. `PAVO_COLRV1_OUT` (tuỳ chọn) là thư mục nhận ảnh PNG để so với một bộ vẽ khác. Chạy bản release, một luồng:
+  - `src/text/colr/test_font.rs` (test-only): Dựng bảng COLR v1 tuỳ ý cho test, rồi ghép vào `PavoTestColrV1Paint.ttf`. Mọi offset trong bảng paint tính từ đầu paint chứa nó, nên một cây paint là một dãy byte ghép được; hai nhánh trỏ cùng một chỗ cho cây lớn theo cấp số nhân.
+  - `src/text/colr/walk.rs`: Đi thử cây paint COLR v1 để đếm số bước mà `skrifa` 0.40 sẽ đi, TRƯỚC khi giao cây cho nó.
+  - `src/text/colr_tests.rs` (test-only): Test glyph COLR v1 không có bản ghi v0 (cấu trúc của bản COLRv1 của Noto Color Emoji), vẽ bằng `colr.rs`. Font thử: `tests/fonts/synth_color_fonts.py`, mỗi ký tự một tính năng của cây paint.
+  - `src/text/fallback.rs`: Danh sách font dự phòng của app và bảng tên họ font dùng chung.
+  - `src/text/font.rs`: Nạp font, họ generic, cấu hình font và ngân sách byte font.
+  - `src/text/footprint.rs`: Kế toán bộ nhớ THẬT của một bố cục chữ (ADR 0017 QĐ-13): cộng dung lượng các vùng nhớ bố cục giữ, đọc từ chính dữ liệu (dung lượng `Vec` của dòng, glyph đã shape, glyph đã dàn, điểm dừng caret, độ dài chuỗi), cộng phần đầu `Arc` và một phụ phí cố định mỗi khối cấp phát.
+  - `src/text/generation_tests.rs` (test-only): Test thế hệ chữ (`TextSystem::generation`): tăng đơn điệu, tăng đúng ở các điểm đổi font, không tăng khi chỉ đo/vẽ/đổi scale/đuổi cache, và đột biến (bỏ một điểm tăng) làm test đỏ.
+  - `src/text/layout.rs`: Bố cục chữ: span, lỗi, `TextLayout` và các đường đo/dàn (có bộ nhớ đệm).
+  - `src/text/mod.rs`: (gốc module, mô tả ở trên)
+  - `src/text/nesting.rs`: Chặn glyph bắt bộ vẽ làm quá nhiều việc TRƯỚC khi giao cho swash: glyph ghép lồng nhau và chương trình con CFF lồng nhau.
+  - `src/text/nesting/cff.rs`: Đếm công của một charstring CFF hoặc CFF2 trước khi giao cho swash.
+  - `src/text/nesting/cff_tests.rs` (test-only): Test của `nesting/cff.rs`: font CFF và CFF2 bắt bộ vẽ làm quá nhiều việc phải bị từ chối, font thường thì không.
+  - `src/text/nesting/fuzz_tests.rs` (test-only): Đối chiếu bộ đếm CFF với bộ vẽ thật trên font ngẫu nhiên có hạt giống.
+  - `src/text/nesting/test_cff.rs` (test-only): Dựng bảng CFF và CFF2 nhỏ cho test, với charstring, chương trình con, Font DICT và vùng biến thiên tuỳ ý.
+  - `src/text/nesting/test_font.rs` (test-only): Dựng font `glyf` nhỏ cho test: thay các bảng glyph của `PavoTestColrV0.ttf` bằng glyph dựng tay. Font gốc không có `fpgm`/`prep`, nên hinting mặc định là bộ tự động (nó vẽ thêm glyph mẫu của hệ chữ). [`Font::cff`] đổi nét sang CFF.
+  - `src/text/nesting/tests.rs` (test-only): (test đơn vị)
+  - `src/text/raster.rs`: Glyph đã dàn và rasterize glyph (swash; COLR v1 ở `colr.rs`).
+  - `src/text/report.rs`: Báo cáo glyph (thiếu/dự phòng) và bộ đếm của hệ thống chữ.
+  - `src/text/shaping.rs`: Shaping (cosmic-text): dựng `Buffer` từ văn bản, kiểu và span.
+  - `src/text/style.rs`: Kiểu chữ và quy đổi cỡ chữ (dp).
+  - `src/text/tests.rs` (test-only): (test đơn vị)
+  - `src/text/weight_tests.rs` (test-only): Đậm/nghiêng và họ font của span: chọn face theo `TextStyle` và span, face thiếu, font dự phòng, bộ nhớ đệm.
+  - `src/text/zoom.rs`: Đặt glyph của đoạn chữ có mức phóng (`geometry::Zoom`): bố cục ở cỡ gốc, ảnh glyph ở cỡ của `detail`, vị trí và cỡ trên màn theo `factor`.
+- API (mục `pub` cấp tệp gốc `src/text/mod.rs`):
+  - struct: `TextSystem` [L49](../crates/pavo-engine/src/text/mod.rs#L49)
+  - `pub use`: `Affinity` [L27](../crates/pavo-engine/src/text/mod.rs#L27), `CaretPosition` [L27](../crates/pavo-engine/src/text/mod.rs#L27), `DEFAULT_MAX_FONT_BYTES` [L33](../crates/pavo-engine/src/text/mod.rs#L33), `FontConfig` [L33](../crates/pavo-engine/src/text/mod.rs#L33), `FontFamily` [L33](../crates/pavo-engine/src/text/mod.rs#L33), `FontId` [L33](../crates/pavo-engine/src/text/mod.rs#L33), `FontMode` [L33](../crates/pavo-engine/src/text/mod.rs#L33), `FontStyle` [L40](../crates/pavo-engine/src/text/mod.rs#L40), `FontWeight` [L40](../crates/pavo-engine/src/text/mod.rs#L40), `GlyphReport` [L39](../crates/pavo-engine/src/text/mod.rs#L39), `MAX_FONTS` [L33](../crates/pavo-engine/src/text/mod.rs#L33), `MAX_FONT_DP` [L40](../crates/pavo-engine/src/text/mod.rs#L40), `Span` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `TextAlign` [L40](../crates/pavo-engine/src/text/mod.rs#L40), `TextLayout` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `TextLayoutError` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `TextStats` [L39](../crates/pavo-engine/src/text/mod.rs#L39), `TextStyle` [L40](../crates/pavo-engine/src/text/mod.rs#L40)
+- Phương thức (`impl Type`):
+  - `TextLayout` (`src/text/caret.rs:232`): `caret_rect` L318, `hit_test` L352, `selection_rects` L413
+  - `FontConfig` (`src/text/font.rs:108`): `with_fallback` L111, `with_mode` L118
+  - `TextSystem` (`src/text/font.rs:255`): `load_font` L265, `system_font` L333, `is_monospace` L417, `font_by_name` L429, `set_generic` L463, `set_font_config` L499, `font_config` L533, `set_font_byte_budget` L539, `font_byte_budget` L551
+  - `Span` (`src/text/layout.rs:52`): `new` L54, `with_size` L67, `with_color` L74, `with_weight` L81, `with_style` L88, `with_family` L111
+  - `TextLayout` (`src/text/layout.rs:197`): `glyph_report` L199, `size` L206, `line_count` L211, `line_baselines` L231
+  - `TextSystem` (`src/text/layout.rs:390`): `measure` L397, `layout_text` L595
+  - `TextSystem` (`src/text/mod.rs:89`): `new` L123, `deterministic` L153, `with_font_data` L169
+  - `TextSystem` (`src/text/report.rs:82`): `stats` L84, `validate` L94
+  - `TextStyle` (`src/text/style.rs:50`): `new` L52, `with_max_width` L65, `with_family` L72, `with_weight` L79, `with_style` L86, `with_align` L93, `wrapped` L101, `family` L108
+  - `FontWeight` (`src/text/style.rs:131`): `new` L157, `value` L168
+- `impl Trait for Type`:
+  - `Hasher for FxHasher` (`src/text/cache.rs:70`): `write`, `write_u8`, `write_u32`, `write_u64`, `write_usize`, `finish`
+  - `Hasher for PassThrough` (`src/text/cache.rs:111`): `write`, `write_u64`, `finish`
+  - `Default for ScanResistantCache` (`src/text/cache.rs:672`): `default`
+  - `ColorPainter for Recorder` (`src/text/colr.rs:431`): `push_transform`, `pop_transform`, `push_clip_glyph`, `push_clip_box`, `pop_clip`, `fill`, `push_layer`, `pop_layer`
+  - `OutlinePen for PathPen` (`src/text/colr.rs:582`): `move_to`, `line_to`, `quad_to`, `curve_to`, `close`
+  - `Fallback for AppFallback` (`src/text/fallback.rs:22`): `common_fallback`, `forbidden_fallback`, `script_fallback`
+  - `fmt::Display for TextLayoutError` (`src/text/layout.rs:144`): `fmt`
+  - `std::error::Error for TextLayoutError` (`src/text/layout.rs:159`): (không có `fn`)
+- Phụ thuộc: `error`, `geometry`, `memory`, `text_index`
+- Được dùng bởi: `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
+- Test đơn vị trong module (`#[test]`): 216
+- Test tích hợp (`tests/`):
+  - `text_align.rs` (theo tên; 10 test)
+  - `text_bidi.rs` (theo tên; 15 test)
+  - `text_bidi_marks.rs` (theo tên; 4 test)
+  - `text_caret.rs` (theo tên; 15 test)
+  - `text_cjk.rs` (theo tên; 5 test)
+  - `text_color.rs` (theo tên; 20 test)
+  - `text_layout.rs` (theo tên; 12 test)
+  - `text_line_breaks.rs` (theo tên; 6 test)
+  - `text_pin.rs` (theo tên; 1 test)
+  - `text_rtl_golden.rs` (theo tên; 2 test)
+  - `text_scripts.rs` (theo tên; 7 test)
+  - `text_spans_render.rs` (theo tên; 3 test)
+  - `text_system_font.rs` (theo tên; 4 test)
+  - `alpha_pixels.rs` (theo import; 11 test)
+  - `budget.rs` (theo import; 11 test)
+  - `budget_peak.rs` (theo import; 1 test)
+  - `clip.rs` (theo import; 13 test)
+  - `font_resolution.rs` (theo import; 24 test)
+  - `hardening_repro.rs` (theo import; 16 test)
+  - `hardening_repro2.rs` (theo import; 10 test)
+  - `lifecycle.rs` (theo import; 6 test)
+  - `limits.rs` (theo import; 6 test)
+  - `multi_layer_budget.rs` (theo import; 4 test)
+  - `offscreen.rs` (theo import; 30 test)
+  - `release_paths.rs` (theo import; 1 test)
+  - `resource_snapshot.rs` (theo import; 4 test)
+  - `viewport_text.rs` (theo import; 4 test)
+  - `web_map.rs` (theo import; 23 test)
+  - `web_map_3d.rs` (theo import; 22 test)
+
+## text_index
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Chỉ số trong chuỗi: UTF-8 byte offset là chỉ số chuẩn (chuỗi do UI giữ); các hàm ở đây kiểm ranh giới ký tự/grapheme (UAX #29) và đổi qua lại giữa byte, char, grapheme và UTF-16.
+- Tệp: `src/text_index.rs`
+- API (mục `pub` cấp tệp gốc `src/text_index.rs`):
+  - enum: `Direction` [L40](../crates/pavo-engine/src/text_index.rs#L40), `TextIndexError` [L14](../crates/pavo-engine/src/text_index.rs#L14)
+  - fn: `byte_to_char` [L154](../crates/pavo-engine/src/text_index.rs#L154), `byte_to_grapheme` [L172](../crates/pavo-engine/src/text_index.rs#L172), `byte_to_utf16` [L190](../crates/pavo-engine/src/text_index.rs#L190), `char_to_byte` [L160](../crates/pavo-engine/src/text_index.rs#L160), `check_char_boundary` [L48](../crates/pavo-engine/src/text_index.rs#L48), `check_grapheme_boundary` [L59](../crates/pavo-engine/src/text_index.rs#L59), `grapheme_count` [L149](../crates/pavo-engine/src/text_index.rs#L149), `grapheme_to_byte` [L178](../crates/pavo-engine/src/text_index.rs#L178), `is_grapheme_boundary` [L78](../crates/pavo-engine/src/text_index.rs#L78), `next_grapheme` [L88](../crates/pavo-engine/src/text_index.rs#L88), `prev_grapheme` [L99](../crates/pavo-engine/src/text_index.rs#L99), `utf16_to_byte` [L196](../crates/pavo-engine/src/text_index.rs#L196), `word_boundary` [L113](../crates/pavo-engine/src/text_index.rs#L113)
+- `impl Trait for Type`:
+  - `fmt::Display for TextIndexError` (`src/text_index.rs:25`): `fmt`
+  - `std::error::Error for TextIndexError` (`src/text_index.rs:36`): (không có `fn`)
+- Phụ thuộc: (không module nào trong crate)
+- Được dùng bởi: `text`
+- Test đơn vị trong module (`#[test]`): 2
+- Test tích hợp (`tests/`):
+  - `text_index.rs` (theo tên; 9 test)
+  - `text_bidi.rs` (theo import; 15 test)
+  - `text_bidi_marks.rs` (theo import; 4 test)
+  - `text_caret.rs` (theo import; 15 test)
+  - `text_cjk.rs` (theo import; 5 test)
+  - `text_line_breaks.rs` (theo import; 6 test)
+  - `text_scripts.rs` (theo import; 7 test)
+
+## time
+
+- Hiển thị: `pub mod`
+- Trách nhiệm: Đồng hồ cho vòng lặp và scheduler. Thuần `std` (cộng `web-time` trên `wasm32`), không biết winit.
+- Tệp: `src/time.rs`
+- API (mục `pub` cấp tệp gốc `src/time.rs`):
+  - struct: `ManualClock` [L40](../crates/pavo-engine/src/time.rs#L40), `SystemClock` [L30](../crates/pavo-engine/src/time.rs#L30)
+  - trait: `Clock` [L23](../crates/pavo-engine/src/time.rs#L23)
+  - `pub use`: `Instant` [L16](../crates/pavo-engine/src/time.rs#L16), `Instant` [L20](../crates/pavo-engine/src/time.rs#L20)
+- Phương thức (`impl Type`):
+  - `ManualClock` (`src/time.rs:45`): `new` L47, `advance` L55
+- `impl Trait for Type`:
+  - `Clock for SystemClock` (`src/time.rs:32`): `now`
+  - `Default for ManualClock` (`src/time.rs:60`): `default`
+  - `Clock for ManualClock` (`src/time.rs:66`): `now`
+- Phụ thuộc: (không module nào trong crate)
+- Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
+- Test đơn vị trong module (`#[test]`): 4
+- Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
+
+## Shader (WGSL)
+
+Mọi tệp `.wgsl` dưới `src/`. Mô tả: đoạn đầu chú thích `//` đầu tệp. Điểm vào: hàm ngay sau `@vertex`, `@fragment` hoặc `@compute`. Dùng bởi: mỗi `include_str!` trỏ tới tệp (đường dẫn tính từ tệp `.rs` chứa nó), kèm `fn`/`const` bao quanh; một module shader có thể ghép nhiều tệp (`concat!`).
+
+- [`src/gpu/blit.wgsl`](../crates/pavo-engine/src/gpu/blit.wgsl): Ghép texture viewport lên khung: quad 1:1, lấy mẫu RGBA. Mọi giá trị ở pixel vật lý.
+  - Điểm vào: `vs_main` (vertex, L25), `fs_main` (fragment, L37)
+  - Dùng bởi (`include_str!`): `src/gpu/clip/pipelines.rs:130` `ClipPipelines::ensure`; `src/gpu/targets.rs:191` `TargetPool::ensure_pipeline`; `src/gpu/clip/pipelines/tests.rs:36` `clipped_sources_replace_exactly_one_entry` (test-only); `src/gpu/pipeline_tests.rs:295` `pipelines_in_pass` (test-only)
+- [`src/gpu/clear.wgsl`](../crates/pavo-engine/src/gpu/clear.wgsl): Xoá một vùng của đích về màu xoá (đường P, `gpu/partial.rs`): quad phủ cả đích, scissor chọn vùng, pipeline không trộn.
+  - Điểm vào: `vs_clear` (vertex, L12), `fs_clear` (fragment, L17)
+  - Dùng bởi (`include_str!`): `src/gpu/partial.rs:297` `ClearKit::new`
+- [`src/gpu/clip.wgsl`](../crates/pavo-engine/src/gpu/clip.wgsl): (không có chú thích đầu tệp)
+  - Điểm vào: `fs_clipped` (fragment, L35)
+  - Dùng bởi (`include_str!`): `src/gpu/clip/pipelines.rs:36` `clipped_source`; `src/gpu/clip/pipelines/tests.rs:8` `CLIP` (test-only)
+- [`src/gpu/compose.wgsl`](../crates/pavo-engine/src/gpu/compose.wgsl): Lệnh ghép của lớp có `Backdrop` (ADR 0019 QĐ-3 bước 4) và của lớp không `Backdrop` có đuôi bộ lọc. Nối sau `filter.wgsl`. Mọi toạ độ là pixel vật lý trong đích của lệnh ghép; mọi màu tuyến tính premultiplied. Texture chỉ đọc bằng `textureLoad` có kiểm biên.
+  - Điểm vào: `vs_backdrop` (vertex, L33), `fs_backdrop` (fragment, L99), `fs_backdrop_solid` (fragment, L112), `fs_compose` (fragment, L133)
+  - Dùng bởi (`include_str!`): `src/gpu/compose.rs:25` `WGSL`
+- [`src/gpu/effect.wgsl`](../crates/pavo-engine/src/gpu/effect.wgsl): Pass hiệu ứng của lớp: tam giác phủ cả đích, đọc nguồn bằng `textureLoad` (texel nguyên, không sampler). Mọi giá trị là premultiplied tuyến tính; texel ngoài nguồn là 0.
+  - Điểm vào: `vs_main` (vertex, L24), `fs_blur` (fragment, L40), `fs_shift` (fragment, L52), `fs_down` (fragment, L64), `fs_up` (fragment, L78), `fs_merge` (fragment, L98), `fs_color_matrix` (fragment, L133), `fs_noise` (fragment, L138)
+  - Dùng bởi (`include_str!`): `src/gpu/effect_draw.rs:29` `WGSL`
+- [`src/gpu/filter.wgsl`](../crates/pavo-engine/src/gpu/filter.wgsl): Bộ lọc nội dung `ColorMatrix`, `Noise` và mặt nạ hình của lớp (ADR 0019 QĐ-6). Nối trước `compose.wgsl` và `effect.wgsl`: một định nghĩa cho pass ghép và pass riêng. Mọi màu tuyến tính premultiplied.
+  - Điểm vào: (không có; chỉ được ghép vào module khác)
+  - Dùng bởi (`include_str!`): `src/gpu/compose.rs:25` `WGSL`; `src/gpu/effect_draw.rs:29` `WGSL`; `src/gpu/pipeline.rs:425` `LAYER_WGSL` (test-only)
+- [`src/gpu/glyph_stretch.wgsl`](../crates/pavo-engine/src/gpu/glyph_stretch.wgsl): Lấy mẫu ảnh glyph kéo giãn (chữ có mức phóng), ghép trước `text.wgsl` và `text_color.wgsl` (`gpu/text_render.rs`). `rect`: vùng uv của quad, là ô của glyph trong atlas nới mỗi phía `max(texels, 1)` texel (`Stretch::pad`); `texels`: số texel mỗi pixel khung. Ngoài ô là trong suốt, nên glyph bên cạnh trong atlas không lẫn vào.
+  - Điểm vào: (không có; chỉ được ghép vào module khác)
+  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:21` `TEXT_WGSL`; `src/gpu/text_render.rs:25` `TEXT_COLOR_WGSL`
+- [`src/gpu/image.wgsl`](../crates/pavo-engine/src/gpu/image.wgsl): Quad ảnh của ứng dụng (`gpu/image.rs`). Mọi giá trị ở pixel vật lý hoặc texel; quad đã cắt theo clip trên CPU.
+  - Điểm vào: `vs_image` (vertex, L31), `fs_image` (fragment, L45)
+  - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:520`; `src/gpu/clip/pipelines/tests.rs:38` `clipped_sources_replace_exactly_one_entry` (test-only); `src/gpu/image/tests.rs:392` `the_shader_uses_the_same_nearest_bias` (test-only); `src/gpu/pipeline.rs:649` `image_fragment_reads_no_interpolated_varying` (test-only)
+- [`src/gpu/layer.wgsl`](../crates/pavo-engine/src/gpu/layer.wgsl): Ghép target của một lớp có hình lên cha: `(o · M · C) over B`. Nối sau `filter.wgsl`, nơi định nghĩa mặt nạ `shape_mask`. Mọi giá trị ở pixel vật lý trong đích của lệnh ghép.
+  - Điểm vào: `vs_main` (vertex, L26), `fs_main` (fragment, L38)
+  - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:425` `LAYER_WGSL` (test-only)
+- [`src/gpu/paint_rect.wgsl`](../crates/pavo-engine/src/gpu/paint_rect.wgsl): Hình chữ nhật tô gradient. Ghép SAU `rect.wgsl` trong cùng module (`pipeline.rs`): dùng lại `CORNERS` và `rounded_box_distance`. Gradient không đổi `rect.wgsl` và pipeline màu đặc; một lần sửa sau đó đổi `fs_main` của `rect.wgsl` (toạ độ từ tâm pixel), không đổi hai mục dùng lại này. Hình có cạnh dưới 1 px dùng lại `is_thin`, `thin_cover` và `thin_inner_share`.
+  - Điểm vào: `vs_paint` (vertex, L34), `fs_paint` (fragment, L105)
+  - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:221` `PAINT_RECT_WGSL`; `src/gpu/pipeline.rs:279` `PATH_WGSL`; `src/gpu/pipeline.rs:594` `paint_fragment_reads_no_interpolated_varying` (test-only)
+- [`src/gpu/path.wgsl`](../crates/pavo-engine/src/gpu/path.wgsl): Path 2D. Ghép SAU `rect.wgsl` và `paint_rect.wgsl` trong cùng module (`pipeline.rs`): dùng lại `paint_words` (buffer paint của lớp, cùng layout bind group với pipeline gradient) và `paint_f32`.
+  - Điểm vào: `vs_path` (vertex, L24), `fs_path` (fragment, L32)
+  - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:280` `PATH_WGSL`
+- [`src/gpu/quads.wgsl`](../crates/pavo-engine/src/gpu/quads.wgsl): Nhóm tứ giác giữ trên GPU, vẽ qua camera 2D (ADR 0023, `gpu/quads.rs`). Kết quả ở pixel vật lý.
+  - Điểm vào: `vs_quads` (vertex, L70), `fs_quads` (fragment, L200)
+  - Dùng bởi (`include_str!`): `src/gpu/quads.rs:749` `EDGES_WGSL`; `src/gpu/quads.rs:763` `create_quad_group_pipeline`; `src/gpu/quads/margin_tests.rs:278` `the_single_sample_margin_draws_fewer_fragments`; `src/gpu/clip/pipelines/tests.rs:39` `clipped_sources_replace_exactly_one_entry` (test-only)
+- [`src/gpu/quads_edges.wgsl`](../crates/pavo-engine/src/gpu/quads_edges.wgsl): Viền chỉ ở một số cạnh của mỗi tứ giác (ADR 0023 mục 8). Nối sau `quads.wgsl`; chỉ dùng cho nhóm có buffer cạnh khi lệnh vẽ có viền.
+  - Điểm vào: `vs_quads_edges` (vertex, L30), `fs_quads_edges` (fragment, L63)
+  - Dùng bởi (`include_str!`): `src/gpu/quads.rs:749` `EDGES_WGSL`
+- [`src/gpu/rect.wgsl`](../crates/pavo-engine/src/gpu/rect.wgsl): Hình chữ nhật bo góc + viền bằng khoảng cách có dấu (SDF). Mọi giá trị ở pixel vật lý.
+  - Điểm vào: `vs_main` (vertex, L25), `fs_main` (fragment, L68)
+  - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:154` `create_rect_pipeline`; `src/gpu/pipeline.rs:221` `PAINT_RECT_WGSL`; `src/gpu/pipeline.rs:278` `PATH_WGSL`; `src/gpu/pipeline.rs:340` `SHADOW_WGSL`; `src/damage/tests.rs:57` `rect_raster_quad_matches_the_shader_expansion` (test-only); `src/gpu/backdrop_pass/tests.rs:161` `backdrop_shape_distance_matches_rect` (test-only); `src/gpu/clip/pipelines/tests.rs:7` `RECT` (test-only); `src/gpu/pipeline.rs:622` `rect_fragment_reads_no_interpolated_varying` (test-only)
+- [`src/gpu/scene3d.wgsl`](../crates/pavo-engine/src/gpu/scene3d.wgsl): Pass 3D (ADR 0020): lưới tam giác đặc, một đèn hướng và ánh sáng nền, màu tuyến tính. Mọi dữ liệu của vật đi trong bản ghi theo instance (`scene3d.rs`, `record`), nên pipeline không có bind group.
+  - Điểm vào: `vs_scene3d` (vertex, L40), `fs_scene3d` (fragment, L52)
+  - Dùng bởi (`include_str!`): `src/gpu/scene3d.rs:438` `create_pipeline`
+- [`src/gpu/scene_blit.wgsl`](../crates/pavo-engine/src/gpu/scene_blit.wgsl): Chép 1:1 `R` lên đích của khung khi đích không nhận `copy_texture_to_texture` (`gpu/scene_output.rs`): một tam giác phủ cả đích, pipeline không trộn.
+  - Điểm vào: `vs_blit` (vertex, L8), `fs_blit` (fragment, L16)
+  - Dùng bởi (`include_str!`): `src/gpu/scene_output.rs:81` `BlitKit::new`
+- [`src/gpu/shadow.wgsl`](../crates/pavo-engine/src/gpu/shadow.wgsl): Bóng giải tích của hình chữ nhật bo góc. Ghép SAU `rect.wgsl` trong cùng module (`pipeline.rs`): dùng lại `CORNERS` và `rounded_box_distance`. Bóng không đổi `rect.wgsl` và pipeline màu đặc; một lần sửa sau đó đổi `fs_main` của `rect.wgsl` (toạ độ từ tâm pixel), không đổi hai mục dùng lại này. Vùng cắt của hình có cạnh dưới 1 px dùng lại `is_thin` và `thin_cover`, để khớp độ phủ của chính hình. Thuật toán và ngữ nghĩa: `gpu/shadow.rs`; mô hình CPU cùng phép, cùng thứ tự: `gpu/shadow/model.rs`. Mọi giá trị ở pixel vật lý. Chỉ + - * / sqrt abs min max clamp select: không exp/sin/cos.
+  - Điểm vào: `vs_shadow` (vertex, L35), `fs_shadow` (fragment, L137)
+  - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:340` `SHADOW_WGSL`; `src/gpu/pipeline.rs:672` `shadow_fragment_reads_no_interpolated_varying` (test-only); `src/gpu/shadow/tests.rs:972` `segment_count_is_the_smallest_that_meets_the_budget` (test-only)
+- [`src/gpu/text.wgsl`](../crates/pavo-engine/src/gpu/text.wgsl): Glyph: quad có mặt nạ alpha từ atlas R8. Mọi giá trị ở pixel vật lý.
+  - Điểm vào: `vs_main` (vertex, L27), `fs_main` (fragment, L41)
+  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:22` `TEXT_WGSL`
+- [`src/gpu/text_color.wgsl`](../crates/pavo-engine/src/gpu/text_color.wgsl): Glyph màu: quad lấy mẫu atlas RGBA8 (đã nhân alpha TRONG sRGB mã hoá, KHÔNG phải định dạng *Srgb). Bỏ nhân (`rgb / a`, sRGB mã hoá) → giải mã sRGB → nhân alpha trong không gian tuyến tính: đầu ra premultiplied tuyến tính như mọi shader khác (blend premultiplied). `color.a` là độ mờ của màu chữ (rgb bị bỏ qua).
+  - Điểm vào: `vs_main` (vertex, L30), `fs_main` (fragment, L50)
+  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:26` `TEXT_COLOR_WGSL`
+- [`src/gpu/unpremultiply.wgsl`](../crates/pavo-engine/src/gpu/unpremultiply.wgsl): Pass cuối của bề mặt `PostMultiplied` (ADR 0015 QĐ-8): đọc khung premultiplied tuyến tính từ đích trung gian (cùng định dạng với bề mặt), chia RGB cho alpha TRONG không gian tuyến tính rồi ghi lên bề mặt; với định dạng *Srgb, `textureLoad` giải mã và phần cứng mã hoá sRGB khi ghi (sau phép chia). `α = 0` ⇒ RGB = 0. Một tam giác phủ cả đích, pixel 1:1, không trộn.
+  - Điểm vào: `vs_main` (vertex, L9), `fs_main` (fragment, L17)
+  - Dùng bởi (`include_str!`): `src/gpu/unpremultiply.rs:74` `PostMultipliedOutput::new`
+
+## Test tích hợp không ghép được với module nào
+
+- `model_viewer.rs` (0 test)
+- `packaging.rs` (1 test)

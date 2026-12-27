@@ -1,0 +1,122 @@
+//! The items of pavo-engine that an application needs, under the paths they have there.
+//!
+//! Every item is named here, so an addition to pavo-engine is not an addition to pavo-ui. What is missing is missing on
+//! purpose: quads and 3D scenes, which need the `Context` of the engine, profiling, and the index functions for text.
+
+pub use pavo_engine::{Diagnostics, Error, FrameOutcome, RetryReason};
+
+/// The clipboard of the system.
+pub mod clipboard {
+    pub use pavo_engine::clipboard::{ClipboardError, MAX_CLIPBOARD_TEXT_BYTES};
+}
+
+/// What a `Canvas` paints, and what a test reads back from a frame.
+pub mod display_list {
+    pub use pavo_engine::display_list::{
+        Border, ClipGroup, ClipShape, DisplayList, ImagePrimitive, ImageSampling, MAX_CLIP_DEPTH,
+        PathPrimitive, Primitive, RectPrimitive, SegmentKey, SegmentPrimitive, TextPrimitive,
+        ViewportPrimitive,
+    };
+}
+
+/// Points, sizes and colours.
+pub mod geometry {
+    pub use pavo_engine::geometry::{Color, EdgeInsets, Point, Rect, Size, Zoom};
+}
+
+/// Images, textures, paths and paints.
+pub mod graphics {
+    /// Shadows of a box.
+    pub mod effect {
+        pub use pavo_engine::graphics::effect::BoxShadow;
+    }
+
+    /// Colours that change across a shape.
+    pub mod gradient {
+        pub use pavo_engine::graphics::gradient::{
+            GradientStop, Interpolation, LinearGradient, MAX_GRADIENT_STOPS, Paint, RadialGradient,
+            Spread,
+        };
+    }
+
+    /// Images in memory, and the PNG decoder.
+    pub mod image {
+        pub use pavo_engine::graphics::image::{DecodeLimits, DecodedImage, decode_png};
+    }
+
+    /// Samples for each pixel.
+    pub mod msaa {
+        pub use pavo_engine::graphics::msaa::Msaa;
+    }
+
+    /// Lines, curves and filled shapes.
+    pub mod path {
+        pub use pavo_engine::graphics::path::{
+            Dash, FillRule, LineCap, LineJoin, Path, PathBuilder, PathStyle, StrokeStyle,
+        };
+    }
+
+    /// Images on the GPU.
+    pub mod texture {
+        pub use pavo_engine::graphics::texture::{
+            PixelRegion, TextureFailure, TextureHandle, TextureInfo, TextureStatus,
+        };
+    }
+}
+
+/// Runs an application without a window, with a script of events.
+pub mod headless {
+    pub use pavo_engine::headless::{HeadlessConfig, HeadlessRunner, InputScript, TimeMode, run};
+}
+
+/// Keys, buttons, the wheel and the cursor.
+pub mod input {
+    pub use pavo_engine::input::{
+        ButtonState, CursorIcon, Key, Modifiers, NamedKey, PhysicalKey, PinchPhase, PointerButton,
+        ScrollDelta,
+    };
+}
+
+/// Memory of the application.
+pub mod memory {
+    pub use pavo_engine::memory::MemoryPressure;
+}
+
+/// Renders a frame to an image.
+pub mod offscreen {
+    pub use pavo_engine::offscreen::{Image, OffscreenConfig, OffscreenRenderer};
+}
+
+/// The window, its events and the loop that runs an application.
+pub mod platform {
+    pub use pavo_engine::platform::{
+        App, Context, PlatformEvent, RedrawMode, SystemTheme, WindowCommand, WindowConfig,
+        WindowFrame, run,
+    };
+    #[cfg(target_arch = "wasm32")]
+    pub use pavo_engine::platform::{run_on_canvas, stop_on_canvas};
+
+    /// The start of an application on Android.
+    #[cfg(target_os = "android")]
+    pub mod android {
+        pub use pavo_engine::platform::android::{AndroidApp, run};
+    }
+}
+
+/// Timers, and waking the application from another thread.
+pub mod scheduler {
+    pub use pavo_engine::scheduler::{Proxy, TimerId};
+}
+
+/// Fonts and text styles.
+pub mod text {
+    pub use pavo_engine::text::{
+        FontConfig, FontFamily, FontId, FontStyle, FontWeight, MAX_FONT_DP, Span, TextAlign,
+        TextLayoutError, TextStyle, TextSystem,
+    };
+}
+
+/// The clock of the engine, which also works on the web.
+pub mod time {
+    pub use pavo_engine::time::Instant;
+}

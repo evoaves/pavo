@@ -1,0 +1,59 @@
+[package]
+name = "pavo-engine"
+description = "Nen tang runtime va do hoa dung chung cua Pavo: platform, GPU, renderer, geometry, input"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+# Test, golden và font chỉ dành cho test không vào crate phát hành (tests/packaging.rs kiểm điều này).
+exclude = ["tests/"]
+
+[lints]
+workspace = true
+
+# `test = true`: test đơn vị của `soak_window` (tiêu chí đạt/trượt) chạy trong `cargo test --workspace`.
+[[example]]
+name = "soak_window"
+test = true
+
+# `test = true`: test hàm thuần (xoay, chiếu, bỏ mặt khuất, ánh sáng) của `cube` chạy trong `cargo test --workspace`.
+[[example]]
+name = "cube"
+test = true
+
+[dependencies]
+cosmic-text = "0.19"
+# Trực tiếp chỉ để `match` kiểu thật trên `swash::scale::Source` (cosmic-text không re-export); cùng bản 0.2.x mà cosmic-text kéo.
+swash = { version = "0.2.6", default-features = false, features = ["render", "scale"] }
+unicode-script = "0.5"
+unicode-segmentation = "1.14"
+png = "0.18.1"
+pollster = "1.0.3"
+wgpu = "31.0.1"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland"] }
+lyon_tessellation = "1"
+# Toán 3D (`graphics/scene3d`, ADR 0020). Không kéo gói nào khác, và kiểu của nó không lộ ra API công khai
+# (`tools/check_boundaries.py` kiểm).
+glam = { version = "0.34.4", default-features = false, features = ["std", "f64"] }
+
+[dev-dependencies]
+# Đọc mô hình `.glb` của ví dụ `model_viewer`; engine không đọc tệp mô hình. Tắt `import`: nó kéo `image`, `base64`,
+# `urlencoding`; bộ đọc tự đọc dữ liệu từ khối BIN.
+gltf = { version = "1.4.1", default-features = false }
+
+# Chỉ desktop: `arboard` không có nền wasm32, Android (không biên dịch được)
+# hay iOS; trên ba đích này clipboard là stub `Unavailable`.
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
+# Clipboard văn bản (ADR 0016 QĐ-9, phương án A). Tắt `image-data` (kéo `image`); KHÔNG bật `wayland-data-control`.
+# Trên Windows kéo `clipboard-win` và `error-code` (BSL-1.0): ngoại lệ theo tên crate trong `deny.toml`.
+arboard = { version = "3.7", default-features = false }
+
+# Chỉ Android: winit bắt chọn một loại Activity, thiếu thì `android-activity` dừng bằng `compile_error!`.
+# NativeActivity không cần Java hay Kotlin. Cargo gộp feature này với khai báo `winit` ở trên.
+[target.'cfg(target_os = "android")'.dependencies]
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+
+# Chỉ wasm32 (ADR 0018 QĐ-2): `crate::time::Instant` là `web_time::Instant` (std `Instant::now()` panic trên
+# wasm32-unknown-unknown; `winit` nền web nhận kiểu này). Cùng bản 1.x mà `winit` đã kéo trên web (MIT OR Apache-2.0).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+web-time = "1.1"

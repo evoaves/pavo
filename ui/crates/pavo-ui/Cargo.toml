@@ -1,0 +1,13 @@
+[package]
+name = "pavo-ui"
+description = "Declarative UI framework on pavo-engine: elements, layout, themes, interaction and widgets"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pavo-engine = { workspace = true }
