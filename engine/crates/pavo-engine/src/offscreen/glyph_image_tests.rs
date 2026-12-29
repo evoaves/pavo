@@ -125,6 +125,8 @@ fn window_frame(
     list: &DisplayList,
     previous: &mut bool,
 ) -> (bool, u64) {
+    // `Gpu` không tự lấy khoá. Giữ tới khi GPU xong: driver còn chạy lệnh sau `submit`, ở luồng của nó.
+    let _gpu = crate::gpu::lock_gpu();
     let target = r.gpu.core.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("window frame"),
         size: wgpu::Extent3d {
@@ -150,6 +152,11 @@ fn window_frame(
         .gpu
         .draw(&view, Color::WHITE, list, Some(system), 1.0, (256, 256));
     r.gpu.submit_frame(&Instant::now);
+    let done = r.gpu.core.device.poll(wgpu::PollType::Wait {
+        submission_index: None,
+        timeout: Some(std::time::Duration::from_secs(10)),
+    });
+    done.expect("GPU vẽ xong khung");
     let retry = r.gpu.wants_atlas_retry(*previous, overflowed);
     *previous = overflowed;
     (retry, missing(r) - before)
