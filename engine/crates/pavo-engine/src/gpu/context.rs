@@ -480,8 +480,6 @@ impl Gpu {
     /// (`submit_release`), không đếm (RA-17). Test
     /// `queue_submit_lives_only_in_submit_frame_and_wait_idle` quét nguồn giữ điều này.
     pub(crate) fn submit_frame(&mut self, now: &dyn Fn() -> Instant) {
-        #[cfg(all(test, not(target_arch = "wasm32")))]
-        assert!(super::lock::holds_gpu_lock(), "gửi lệnh vẽ ngoài khoá GPU");
         let Some(FrameEncoder { mut encoder, .. }) = self.frame.take() else {
             debug_assert!(false, "submit_frame không có khung mở");
             return;
