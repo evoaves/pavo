@@ -1,14 +1,15 @@
-//! Sổ cái bộ nhớ cache dùng chung (ADR 0017 QĐ-12, QĐ-12.1–12.4): đăng ký cache, đặt trước byte
-//! trước khi cấp phát, chia hạn mức theo loại, hồ sơ bộ nhớ và mức áp lực. Dữ liệu thuần, không
-//! gọi `wgpu`/`winit`.
+//! The shared ledger of cache memory (ADR 0017, decisions 12 and 12.1 to 12.4): registers caches, reserves bytes before
+//! allocating, splits the quota by kind, and holds the memory profile and the pressure level. Plain data; it calls
+//! neither `wgpu` nor `winit`.
 //!
-//! Sổ chỉ KẾ TOÁN: nó không cấp phát và không bao giờ giải phóng bộ nhớ của ai. Chủ cache hợp tác:
-//! đăng ký ([`MemoryLedger::register_cache`]), gọi [`MemoryLedger::try_reserve`] TRƯỚC mỗi lần làm
-//! tăng bộ nhớ giữ lại, bị từ chối thì tự đuổi mục LRU của mình rồi hỏi lại đúng một lần, vẫn bị từ
-//! chối thì rơi về đường không cache (không lưu mục). Khi đuổi hay thu nhỏ thì gọi
-//! [`MemoryLedger::release`]; mỗi khung đối chiếu số thật bằng [`MemoryLedger::report_cache`].
+//! The ledger only KEEPS ACCOUNTS: it does not allocate and never frees anyone's memory. Cache owners cooperate: they
+//! register ([`MemoryLedger::register_cache`]) and call [`MemoryLedger::try_reserve`] BEFORE anything that increases
+//! the memory they keep; when refused, they evict their own LRU entries and ask again exactly once; when refused again,
+//! they take the path without a cache (the entry is not stored). When they evict or shrink, they call
+//! [`MemoryLedger::release`]; each frame they correct the ledger with the real numbers through
+//! [`MemoryLedger::report_cache`].
 //!
-//! `ResourceBudget` vẫn là trần cứng của bộ vẽ; sổ cái là lớp thứ hai, độc lập.
+//! `ResourceBudget` is still the hard limit of the renderer; the ledger is a second, independent layer.
 //!
 //! ```
 //! use pavo_engine::memory::{CacheDesc, CacheKind, MemoryLedger, Reservation};
@@ -17,7 +18,7 @@
 //! let cache = ledger
 //!     .register_cache(CacheDesc::new("app.rows", CacheKind::DisplayList))
 //!     .unwrap();
-//! // Balanced: DisplayList có 16 MiB, một cache duy nhất nhận cả hạn mức.
+//! // Balanced: DisplayList has 16 MiB, and a single cache gets the whole limit.
 //! assert_eq!(ledger.cache_quota(&cache), 16 << 20);
 //! assert_eq!(ledger.try_reserve(&cache, 4096), Reservation::Granted);
 //! ledger.release(&cache, 4096);
@@ -34,47 +35,47 @@ const MIB: u64 = 1024 * 1024;
 /// Số loại cache ([`CacheKind::ALL`]).
 const KIND_COUNT: usize = 6;
 
-/// Hạn mức tạm của loại [`CacheKind::TextLayout`] ở MỌI hồ sơ: trần 32 MiB, giữ tới khi
-/// QĐ-13 xong cả ba bước (kế toán thật, đo độc lập, đường cong tỉ lệ trúng của R0-BENCH).
+/// The interim limit of the kind [`CacheKind::TextLayout`] in EVERY profile: 32 MiB, kept until all three steps of ADR
+/// 0017, decision 13 are done (real accounting, an independent measurement, and the hit rate curve of the benchmark).
 pub const TEXT_LAYOUT_INTERIM_LIMIT: u64 = 32 * MIB;
 
 /// Mã sổ kế tiếp (duy nhất trong tiến trình): handle của sổ khác bị nhận ra nhờ mã này.
 static NEXT_LEDGER_ID: AtomicU64 = AtomicU64::new(1);
 
-/// Hồ sơ bộ nhớ: chọn hàng hạn mức theo loại (bảng ở [`limit_for`]). Là giới hạn CACHE, không
-/// phải tổng RAM của app.
+/// The memory profile: chooses the row of limits by kind (table at [`limit_for`]). It limits the CACHES, not the total
+/// RAM of the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum MemoryProfile {
-    /// Ít bộ nhớ nhất; cũng là mức hạ tạm khi có áp lực.
+    /// Least memory; also the level used temporarily under pressure.
     LowMemory,
-    /// Mặc định (ADR 0017 Q11).
+    /// The default (ADR 0017, question Q11).
     #[default]
     Balanced,
-    /// Nhiều bộ nhớ cache nhất.
+    /// Most cache memory.
     Performance,
 }
 
-/// Loại cache. Hạn mức đặt theo loại rồi chia cho mọi cache sống cùng loại.
+/// The kind of a cache. The limit is set per kind and then split between all live caches of that kind.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum CacheKind {
-    /// Cache bố cục của UI (CPU).
+    /// Layout caches of the UI (CPU).
     UiLayout,
-    /// Cache `DisplayList` (CPU).
+    /// `DisplayList` caches (CPU).
     DisplayList,
-    /// Cache bố cục chữ (CPU), gồm cache của `TextSystem`.
+    /// Text layout caches (CPU), including the cache of `TextSystem`.
     TextLayout,
-    /// Texture giữ qua khung (GPU): pool viewport, về sau là đích bền `R` và texture lớp.
+    /// Textures kept between frames (GPU): the viewport pool and the retained target `R`.
     GpuLayer,
-    /// Atlas glyph: chỉ ghi nhận, hạn mức vô hạn, `try_reserve` luôn `Granted`.
+    /// The glyph atlas: only recorded, no limit, `try_reserve` is always `Granted`.
     Atlas,
-    /// Loại khác: chỉ ghi nhận như [`CacheKind::Atlas`]. Cache cần hạn mức phải có hàng riêng.
+    /// Any other kind: only recorded, like [`CacheKind::Atlas`]. A cache that needs a limit must have its own row.
     Other,
 }
 
 impl CacheKind {
-    /// Mọi loại, theo thứ tự cố định (thứ tự của [`MemoryStats::kinds`]).
+    /// All kinds, in a fixed order (the order of [`MemoryStats::kinds`]).
     pub const ALL: [Self; KIND_COUNT] = [
         Self::UiLayout,
         Self::DisplayList,
@@ -96,17 +97,20 @@ impl CacheKind {
     }
 }
 
-/// Mức áp lực bộ nhớ. Engine đổi mức và phát `PlatformEvent::MemoryPressure` để UI cắt cache.
+/// The memory pressure level. The engine changes the level and sends `PlatformEvent::MemoryPressure` so that the UI
+/// cuts its caches.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum MemoryPressure {
-    /// Bình thường: hạn mức theo hồ sơ.
+    /// Normal: limits follow the profile.
     #[default]
     Normal,
-    /// Cửa sổ bị che (`Occluded`) hoặc thu nhỏ liên tục đủ lâu ("ẩn lâu", 30 giây): hạn mức tạm hạ
-    /// về hàng `LowMemory` và hạn mức [`CacheKind::GpuLayer`] về 0 (ADR 0017 Q8).
+    /// The window has been covered (`Occluded`) or minimized without a break for long enough ("hidden for long", 30
+    /// seconds): the limits drop temporarily to the `LowMemory` row, and the limit of [`CacheKind::GpuLayer`] drops to
+    /// 0 (ADR 0017, question Q8).
     Hidden,
-    /// Hệ thống thiếu bộ nhớ: hạn mức tạm hạ về hàng `LowMemory` (GPU Layer giữ mức `LowMemory`).
+    /// The system is short of memory: the limits drop temporarily to the `LowMemory` row (GPU Layer keeps the
+    /// `LowMemory` value).
     Low,
 }
 
@@ -129,20 +133,20 @@ const fn profile_limit(kind: CacheKind, profile: MemoryProfile) -> Option<u64> {
     )
 }
 
-/// Hạn mức loại `L_k` của `kind` dưới hồ sơ `profile` và mức áp lực `pressure` (byte); `None` là vô
-/// hạn ([`CacheKind::Atlas`], [`CacheKind::Other`]).
+/// The limit `L_k` (bytes) of the kind `kind` under the profile `profile` and the pressure level `pressure`; `None`
+/// means no limit ([`CacheKind::Atlas`], [`CacheKind::Other`]).
 ///
-/// | Loại | LowMemory | Balanced (mặc định) | Performance |
+/// | Kind | LowMemory | Balanced (default) | Performance |
 /// |---|---|---|---|
 /// | `UiLayout` | 4 MiB | 8 MiB | 16 MiB |
 /// | `DisplayList` | 4 MiB | 16 MiB | 32 MiB |
 /// | `TextLayout` | 32 MiB | 32 MiB | 32 MiB |
 /// | `GpuLayer` | 16 MiB | 64 MiB | 128 MiB |
-/// | `Atlas`, `Other` | vô hạn | vô hạn | vô hạn |
+/// | `Atlas`, `Other` | no limit | no limit | no limit |
 ///
-/// `TextLayout` giữ [`TEXT_LAYOUT_INTERIM_LIMIT`] tới khi QĐ-13 xong. Áp lực [`MemoryPressure::Low`]
-/// lấy mức nhỏ hơn giữa hồ sơ và `LowMemory`; [`MemoryPressure::Hidden`] cũng vậy, cộng `GpuLayer`
-/// về 0.
+/// `TextLayout` keeps [`TEXT_LAYOUT_INTERIM_LIMIT`] until ADR 0017, decision 13 is done. The pressure
+/// [`MemoryPressure::Low`] takes the smaller value of the profile and `LowMemory`; [`MemoryPressure::Hidden`] does the
+/// same and also sets `GpuLayer` to 0.
 ///
 /// ```
 /// use pavo_engine::memory::{CacheKind, MemoryPressure, MemoryProfile, limit_for};
@@ -180,9 +184,9 @@ pub const fn limit_for(
     }
 }
 
-/// Mô tả một cache khi đăng ký. Khoá định danh là cặp `(name, instance)`.
+/// Describes a cache at registration. Its identity is the pair `(name, instance)`.
 ///
-/// `#[non_exhaustive]`: ngoài crate dựng bằng [`CacheDesc::new`] và các hàm `with_*`.
+/// `#[non_exhaustive]`: outside the crate, build it with [`CacheDesc::new`] and the `with_*` functions.
 ///
 /// ```
 /// use pavo_engine::memory::{CacheDesc, CacheKind};
@@ -196,20 +200,20 @@ pub const fn limit_for(
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CacheDesc {
-    /// Tên ổn định của cache (vd. `"ui.layout"`).
+    /// The stable name of the cache (for example `"ui.layout"`).
     pub name: &'static str,
-    /// Bản thể do chủ cache chọn TƯỜNG MINH (id cửa sổ, id tab...), mặc định 0.
+    /// The instance, chosen EXPLICITLY by the cache owner (a window id, a tab id...), 0 by default.
     pub instance: u64,
-    /// Loại cache.
+    /// The kind of the cache.
     pub kind: CacheKind,
-    /// Trọng số khi chia hạn mức trong loại, ≥ 1 (mặc định 1).
+    /// The weight when the limit of the kind is split, ≥ 1 (1 by default).
     pub weight: u32,
-    /// Sàn hạn mức (byte), mặc định 0.
+    /// The floor of the quota (bytes), 0 by default.
     pub min_bytes: u64,
 }
 
 impl CacheDesc {
-    /// Mô tả với `instance = 0`, `weight = 1`, `min_bytes = 0`.
+    /// A description with `instance = 0`, `weight = 1`, `min_bytes = 0`.
     pub const fn new(name: &'static str, kind: CacheKind) -> Self {
         Self {
             name,
@@ -220,21 +224,21 @@ impl CacheDesc {
         }
     }
 
-    /// Đổi bản thể.
+    /// Changes the instance.
     #[must_use]
     pub const fn with_instance(mut self, instance: u64) -> Self {
         self.instance = instance;
         self
     }
 
-    /// Đổi trọng số; 0 được nâng thành 1.
+    /// Changes the weight; 0 is raised to 1.
     #[must_use]
     pub const fn with_weight(mut self, weight: u32) -> Self {
         self.weight = if weight == 0 { 1 } else { weight };
         self
     }
 
-    /// Đổi sàn hạn mức (byte).
+    /// Changes the floor of the quota (bytes).
     #[must_use]
     pub const fn with_min_bytes(mut self, bytes: u64) -> Self {
         self.min_bytes = bytes;
@@ -242,16 +246,17 @@ impl CacheDesc {
     }
 }
 
-/// Tay cầm của MỘT cache đã đăng ký. Chủ cache giữ duy nhất một handle và không đưa ra ngoài; hủy
-/// bằng [`MemoryLedger::unregister_cache`] (tiêu thụ handle; nhầm sổ thì handle được trả lại trong
-/// `Err`). Drop mà không hủy thì sổ quét ra ở
-/// lần [`MemoryLedger::sweep_orphans`] kế tiếp (đường cửa sổ và headless quét đầu mỗi sự kiện), trả
-/// byte về loại và tăng [`MemoryStats::caches_orphaned`].
+/// The handle of ONE registered cache. The cache owner keeps its only handle and does not give it away; it unregisters
+/// with [`MemoryLedger::unregister_cache`] (which consumes the handle; with the wrong ledger, the handle comes back in
+/// `Err`). If it is dropped without unregistering, the ledger finds it at the next [`MemoryLedger::sweep_orphans`] (the
+/// window and headless paths sweep at the start of each event), gives the bytes back to the kind and increases
+/// [`MemoryStats::caches_orphaned`].
 ///
-/// Bên trong: mã sổ, slot, thế hệ của slot và một `Arc<()>` "còn sống" (sổ giữ `Weak`). Handle của
-/// sổ khác hoặc thế hệ cũ không đổi gì trong sổ và tăng [`MemoryStats::invalid_handle_uses`].
+/// Inside: the ledger id, the slot, the generation of the slot and an `Arc<()>` that means "still alive" (the ledger
+/// keeps a `Weak`). A handle of another ledger or of an old generation changes nothing in the ledger and increases
+/// [`MemoryStats::invalid_handle_uses`].
 ///
-/// KHÔNG `Clone`, KHÔNG `Copy`:
+/// It is NOT `Clone` and NOT `Copy`:
 ///
 /// ```compile_fail,E0599
 /// use pavo_engine::memory::{CacheDesc, CacheKind, MemoryLedger};
@@ -273,20 +278,20 @@ pub struct CacheHandle {
 /// tạo lười), nên engine luôn đăng ký được cache của nó.
 const ENGINE_PREFIX: &str = "pavo.";
 
-/// Lỗi đăng ký cache.
+/// An error when registering a cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum CacheError {
-    /// Cặp `(name, instance)` đang có cache sống trong sổ này.
+    /// The pair `(name, instance)` already has a live cache in this ledger.
     DuplicateName {
-        /// Tên bị trùng.
+        /// The duplicate name.
         name: &'static str,
-        /// Bản thể bị trùng.
+        /// The duplicate instance.
         instance: u64,
     },
-    /// Tên bắt đầu bằng `"pavo."`: dành cho cache của engine.
+    /// The name starts with `"pavo."`, which is reserved for the caches of the engine.
     ReservedName {
-        /// Tên bị từ chối.
+        /// The refused name.
         name: &'static str,
     },
 }
@@ -312,101 +317,102 @@ impl fmt::Display for CacheError {
 
 impl std::error::Error for CacheError {}
 
-/// Kết quả của [`MemoryLedger::try_reserve`].
+/// The result of [`MemoryLedger::try_reserve`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Reservation {
-    /// Được cấp: byte đã cộng vào phần giữ của cache.
+    /// Granted: the bytes have been added to what the cache holds.
     Granted,
-    /// Bị từ chối, không đổi gì. Chủ cache trả ít nhất `shortfall` byte (đuổi mục của mình) rồi hỏi
-    /// lại một lần.
+    /// Refused; nothing changes. The cache owner gives back at least `shortfall` bytes (by evicting its own entries)
+    /// and asks again once.
     Denied {
-        /// Số byte còn thiếu.
+        /// The number of missing bytes.
         shortfall: u64,
     },
 }
 
 impl Reservation {
-    /// `true` nếu được cấp.
+    /// `true` if granted.
     pub const fn is_granted(self) -> bool {
         matches!(self, Self::Granted)
     }
 }
 
-/// Số liệu một cache sống.
+/// The numbers of one live cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct CacheStats {
-    /// Tên lúc đăng ký.
+    /// The name given at registration.
     pub name: &'static str,
-    /// Bản thể lúc đăng ký.
+    /// The instance given at registration.
     pub instance: u64,
-    /// Loại.
+    /// The kind.
     pub kind: CacheKind,
-    /// Trọng số hiện tại.
+    /// The current weight.
     pub weight: u32,
-    /// Sàn hạn mức.
+    /// The floor of the quota.
     pub min_bytes: u64,
-    /// Byte đang giữ theo sổ (đã đặt trước, kể cả phần chưa dùng, hoặc số đối chiếu gần nhất).
+    /// Bytes held according to the ledger (reserved, including the part not used yet, or the latest reported number).
     pub held: u64,
-    /// Hạn mức `q_i` hiện tại; `u64::MAX` nếu loại vô hạn.
+    /// The current quota `q_i`; `u64::MAX` for a kind without a limit.
     pub quota: u64,
-    /// Số mục theo lần đối chiếu gần nhất.
+    /// The number of entries in the latest report.
     pub entries: u64,
-    /// Số lần `try_reserve` bị từ chối (cộng dồn).
+    /// How many times `try_reserve` was refused (accumulated).
     pub reserve_denied: u64,
-    /// Số lần `report_cache` báo vượt hạn mức (cộng dồn).
+    /// How many times `report_cache` reported more than the quota (accumulated).
     pub over_quota_reports: u64,
 }
 
-/// Số liệu một loại cache.
+/// The numbers of one kind of cache.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct KindStats {
-    /// Loại.
+    /// The kind.
     pub kind: CacheKind,
-    /// Hạn mức loại `L_k` sau áp lực; `None` là vô hạn.
+    /// The limit `L_k` of the kind after pressure; `None` means no limit.
     pub limit: Option<u64>,
-    /// Tổng byte đang giữ `H_k` của mọi cache sống cùng loại.
+    /// The total bytes `H_k` held by all live caches of the kind.
     pub held: u64,
-    /// Số cache sống của loại.
+    /// The number of live caches of the kind.
     pub caches: usize,
-    /// Tổng sàn vượt `L_k`: hạn mức đã co theo tỉ lệ sàn (QĐ-12.2).
+    /// The sum of the floors is above `L_k`: the quotas were scaled down in proportion to the floors (decision 12.2).
     pub floors_unmet: bool,
 }
 
-/// Ảnh chụp sổ cái. `#[non_exhaustive]`: ngoài crate lấy từ [`MemoryLedger::memory_stats`] hoặc
-/// `Context::memory_stats`, không dựng bằng literal.
+/// A snapshot of the ledger. `#[non_exhaustive]`: outside the crate, get it from [`MemoryLedger::memory_stats`] or
+/// `Context::memory_stats`; it cannot be built with a literal.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct MemoryStats {
-    /// Hồ sơ hiện tại.
+    /// The current profile.
     pub profile: MemoryProfile,
-    /// Mức áp lực hiện tại.
+    /// The current pressure level.
     pub pressure: MemoryPressure,
-    /// Mọi cache sống, theo thứ tự slot.
+    /// All live caches, in slot order.
     pub caches: Vec<CacheStats>,
-    /// Mọi loại, theo thứ tự [`CacheKind::ALL`].
+    /// All kinds, in the order of [`CacheKind::ALL`].
     pub kinds: Vec<KindStats>,
-    /// Số cache bị drop mà không hủy, đã được quét (cộng dồn; dấu hiệu bug của chủ cache).
+    /// The number of caches dropped without unregistering that a sweep has found (accumulated; a sign of a bug in the
+    /// cache owner).
     pub caches_orphaned: u64,
-    /// Số lần dùng handle không hợp lệ (sổ khác hoặc thế hệ cũ; cộng dồn).
+    /// How many times an invalid handle was used (another ledger or an old generation; accumulated).
     pub invalid_handle_uses: u64,
-    /// Số khung bộ vẽ của engine đi đường vẽ thẳng vì không cấp được render target bền vững `R` (trần cứng
-    /// hoặc hạn mức `GpuLayer` từ chối, kể cả sau khi đuổi và hỏi lại; ADR 0017 QĐ-12.3 bước 3). Cộng dồn
-    /// mọi bộ vẽ gắn sổ này.
+    /// The number of frames that the renderer of the engine drew directly because it could not get the retained target
+    /// `R` (the hard limit or the `GpuLayer` quota refused, even after evicting and asking again; ADR 0017, decision
+    /// 12.3, step 3). Accumulated over every renderer attached to this ledger.
     pub direct_no_budget_frames: u64,
 }
 
 impl MemoryStats {
-    /// Số liệu của cache `(name, instance)` nếu đang sống.
+    /// The numbers of the cache `(name, instance)` if it is alive.
     pub fn cache(&self, name: &str, instance: u64) -> Option<&CacheStats> {
         self.caches
             .iter()
             .find(|c| c.name == name && c.instance == instance)
     }
 
-    /// Số liệu của loại `kind`.
+    /// The numbers of the kind `kind`.
     pub fn kind(&self, kind: CacheKind) -> Option<&KindStats> {
         self.kinds.iter().find(|k| k.kind == kind)
     }
@@ -767,16 +773,16 @@ impl State {
     }
 }
 
-/// Sổ cái bộ nhớ cache (QĐ-12). Đường cửa sổ và headless mỗi runner giữ một sổ và đưa vào
-/// `Context` (cache chữ và pool viewport của engine đăng ký vào chính sổ đó); `OffscreenRenderer`
-/// dùng độc lập giữ sổ riêng với hồ sơ mặc định. Dựng tay ([`MemoryLedger::new`]) để test hay cho
-/// host giả của UI.
+/// The ledger of cache memory (ADR 0017, decision 12). In the window and headless paths each runner keeps one ledger
+/// and passes it to `Context` (the text cache and the viewport pool of the engine register in that same ledger); an
+/// `OffscreenRenderer` used on its own keeps its own ledger with the default profile. Build one by hand
+/// ([`MemoryLedger::new`]) for tests or for a fake host of the UI.
 ///
-/// Chi phí: [`try_reserve`](Self::try_reserve), [`release`](Self::release),
-/// [`report_cache`](Self::report_cache) và [`cache_quota`](Self::cache_quota) là O(1) và không cấp
-/// phát. Đăng ký, hủy, đổi trọng số, đổi hồ sơ và đổi áp lực chia lại hạn mức, O(số cache).
+/// Cost: [`try_reserve`](Self::try_reserve), [`release`](Self::release), [`report_cache`](Self::report_cache) and
+/// [`cache_quota`](Self::cache_quota) are O(1) and do not allocate. Registering, unregistering, changing a weight, the
+/// profile or the pressure splits the quota again, O(number of caches).
 ///
-/// Tất định: không phụ thuộc thời gian hay địa chỉ bộ nhớ.
+/// Deterministic: it does not depend on time or on memory addresses.
 pub struct MemoryLedger {
     shared: Arc<Mutex<State>>,
 }
@@ -802,12 +808,12 @@ impl Default for MemoryLedger {
 }
 
 impl MemoryLedger {
-    /// Sổ rỗng, hồ sơ [`MemoryProfile::Balanced`], áp lực [`MemoryPressure::Normal`].
+    /// An empty ledger with the profile [`MemoryProfile::Balanced`] and the pressure [`MemoryPressure::Normal`].
     pub fn new() -> Self {
         Self::with_profile(MemoryProfile::default())
     }
 
-    /// Sổ rỗng với hồ sơ `profile`.
+    /// An empty ledger with the profile `profile`.
     pub fn with_profile(profile: MemoryProfile) -> Self {
         Self {
             shared: Arc::new(Mutex::new(State::new(profile))),
@@ -825,11 +831,11 @@ impl MemoryLedger {
         self.shared.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Đăng ký một cache. Trùng `(name, instance)` với cache đang sống thì
-    /// `Err(CacheError::DuplicateName)`; tên bắt đầu bằng `"pavo."` (dành cho cache của engine, kể
-    /// cả khi cache đó chưa đăng ký) thì `Err(CacheError::ReservedName)`. Thêm cache làm hạn mức của
-    /// các cache cùng loại giảm ngay (QĐ-12.2); cache nào giữ quá hạn mức mới bị từ chối đặt trước
-    /// cho tới khi tự trả về dưới mức.
+    /// Registers a cache. If a live cache already has the same `(name, instance)`, the result is
+    /// `Err(CacheError::DuplicateName)`; if the name starts with `"pavo."` (reserved for the caches of the engine, even
+    /// when that cache is not registered), it is `Err(CacheError::ReservedName)`. A new cache lowers the quotas of the
+    /// caches of the same kind at once (decision 12.2); a cache that holds more than its new quota is refused
+    /// reservations until it has gone below the quota by itself.
     ///
     /// ```
     /// use pavo_engine::memory::{CacheDesc, CacheError, CacheKind, MemoryLedger};
@@ -847,7 +853,7 @@ impl MemoryLedger {
     /// let b = ledger
     ///     .register_cache(CacheDesc::new("tab", CacheKind::UiLayout).with_instance(1))
     ///     .unwrap();
-    /// assert_eq!(ledger.cache_quota(&a), 4 << 20); // 8 MiB chia đôi
+    /// assert_eq!(ledger.cache_quota(&a), 4 << 20); // 8 MiB split in two
     /// ledger.unregister_cache(b).unwrap();
     /// assert_eq!(ledger.cache_quota(&a), 8 << 20);
     /// # ledger.unregister_cache(a).unwrap();
@@ -860,12 +866,13 @@ impl MemoryLedger {
         self.state().register(desc)
     }
 
-    /// Hủy cache (tiêu thụ handle): byte của nó trả về loại ngay và hạn mức trong loại được chia lại.
+    /// Unregisters a cache (consumes the handle): its bytes go back to the kind at once and the quota of the kind is
+    /// split again.
     ///
-    /// Handle không hợp lệ ở sổ này (của sổ khác, hoặc thế hệ cũ) thì không đổi gì, tăng
-    /// [`MemoryStats::invalid_handle_uses`] và trả lại NGUYÊN handle trong `Err`: cache ở sổ gốc
-    /// vẫn đăng ký (chủ cache hủy đúng sổ sau). Bỏ handle trả lại thì như drop handle: sổ gốc quét
-    /// nó ra ở lần [`MemoryLedger::sweep_orphans`] kế tiếp.
+    /// If the handle is not valid in this ledger (from another ledger, or of an old generation), nothing changes,
+    /// [`MemoryStats::invalid_handle_uses`] increases, and the SAME handle comes back in `Err`: the cache stays
+    /// registered in its own ledger (the owner can unregister it there later). Dropping the returned handle is like
+    /// dropping any handle: its own ledger finds it at the next [`MemoryLedger::sweep_orphans`].
     ///
     /// ```
     /// use pavo_engine::memory::{CacheDesc, CacheKind, MemoryLedger};
@@ -873,7 +880,7 @@ impl MemoryLedger {
     /// let mut mine = MemoryLedger::new();
     /// let mut other = MemoryLedger::new();
     /// let cache = other.register_cache(CacheDesc::new("rows", CacheKind::Other)).unwrap();
-    /// let cache = mine.unregister_cache(cache).unwrap_err(); // nhầm sổ: trả lại handle
+    /// let cache = mine.unregister_cache(cache).unwrap_err(); // wrong ledger: the handle comes back
     /// assert_eq!(other.sweep_orphans(), 0);
     /// other.unregister_cache(cache).unwrap();
     /// ```
@@ -888,45 +895,47 @@ impl MemoryLedger {
         }
     }
 
-    /// Đổi trọng số (0 thành 1) và chia lại hạn mức trong loại.
+    /// Changes the weight (0 becomes 1) and splits the quota of the kind again.
     pub fn set_cache_weight(&mut self, cache: &CacheHandle, weight: u32) {
         self.state().set_weight(cache, weight);
     }
 
-    /// Đặt trước `bytes` byte cho `cache`, gọi TRƯỚC khi làm tăng bộ nhớ giữ lại. `Granted` khi
-    /// `held + bytes ≤ quota` VÀ tổng loại `H_k + bytes ≤ L_k` (loại vô hạn luôn `Granted`); ngược lại
-    /// `Denied { shortfall }`, không đổi gì và tăng [`CacheStats::reserve_denied`]. Handle không hợp
-    /// lệ: `Denied { shortfall: bytes }` và tăng [`MemoryStats::invalid_handle_uses`]. Không panic.
+    /// Reserves `bytes` bytes for `cache`; call it BEFORE you increase the memory you keep. `Granted` when `held +
+    /// bytes ≤ quota` AND the total of the kind `H_k + bytes ≤ L_k` (a kind without a limit is always `Granted`);
+    /// otherwise `Denied { shortfall }`, which changes nothing and increases [`CacheStats::reserve_denied`]. An invalid
+    /// handle gives `Denied { shortfall: bytes }` and increases [`MemoryStats::invalid_handle_uses`]. It does not
+    /// panic.
     ///
-    /// Byte đã đặt mà chưa dùng vẫn tính vào phần giữ: chủ cache được đặt trước theo khối.
+    /// Bytes that are reserved but not used yet still count as held: a cache owner may reserve in blocks.
     pub fn try_reserve(&mut self, cache: &CacheHandle, bytes: u64) -> Reservation {
         self.state().try_reserve(cache, bytes)
     }
 
-    /// Trả `bytes` byte (khi đuổi hoặc thu nhỏ); tối đa bằng phần đang giữ.
+    /// Gives back `bytes` bytes (after evicting or shrinking); at most what is held.
     pub fn release(&mut self, cache: &CacheHandle, bytes: u64) {
         self.state().release(cache, bytes);
     }
 
-    /// Đối chiếu số thật: phần giữ của `cache` đặt bằng `bytes`, số mục bằng `entries`. Vượt hạn mức
-    /// thì tăng [`CacheStats::over_quota_reports`] (sai số của bộ đếm lúc đặt trước, QĐ-12.4 (I3)).
+    /// Corrects the ledger with the real numbers: what `cache` holds becomes `bytes`, and its number of entries becomes
+    /// `entries`. Above the quota, [`CacheStats::over_quota_reports`] increases (the error of the estimate made when
+    /// reserving; decision 12.4, I3).
     pub fn report_cache(&mut self, cache: &CacheHandle, bytes: u64, entries: u64) {
         self.state().report(cache, bytes, entries);
     }
 
-    /// Hạn mức `q_i` hiện tại của `cache`; `u64::MAX` nếu loại vô hạn, 0 nếu handle không hợp lệ.
+    /// The current quota `q_i` of `cache`; `u64::MAX` for a kind without a limit, 0 for an invalid handle.
     pub fn cache_quota(&self, cache: &CacheHandle) -> u64 {
         self.state().quota(cache)
     }
 
-    /// Hồ sơ hiện tại.
+    /// The current profile.
     pub fn memory_profile(&self) -> MemoryProfile {
         self.state().profile
     }
 
-    /// Đổi hồ sơ, có hiệu lực ngay trong sổ: hạn mức loại và hạn mức từng cache tính lại. Hạn mức
-    /// giảm thì phần vượt `H_k − L_k` không lớn hơn mức giảm và không tăng thêm (QĐ-12.4 (I2)) cho tới
-    /// khi các chủ cache tự đuổi.
+    /// Changes the profile, with effect in the ledger at once: the limits of the kinds and the quota of each cache are
+    /// computed again. When a limit goes down, the excess `H_k − L_k` is no larger than the reduction and does not grow
+    /// (decision 12.4, I2) until the cache owners evict.
     pub fn set_memory_profile(&mut self, profile: MemoryProfile) {
         let mut state = self.state();
         if state.profile != profile {
@@ -935,13 +944,13 @@ impl MemoryLedger {
         }
     }
 
-    /// Mức áp lực hiện tại.
+    /// The current pressure level.
     pub fn memory_pressure(&self) -> MemoryPressure {
         self.state().pressure
     }
 
-    /// Đổi mức áp lực, có hiệu lực ngay như [`set_memory_profile`](Self::set_memory_profile). Runner
-    /// của engine tự gọi khi cửa sổ bị che/thu nhỏ; host giả của UI gọi tay.
+    /// Changes the pressure level, with effect at once like [`set_memory_profile`](Self::set_memory_profile). The
+    /// runner of the engine calls it when the window is covered or minimized; a fake host of the UI calls it by hand.
     pub fn set_memory_pressure(&mut self, pressure: MemoryPressure) {
         let mut state = self.state();
         if state.pressure != pressure {
@@ -950,18 +959,18 @@ impl MemoryLedger {
         }
     }
 
-    /// Hạn mức loại `L_k` hiện tại của `kind`; `None` là vô hạn.
+    /// The current limit `L_k` of the kind `kind`; `None` means no limit.
     pub fn kind_limit(&self, kind: CacheKind) -> Option<u64> {
         self.state().kinds[kind.index()].limit
     }
 
-    /// Gỡ mọi cache có handle đã bị drop mà chưa hủy (xử lý như hủy) và trả số cache đã gỡ. Runner
-    /// của engine gọi đầu mỗi lần phát sự kiện.
+    /// Removes every cache whose handle was dropped without unregistering (as if it were unregistered) and returns how
+    /// many were removed. The runner of the engine calls it each time before it sends an event.
     pub fn sweep_orphans(&mut self) -> usize {
         self.state().sweep()
     }
 
-    /// Ảnh chụp số liệu (cấp phát; không dùng trên đường nóng).
+    /// A snapshot of the numbers (it allocates; do not use it on a hot path).
     pub fn memory_stats(&self) -> MemoryStats {
         self.state().stats()
     }

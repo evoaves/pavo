@@ -21,23 +21,23 @@ use super::TextLayout;
 use crate::geometry::{Point, Rect, Size};
 use crate::text_index::{TextIndexError, check_grapheme_boundary};
 
-/// Chọn một trong hai vị trí hiển thị của cùng một offset: cuối dòng bị xuống dòng mềm hay đầu dòng
-/// kế tiếp.
+/// Chooses one of the two visual positions of the same offset: the end of a soft-wrapped line or the start of
+/// the next line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Affinity {
-    /// Caret bám vào ký tự đứng TRƯỚC offset (cuối dòng trên khi xuống dòng mềm).
+    /// The caret sticks to the character BEFORE the offset (the end of the upper line at a soft wrap).
     Upstream,
-    /// Caret bám vào ký tự đứng SAU offset (đầu dòng dưới); mặc định.
+    /// The caret sticks to the character AFTER the offset (the start of the lower line); the default.
     #[default]
     Downstream,
 }
 
-/// Vị trí caret: offset byte trên ranh giới grapheme kèm affinity.
+/// A caret position: a byte offset on a grapheme boundary, with an affinity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CaretPosition {
-    /// Offset byte (ranh giới grapheme) trong chuỗi dựng layout.
+    /// Byte offset (a grapheme boundary) in the string the layout was built from.
     pub index: usize,
-    /// Affinity; chỉ có ý nghĩa ở chỗ xuống dòng mềm, nơi nó chọn dòng.
+    /// Affinity; it only matters at a soft wrap, where it chooses the line.
     pub affinity: Affinity,
 }
 
@@ -312,9 +312,10 @@ impl TextLayout {
         self.init_lazy(&self.stops, || self.compute_lines())
     }
 
-    /// Hình chữ nhật caret của `index` (dp): rộng 0, cao bằng dòng; UI tự vẽ bề dày. `index` phải là
-    /// ranh giới grapheme của chuỗi dựng layout. Ở chỗ xuống dòng mềm, `affinity` chọn cuối dòng trên
-    /// (`Upstream`) hay đầu dòng dưới (`Downstream`); ở nơi khác hai giá trị cho cùng kết quả.
+    /// The caret rectangle of `index` (dp): zero width, as tall as the line; the UI draws the thickness itself. `index`
+    /// must be a grapheme boundary of the string the layout was built from. At a soft wrap, `affinity` chooses the end
+    /// of the upper line (`Upstream`) or the start of the lower line (`Downstream`); elsewhere both give the same
+    /// result.
     pub fn caret_rect(&self, index: usize, affinity: Affinity) -> Result<Rect, TextIndexError> {
         check_grapheme_boundary(&self.text, index)?;
         let lines = self.lines();
@@ -346,9 +347,10 @@ impl TextLayout {
         ))
     }
 
-    /// Caret hợp lệ GẦN NHẤT với `point` (dp), luôn thành công với điểm hữu hạn (trong hay ngoài hộp):
-    /// dòng gần nhất theo y; trong dòng, điểm dừng gần nhất theo x (hoà: cạnh đầu, offset nhỏ hơn).
-    /// Ngoài hộp snap về đầu/cuối dòng gần nhất. Điểm không hữu hạn là `NonFinitePoint`.
+    /// The valid caret NEAREST to `point` (dp). It always succeeds for a finite point (inside or outside the box):
+    /// the nearest line by y; in that line, the nearest stop by x (tie: the leading edge, the smaller offset).
+    /// Outside the box it snaps to the start or end of the nearest line. A point that is not finite is
+    /// `NonFinitePoint`.
     pub fn hit_test(&self, point: Point) -> Result<CaretPosition, TextIndexError> {
         if !point.x.is_finite() || !point.y.is_finite() {
             return Err(TextIndexError::NonFinitePoint);
@@ -407,9 +409,9 @@ impl TextLayout {
         }))
     }
 
-    /// Các hình chữ nhật (dp) phủ vùng chọn `range` theo thứ tự hiển thị: một hoặc nhiều đoạn mỗi
-    /// dòng (nhiều đoạn khi vùng logic bị tách trực quan). Vùng rỗng cho danh sách rỗng. Hai đầu
-    /// phải là ranh giới grapheme và `start <= end`, nếu không là lỗi.
+    /// The rectangles (dp) that cover the selection `range`, in visual order: one or more pieces per
+    /// line (more when the logical range is split visually). An empty range gives an empty list. Both ends
+    /// must be grapheme boundaries and `start <= end`, otherwise it is an error.
     pub fn selection_rects(&self, range: Range<usize>) -> Result<Vec<Rect>, TextIndexError> {
         if range.start > range.end {
             return Err(TextIndexError::OutOfRange);

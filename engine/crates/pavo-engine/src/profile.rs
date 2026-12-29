@@ -1,16 +1,17 @@
-//! Profiler khung (ADR 0017 QĐ-14, QĐ-14.1, QĐ-15): số đo của MỘT lần thử khung ([`FrameStats`]),
-//! mức đo ([`ProfileLevel`]) và bảng p50/p95/p99 dựng từ một chuỗi `FrameStats` ([`FrameReport`]).
+//! The frame profiler (ADR 0017, decisions 14, 14.1 and 15): the measurements of ONE frame attempt ([`FrameStats`]),
+//! the measuring level ([`ProfileLevel`]) and a p50/p95/p99 table built from a series of `FrameStats`
+//! ([`FrameReport`]).
 //!
-//! Dữ liệu thuần: module này không biết `wgpu`/`winit`, nên `runtime`, `gpu`, `platform`, `headless` và
-//! `offscreen` đều dùng được. Engine **không** giữ lịch sử khung: công cụ tự gom chuỗi `FrameStats` (đọc
-//! `Context::frame_stats` ở mỗi sự kiện, hoặc `OffscreenRenderer::last_frame_stats` sau mỗi `render`) rồi
-//! đưa cho [`FrameReport::from_stats`].
+//! Plain data: this module does not know `wgpu`/`winit`, so `runtime`, `gpu`, `platform`, `headless` and `offscreen`
+//! can all use it. The engine keeps **no** frame history: a tool collects its own series of `FrameStats` (reading
+//! `Context::frame_stats` at each event, or `OffscreenRenderer::last_frame_stats` after each `render`) and passes it to
+//! [`FrameReport::from_stats`].
 //!
-//! Định danh khung (QĐ-14.1): `frame_attempt_id` tăng đúng một mỗi lần engine **bắt đầu** một lần thử
-//! (đầu dispatch `RedrawRequested`, trước khi app được gọi; với `OffscreenRenderer` là mỗi lần gọi
-//! `render`), kể cả lần thử bị bỏ, lỗi hay thử lại. `presented_frame_id` là bộ đếm thứ hai, chỉ tăng khi
-//! lần thử gọi present (offscreen: khi `render` trả ảnh `Ok`). Id bắt đầu từ 1; `0` nghĩa là chưa có lần
-//! thử nào kết thúc.
+//! Frame identity (decision 14.1): `frame_attempt_id` grows by exactly one each time the engine **starts** an attempt
+//! (at the start of the dispatch of `RedrawRequested`, before the app is called; with `OffscreenRenderer`, at each call
+//! of `render`), including attempts that are skipped, fail or are retried. `presented_frame_id` is a second counter
+//! that only grows when the attempt calls present (offscreen: when `render` returns an `Ok` image). Ids start at 1; `0`
+//! means that no attempt has ended yet.
 
 use std::fmt;
 use std::time::Duration;
@@ -19,11 +20,11 @@ use crate::damage::Damage;
 use crate::text::TextSystem;
 use crate::time::Instant;
 
-/// Mức đo của profiler. Đặt bằng `Context::set_profile_level` (lệnh hoãn, áp từ lần thử KẾ TIẾP) hoặc
-/// `OffscreenConfig::with_profile_level`. Mặc định [`ProfileLevel::Counters`].
+/// The measuring level of the profiler. Set it with `Context::set_profile_level` (a deferred command, applied from the
+/// NEXT attempt) or `OffscreenConfig::with_profile_level`. Default [`ProfileLevel::Counters`].
 ///
-/// Định danh khung (`frame_attempt_id`, `presented_frame_id`) và `outcome` luôn được ghi ở mọi mức,
-/// kể cả `Off`: UI cần chúng để ghép số của mình với số của engine.
+/// The frame identity (`frame_attempt_id`, `presented_frame_id`) and `outcome` are always recorded at every level,
+/// `Off` included: the UI needs them to match its numbers with those of the engine.
 ///
 /// ```
 /// use pavo_engine::profile::ProfileLevel;
@@ -33,19 +34,19 @@ use crate::time::Instant;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum ProfileLevel {
-    /// Không công bố bộ đếm hay thời gian: chỉ có id và `outcome`. Không gọi `Instant::now`, không đọc
-    /// bộ đếm chữ, không dùng timestamp GPU. (Lời hứa này là của profiler; pool target đọc đồng hồ một lần
-    /// cuối khung khi đang giữ target tạm, ADR 0015 QĐ-5.)
+    /// Publishes no counters and no times: only the ids and `outcome`. It does not call `Instant::now`, does not read
+    /// the text counters and does not use GPU timestamps. (This is a promise of the profiler; the target pool reads the
+    /// clock once at the end of a frame while it holds temporary targets, ADR 0015, decision 5.)
     Off,
-    /// Bộ đếm tất định (số primitive, lượt vẽ, byte instance, byte tải lên, buffer tạo, shaping...).
-    /// Không gọi `Instant::now`. (Lời hứa này là của profiler; pool target đọc đồng hồ một lần cuối khung
-    /// khi đang giữ target tạm, ADR 0015 QĐ-5.)
+    /// Deterministic counters (primitives, draw calls, instance bytes, uploaded bytes, created buffers, shaping...). It
+    /// does not call `Instant::now`. (This is a promise of the profiler; the target pool reads the clock once at the
+    /// end of a frame while it holds temporary targets, ADR 0015, decision 5.)
     #[default]
     Counters,
-    /// Như `Counters` cộng thời gian CPU từng pha (`Instant::now` quanh mỗi pha).
+    /// Like `Counters`, plus the CPU time of each phase (`Instant::now` around each phase).
     Timings,
-    /// Như `Timings` cộng thời gian GPU bằng timestamp query (chỉ khi device có `TIMESTAMP_QUERY`).
-    /// Ở cửa sổ, số GPU về TRỄ 1–3 lần thử và không bao giờ chặn chờ GPU.
+    /// Like `Timings`, plus GPU time by timestamp queries (only when the device has `TIMESTAMP_QUERY`). In a window the
+    /// GPU numbers arrive 1 to 3 attempts LATE, and the profiler never blocks to wait for the GPU.
     GpuTimings,
 }
 
@@ -66,35 +67,36 @@ impl ProfileLevel {
     }
 }
 
-/// Kết quả của MỘT lần thử khung, chi tiết hơn `FrameOutcome` (QĐ-14.1). `FrameOutcome` công khai
-/// không đổi; kiểu này chỉ phục vụ profiler.
+/// The result of ONE frame attempt, in more detail than `FrameOutcome` (decision 14.1). The public `FrameOutcome` does
+/// not change; this type only serves the profiler.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum FrameAttemptOutcome {
-    /// Đã present, không lỗi. Có `presented_frame_id`.
+    /// Presented without an error. Has a `presented_frame_id`.
     Presented,
-    /// Đã present nhưng atlas glyph tràn: khung thiếu glyph và engine xin một lần thử nữa. Có
-    /// `presented_frame_id`.
+    /// Presented, but the glyph atlas overflowed: the frame lacks glyphs and the engine asks for one more attempt. Has
+    /// a `presented_frame_id`.
     PresentedNeedsRetry,
-    /// Đã gọi present nhưng error scope báo lỗi (`GpuError`/`ResourceExhausted` sau present). Có
+    /// Present was called, but an error scope reported an error (`GpuError`/`ResourceExhausted` after present). Has a
     /// `presented_frame_id`.
     PresentedWithError,
-    /// App không gọi `draw`/`clear` trong `RedrawRequested`: giữ khung trước, không có gì để present.
+    /// The app did not call `draw`/`clear` in `RedrawRequested`: the previous frame stays, and there is nothing to
+    /// present.
     #[default]
     NotDrawn,
-    /// Cửa sổ bị che hoặc có kích thước 0.
+    /// The window is covered or has a size of 0.
     SkippedHidden,
-    /// Damage rỗng và engine bỏ present. Dành cho đường damage sau này; engine vẫn present
-    /// khi damage rỗng (ADR 0017 Q2), nên hiện engine không sinh biến thể này.
+    /// The damage is empty and the engine skipped present. For a later damage path; the engine still presents when the
+    /// damage is empty (ADR 0017, question Q2), so today it does not produce this variant.
     SkippedNoDamage,
-    /// Lấy texture bề mặt báo `Lost` (đã cấu hình lại bề mặt).
+    /// Getting the surface texture reported `Lost` (the surface was configured again).
     SurfaceLost,
-    /// Lấy texture bề mặt báo `Outdated` (đã cấu hình lại bề mặt).
+    /// Getting the surface texture reported `Outdated` (the surface was configured again).
     SurfaceOutdated,
-    /// Lấy texture bề mặt hết thời gian chờ.
+    /// Getting the surface texture timed out.
     SurfaceTimeout,
-    /// Lỗi trước present: lỗi GPU/validation, hết bộ nhớ, vượt ngân sách, mất device. Offscreen: mọi
-    /// lần `render` trả `Err`.
+    /// An error before present: a GPU or validation error, out of memory, above the budget, device lost. Offscreen:
+    /// every `render` that returns `Err`.
     Failed,
 }
 
@@ -113,7 +115,7 @@ impl FrameAttemptOutcome {
         Self::Failed,
     ];
 
-    /// `true` nếu lần thử đã gọi present (ba biến thể `Presented*`).
+    /// `true` if the attempt called present (the three `Presented*` variants).
     ///
     /// ```
     /// use pavo_engine::profile::FrameAttemptOutcome;
@@ -128,7 +130,7 @@ impl FrameAttemptOutcome {
         )
     }
 
-    /// Tên ngắn, ổn định (dùng trong bảng của [`FrameReport`]).
+    /// A short, stable name (used in the table of [`FrameReport`]).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Presented => "Presented",
@@ -145,7 +147,7 @@ impl FrameAttemptOutcome {
     }
 }
 
-/// How one frame was drawn (ADR 0017 QĐ-9). Every path puts the WHOLE frame in the destination.
+/// How one frame was drawn (ADR 0017, decision 9). Every path puts the WHOLE frame in the destination.
 ///
 /// The retained target `R` exists only with `OffscreenConfig::with_retained_target` (windows have no such
 /// flag yet and always use [`RenderPath::Direct`]).
@@ -169,31 +171,35 @@ pub enum RenderPath {
     RetainedCopyOnly,
 }
 
-/// Vì sao một lần vẽ đi [`RenderPath::Direct`] (ADR 0017 QĐ-9.2).
+/// Why a draw took [`RenderPath::Direct`] (ADR 0017, decision 9.2).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum DirectReason {
-    /// Damage rendering tắt (mặc định; mọi khung cửa sổ ở bản này), hoặc device của bộ vẽ đã mất: từ đó
-    /// `R` không được cấp lại (tạo bộ vẽ mới để có lại). Cũng là lý do của đường lùi khi kế hoạch khung nội
-    /// bộ bị từ chối (lỗi của engine, bản debug dừng bằng `debug_assert`): bản phát hành vẽ thẳng khung đó
-    /// thay vì bỏ khung; không có lý do riêng cho trường hợp này.
+    /// Damage rendering is off (the default; every window frame in this version), or the device of the renderer was
+    /// lost: from then on `R` is not allocated again (create a new renderer to get it back). It is also the reason for
+    /// the fallback when the internal frame plan is rejected (a bug of the engine; a debug build stops with
+    /// `debug_assert`): a release build then draws that frame directly instead of dropping it; that case has no reason
+    /// of its own.
     Disabled,
-    /// Không cấp được `R`: trần cứng `ResourceBudget` hoặc hạn mức `GpuLayer` của sổ cái từ chối, kể cả
-    /// sau khi đuổi mục rảnh và hỏi lại (ADR 0017 QĐ-12.3 bước 3). Khung sau tự hỏi lại.
+    /// `R` could not be allocated: the hard limit `ResourceBudget` or the `GpuLayer` quota of the ledger refused, even
+    /// after evicting unused entries and asking again (ADR 0017, decision 12.3, step 3). The next frame asks again by
+    /// itself.
     NoBudget,
-    /// Damage lớn (`a ≥ T_partial`) kéo dài nhiều khung liên tiếp: vẽ thẳng, khỏi chép. `T_partial` và số
-    /// khung là tham số nội bộ tạm, không cấu hình được và không thuộc API ổn định.
+    /// Large damage (`a ≥ T_partial`) lasted for several frames in a row: draws directly and saves the copy.
+    /// `T_partial` and the number of frames are temporary internal parameters; they cannot be configured and are not
+    /// part of the stable API.
     LargeDamageStreak,
     /// The last few times the retained target was redrawn in full, no later frame reused it: large and small
     /// changes keep alternating, the main layer uses several samples, or every frame drops a primitive. Drawing
     /// directly saves the copy. The target is tried again once enough later frames could have reused it, and that
     /// number grows after each unused attempt. The exact numbers are internal and not part of the stable API.
     UnusedTarget,
-    /// Khung đổi cỡ: không cấp `R` cho cỡ có thể sắp đổi tiếp; khung đầu không đổi cỡ cấp lại.
+    /// The frame changes the size: `R` is not allocated for a size that may soon change again; the first frame that
+    /// does not change the size allocates it again.
     Resizing,
 }
 
-/// Trạng thái của render target bền vững `R` (ADR 0017 QĐ-9.1).
+/// The state of the retained render target `R` (ADR 0017, decision 9.1).
 ///
 /// ```
 /// use pavo_engine::profile::SceneTargetState;
@@ -203,54 +209,54 @@ pub enum DirectReason {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum SceneTargetState {
-    /// Không có texture, không giữ byte nào.
+    /// No texture; holds no bytes.
     #[default]
     Absent,
-    /// Có texture nhưng nội dung không khớp khung đã vẽ gần nhất (vd. khung vừa đi D, lỗi GPU, có
-    /// primitive bị bỏ): khung kế vẽ toàn khung lên `R`.
+    /// There is a texture, but its content does not match the frame drawn last (for example that frame was drawn
+    /// directly, had a GPU error, or dropped a primitive): the next frame draws the whole frame into `R`.
     Stale,
-    /// Nội dung `R` bằng ảnh vẽ toàn bộ của khung gần nhất.
+    /// The content of `R` equals the image of a full draw of the latest frame.
     Valid,
 }
 
-/// Thời gian GPU của một lần thử đã submit lệnh vẽ. Ở cửa sổ, số về TRỄ: mẫu được gắn vào `FrameStats`
-/// của lần thử đang kết thúc lúc số về, còn `attempt_id` là id của lần thử ĐÃ submit (QĐ-14.1). Công cụ
-/// ghép theo `attempt_id`, không theo vị trí.
+/// The GPU time of an attempt that submitted draw commands. In a window the number arrives LATE: the sample is attached
+/// to the `FrameStats` of the attempt that is ending when the number arrives, while `attempt_id` is the id of the
+/// attempt that SUBMITTED it (decision 14.1). A tool matches by `attempt_id`, not by position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub struct GpuSample {
-    /// `frame_attempt_id` của lần thử đã submit các pass được đo.
+    /// The `frame_attempt_id` of the attempt that submitted the measured passes.
     pub attempt_id: u64,
-    /// Tổng thời gian GPU (ns) của các render pass được đo trong lần thử đó (pass chính và mỗi pass
-    /// viewport, mỗi pass từ timestamp đầu tới timestamp cuối của nó).
+    /// The total GPU time (ns) of the measured render passes in that attempt (the main pass and each viewport pass,
+    /// each from its first timestamp to its last one).
     pub ns: u64,
 }
 
-/// Số đo của MỘT lần thử khung đã kết thúc. Đọc bằng `Context::frame_stats` (lần thử gần nhất đã kết
-/// thúc, ảnh chụp đầu sự kiện) hoặc `OffscreenRenderer::last_frame_stats`.
+/// The measurements of ONE frame attempt that has ended. Read them with `Context::frame_stats` (the latest attempt that
+/// has ended, a snapshot taken at the start of the event) or `OffscreenRenderer::last_frame_stats`.
 ///
-/// Bộ đếm (`primitives` … `layout_cache_hits`) là tất định cho cùng cảnh và cùng trạng thái cache: dùng
-/// được làm cổng trong test. Thời gian (`*_ns`) là `None` khi mức đo thấp hơn [`ProfileLevel::Timings`]
-/// hoặc pha không xảy ra ở đường này (vd. `acquire_ns`/`present_ns` ở offscreen). Không dùng thời gian
-/// làm cổng CI (ADR 0017 QĐ-16).
+/// The counters (`primitives` … `layout_cache_hits`) are deterministic for the same scene and the same cache state, so
+/// a test can use them as a gate. The times (`*_ns`) are `None` when the level is below [`ProfileLevel::Timings`] or
+/// when the phase does not happen on this path (for example `acquire_ns`/`present_ns` offscreen). Do not use times as a
+/// CI gate (ADR 0017, decision 16).
 ///
-/// `#[non_exhaustive]`: bên ngoài crate chỉ đọc; dùng `FrameStats::default()` khi cần giá trị rỗng.
+/// `#[non_exhaustive]`: outside the crate it is read-only; use `FrameStats::default()` when you need an empty value.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 #[non_exhaustive]
 pub struct FrameStats {
-    /// Id của lần thử (từ 1, tăng đúng một mỗi lần thử, kể cả bị bỏ, lỗi hay thử lại). `0`: chưa có
-    /// lần thử nào kết thúc.
+    /// The id of the attempt (from 1; grows by exactly one per attempt, including attempts that are skipped, fail or
+    /// are retried). `0`: no attempt has ended yet.
     pub frame_attempt_id: u64,
-    /// `Some(id)` nếu CHÍNH lần thử này present (id từ 1, chỉ tăng khi present); `None` nếu không.
+    /// `Some(id)` if THIS attempt presented (ids from 1, growing only on present); `None` if not.
     pub presented_frame_id: Option<u64>,
-    /// Kết quả của lần thử.
+    /// The result of the attempt.
     pub outcome: FrameAttemptOutcome,
-    /// Mức đo lúc lần thử bắt đầu (bộ đếm bằng 0 ở `Off` nghĩa là "không đo", không phải "không có").
+    /// The level when the attempt started (a counter of 0 at `Off` means "not measured", not "none").
     pub level: ProfileLevel,
-    /// Số primitive đã duyệt khi dựng instance (gồm `Clip` và mọi primitive lồng trong clip/viewport;
-    /// kể cả primitive bị bỏ vì ngân sách).
+    /// The number of primitives visited while building instances (including `Clip` and every primitive nested in a clip
+    /// or viewport; also primitives dropped because of the budget).
     pub primitives: u64,
-    /// Số lượt vẽ (draw call đã gộp) của mọi pass.
+    /// The number of draw calls (after batching) of all passes.
     pub batches: u64,
     /// Number of render passes: one for the main layer plus one per viewport drawn. A window surface whose
     /// compositor multiplies alpha itself (`PostMultiplied`) adds one last pass that divides by alpha.
@@ -260,120 +266,139 @@ pub struct FrameStats {
     /// pass that prepares the clear color. A [`RenderPath::RetainedCopyOnly`] frame has 0 passes. Copying the
     /// retained target is not a render pass and is never counted.
     pub passes: u32,
-    /// Byte dữ liệu instance đã dựng (hình, glyph, glyph màu, blit viewport), cộng byte dữ liệu gradient
-    /// (buffer paint: 16 B mỗi gradient cộng 20 B mỗi stop, gradient dùng chung trong một lớp tính một lần), cộng
-    /// byte path (mỗi path vẽ: 12 B mỗi đỉnh, 4 B mỗi chỉ số và bản ghi màu 32 B trong buffer paint).
+    /// The bytes of instance data that were built (shapes, glyphs, colour glyphs, viewport blits), plus the bytes of
+    /// gradient data (the paint buffer: 16 B per gradient plus 20 B per stop; a gradient shared inside one layer counts
+    /// once), plus the bytes of paths (each path drawn: 12 B per vertex, 4 B per index and a 32 B colour record in the
+    /// paint buffer).
     pub instance_bytes: u64,
-    /// Byte tải lên GPU: dữ liệu instance (gồm buffer paint và đỉnh, chỉ số của path) cộng byte texel ghi vào atlas
-    /// glyph.
+    /// The bytes uploaded to the GPU: instance data (including the paint buffer and the vertices and indices of paths)
+    /// plus the texel bytes written to the glyph atlas.
     pub bytes_uploaded: u64,
-    /// Số buffer INSTANCE, buffer paint (dữ liệu gradient hay bản ghi màu path, một buffer mỗi lớp có gradient hay
-    /// path) và buffer đỉnh, chỉ số của path (hai buffer mỗi lớp có path) GPU tạo trong lần thử (cùng bộ đếm với `ResourceStats::buffers_created`, tính hiệu trong lần thử). Không gồm
-    /// buffer đọc ảnh về của offscreen và buffer của chính profiler.
+    /// The number of INSTANCE buffers, paint buffers (gradient data or path colour records, one buffer per layer that
+    /// has a gradient or a path) and path vertex and index buffers (two per layer that has a path) that the GPU created
+    /// in the attempt (the same counter as `ResourceStats::buffers_created`, as the difference over the attempt).
+    /// Without the offscreen readback buffer and the buffers of the profiler itself.
     pub buffers_created: u64,
-    /// Số hiệu ứng vẽ bằng phương án lùi trong lần thử (cùng nghĩa với `Diagnostics::effects_skipped`,
-    /// tính hiệu trong lần thử; lần thử vẽ lại sau khi atlas glyph đầy chỉ đếm lần vẽ sau).
+    /// The number of effects drawn with their fallback in the attempt (the same meaning as
+    /// `Diagnostics::effects_skipped`, as the difference over the attempt; an attempt that draws again because the
+    /// glyph atlas was full only counts the later draw).
     pub effects_skipped: u64,
     /// 1 when the attempt asked for several samples (`Msaa::X4`, or `Msaa::Auto` in a frame with a path) but had to draw the
     /// whole 2D part with 1 sample, plus 1 for each 3D cell drawn with fewer samples than it asked for. The same meaning as
     /// `Diagnostics::effects_degraded`, for this attempt only; an attempt that draws again because the glyph atlas was full
     /// counts only the last draw. Always 0 at `Msaa::Off`, and in frames with neither a path nor a 3D cell at `Msaa::Auto`.
     pub effects_degraded: u64,
-    /// Số bóng giải tích (`RectPrimitive::shadow`, `inner_shadow`; ngoài + trong) đã vẽ trong lần thử. Bóng bị
-    /// bỏ (alpha 0, hình bóng rỗng, bóng sắc không lệch; quad nằm ngoài clip) hay đi phương án lùi vì ngân
-    /// sách (`effects_skipped`) không tính. Lần thử vẽ lại sau khi atlas glyph đầy chỉ đếm lần vẽ sau.
+    /// The number of analytic shadows (`RectPrimitive::shadow`, `inner_shadow`; outer + inner) drawn in the attempt. A
+    /// shadow that is skipped (alpha 0, an empty shadow shape, a sharp shadow without an offset; a quad outside the
+    /// clip) or takes its fallback because of the budget (`effects_skipped`) does not count. An attempt that draws
+    /// again because the glyph atlas was full only counts the later draw.
     pub shadows: u32,
-    /// Số lần shaping chữ thật trong lần thử (gồm `Context::measure_text` của app trong
-    /// `RedrawRequested` và đường vẽ; bố cục lấy từ bộ nhớ đệm không tính).
+    /// How many times text was really shaped in the attempt (including `Context::measure_text` of the app in
+    /// `RedrawRequested` and the drawing path; layouts taken from the cache do not count).
     pub shapes: u64,
-    /// Số lần bố cục chữ lấy từ bộ nhớ đệm trong lần thử.
+    /// How many times a text layout came from the cache in the attempt.
     pub layout_cache_hits: u64,
-    /// Thời gian CPU (ns) của cả lần thử: cửa sổ tính từ đầu dispatch `RedrawRequested` (trước khi app
-    /// được gọi) tới sau present; offscreen là cả lời gọi `render` (gồm đọc ảnh về CPU).
+    /// The CPU time (ns) of the whole attempt: in a window, from the start of the dispatch of `RedrawRequested` (before
+    /// the app is called) until after present; offscreen, the whole call of `render` (including reading the image back
+    /// to the CPU).
     pub frame_ns: Option<u64>,
-    /// Thời gian CPU (ns) dựng instance, ghi lệnh và submit, trừ phần `upload_ns`. Gồm cả ghi atlas glyph.
+    /// The CPU time (ns) to build instances, record commands and submit, without `upload_ns`. It includes writing the
+    /// glyph atlas.
     pub encode_ns: Option<u64>,
-    /// Thời gian CPU (ns) tạo buffer instance và chép dữ liệu instance lên GPU.
+    /// The CPU time (ns) to create instance buffers and copy instance data to the GPU.
     pub upload_ns: Option<u64>,
-    /// Thời gian CPU (ns) chờ `get_current_texture` (chỉ cửa sổ; gồm chờ vsync/khung trống).
+    /// The CPU time (ns) spent waiting for `get_current_texture` (window only; includes waiting for vsync or a free
+    /// frame).
     pub acquire_ns: Option<u64>,
-    /// Thời gian CPU (ns) của lời gọi present (chỉ cửa sổ).
+    /// The CPU time (ns) of the present call (window only).
     pub present_ns: Option<u64>,
-    /// Khoảng (ns) giữa lần present này và lần present trước (cùng bộ vẽ); `None` nếu lần thử không
-    /// present, là lần present đầu, hoặc lần present trước không được đo thời gian.
+    /// The time (ns) between this present and the previous one (same renderer); `None` if the attempt did not present,
+    /// if it is the first present, or if the previous present was not timed.
     pub present_interval_ns: Option<u64>,
-    /// Mẫu GPU MỚI NHẤT về trong lần thử này (có thể của một lần thử trước, xem [`GpuSample`]). Chỉ có
-    /// ở mức `GpuTimings`: mẫu về trễ sau khi hạ xuống mức thấp hơn được thu nhưng không công bố.
+    /// The LATEST GPU sample that arrived in this attempt (it may belong to an earlier attempt, see [`GpuSample`]).
+    /// Only at the level `GpuTimings`: samples that arrive after the level was lowered are collected but not published.
     pub gpu: Option<GpuSample>,
-    /// Số mẫu GPU đã submit nhưng không công bố ở lần thử này: mẫu cũ hơn về cùng lúc với `gpu` (chỉ
-    /// giữ mẫu mới nhất), mẫu đọc về lỗi (map lỗi hoặc không lấy được vùng nhớ), và mẫu chưa thu khi khung
-    /// cửa sổ gặp lỗi GPU (cả vòng query bị bỏ). Các loại chưa tách bộ đếm. KHÔNG gồm pass không được đo vì
-    /// vòng query đầy hay vượt số pass tối đa: những pass đó không có mẫu và đếm ở `gpu_passes_untimed`. Chỉ
-    /// đếm ở `GpuTimings`.
+    /// The number of GPU samples that were submitted but are not published in this attempt: older samples that arrived
+    /// together with `gpu` (only the latest is kept), samples whose readback failed (a map error or no access to the
+    /// memory), and samples not collected yet when a window frame hit a GPU error (the whole query ring is dropped).
+    /// These kinds do not have separate counters. It does NOT include passes that were not measured because the query
+    /// ring was full or because of the limit on passes: those have no sample and count in `gpu_passes_untimed`. Only
+    /// counted at `GpuTimings`.
     pub gpu_samples_dropped: u32,
-    /// Số pass của lần thử này không được đo GPU vì vượt số pass tối đa mỗi lần thử, hoặc vì cả vòng
-    /// query còn bận (GPU chậm hơn CPU nhiều khung).
+    /// The number of passes of this attempt without a GPU measurement, because it exceeds the largest number of passes
+    /// per attempt or because the whole query ring is still busy (the GPU is several frames behind the CPU).
     pub gpu_passes_untimed: u32,
-    /// Damage (ADR 0017 QĐ-8): `true` if the damage of this attempt is the WHOLE frame: the first frame of the
+    /// Damage (ADR 0017, decision 8): `true` if the damage of this attempt is the WHOLE frame: the first frame of the
     /// renderer (or the first after an attempt at level `Off`), a new size, scale or clear color, a new text
     /// system or text generation, a glyph atlas that was cleared or is full, a primitive dropped in the previous
     /// or this draw, or duplicate segment keys. Only a renderer with a retained target
     /// (`OffscreenConfig::with_retained_target`) uses damage to draw less; every other renderer reports it and
     /// still draws the whole frame. `false` when the attempt draws nothing (`NotDrawn`, `Skipped*`, `Surface*`).
     pub full_redraw: bool,
-    /// Số hình chữ nhật damage (pixel vật lý) so với lần vẽ trước của cùng bộ vẽ, SAU KHI GỘP: các vùng
-    /// hỏng được gộp thành nhiều nhất K hình (K = 8; ngưỡng gộp 25 % còn tạm), có thể chồng nhau,
-    /// cùng phủ mọi pixel hỏng. Toàn khung: 1. Không có gì đổi hoặc lần thử không vẽ: 0.
+    /// The number of damage rectangles (physical pixels) compared with the previous draw of the same renderer, AFTER
+    /// MERGING: the damaged regions are merged into at most K rectangles (K = 8; the merge threshold of 25 % is still
+    /// temporary), which may overlap and together cover every damaged pixel. Whole frame: 1. Nothing changed, or the
+    /// attempt does not draw: 0.
     pub damage_rects: u32,
-    /// Số pixel vật lý trong HỢP các vùng hỏng TRƯỚC khi gộp (mỗi pixel đếm một lần): diện tích hỏng thật,
-    /// không gồm phần thừa của phép gộp. Toàn khung: rộng × cao.
+    /// The number of physical pixels in the UNION of the damaged regions BEFORE merging (each pixel counts once): the
+    /// real damaged area, without the extra area from merging. Whole frame: width × height.
     pub damage_px: u64,
-    /// Số pixel vật lý trong hợp các hình damage SAU khi gộp (`damage_rects` hình, mỗi pixel đếm một lần):
-    /// `damage_px` cộng phần thừa của phép gộp, luôn `>= damage_px`. Toàn khung: rộng × cao. Lần thử không
-    /// vẽ hoặc mức `Off`: 0.
+    /// The number of physical pixels in the union of the damage rectangles AFTER merging (`damage_rects` rectangles,
+    /// each pixel counts once): `damage_px` plus the extra area from merging, always `>= damage_px`. Whole frame: width
+    /// × height. 0 when the attempt does not draw or at the level `Off`.
     pub damage_px_merged: u64,
-    /// Số khoá segment trùng trong list của lần thử này (ADR 0017 QĐ-8): ở mỗi mức (gốc list hoặc nội
-    /// dung một segment; segment trong nhóm clip thuộc mức chứa nhóm đó), mỗi segment có khoá đã gặp ở một
-    /// segment đứng trước nó trong cùng mức đếm một; cộng mọi mức. Khác 0 thì damage là toàn khung
-    /// (`full_redraw`), ở MỌI lần thử còn khoá trùng, kể cả khi dãy khoá không đổi so với lần trước và khi
-    /// khoá trùng nằm trong nhánh không đổi. Không gồm segment trong nội dung viewport (khối nguyên) và
-    /// segment trong nhóm clip nằm hẳn ngoài đích (bộ vẽ bỏ qua, không vẽ gì). Chỉ tính ở mức đo khác `Off`.
-    /// Lần thử vẽ list hai lần (offscreen vẽ lại một lần khi atlas glyph đầy giữa khung) báo số của lần vẽ
-    /// sau, không cộng hai lần: vẫn là số khoá trùng của chính list đó.
+    /// The number of duplicate segment keys in the list of this attempt (ADR 0017, decision 8): at each level (the root
+    /// of the list or the content of one segment; a segment in a clip group belongs to the level that holds the group),
+    /// each segment whose key was already seen on an earlier segment of the same level counts one; summed over all
+    /// levels. If it is not 0, the damage is the whole frame (`full_redraw`), in EVERY attempt that still has duplicate
+    /// keys, even when the sequence of keys is the same as last time and when the duplicates are in a branch that did
+    /// not change. It does not include segments in the content of a viewport (one block) and segments in a clip group
+    /// that is entirely outside the target (the renderer skips it and draws nothing). Only computed at a level other
+    /// than `Off`. An attempt that draws the list twice (offscreen draws once more when the glyph atlas fills up in the
+    /// middle of a frame) reports the number of the later draw and does not add the two: it is still the number of
+    /// duplicate keys of that one list.
     pub duplicate_segment_keys: u32,
-    /// Số vùng (hộp pixel khác nhau, TRƯỚC khi gộp) cộng vào damage vì texture của ảnh đã vẽ ở lần trước đổi nội dung,
-    /// hỏng (`TextureStatus::Failed`) hoặc bị huỷ (ADR 0015 QĐ-12, QĐ-13), dù danh sách có đổi hay không. Ảnh trong
-    /// viewport tính hộp của cả viewport. Đếm trước khi gộp nên có thể lớn hơn `damage_rects`. `Pending` sang `Ready` và lời gọi trả lỗi không sinh vùng nào. 0 khi damage là
-    /// toàn khung (`full_redraw`), khi lần thử không vẽ và ở mức `Off`.
+    /// The number of regions (distinct pixel boxes, BEFORE merging) added to the damage because the texture of an image
+    /// drawn last time changed its content, failed (`TextureStatus::Failed`) or was destroyed (ADR 0015, decisions 12
+    /// and 13), whether or not the list changed. An image in a viewport counts the box of the whole viewport. Counted
+    /// before merging, so it may be larger than `damage_rects`. `Pending` to `Ready` and a call that returned an error
+    /// add no region. 0 when the damage is the whole frame (`full_redraw`), when the attempt does not draw and at the
+    /// level `Off`.
     pub resource_damage_rects: u32,
-    /// Đường vẽ của lần vẽ cuối trong lần thử (ADR 0017 QĐ-9.2). `None` nếu lần thử không vẽ hoặc ở mức
-    /// `Off`.
+    /// The path of the last draw in the attempt (ADR 0017, decision 9.2). `None` if the attempt does not draw or at the
+    /// level `Off`.
     pub render_path: Option<RenderPath>,
-    /// Lý do khi `render_path` là `Some(RenderPath::Direct)`; `None` ở mọi trường hợp khác.
+    /// The reason when `render_path` is `Some(RenderPath::Direct)`; `None` in every other case.
     pub direct_reason: Option<DirectReason>,
-    /// `a` of ADR 0017 QĐ-9: `damage_px_merged / (physical width × height)`, in `[0, 1]`; `1.0` when the damage
+    /// `a` of ADR 0017, decision 9: `damage_px_merged / (physical width × height)`, in `[0, 1]`; `1.0` when the damage
     /// is the whole frame (`full_redraw`). It describes the damage, not the path: a
     /// [`RenderPath::RetainedFull`] frame can have any value, even `0.0` when nothing changed but the retained
     /// target could not be reused. For diagnosis only: the path is chosen with exact integers. `0.0` when the
     /// attempt draws nothing or at level `Off`.
     pub damage_fraction: f32,
-    /// Trạng thái của `R` sau lần thử (luôn `Absent` khi không bật `R`). `Absent` ở mức `Off`.
+    /// The state of `R` after the attempt (always `Absent` when `R` is not enabled). `Absent` at the level `Off`.
     pub scene_target: SceneTargetState,
-    /// Byte của `R` đang giữ sau lần thử (`rộng × cao × 4`; 0 khi Vắng hoặc ở mức `Off`).
+    /// The bytes of `R` held after the attempt (`width × height × 4`; 0 when `Absent` or at the level `Off`).
     pub scene_target_bytes: u64,
-    /// Số texture render target bộ vẽ tạo trong lần thử (ADR 0015 QĐ-12): texture viewport, attachment nhiều mẫu (chỉ ở
-    /// `Msaa::X4`, và ở pass có path của `Msaa::Auto`) và `R` (mọi ô của pool target, tạm và bền). Khung dùng lại texture giữ từ khung trước không tạo gì (`0`). `0` ở mức `Off`.
+    /// The number of render target textures that the renderer created in the attempt (ADR 0015, decision 12): viewport
+    /// textures, multisampled attachments (only with `Msaa::X4`, and in a pass with a path with `Msaa::Auto`) and `R`
+    /// (every slot of the target pool, temporary and retained). A frame that reuses textures kept from an earlier frame
+    /// creates none (`0`). `0` at the level `Off`.
     pub targets_created: u64,
-    /// Đỉnh byte target tạm (texture viewport, và attachment nhiều mẫu ở `Msaa::X4` hay `Msaa::Auto`) mà kế hoạch của lần thử cần cùng lúc (ADR 0015 QĐ-12): tại mỗi
-    /// pass, tổng byte các target tạm đang trong khoảng sống của nó (từ lần dùng đầu tới lần dùng cuối trong
-    /// kế hoạch), lấy lớn nhất; lần thử vẽ lại (atlas glyph đầy) lấy lớn nhất của hai lần vẽ. `R` không tính.
-    /// `0` ở mức `Off`, và ở `Msaa::Off` khi không có viewport.
+    /// The peak bytes of temporary targets (viewport textures, and multisampled attachments with `Msaa::X4` or
+    /// `Msaa::Auto`) that the plan of the attempt needs at the same time (ADR 0015, decision 12): at each pass, the
+    /// total bytes of the temporary targets that are within their lifetime (from their first use to their last use in
+    /// the plan), and then the largest of these; an attempt that draws again (the glyph atlas was full) takes the
+    /// larger value of the two draws. `R` does not count. `0` at the level `Off`, and with `Msaa::Off` when there is no
+    /// viewport.
     pub transient_peak_bytes: u64,
-    /// Nợ hạn mức của target bị pin (ADR 0015 QĐ-14), đo cuối khung TRƯỚC khi trả: phần byte vượt hạn mức
-    /// `GpuLayer` mà không trả được trong khung vì target đang được khung dùng, tức `max(0, held − quota)` của
-    /// `R` khi `R` bị pin cộng phần vượt hạn mức của pool viewport nằm ở texture đang dùng. Hạn mức chỉ giảm
-    /// giữa khung khi sổ cái đổi (áp lực, cache khác đăng ký); bình thường là `0`. Nợ được trả ngay sau đó, cuối
-    /// lần thử: texture rảnh vượt hạn mức bị thả, `R` vượt hạn mức bị bỏ (khung sau vẽ thẳng). `0` ở mức `Off`.
+    /// The quota debt of pinned targets (ADR 0015, decision 14), measured at the end of the frame BEFORE it is paid:
+    /// the bytes above the `GpuLayer` quota that could not be given back during the frame because the frame was using
+    /// the target, that is, `max(0, held − quota)` of `R` when `R` is pinned, plus the part above the quota of the
+    /// viewport pool that sits in textures in use. The quota only goes down in the middle of a frame when the ledger
+    /// changes (pressure, another cache registers); normally this is `0`. The debt is paid right after, at the end of
+    /// the attempt: unused textures above the quota are released, and an `R` above the quota is dropped (the next frame
+    /// draws directly). `0` at the level `Off`.
     pub pinned_over_quota_bytes: u64,
     /// Số lớp ghép qua target trong lần vẽ cuối của lần thử. `pub(crate)` tới
     /// đợt công khai của lớp. `0` ở mức `Off`.
@@ -728,24 +753,25 @@ fn nanos(d: Duration) -> u64 {
     u64::try_from(d.as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// p50/p95/p99 (hạng gần nhất: phần tử thứ `⌈p·n/100⌉` của dãy đã sắp) và max của một dãy số ns.
+/// p50/p95/p99 (nearest rank: element number `⌈p·n/100⌉` of the sorted series) and the maximum of a series of ns
+/// values.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Percentiles {
-    /// Số mẫu.
+    /// The number of samples.
     pub count: u64,
-    /// Trung vị (ns).
+    /// The median (ns).
     pub p50: u64,
-    /// Phân vị 95 (ns).
+    /// The 95th percentile (ns).
     pub p95: u64,
-    /// Phân vị 99 (ns).
+    /// The 99th percentile (ns).
     pub p99: u64,
-    /// Lớn nhất (ns).
+    /// The largest value (ns).
     pub max: u64,
 }
 
 impl Percentiles {
-    /// Phân vị của `values` (thứ tự bất kỳ); `None` nếu rỗng.
+    /// The percentiles of `values` (in any order); `None` if it is empty.
     ///
     /// ```
     /// use pavo_engine::profile::Percentiles;
@@ -771,21 +797,23 @@ impl Percentiles {
     }
 }
 
-/// Bảng tổng hợp một chuỗi [`FrameStats`] (công cụ `frame_report`, QĐ-14.1).
+/// A summary of a series of [`FrameStats`] (the `frame_report` tool, decision 14.1).
 ///
-/// - Bản ghi trùng `frame_attempt_id` (vd. công cụ đọc `Context::frame_stats` ở nhiều sự kiện liên tiếp)
-///   chỉ tính một lần; bản ghi id `0` (chưa có lần thử) bị bỏ.
-/// - Khoảng trống trong dãy id là lần thử công cụ lỡ đọc: đếm ở `missing_attempts`, không nội suy.
-/// - Thời gian CPU chỉ tính trên lần thử có `presented_frame_id`; lần thử khác đếm riêng theo `outcome`.
-/// - Thời gian GPU ghép theo `GpuSample::attempt_id`: mẫu của lần thử đã present có trong chuỗi vào
-///   `gpu_ns`, mẫu còn lại đếm ở `gpu_samples_unmatched`.
-/// - Mẫu GPU chỉ phủ các pass được đo (tối đa 16 mỗi lần thử). Số pass không đo nằm ở
-///   `gpu_passes_untimed` của lần thử gốc (không phải của lần thử mang mẫu về trễ); mẫu của lần thử
-///   có pass không đo vẫn vào `gpu_ns` nhưng được đếm ở `gpu_partial` và `gpu_passes_untimed` để người
-///   đọc biết `gpu_ns` ở đó là một phần.
-/// - Lần thử có pass không đo mà KHÔNG có mẫu GPU nào trong chuỗi (vd. cả vòng query bận nên không pass
-///   nào được đo, hoặc mẫu bị bỏ hay chưa về) không vào `gpu_ns`; chúng được tổng hợp riêng ở
-///   `gpu_unsampled` và `gpu_unsampled_passes_untimed`, để số pass bỏ đo không biến mất khỏi báo cáo.
+/// - Records with the same `frame_attempt_id` (for example a tool that reads `Context::frame_stats` in several events
+///   in a row) count once; a record with the id `0` (no attempt yet) is dropped.
+/// - A gap in the ids is an attempt that the tool failed to read: it is counted in `missing_attempts` and not
+///   interpolated.
+/// - CPU times only use attempts with a `presented_frame_id`; the others are counted separately by `outcome`.
+/// - GPU times are matched by `GpuSample::attempt_id`: a sample of a presented attempt that is in the series goes into
+///   `gpu_ns`, and every other sample is counted in `gpu_samples_unmatched`.
+/// - A GPU sample only covers the passes that were measured (at most 16 per attempt). The number of passes without a
+///   measurement is in `gpu_passes_untimed` of the original attempt (not of the attempt that carries the late sample);
+///   a sample of an attempt with unmeasured passes still goes into `gpu_ns`, but is counted in `gpu_partial` and
+///   `gpu_passes_untimed`, so that the reader knows that `gpu_ns` is partial there.
+/// - An attempt with unmeasured passes and WITHOUT any GPU sample in the series (for example the whole query ring was
+///   busy, so no pass was measured, or the sample was dropped or has not arrived) does not go into `gpu_ns`; such
+///   attempts are summed separately in `gpu_unsampled` and `gpu_unsampled_passes_untimed`, so that the unmeasured
+///   passes do not disappear from the report.
 ///
 /// ```
 /// use pavo_engine::profile::{FrameReport, FrameStats};
@@ -797,50 +825,51 @@ impl Percentiles {
 #[derive(Debug, Clone, PartialEq, Default)]
 #[non_exhaustive]
 pub struct FrameReport {
-    /// Số lần thử khác nhau trong chuỗi.
+    /// The number of distinct attempts in the series.
     pub attempts: u64,
-    /// Số lần thử đã present.
+    /// The number of attempts that presented.
     pub presented: u64,
-    /// Số lần thử theo `outcome` (chỉ các kết quả có xuất hiện, theo thứ tự khai báo của enum).
+    /// The number of attempts by `outcome` (only the results that occur, in the declaration order of the enum).
     pub outcomes: Vec<(FrameAttemptOutcome, u64)>,
-    /// Số id bị thiếu giữa id nhỏ nhất và lớn nhất của chuỗi.
+    /// The number of missing ids between the smallest and the largest id of the series.
     pub missing_attempts: u64,
-    /// Thời gian CPU cả lần thử (`frame_ns`).
+    /// The CPU time of the whole attempt (`frame_ns`).
     pub frame_ns: Option<Percentiles>,
-    /// Khoảng giữa hai lần present liên tiếp.
+    /// The time between two presents in a row.
     pub present_interval_ns: Option<Percentiles>,
-    /// Pha encode.
+    /// The encode phase.
     pub encode_ns: Option<Percentiles>,
-    /// Pha upload.
+    /// The upload phase.
     pub upload_ns: Option<Percentiles>,
-    /// Pha acquire (cửa sổ).
+    /// The acquire phase (window).
     pub acquire_ns: Option<Percentiles>,
-    /// Pha present (cửa sổ).
+    /// The present phase (window).
     pub present_ns: Option<Percentiles>,
-    /// Thời gian GPU của lần thử đã present, ghép theo `GpuSample::attempt_id`.
+    /// The GPU time of presented attempts, matched by `GpuSample::attempt_id`.
     pub gpu_ns: Option<Percentiles>,
-    /// Mẫu GPU khác nhau đã thấy.
+    /// The number of distinct GPU samples seen.
     pub gpu_samples: u64,
-    /// Mẫu GPU không ghép được với lần thử đã present trong chuỗi.
+    /// The number of GPU samples that match no presented attempt of the series.
     pub gpu_samples_unmatched: u64,
-    /// Tổng `gpu_samples_dropped` của chuỗi.
+    /// The sum of `gpu_samples_dropped` over the series.
     pub gpu_samples_dropped: u64,
-    /// Số mẫu trong `gpu_ns` mà lần thử gốc có pass không được đo GPU: `gpu_ns` của chúng chỉ là thời
-    /// gian một phần của khung, không so thẳng được với mẫu đủ pass.
+    /// The number of samples in `gpu_ns` whose original attempt has passes without a GPU measurement: their `gpu_ns` is
+    /// the time of only a part of the frame and cannot be compared directly with samples of all passes.
     pub gpu_partial: u64,
-    /// Tổng số pass không được đo (`FrameStats::gpu_passes_untimed`) của các lần thử gốc đếm ở
+    /// The total number of unmeasured passes (`FrameStats::gpu_passes_untimed`) of the original attempts counted in
     /// `gpu_partial`.
     pub gpu_passes_untimed: u64,
-    /// Số lần thử (mọi `outcome`) có pass không được đo GPU mà không có mẫu GPU nào mang `attempt_id` của
-    /// chúng trong chuỗi: cả vòng query bận nên không pass nào được đo, hoặc mẫu bị bỏ hay chưa về kịp
-    /// lúc chuỗi kết thúc. Khác `gpu_partial` (lần thử CÓ mẫu nhưng chỉ phủ một phần pass).
+    /// The number of attempts (of any `outcome`) that have passes without a GPU measurement and for which no GPU sample
+    /// in the series carries their `attempt_id`: the whole query ring was busy, so no pass was measured, or the sample
+    /// was dropped or had not arrived when the series ended. This differs from `gpu_partial` (attempts that HAVE a
+    /// sample which covers only a part of the passes).
     pub gpu_unsampled: u64,
-    /// Tổng `FrameStats::gpu_passes_untimed` của các lần thử đếm ở `gpu_unsampled`.
+    /// The sum of `FrameStats::gpu_passes_untimed` over the attempts counted in `gpu_unsampled`.
     pub gpu_unsampled_passes_untimed: u64,
 }
 
 impl FrameReport {
-    /// Tổng hợp `stats` (theo thứ tự bất kỳ, có thể trùng).
+    /// Summarizes `stats` (in any order, duplicates allowed).
     pub fn from_stats(stats: &[FrameStats]) -> Self {
         let mut seen = std::collections::BTreeMap::new();
         for s in stats.iter().filter(|s| s.frame_attempt_id != 0) {
@@ -919,7 +948,7 @@ impl FrameReport {
     }
 }
 
-/// Bảng Markdown: dòng tóm tắt, rồi mỗi pha một hàng (ms, 3 chữ số thập phân). Pha không có số in `—`.
+/// A Markdown table: a summary line, then one row per phase (ms, 3 decimals). A phase without numbers prints `—`.
 impl fmt::Display for FrameReport {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let outcomes: Vec<String> = self

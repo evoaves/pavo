@@ -11,7 +11,7 @@ use std::thread;
 
 use self::win32::{Icon, Menu, MessageWindow, Request};
 use super::rules::{Click, Clicks, Presence, Shell, chosen, menu_label, windows_tooltip};
-use super::worker::{Backend, Changes, Desired, Refused, Sink};
+use super::worker::{Alarm, Backend, Changes, Desired, Refused, Sink};
 use super::{Item, TrayError, TrayEvent, TrayMenu};
 use crate::graphics::image::DecodedImage;
 
@@ -45,6 +45,7 @@ pub(super) type SystemBackend = IconBackend<Explorer>;
 pub(super) struct IconBackend<S: Shell<Look = Look>> {
     // Thứ tự thả: gỡ icon khỏi khay trước, rồi mới huỷ ảnh của nó.
     presence: Presence<S>,
+    alarm: Alarm,
     look: Look,
     menu: Menu,
     /// Các mục của `menu`, để đổi số lệnh thành mã.
@@ -54,7 +55,7 @@ pub(super) struct IconBackend<S: Shell<Look = Look>> {
 }
 
 impl IconBackend<Explorer> {
-    /// Explorer chưa chạy thì vẫn thành công: icon hiện khi nó sẵn sàng.
+    /// Explorer chưa chạy hay đang bận thì vẫn thành công: icon được thử lại tới khi hiện.
     pub(super) fn create(desired: &Desired, sink: Sink) -> Result<Self, TrayError> {
         Self::with_shell(desired, sink, Explorer)
     }
@@ -75,6 +76,7 @@ impl<S: Shell<Look = Look>> IconBackend<S> {
             menu(&desired.menu).ok_or_else(|| unavailable("Windows refused the tray menu"))?;
         Ok(Self {
             presence: Presence::new(shell, &look),
+            alarm: Alarm::default(),
             look,
             menu,
             items: desired.menu.clone(),
@@ -111,7 +113,7 @@ impl<S: Shell<Look = Look>> Backend for IconBackend<S> {
         }
     }
 
-    /// Explorer vắng mặt không phải là từ chối: icon chờ nó (ADR 0024 QĐ-1).
+    /// Explorer vắng mặt hay bận không phải là từ chối: icon được thử lại (ADR 0024 QĐ-1).
     fn apply(&mut self, desired: &Desired, changes: Changes) -> Result<(), Refused> {
         if win32::problem().is_some() {
             return Err(Refused);
@@ -132,12 +134,13 @@ impl<S: Shell<Look = Look>> Backend for IconBackend<S> {
         if changes.menu {
             self.menu = menu(&desired.menu).ok_or(Refused)?;
             self.items = desired.menu.clone();
+            self.presence.ensure(&self.look);
         }
         Ok(())
     }
 
     /// Làm những gì hàm xử lý cửa sổ chỉ ghi nhận, rồi xem cửa sổ còn không.
-    fn poll_broken(&mut self, _cx: &mut Context<'_>) -> Poll<()> {
+    fn poll_broken(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         while let Some(press) = win32::next_press() {
             match self.clicks.on(press) {
                 Some(Click::Activate) => self.sink.event(TrayEvent::Activated {
@@ -147,9 +150,9 @@ impl<S: Shell<Look = Look>> Backend for IconBackend<S> {
                 None => {}
             }
         }
-        if win32::take_explorer_started() {
-            self.presence.restart(&self.look);
-        }
+        let started = win32::take_explorer_started();
+        self.alarm
+            .tend(&mut self.presence, &self.look, started, cx.waker());
         // Không cần giữ `Waker`: mất cửa sổ thì `block_on` tự chạy `future`.
         match win32::problem() {
             Some(_) => Poll::Ready(()),

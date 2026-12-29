@@ -3,12 +3,16 @@
 use std::collections::VecDeque;
 use std::future::poll_fn;
 use std::panic::{AssertUnwindSafe, catch_unwind};
+#[cfg(any(windows, test))]
+use std::sync::mpsc;
 use std::sync::mpsc::sync_channel;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
 use std::thread::{self, ThreadId};
 use std::time::Duration;
 
+#[cfg(any(windows, test))]
+use super::rules::{Presence, Shell};
 use super::{TrayError, TrayEvent, TrayMenu};
 use crate::graphics::image::DecodedImage;
 use crate::time::Instant;
@@ -325,6 +329,55 @@ pub(super) async fn drive<B: Backend>(
         }
         // Cho vòng thông điệp chạy giữa hai việc: ứng dụng cập nhật liên tục cũng không chặn cú bấm và tin của Explorer.
         yield_now().await;
+    }
+}
+
+/// Hẹn giờ thử đặt lại icon ở khay Windows. Một luồng nhỏ ngủ rồi đánh thức luồng khay; thả ra là luồng đó thôi chờ, không ai phải đợi nó.
+#[cfg(any(windows, test))]
+#[derive(Default)]
+pub(super) struct Alarm(Option<(Instant, mpsc::Sender<()>)>);
+
+#[cfg(any(windows, test))]
+impl Alarm {
+    /// Đặt lại icon nếu Explorer vừa khởi động hay đã tới giờ, rồi hẹn lần sau nếu còn phải thử. Gọi mỗi khi luồng khay chạy.
+    pub(super) fn tend<S: Shell>(
+        &mut self,
+        presence: &mut Presence<S>,
+        look: &S::Look,
+        explorer_started: bool,
+        waker: &Waker,
+    ) {
+        if explorer_started {
+            self.0 = None;
+            presence.restart(look);
+        } else if self.0.as_ref().is_some_and(|(at, _)| *at <= Instant::now()) {
+            self.0 = None;
+            presence.retry(look);
+        }
+        match presence.delay() {
+            None => self.0 = None,
+            // Tính từ lúc này, sau lời gọi: Explorer bận có thể trả lời rất chậm.
+            Some(delay) if self.0.is_none() => self.set(Instant::now() + delay, waker.clone()),
+            Some(_) => {}
+        }
+    }
+
+    /// Không mở được luồng thì chưa có hẹn: lần chạy sau của luồng khay đặt lại.
+    fn set(&mut self, at: Instant, waker: Waker) {
+        let (stop, stopped) = mpsc::channel();
+        let run = move || {
+            loop {
+                let left = at.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return waker.wake();
+                }
+                if stopped.recv_timeout(left) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    return;
+                }
+            }
+        };
+        let thread = thread::Builder::new().name("pavo-tray-retry".into());
+        self.0 = thread.spawn(run).ok().map(|_| (at, stop));
     }
 }
 

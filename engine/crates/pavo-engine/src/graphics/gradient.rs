@@ -1,66 +1,68 @@
-//! Gradient: kiểu, kiểm tra dữ liệu và bộ nội suy chuẩn trên CPU. Vẽ qua display list bằng
-//! `RectPrimitive::with_paint` (bộ vẽ GPU, xem tài liệu của `RectPrimitive`).
+//! Gradients: types, data checks and the reference interpolator on the CPU. Draw them through a display list with
+//! `RectPrimitive::with_paint` (the GPU renderer, see the documentation of `RectPrimitive`).
 //!
-//! # Quy ước màu
-//! [`Color`] của engine là sRGB, alpha thẳng. Mỗi stop được đổi sang **Linear RGB**, nhân alpha
-//! (premultiplied) rồi mới nội suy; kết quả cũng là Linear RGB premultiplied. Nhờ vậy gradient từ đỏ
-//! trong suốt sang xanh đặc đi qua xanh nửa trong suốt, không qua màu xám.
+//! # Colour convention
+//! The [`Color`] of the engine is sRGB with straight alpha. Each stop is converted to **Linear RGB**, multiplied by alpha
+//! (premultiplied) and only then interpolated; the result is also premultiplied Linear RGB. Because of this, a gradient
+//! from transparent red to opaque blue goes through half-transparent blue, not through grey.
 //!
-//! # Stop
-//! 2 đến [`MAX_GRADIENT_STOPS`] (32, giới hạn triển khai ban đầu, không vĩnh viễn). `offset` hữu hạn,
-//! trong `[0, 1]`, không giảm; hai stop trùng `offset` cho một chuyển cứng (tại đúng `offset` thì lấy
-//! màu của stop sau). Phần trước stop đầu và sau stop cuối giữ màu của stop đó.
+//! # Stops
+//! 2 to [`MAX_GRADIENT_STOPS`] (32, a limit of the initial implementation, not permanent). `offset` is finite, in `[0, 1]`
+//! and non-decreasing; two stops with the same `offset` give a hard transition (exactly at that `offset` the colour of the
+//! later stop is used). The part before the first stop and after the last stop keeps the colour of that stop.
 //!
-//! # Toạ độ cực lớn
-//! [`LinearGradient::sample`] và [`RadialGradient::sample`] tính vị trí `t` trên gradient bằng `f64`
-//! (hiệu và bình phương của hai `f32` hữu hạn không tràn `f64`), nên mọi điểm **hữu hạn**, kể cả
-//! `±f32::MAX`, cho `t` hữu hạn đúng dấu và độ lớn. Hệ quả theo spread:
-//! - `Clamp`: luôn đúng (điểm rất xa theo hướng gradient cho màu cuối, ngược hướng cho màu đầu).
-//! - `Repeat`/`Reflect`: đúng khi pha còn biểu diễn được; khi `|t| >= 2^53` (pha nhỏ hơn độ chính
-//!   xác của `f64`) pha được **định nghĩa là 0**, tức màu tại `offset` 0, tất định và đối xứng qua dấu.
-//! - Điểm **không hữu hạn** (NaN, `±inf`): màu tại `offset` 0, không bao giờ NaN.
+//! # Extremely large coordinates
+//! [`LinearGradient::sample`] and [`RadialGradient::sample`] compute the position `t` on the gradient in `f64` (the
+//! difference and the square of two finite `f32` do not overflow `f64`), so every **finite** point, including `±f32::MAX`,
+//! gives a finite `t` with the right sign and magnitude. The result by spread:
+//! - `Clamp`: always correct (a very distant point along the gradient gives the last colour, against it the first colour).
+//! - `Repeat`/`Reflect`: correct while the phase can still be represented; when `|t| >= 2^53` (the phase is smaller than
+//!   the precision of `f64`) the phase is **defined to be 0**, that is the colour at `offset` 0, deterministic and
+//!   symmetric in the sign.
+//! - A **non-finite** point (NaN, `±inf`): the colour at `offset` 0, never NaN.
 //!
-//! [`LinearGradient::sample`] và [`RadialGradient::sample`] là bộ nội suy chuẩn trên CPU để so với
-//! golden của bộ vẽ GPU. Bộ vẽ GPU tính bằng `f32` nên chỉ khớp các hàm này trong miền đã kiểm; ngoài
-//! miền nó vẫn hữu hạn và `Clamp` vẫn đúng đầu mút, nhưng `Repeat`/`Reflect` không giữ đúng pha như
-//! `sample` khi `|t|` rất lớn (tài liệu của `RectPrimitive`, mục "Gradient").
+//! [`LinearGradient::sample`] and [`RadialGradient::sample`] are the reference interpolator on the CPU, for comparison
+//! with the golden images of the GPU renderer. The GPU renderer computes in `f32`, so it matches these functions only in
+//! the checked domain; outside that domain it is still finite and `Clamp` still has correct end colours, but
+//! `Repeat`/`Reflect` do not keep the same phase as `sample` when `|t|` is very large (documentation of `RectPrimitive`,
+//! section "Gradient").
 
 use std::sync::Arc;
 
 use crate::error::Error;
 use crate::geometry::{Color, Point};
 
-/// Số stop tối đa (giới hạn ban đầu).
+/// The maximum number of stops (an initial limit).
 pub const MAX_GRADIENT_STOPS: usize = 32;
 
-/// Một stop màu.
+/// One colour stop.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GradientStop {
-    /// Vị trí trên đoạn gradient, trong `[0, 1]`.
+    /// The position on the gradient line, in `[0, 1]`.
     pub offset: f32,
-    /// Màu (sRGB, alpha thẳng).
+    /// The colour (sRGB, straight alpha).
     pub color: Color,
 }
 
 impl GradientStop {
-    /// Stop tại `offset` với `color`. Việc kiểm tra làm khi dựng gradient.
+    /// A stop at `offset` with `color`. The check is done when the gradient is built.
     pub const fn new(offset: f32, color: Color) -> Self {
         Self { offset, color }
     }
 }
 
-/// Cách xử lý vị trí ngoài `[0, 1]`.
+/// How positions outside `[0, 1]` are handled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Spread {
-    /// Giữ màu ở hai đầu.
+    /// Keeps the colour of the two ends.
     Clamp,
-    /// Lặp lại từ đầu.
+    /// Repeats from the start.
     Repeat,
-    /// Đảo chiều luân phiên.
+    /// Reverses direction on every other repetition.
     Reflect,
 }
 
-/// Không gian nội suy. `#[non_exhaustive]`: chừa chỗ cho sRGB, OKLab.
+/// The interpolation space. `#[non_exhaustive]`: leaves room for sRGB, OKLab.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum Interpolation {
@@ -180,7 +182,7 @@ fn apply_spread(t: f64, spread: Spread) -> f32 {
     position as f32
 }
 
-/// Gradient tuyến tính từ `start` đến `end` (dp).
+/// A linear gradient from `start` to `end` (dp).
 #[derive(Debug, Clone, PartialEq)]
 pub struct LinearGradient {
     start: Point,
@@ -191,8 +193,8 @@ pub struct LinearGradient {
 }
 
 impl LinearGradient {
-    /// Dựng gradient. Lỗi ([`Error::InvalidGradient`]): số stop ngoài `2..=32`, offset không hữu hạn,
-    /// ngoài `[0, 1]` hoặc giảm, màu không hữu hạn, điểm không hữu hạn, hoặc `start == end`.
+    /// Builds a gradient. Error ([`Error::InvalidGradient`]): the number of stops is outside `2..=32`, an offset is not finite,
+    /// outside `[0, 1]` or decreasing, a colour is not finite, a point is not finite, or `start == end`.
     pub fn new(
         start: Point,
         end: Point,
@@ -218,27 +220,27 @@ impl LinearGradient {
         })
     }
 
-    /// Điểm đầu.
+    /// The start point.
     pub fn start(&self) -> Point {
         self.start
     }
 
-    /// Điểm cuối.
+    /// The end point.
     pub fn end(&self) -> Point {
         self.end
     }
 
-    /// Các stop.
+    /// The stops.
     pub fn stops(&self) -> &[GradientStop] {
         &self.table.stops
     }
 
-    /// Cách xử lý ngoài đoạn.
+    /// How positions outside the segment are handled.
     pub fn spread(&self) -> Spread {
         self.spread
     }
 
-    /// Không gian nội suy.
+    /// The interpolation space.
     pub fn interpolation(&self) -> Interpolation {
         self.interpolation
     }
@@ -254,10 +256,11 @@ impl LinearGradient {
         &self.table.premultiplied
     }
 
-    /// Màu Linear RGB premultiplied tại điểm `p` (dp): bộ nội suy chuẩn trên CPU.
+    /// The premultiplied Linear RGB colour at point `p` (dp): the reference interpolator on the CPU.
     ///
-    /// Tính bằng `f64` nên điểm hữu hạn rất xa (kể cả `±f32::MAX`) không tràn; điểm không hữu hạn
-    /// cho màu tại `offset` 0. Chi tiết theo spread ở tài liệu mô-đun, mục "Toạ độ cực lớn".
+    /// It computes in `f64`, so a finite point very far away (including `±f32::MAX`) does not overflow; a non-finite point
+    /// gives the colour at `offset` 0. For the details by spread see the module documentation, section "Extremely large
+    /// coordinates".
     pub fn sample(&self, p: Point) -> [f32; 4] {
         let (start_x, start_y) = (f64::from(self.start.x), f64::from(self.start.y));
         let dx = f64::from(self.end.x) - start_x;
@@ -268,7 +271,7 @@ impl LinearGradient {
     }
 }
 
-/// Gradient xuyên tâm quanh `center` với `radius` (dp).
+/// A radial gradient around `center` with `radius` (dp).
 #[derive(Debug, Clone, PartialEq)]
 pub struct RadialGradient {
     center: Point,
@@ -279,8 +282,8 @@ pub struct RadialGradient {
 }
 
 impl RadialGradient {
-    /// Dựng gradient. Lỗi ([`Error::InvalidGradient`]): như [`LinearGradient::new`], hoặc tâm không
-    /// hữu hạn, bán kính không hữu hạn hoặc `<= 0`.
+    /// Builds a gradient. Error ([`Error::InvalidGradient`]): as for [`LinearGradient::new`], or the centre is not finite, or
+    /// the radius is not finite or `<= 0`.
     pub fn new(
         center: Point,
         radius: f32,
@@ -306,27 +309,27 @@ impl RadialGradient {
         })
     }
 
-    /// Tâm.
+    /// The centre.
     pub fn center(&self) -> Point {
         self.center
     }
 
-    /// Bán kính (dp).
+    /// The radius (dp).
     pub fn radius(&self) -> f32 {
         self.radius
     }
 
-    /// Các stop.
+    /// The stops.
     pub fn stops(&self) -> &[GradientStop] {
         &self.table.stops
     }
 
-    /// Cách xử lý ngoài bán kính.
+    /// How positions outside the radius are handled.
     pub fn spread(&self) -> Spread {
         self.spread
     }
 
-    /// Không gian nội suy.
+    /// The interpolation space.
     pub fn interpolation(&self) -> Interpolation {
         self.interpolation
     }
@@ -342,10 +345,10 @@ impl RadialGradient {
         &self.table.premultiplied
     }
 
-    /// Màu Linear RGB premultiplied tại điểm `p` (dp): bộ nội suy chuẩn trên CPU.
+    /// The premultiplied Linear RGB colour at point `p` (dp): the reference interpolator on the CPU.
     ///
-    /// Tính bằng `f64` nên điểm hữu hạn rất xa không tràn; điểm không hữu hạn cho màu tại `offset` 0.
-    /// Chi tiết theo spread ở tài liệu mô-đun, mục "Toạ độ cực lớn".
+    /// It computes in `f64`, so a finite point very far away does not overflow; a non-finite point gives the colour at
+    /// `offset` 0. For the details by spread see the module documentation, section "Extremely large coordinates".
     pub fn sample(&self, p: Point) -> [f32; 4] {
         let distance = (f64::from(p.x) - f64::from(self.center.x))
             .hypot(f64::from(p.y) - f64::from(self.center.y));
@@ -354,15 +357,15 @@ impl RadialGradient {
     }
 }
 
-/// Cách tô: màu đặc hoặc gradient. `#[non_exhaustive]`: sau thêm Conic.
+/// How to fill: a solid colour or a gradient. `#[non_exhaustive]`: Conic will be added later.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Paint {
-    /// Màu đặc (sRGB, alpha thẳng).
+    /// A solid colour (sRGB, straight alpha).
     Solid(Color),
-    /// Gradient tuyến tính.
+    /// A linear gradient.
     Linear(LinearGradient),
-    /// Gradient xuyên tâm.
+    /// A radial gradient.
     Radial(RadialGradient),
 }
 

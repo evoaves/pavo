@@ -1,4 +1,4 @@
-//! `Context`: công cụ ứng dụng dùng trong `App::event`. Không biết `winit`.
+//! `Context`: the tool the application uses in `App::event`. Knows nothing about `winit`.
 
 use std::time::Duration;
 
@@ -29,12 +29,14 @@ use crate::text::{
 };
 use crate::time::Instant;
 
-/// Công cụ ứng dụng dùng trong `App::event`. Các lệnh có hiệu lực sau khi `event` trả về, trừ phần chữ, hẹn giờ, texture và lưới 3D.
+/// The tool the application uses in `App::event`. Commands take effect after `event` returns, except the text, timer,
+/// texture and 3D mesh parts.
 ///
-/// Các hàm texture (`create_texture`, `update_texture`, `destroy_texture`, ...) có hiệu lực ngay trong `event`; kết quả GPU
-/// tới sau bằng [`PlatformEvent::TextureStatus`](crate::platform::PlatformEvent::TextureStatus). Ở headless, lần tạo texture
-/// đầu tiên tạo bộ vẽ, nên cần adapter GPU kể cả khi ứng dụng không vẽ gì; ứng dụng không vẽ và không tạo texture thì không
-/// cần.
+/// The texture functions (`create_texture`, `update_texture`, `destroy_texture`, ...) take effect right away inside
+/// `event`; the GPU result comes later with
+/// [`PlatformEvent::TextureStatus`](crate::platform::PlatformEvent::TextureStatus). In headless, the first texture
+/// creation creates the renderer, so it needs a GPU adapter even if the application draws nothing; an application that
+/// neither draws nor creates textures does not need one.
 pub struct Context<'a> {
     pub(crate) text: &'a mut TextSystem,
     pub(crate) memory: &'a mut MemoryLedger,
@@ -116,69 +118,75 @@ fn no_renderer() -> Error {
 }
 
 impl Context<'_> {
-    /// Yêu cầu một khung `RedrawRequested` nữa.
+    /// Asks for one more `RedrawRequested` frame.
     pub fn request_redraw(&mut self) {
         self.commands.redraw = true;
     }
 
-    /// Tay cầm để luồng nền gọi `Proxy::wake`/`request_redraw`. Lấy ở sự kiện đầu rồi đưa cho luồng.
+    /// A handle that lets a background thread call `Proxy::wake`/`request_redraw`. Get it at the first event and give
+    /// it to the thread.
     pub fn proxy(&self) -> Proxy {
         self.proxy.clone()
     }
 
-    /// Hẹn một khung `RedrawRequested` sau `delay`. Hẹn redraw cùng đến hạn gộp thành một khung.
-    /// Lỗi `Error::Budget` nếu tràn `Instant` hoặc quá nhiều hẹn đang chờ. Huỷ bằng `cancel_timer`.
+    /// Schedules a `RedrawRequested` frame after `delay`. Redraw timers that are due together merge into one frame.
+    /// Gives `Error::Budget` on an `Instant` overflow or when too many timers are pending. Cancel with `cancel_timer`.
     pub fn request_redraw_after(&mut self, delay: Duration) -> Result<TimerId, Error> {
         self.timers.after(self.now, delay, TimerKind::Redraw)
     }
 
-    /// Hẹn một khung `RedrawRequested` tại `deadline` (đã qua thì ở vòng lặp kế tiếp).
+    /// Schedules a `RedrawRequested` frame at `deadline` (if it has passed, at the next loop turn).
     pub fn request_redraw_at(&mut self, deadline: Instant) -> Result<TimerId, Error> {
         self.timers.at(deadline, TimerKind::Redraw)
     }
 
-    /// Hẹn một `PlatformEvent::Timer(id)` sau `delay` (một lần; muốn lặp thì hẹn lại).
+    /// Schedules a `PlatformEvent::Timer(id)` after `delay` (once; to repeat, schedule it again).
     pub fn set_timer_after(&mut self, delay: Duration) -> Result<TimerId, Error> {
         self.timers.after(self.now, delay, TimerKind::Notify)
     }
 
-    /// Hẹn một `PlatformEvent::Timer(id)` tại `deadline`.
+    /// Schedules a `PlatformEvent::Timer(id)` at `deadline`.
     pub fn set_timer_at(&mut self, deadline: Instant) -> Result<TimerId, Error> {
         self.timers.at(deadline, TimerKind::Notify)
     }
 
-    /// Huỷ hẹn giờ chưa bắn, có hiệu lực ngay. `false` nếu id lạ, đã bắn hoặc đã huỷ.
+    /// Cancels a timer that has not fired, with effect at once. `false` if the id is unknown, has fired or was
+    /// cancelled.
     pub fn cancel_timer(&mut self, id: TimerId) -> bool {
         self.timers.cancel(id)
     }
 
-    /// Đổi chế độ vẽ; giữ nguyên cho tới khi đổi lại. Mặc định `OnDemand`.
+    /// Changes the redraw mode; it stays until changed again. The default is `OnDemand`.
     pub fn set_redraw_mode(&mut self, mode: RedrawMode) {
         self.commands.mode = Some(mode);
     }
 
-    /// **Experimental.** Phần mỗi cạnh vùng client bị hệ thống che (thanh trạng thái, thanh điều hướng, tai thỏ).
+    /// **Experimental.** How much of each side of the client area is covered by the system (status bar, navigation bar,
+    /// notch).
     ///
-    /// Đơn vị dp, cùng hệ toạ độ với `Resized::size`; mỗi lề hữu hạn và không âm. Engine không tự thu nhỏ vùng vẽ: vẽ nền tràn
-    /// cả cửa sổ, đặt nội dung cách mép theo các lề này. Có giá trị từ `Resized` đầu tiên nếu hệ thống đã báo; đổi sau đó thì có
-    /// [`PlatformEvent::SafeAreaChanged`](crate::platform::PlatformEvent::SafeAreaChanged).
+    /// The unit is dp, in the same coordinates as `Resized::size`; each inset is finite and not negative. The engine
+    /// does not shrink the drawing area by itself: draw the background over the whole window and place the content away
+    /// from the edges by these insets. There is a value from the first `Resized` if the system has reported one; when
+    /// it changes later, a [`PlatformEvent::SafeAreaChanged`](crate::platform::PlatformEvent::SafeAreaChanged) comes.
     ///
-    /// Chỉ Android và iOS (chưa chạy trên iOS) có thể khác 0. Desktop và web luôn là [`EdgeInsets::ZERO`]; headless theo kịch bản.
-    /// Đừng dùng để đoán bàn phím ảo: trên Android lề dưới có thể gồm cả bàn phím. Từ Android 15 với `targetSdk` 35, giá trị có
-    /// thể là 0 dù thanh hệ thống vẫn che (chưa kiểm).
+    /// Only Android and iOS (not run on iOS yet) can differ from 0. Desktop and web are always [`EdgeInsets::ZERO`];
+    /// headless follows the script. Do not use it to guess the on-screen keyboard: on Android the bottom inset may
+    /// include the keyboard. From Android 15 with `targetSdk` 35, the value may be 0 although the system bars still
+    /// cover content (not checked).
     pub fn safe_area_insets(&self) -> EdgeInsets {
         self.safe_area
     }
 
-    /// **Experimental.** Chế độ sáng hay tối mà người dùng đặt cho hệ điều hành; `None` là hệ thống không cho biết (không phải
-    /// "sáng"), khi đó ứng dụng tự chọn.
+    /// **Experimental.** The light or dark mode the user set for the operating system; `None` means the system does not
+    /// say (it does not mean "light"), and the application then chooses.
     ///
-    /// Có giá trị ngay từ sự kiện đầu tiên; đổi sau đó thì có
-    /// [`PlatformEvent::SystemThemeChanged`](crate::platform::PlatformEvent::SystemThemeChanged). Engine chỉ báo, không tự đổi màu
-    /// gì.
+    /// There is a value from the first event on; when it changes later, a
+    /// [`PlatformEvent::SystemThemeChanged`](crate::platform::PlatformEvent::SystemThemeChanged) comes. The engine only
+    /// reports it and changes no colour by itself.
     ///
-    /// Có trên Windows, macOS (chưa chạy) và web. Windows đang bật tương phản cao thì là [`SystemTheme::Light`]. Linux, Android và
-    /// iOS luôn là `None`. Headless theo kịch bản, trước đó là `None`.
+    /// Available on Windows, macOS (not run yet) and web. Windows with high contrast turned on gives
+    /// [`SystemTheme::Light`]. Linux, Android and iOS are always `None`. Headless follows the script, and is `None`
+    /// before it.
     pub fn system_theme(&self) -> Option<SystemTheme> {
         self.system_theme
     }
@@ -261,44 +269,46 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// Số liệu tài nguyên GPU của bộ vẽ cửa sổ tại thời điểm bắt đầu sự kiện này (ảnh chụp, không cập
-    /// nhật trong lúc xử lý). Cửa sổ: số liệu của bộ vẽ cửa sổ. Headless: của `OffscreenRenderer` (0 cho tới khi
-    /// khung đầu tiên hoặc lần tạo texture đầu tiên tạo bộ vẽ lười).
+    /// GPU resource numbers of the window renderer at the start of this event (a snapshot, not updated during the
+    /// handling). Window: the numbers of the window renderer. Headless: those of the `OffscreenRenderer` (0 until the
+    /// first frame or the first texture creation creates the lazy renderer).
     pub fn resource_stats(&self) -> ResourceStats {
         self.stats
     }
 
-    /// Đặt ngân sách tài nguyên cho các khung và lời gọi texture SAU sự kiện này (xem [`ResourceBudget`]); gọi lần cuối thắng. Ngân sách
-    /// tính cả texture của surface theo ước tính. Headless áp cho `OffscreenRenderer` (vượt ngân sách thì khung
-    /// vẽ trả `Error::Budget`).
+    /// Sets the resource budget for the frames and texture calls AFTER this event (see [`ResourceBudget`]); the last
+    /// call wins. The budget includes an estimate of the surface textures. Headless applies it to the
+    /// `OffscreenRenderer` (a frame over the budget returns `Error::Budget`).
     pub fn set_budget(&mut self, budget: ResourceBudget) {
         self.commands.budget = Some(budget);
     }
 
-    /// Tạo texture từ `image` (RGBA8 sRGB, alpha thẳng; lưu đã nhân alpha tuyến tính). Có hiệu lực ngay, không chờ `event`
-    /// trả về.
+    /// Creates a texture from `image` (RGBA8 sRGB, straight alpha; stored with the alpha premultiplied in linear
+    /// space). It takes effect at once, without waiting for `event` to return.
     ///
-    /// `Ok` nghĩa là engine đã nhận: texture là `Pending` cho tới khi engine phân giải kết quả GPU, sau khi `event` trả về
-    /// và không cần vẽ khung nào. Kết quả tới bằng
-    /// [`PlatformEvent::TextureStatus`](crate::platform::PlatformEvent::TextureStatus). Vẽ texture bằng
+    /// `Ok` means the engine has accepted it: the texture is `Pending` until the engine has resolved the GPU result,
+    /// after `event` returns and without the need to draw a frame. The result comes with
+    /// [`PlatformEvent::TextureStatus`](crate::platform::PlatformEvent::TextureStatus). Draw the texture with
     /// `Primitive::Image`.
     ///
-    /// Lời gọi nhân alpha và ghi dữ liệu trên luồng gọi, nên ảnh lớn làm chậm luồng UI: hãy giải mã ở luồng nền, gửi
-    /// [`DecodedImage`] về rồi gọi [`Proxy::wake`]. Khi thiếu ngân sách mà byte của texture đã huỷ đủ bù, hoặc khi dữ liệu
-    /// ghi mà GPU chưa chép vượt 64 MiB, lời gọi có thể chờ GPU, tối đa 10 giây.
+    /// The call premultiplies the alpha and writes the data on the calling thread, so a large image slows down the UI
+    /// thread: decode on a background thread, send the [`DecodedImage`] back and then call [`Proxy::wake`]. When the
+    /// budget is short and the bytes of destroyed textures would make up for it, or when the written data that the GPU
+    /// has not copied yet is over 64 MiB, the call may wait for the GPU, at most 10 seconds.
     ///
     /// On the web the call never waits. When only the bytes of destroyed resources would make room, it returns
     /// `Error::Budget`: draw a frame, then try again in a later event. The 64 MiB limit does not apply. The texture stays
     /// [`TextureStatus::Pending`] until the browser answers, so the event can come a few turns later.
     ///
-    /// Lỗi, khi đó không có texture nào được tạo:
+    /// Errors, in which case no texture is created:
     ///
-    /// - `Error::InvalidSize`: cạnh vượt [`max_texture_dimension`](Self::max_texture_dimension);
-    /// - `Error::Budget`: vượt [`ResourceBudget`] đang có hiệu lực ([`set_budget`](Self::set_budget) trong cùng sự kiện chưa
-    ///   có hiệu lực), hoặc chờ GPU quá hạn;
-    /// - `Error::DeviceLost`: đã mất device;
-    /// - `Error::NoAdapter`: chỉ headless, khi đây là lời gọi đầu cần GPU mà máy không có adapter;
-    /// - `Error::Device`: `Context` không có bộ vẽ, hoặc không tạo được device.
+    /// - `Error::InvalidSize`: a side is over [`max_texture_dimension`](Self::max_texture_dimension);
+    /// - `Error::Budget`: over the [`ResourceBudget`] in effect ([`set_budget`](Self::set_budget) in the same event is
+    ///   not in effect yet), or the wait for the GPU took too long;
+    /// - `Error::DeviceLost`: the device is lost;
+    /// - `Error::NoAdapter`: headless only, when this is the first call that needs the GPU and the machine has no
+    ///   adapter;
+    /// - `Error::Device`: the `Context` has no renderer, or the device cannot be created.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -314,17 +324,20 @@ impl Context<'_> {
         self.service()?.create_texture(image)
     }
 
-    /// Thay vùng cỡ `image` tại `origin` (pixel, góc trên-trái) của `texture`. Có hiệu lực ngay; `Ok` ⇒ texture về `Pending`
-    /// tới lượt phân giải kế tiếp, như ở [`create_texture`](Self::create_texture). Nhiều lần cập nhật trong một sự kiện cho
-    /// một [`PlatformEvent::TextureStatus`](crate::platform::PlatformEvent::TextureStatus).
+    /// Replaces the region of the size of `image` at `origin` (pixels, top left corner) of `texture`. It takes effect
+    /// at once; `Ok` ⇒ the texture is `Pending` again until the next resolve, as with
+    /// [`create_texture`](Self::create_texture). Several updates in one event give one
+    /// [`PlatformEvent::TextureStatus`](crate::platform::PlatformEvent::TextureStatus).
     ///
-    /// Lỗi, khi đó texture không đổi:
+    /// Errors, in which case the texture does not change:
     ///
-    /// - `Error::InvalidSize`: vùng không nằm trọn trong texture;
-    /// - `Error::InvalidHandle`: tay cầm đã huỷ hay của bộ vẽ khác, hoặc texture đã `Failed` (huỷ rồi tạo lại);
-    /// - `Error::Budget`: thiếu bộ đệm CPU để nhân alpha, quá 1.024 thao tác chờ trên texture này, hoặc chờ GPU quá hạn;
-    /// - `Error::DeviceLost`: đã mất device;
-    /// - `Error::Device`: `Context` không có bộ vẽ.
+    /// - `Error::InvalidSize`: the region is not entirely inside the texture;
+    /// - `Error::InvalidHandle`: the handle was destroyed or belongs to another renderer, or the texture is `Failed`
+    ///   (destroy it and create it again);
+    /// - `Error::Budget`: no room in the CPU budget for the buffer that premultiplies the alpha, 1,024 operations already
+    ///   pending on this texture, or the wait for the GPU took too long;
+    /// - `Error::DeviceLost`: the device is lost;
+    /// - `Error::Device`: the `Context` has no renderer.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -345,14 +358,15 @@ impl Context<'_> {
         self.service()?.update_texture(texture, origin, image)
     }
 
-    /// Huỷ `texture` ở mọi trạng thái, kể cả `Pending`, `Failed` và sau khi mất device. Tay cầm chết ngay, và texture không
-    /// sinh thêm sự kiện nào.
+    /// Destroys `texture` in any state, including `Pending`, `Failed` and after the device was lost. The handle is dead
+    /// at once, and the texture produces no more events.
     ///
-    /// Byte của nó còn trong [`ResourceStats::gpu_bytes_held`] tới khi GPU xong và engine biết điều đó. Ở cửa sổ cần ít nhất
-    /// hai khung sau lần huỷ, và engine không tự xin khung: cửa sổ đứng yên giữ byte tới khi có thêm khung hoặc tới khi một
-    /// lần tạo thiếu chỗ.
+    /// Its bytes stay in [`ResourceStats::gpu_bytes_held`] until the GPU has finished and the engine knows it. In a
+    /// window this needs at least two frames after the destroy, and the engine does not ask for frames by itself: an
+    /// idle window keeps the bytes until there are more frames or until a creation runs out of room.
     ///
-    /// Lỗi: `Error::InvalidHandle` khi tay cầm đã huỷ hay của bộ vẽ khác; `Error::Device` khi `Context` không có bộ vẽ.
+    /// Errors: `Error::InvalidHandle` when the handle was destroyed or belongs to another renderer; `Error::Device`
+    /// when the `Context` has no renderer.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::texture::TextureHandle;
@@ -473,7 +487,7 @@ impl Context<'_> {
         self.reader()?.quad_group_status(group)
     }
 
-    /// Kích thước, byte và trạng thái của `texture`. Chỉ đọc, không phân giải gì. Lỗi như
+    /// The size, bytes and status of `texture`. Read only, it resolves nothing. Errors as for
     /// [`texture_status`](Self::texture_status).
     ///
     /// ```no_run
@@ -490,11 +504,11 @@ impl Context<'_> {
         self.reader()?.texture_info(texture)
     }
 
-    /// Trạng thái kết quả GPU của `texture`. Chỉ đọc: texture vừa tạo hay cập nhật trong sự kiện này luôn là `Pending`, trừ
-    /// khi dùng bản `*_blocking`.
+    /// The status of the GPU result of `texture`. Read only: a texture created or updated in this event is always
+    /// `Pending`, unless the `*_blocking` versions are used.
     ///
-    /// Lỗi: `Error::InvalidHandle` khi tay cầm đã huỷ hay của bộ vẽ khác; `Error::DeviceLost` khi đã mất device, với mọi tay
-    /// cầm; `Error::Device` khi `Context` không có bộ vẽ.
+    /// Errors: `Error::InvalidHandle` when the handle was destroyed or belongs to another renderer; `Error::DeviceLost`
+    /// when the device is lost, for every handle; `Error::Device` when the `Context` has no renderer.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::texture::{TextureHandle, TextureStatus};
@@ -579,8 +593,9 @@ impl Context<'_> {
         self.reader()?.mesh_status(mesh)
     }
 
-    /// Cạnh lớn nhất (pixel) của texture trên device này; có thể nhỏ hơn giới hạn của bộ giải mã ảnh. `None` khi chưa có bộ
-    /// vẽ: headless chỉ tạo bộ vẽ ở lần tạo texture đầu hoặc khung đầu, và hỏi không làm nó được tạo.
+    /// The largest side (pixels) of a texture on this device; it may be smaller than the limit of the image decoder.
+    /// `None` while there is no renderer: headless only creates the renderer at the first texture creation or the first
+    /// frame, and asking does not create it.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -595,12 +610,13 @@ impl Context<'_> {
         self.resources.as_deref()?.max_texture_dimension()
     }
 
-    /// Native-only, blocking: [`create_texture`](Self::create_texture) rồi phân giải ngay riêng texture đó. `Ok` ⇒ texture đã
-    /// `Ready`; sự kiện của nó vẫn tới sau `event`. Không chờ GPU chép xong.
+    /// Native-only, blocking: [`create_texture`](Self::create_texture) and then resolves that texture at once. `Ok` ⇒
+    /// the texture is `Ready`; its event still comes after `event`. It does not wait for the GPU to finish copying.
     ///
-    /// Lỗi như `create_texture`, cộng lỗi mà GPU báo cho chính lần tạo: hết bộ nhớ ⇒ `Error::Budget`, lỗi validation ⇒
-    /// `Error::Device`, mất device ⇒ `Error::DeviceLost`. Khi đó engine đã tự huỷ texture; byte của nó về như ở
-    /// [`destroy_texture`](Self::destroy_texture), nên một lần tạo ngay sau đó có thể phải chờ GPU.
+    /// Errors as for `create_texture`, plus the errors the GPU reports for this creation: out of memory ⇒
+    /// `Error::Budget`, a validation error ⇒ `Error::Device`, lost device ⇒ `Error::DeviceLost`. The engine has then
+    /// destroyed the texture itself; its bytes come back as with [`destroy_texture`](Self::destroy_texture), so a
+    /// creation right after may have to wait for the GPU.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -621,18 +637,20 @@ impl Context<'_> {
         self.service()?.create_texture_blocking(image)
     }
 
-    /// Native-only, blocking: [`update_texture`](Self::update_texture) rồi phân giải ngay mọi thao tác còn chờ của riêng
-    /// `texture`. `Ok` ⇒ texture đã `Ready`. Không chờ GPU chép xong.
+    /// Native-only, blocking: [`update_texture`](Self::update_texture) and then resolves at once every pending
+    /// operation of `texture` only. `Ok` ⇒ the texture is `Ready`. It does not wait for the GPU to finish copying.
     ///
-    /// Lỗi có hai loại, và loại lỗi **không** phân biệt được chúng (vd. `Error::Budget` có thể là quá 1.024 thao tác chờ hoặc
-    /// GPU hết bộ nhớ):
+    /// There are two kinds of errors, and the error type does **not** tell them apart (for example `Error::Budget` can
+    /// mean more than 1,024 pending operations or the GPU out of memory):
     ///
-    /// - lời gọi bị từ chối, như ở `update_texture`: texture không đổi;
-    /// - GPU báo lỗi sau khi lời gọi đã được nhận (hết bộ nhớ ⇒ `Error::Budget`, lỗi validation ⇒ `Error::Device`, mất
-    ///   device ⇒ `Error::DeviceLost`): không hoàn tác được, texture thành `Failed`. Lỗi là của thao tác hỏng **đầu tiên**
-    ///   còn chờ, nên có thể thuộc một `update_texture` trước đó dù lần ghi này thành công.
+    /// - the call is refused, as with `update_texture`: the texture does not change;
+    /// - the GPU reports an error after the call was accepted (out of memory ⇒ `Error::Budget`, a validation error ⇒
+    ///   `Error::Device`, lost device ⇒ `Error::DeviceLost`): it cannot be undone, the texture becomes `Failed`. The
+    ///   error is that of the **first** failed operation still pending, so it may belong to an earlier `update_texture`
+    ///   although this write succeeded.
     ///
-    /// Sau `Err`, gọi [`texture_status`](Self::texture_status): `Failed` thì huỷ texture rồi tạo lại.
+    /// After an `Err`, call [`texture_status`](Self::texture_status): if it is `Failed`, destroy the texture and create
+    /// it again.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -659,84 +677,88 @@ impl Context<'_> {
             .update_texture_blocking(texture, origin, image)
     }
 
-    /// Số đo của lần thử khung GẦN NHẤT ĐÃ KẾT THÚC (ảnh chụp lúc sự kiện này bắt đầu; xem
-    /// [`FrameStats`]). Trong `RedrawRequested` đó là lần thử trước lần đang chạy. Chưa có lần thử nào thì
-    /// là `FrameStats::default()` (`frame_attempt_id == 0`). Engine không giữ lịch sử: muốn p50/p95/p99
-    /// thì đọc ở mỗi sự kiện, gom lại rồi dùng [`crate::profile::FrameReport`] (bản ghi trùng id được bỏ).
+    /// The numbers of the LAST frame attempt that has FINISHED (a snapshot taken when this event started; see
+    /// [`FrameStats`]). In `RedrawRequested` that is the attempt before the one that is running. If there has been no
+    /// attempt, it is `FrameStats::default()` (`frame_attempt_id == 0`). The engine keeps no history: for p50/p95/p99,
+    /// read it at every event, collect the values and then use [`crate::profile::FrameReport`] (records with a repeated
+    /// id are dropped).
     ///
-    /// Cửa sổ, headless: mỗi `RedrawRequested` là một lần thử.
+    /// Window, headless: each `RedrawRequested` is one attempt.
     pub fn frame_stats(&self) -> FrameStats {
         self.frame_stats
     }
 
-    /// Id của lần thử khung đang chạy: `Some` CHỈ trong `RedrawRequested` (lần thử bắt đầu trước khi app
-    /// được gọi), `None` ở mọi sự kiện khác. UI ghi đúng số này để ghép số của mình với `FrameStats` của
-    /// engine; không tự suy ra id (không `+ 1` từ `frame_stats()`), vì lần thử có thể bị bỏ, lỗi hay thử
-    /// lại mà không present (ADR 0017 QĐ-14.1).
+    /// The id of the frame attempt that is running: `Some` ONLY in `RedrawRequested` (the attempt starts before the
+    /// application is called), `None` in every other event. A UI records exactly this number to match its own numbers
+    /// with the `FrameStats` of the engine; do not derive the id yourself (no `+ 1` from `frame_stats()`), because an
+    /// attempt may be dropped, fail or be retried without a present (ADR 0017, decision 14.1).
     pub fn frame_attempt_id(&self) -> Option<u64> {
         self.frame_attempt
     }
 
-    /// Đặt mức đo của profiler (xem [`ProfileLevel`]). Lệnh hoãn: áp từ lần thử khung KẾ TIẾP; lần gọi
-    /// cuối trong một sự kiện thắng. Mặc định `ProfileLevel::Counters`.
+    /// Sets the measuring level of the profiler (see [`ProfileLevel`]). A deferred command: applied from the NEXT frame
+    /// attempt; the last call in an event wins. The default is `ProfileLevel::Counters`.
     pub fn set_profile_level(&mut self, level: ProfileLevel) {
         self.commands.profile_level = Some(level);
     }
 
-    /// Thoát vòng lặp.
+    /// Exits the loop.
     pub fn exit(&mut self) {
         self.commands.exit = true;
     }
 
-    /// Đặt display list cho khung hiện tại (vẽ trên màu xoá, mặc định đen). Hợp đồng: chỉ được
-    /// present trong `RedrawRequested`, vào cuối xử lý sự kiện đó; gọi lần cuối thắng; nếu không gọi
-    /// `draw`/`clear` thì giữ khung trước. Gọi ở sự kiện khác không present mà tự hẹn một
-    /// `RedrawRequested`.
+    /// Sets the display list of the current frame (drawn over the clear colour, black by default). Contract: a present
+    /// only happens in `RedrawRequested`, at the end of the handling of that event; the last call wins; if neither
+    /// `draw` nor `clear` is called, the previous frame is kept. A call in another event does not present but schedules
+    /// a `RedrawRequested` itself.
     pub fn draw(&mut self, list: DisplayList) {
         self.commands.list = Some(list);
     }
 
-    /// Xoá khung hiện tại bằng `color` rồi present; cùng hợp đồng với [`Context::draw`].
+    /// Clears the current frame with `color` and presents it; the same contract as [`Context::draw`].
     pub fn clear(&mut self, color: Color) {
         self.commands.clear = Some(color);
     }
 
-    /// Đặt hình con trỏ chuột.
+    /// Sets the shape of the mouse pointer.
     pub fn set_cursor(&mut self, icon: CursorIcon) {
         self.commands.cursor = Some(icon);
     }
 
-    /// Đổi tiêu đề cửa sổ sau khi `event` trả về; lần gọi cuối trong một sự kiện thắng. Engine chỉ gọi hệ
-    /// điều hành khi tiêu đề khác lần đã áp trước đó, nên gọi lặp lại cùng một chuỗi không gọi hệ điều hành
-    /// thêm lần nào; chi phí lọc mỗi lần gọi bị chặn (xem dưới), không tăng theo độ dài chuỗi.
+    /// Changes the window title after `event` returns; the last call in an event wins. The engine only calls the
+    /// operating system when the title differs from the one applied before, so setting the same string again makes no
+    /// further call to the operating system; the cost of filtering on each call is bounded (see below) and does not
+    /// grow with the length of the string.
     ///
-    /// Tiêu đề có thể đến từ nguồn không tin cậy (vd. chuỗi OSC của chương trình chạy trong terminal), nên
-    /// engine lọc trước khi áp: BỎ mọi ký tự điều khiển (C0 và C1, gồm `\x1b`, `\n`, `\r`, `\t`, DEL), dấu
-    /// phân tách dòng/đoạn U+2028/2029 và các ký tự định dạng hai chiều (U+061C, U+200E, U+200F,
-    /// U+202A..202E, U+2066..2069); rồi cắt còn tối đa 1024 ký tự Unicode ở ranh giới grapheme (cụm bị cắt
-    /// ngang thì bỏ nguyên cụm). Chuỗi Việt có dấu, emoji và ZWJ được giữ nguyên. Chi phí bị chặn: chỉ duyệt
-    /// tối đa 8192 ký tự đầu vào đầu tiên (kể cả ký tự bị lọc), phần sau bị bỏ; chuỗi không bị sao chép.
+    /// The title may come from an untrusted source (for example an OSC string of a program running in a terminal), so
+    /// the engine filters it before applying it: it DROPS every control character (C0 and C1, including `\x1b`, `\n`,
+    /// `\r`, `\t`, DEL), the line and paragraph separators U+2028/2029 and the bidirectional formatting characters
+    /// (U+061C, U+200E, U+200F, U+202A..202E, U+2066..2069); then it cuts to at most 1024 Unicode characters at a
+    /// grapheme boundary (a cluster that the cut would split is dropped whole). Vietnamese text with diacritics, emoji
+    /// and ZWJ are kept. The cost is bounded: only the first 8192 input characters are looked at (filtered characters
+    /// included), the rest is dropped; the string is not copied.
     ///
-    /// Headless: KHÔNG làm gì (không có cửa sổ); hợp lệ để gọi.
+    /// Headless: does NOTHING (there is no window); it is valid to call.
     pub fn set_title(&mut self, title: impl AsRef<str>) {
         self.commands.title = Some(sanitize_title(title.as_ref()));
     }
 
-    /// Gửi một lệnh cho cửa sổ của sự kiện đang xử lý (kéo, thu nhỏ, mở lại, phóng to, menu hệ thống; xem
+    /// Sends a command to the window of the event being handled (drag, minimize, bring back, maximize, system menu; see
     /// [`WindowCommand`]). **Experimental.**
     ///
-    /// Lệnh hoãn: áp sau khi `event` trả về; lần gọi cuối trong một sự kiện thắng. Không làm gì nếu ứng dụng đã
-    /// gọi `exit` trong cùng sự kiện, chưa có cửa sổ, chạy headless, hoặc nền tảng không hỗ trợ lệnh.
+    /// A deferred command: applied after `event` returns; the last call in an event wins. It does nothing if the
+    /// application called `exit` in the same event, there is no window yet, it runs headless, or the platform does not
+    /// support the command.
     pub fn window_command(&mut self, command: WindowCommand) {
         self.commands.window = Some(command);
     }
 
-    /// Báo vùng (dp, gốc ở góc trên-trái cửa sổ) của con trỏ/ô đang nhập để hệ điều hành đặt cửa
-    /// sổ gợi ý của IME cạnh đó. Đổi sang pixel vật lý đúng một lần ở ranh giới nền tảng. Gọi lại
-    /// mỗi khi con trỏ đổi chỗ; lần gọi cuối trong một sự kiện thắng.
+    /// Reports the area (dp, origin at the top left corner of the window) of the cursor or the input field, so that the
+    /// operating system can put the IME candidate window next to it. It is converted to physical pixels exactly once,
+    /// at the platform boundary. Call it again every time the cursor moves; the last call in an event wins.
     ///
-    /// Headless: KHÔNG làm gì (không có IME); hợp lệ để gọi, chỉ kiểm tham số. Lỗi
-    /// `Error::InvalidSize` nếu toạ độ không hữu hạn hoặc kích thước âm (không áp dụng gì).
+    /// Headless: does NOTHING (there is no IME); it is valid to call, only the argument is checked. Gives
+    /// `Error::InvalidSize` if a coordinate is not finite or the size is negative (nothing is applied).
     pub fn set_ime_cursor_area(&mut self, area: Rect) -> Result<(), Error> {
         let finite = [
             area.origin.x,
@@ -755,38 +777,40 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// Bật hoặc tắt IME (bộ gõ) của cửa sổ. Lệnh hoãn: có hiệu lực sau khi `App::event` trả về, lần
-    /// gọi cuối trong một sự kiện thắng, và engine chỉ báo cho hệ điều hành khi giá trị thật sự đổi.
-    /// Không gọi thì giữ nguyên.
+    /// Turns the IME (input method) of the window on or off. A deferred command: it takes effect after `App::event`
+    /// returns, the last call in an event wins, and the engine only tells the operating system when the value really
+    /// changes. If it is not called, the value stays.
     ///
-    /// Mặc định khi mở cửa sổ là `true` (IME bật). Tắt IME khi không có ô nhập để phím tắt không bị
-    /// bộ gõ nuốt; bật lại khi ô nhập nhận focus. Khi IME tắt, phím ký tự về app qua
-    /// `PlatformEvent::Key` và `PlatformEvent::TextInput`, không có `ImePreedit`.
+    /// The default when the window opens is `true` (IME on). Turn the IME off when there is no input field, so that the
+    /// input method does not swallow shortcuts; turn it on again when an input field gets focus. While the IME is off,
+    /// character keys reach the application through `PlatformEvent::Key` and `PlatformEvent::TextInput`, with no
+    /// `ImePreedit`.
     ///
-    /// Hành vi khi tắt IME giữa lúc đang soạn (có phát `ImeDisabled` không, có commit dở không) là
-    /// chưa kiểm; xem mục "Cần kiểm tay" trong `docs/SDK.md`.
+    /// What happens when the IME is turned off in the middle of composing (whether `ImeDisabled` is sent, whether an
+    /// unfinished composition is committed) has not been checked; see the list of manual checks in section 9 of
+    /// `docs/SDK.md`.
     ///
-    /// Headless: KHÔNG làm gì (không có IME); hợp lệ để gọi.
+    /// Headless: does NOTHING (there is no IME); it is valid to call.
     pub fn set_ime_allowed(&mut self, allowed: bool) {
         self.commands.ime_allowed = Some(allowed);
     }
 
-    /// Ghi `text` vào clipboard của hệ thống sau khi `App::event` trả về (lệnh hoãn); lần gọi cuối trong
-    /// một sự kiện thắng. Chỉ áp khi cửa sổ đang focus (theo `FocusChanged` cuối cùng; chưa nhận
-    /// `FocusChanged` nào thì coi là có focus); không focus thì lệnh bị bỏ. Lỗi ghi của hệ điều hành
-    /// không được báo.
+    /// Writes `text` to the system clipboard after `App::event` returns (a deferred command); the last call in an event
+    /// wins. It is applied only when the window has focus (by the last `FocusChanged`; before any `FocusChanged` the
+    /// window counts as focused); without focus the command is dropped. Write errors of the operating system are not
+    /// reported.
     ///
-    /// Lỗi `ClipboardError::TooLarge` ngay (đồng bộ) nếu `text` dài hơn
-    /// [`MAX_CLIPBOARD_TEXT_BYTES`](crate::clipboard::MAX_CLIPBOARD_TEXT_BYTES) byte; khi đó lệnh ghi hợp lệ
-    /// đặt trước đó trong cùng sự kiện giữ nguyên. Ghi rồi xin đọc trong cùng sự kiện thì đọc thấy văn bản
-    /// vừa ghi CHỈ KHI hệ điều hành ghi thành công. Nếu hệ điều hành từ chối ghi (lỗi không được báo) mà yêu
-    /// cầu đọc đủ điều kiện (cử chỉ `Key`/`PointerButton` và cửa sổ có focus), đọc trả nội dung clipboard lúc
-    /// đó, có thể là nội dung cũ. Lệnh ghi bị bỏ vì không focus thì yêu cầu đọc cùng sự kiện cũng không đủ
-    /// điều kiện (cùng cổng focus): kết quả là `Err(NotAllowed)`, không thấy nội dung cũ.
-    /// Engine không log nội dung clipboard.
+    /// Gives `ClipboardError::TooLarge` at once (synchronously) if `text` is longer than
+    /// [`MAX_CLIPBOARD_TEXT_BYTES`](crate::clipboard::MAX_CLIPBOARD_TEXT_BYTES) bytes; a valid write command set
+    /// earlier in the same event then stays. A write followed by a read request in the same event reads back the text
+    /// just written ONLY IF the operating system writes it successfully. If the operating system refuses the write (the
+    /// error is not reported) and the read request qualifies (a `Key`/`PointerButton` gesture and a focused window),
+    /// the read returns the content of the clipboard at that moment, which may be the old content. If the write is
+    /// dropped for lack of focus, a read request of the same event does not qualify either (the same focus gate): the
+    /// result is `Err(NotAllowed)`, the old content is not seen. The engine does not log the clipboard content.
     ///
-    /// Headless: ghi vào clipboard trong bộ nhớ của lần chạy (luôn coi là có focus), không chạm clipboard
-    /// của hệ thống.
+    /// Headless: writes to the in-memory clipboard of the run (always counted as focused); the system clipboard is not
+    /// touched.
     pub fn set_clipboard_text(&mut self, text: impl Into<String>) -> Result<(), ClipboardError> {
         let text = text.into();
         check_text_len(text.len())?;
@@ -794,35 +818,36 @@ impl Context<'_> {
         Ok(())
     }
 
-    /// Xin đọc văn bản trong clipboard. Kết quả đến bằng `PlatformEvent::ClipboardText` ngay sau khi sự
-    /// kiện hiện tại trả về và lệnh được áp, trước mọi sự kiện input hay hẹn giờ kế tiếp, và (khi sự kiện
-    /// hiện tại là `RedrawRequested` có `Frame`) TRƯỚC `Frame` của chính khung đó. Gọi nhiều lần trong một
-    /// sự kiện vẫn chỉ có một kết quả.
+    /// Asks to read the text in the clipboard. The result comes as `PlatformEvent::ClipboardText` right after the
+    /// current event returns and the commands are applied, before any later input or timer event, and (when the current
+    /// event is a `RedrawRequested` that has a `Frame`) BEFORE the `Frame` of that same frame. Several calls in one
+    /// event still give one result.
     ///
-    /// Thứ tự: phản hồi luôn đến theo đúng thứ tự yêu cầu. Phản hồi không mang mã yêu cầu, nên app chỉ dựa
-    /// vào thứ tự này: nếu cả callback `RedrawRequested` và callback `Frame` cùng xin đọc thì nhận lần lượt
-    /// `ClipboardText` (của `RedrawRequested`), `Frame`, `ClipboardText` (của `Frame`). App gọi `exit` thì
-    /// không nhận thêm sự kiện nào, kể cả phản hồi đang chờ.
+    /// Order: replies always come in the order of the requests. A reply carries no request id, so the application
+    /// relies on this order only: if both the `RedrawRequested` callback and the `Frame` callback ask to read, it
+    /// receives in turn `ClipboardText` (of `RedrawRequested`), `Frame`, `ClipboardText` (of `Frame`). Once the
+    /// application calls `exit` it receives no more events, pending replies included.
     ///
-    /// Cổng quyền riêng tư: chỉ đọc khi yêu cầu được gửi trong lúc xử lý `PlatformEvent::Key` hoặc
-    /// `PlatformEvent::PointerButton` (nhấn hoặc nhả) VÀ cửa sổ đang focus; ngược lại kết quả là
-    /// `Err(ClipboardError::NotAllowed)` và clipboard không được đọc. Vd. dán bằng phím tắt hay chuột giữa
-    /// được phép; đọc từ hẹn giờ, `TextInput` hay một yêu cầu không có cử chỉ (OSC 52) bị từ chối.
-    /// Gọi trong lúc xử lý chính `ClipboardText` thì bị bỏ qua, không có kết quả (tránh vòng lặp vô hạn;
-    /// đó không phải cử chỉ nên kết quả vốn luôn là `NotAllowed`).
+    /// Privacy gate: the clipboard is only read when the request is sent while a `PlatformEvent::Key` or
+    /// `PlatformEvent::PointerButton` (press or release) is handled AND the window has focus; otherwise the result is
+    /// `Err(ClipboardError::NotAllowed)` and the clipboard is not read. For example, pasting with a shortcut or the
+    /// middle mouse button is allowed; a read from a timer, from `TextInput` or a request with no gesture (OSC 52) is
+    /// refused. A call made while `ClipboardText` itself is handled is ignored and gives no result (to avoid an endless
+    /// loop; that is not a gesture, so the result would always be `NotAllowed` anyway).
     ///
-    /// Kết quả: `Ok(text)` (không rỗng, tối đa `MAX_CLIPBOARD_TEXT_BYTES` byte, đúng từng byte như clipboard
-    /// trả); `Err(NotText)` nếu clipboard không có văn bản hoặc văn bản rỗng; `Err(TooLarge { len })` nếu dài
-    /// quá giới hạn (nội dung bị bỏ); `Err(Unavailable)`/`Err(Os(..))` khi hệ điều hành lỗi. Việc đọc hiện
-    /// chạy đồng bộ trên luồng vòng lặp: clipboard rất lớn có thể làm chậm một khung.
+    /// Result: `Ok(text)` (not empty, at most `MAX_CLIPBOARD_TEXT_BYTES` bytes, byte for byte as the clipboard returns
+    /// it); `Err(NotText)` if the clipboard has no text or the text is empty; `Err(TooLarge { len })` if it is over the
+    /// limit (the content is dropped); `Err(Unavailable)`/`Err(Os(..))` on an operating system error. The read
+    /// currently runs synchronously on the loop thread: a very large clipboard may slow down a frame.
     ///
-    /// Phạm vi của giới hạn: [`MAX_CLIPBOARD_TEXT_BYTES`](crate::clipboard::MAX_CLIPBOARD_TEXT_BYTES) chỉ
-    /// giới hạn dữ liệu TRẢ CHO ỨNG DỤNG. Nó không giới hạn lượng backend hệ điều hành đọc hay cấp phát: engine
-    /// nhận trọn chuỗi từ backend rồi mới so độ dài và bỏ nếu quá. Chi phí đọc và cấp phát của backend (trên
-    /// Windows qua `arboard`) với clipboard lớn hơn giới hạn chưa đo.
+    /// What the limit covers: [`MAX_CLIPBOARD_TEXT_BYTES`](crate::clipboard::MAX_CLIPBOARD_TEXT_BYTES) only limits the
+    /// data HANDED TO THE APPLICATION. It does not limit how much the backend of the operating system reads or
+    /// allocates: the engine receives the whole string from the backend and only then compares the length and drops it
+    /// if it is over. The read and allocation cost of the backend (on Windows through `arboard`) for a clipboard above
+    /// the limit has not been measured.
     ///
-    /// Headless: đọc clipboard trong bộ nhớ của lần chạy (bắt đầu rỗng: `Err(NotText)`), cùng cổng cử chỉ
-    /// (sự kiện từ `InputScript`), luôn coi là có focus.
+    /// Headless: reads the in-memory clipboard of the run (empty at the start: `Err(NotText)`), with the same gesture
+    /// gate (events from `InputScript`), always counted as focused.
     ///
     /// ```no_run
     /// use pavo_engine::input::{ButtonState, Key};
@@ -1008,7 +1033,8 @@ impl Context<'_> {
         accepted
     }
 
-    /// Kích thước (dp) của `text` khi dàn theo `style`.
+    /// The size (dp) of `text` when laid out with `style`; 0 in both directions with an invalid font size (0, negative, NaN,
+    /// infinite) or without any font.
     pub fn measure_text(&mut self, text: &str, style: &TextStyle) -> Size {
         self.text.measure(text, style)
     }
@@ -1037,44 +1063,44 @@ impl Context<'_> {
         self.text.layout_text(text, style, spans)
     }
 
-    /// Nạp một font từ bộ nhớ (TTF/OTF/TTC) vào chính hệ thống chữ của vòng lặp: `FontId` trả về
-    /// dùng được trong mọi `TextStyle`/`DisplayList` của cùng lần chạy. Có hiệu lực ngay, như
-    /// [`Context::cancel_timer`]. Nên gọi ở sự kiện đầu: mỗi lần nạp xoá bộ nhớ đệm bố cục nên các
-    /// chuỗi phải dàn lại ở khung kế tiếp.
+    /// Loads a font from memory (TTF/OTF/TTC) into the text system of the loop itself: the returned `FontId` can be
+    /// used in any `TextStyle`/`DisplayList` of the same run. It takes effect at once, like [`Context::cancel_timer`].
+    /// Call it at the first event: each load clears the layout cache, so strings have to be laid out again at the next
+    /// frame.
     ///
-    /// Font nạp KHÔNG tự thành họ generic nào ở đường cửa sổ/headless (hệ thống có font hệ thống):
-    /// gọi [`Context::set_generic`] nếu muốn. Font không có API gỡ; sống tới hết lần chạy. Byte font
-    /// tính vào ngân sách font riêng (xem `TextSystem::set_font_byte_budget`), không vào
-    /// `ResourceBudget`. Lỗi `Error::Font` nếu dữ liệu không chứa face dùng được, `Error::Budget`
-    /// nếu vượt ngân sách hoặc số font tối đa.
+    /// A loaded font does NOT become a generic family by itself on the window/headless path (the system has system
+    /// fonts): call [`Context::set_generic`] if you want that. There is no API to remove a font; it lives until the run
+    /// ends. The font bytes count towards a separate font budget (see `TextSystem::set_font_byte_budget`), not towards
+    /// `ResourceBudget`. Gives `Error::Font` if the data contains no usable face, `Error::Budget` if the budget or the
+    /// maximum number of fonts is exceeded.
     pub fn load_font(&mut self, font_data: Vec<u8>) -> Result<FontId, Error> {
         self.text.load_font(font_data)
     }
 
-    /// `FontId` của font đã nạp (hoặc đã xin bằng [`Context::system_font`]) có tên họ `name`, so khớp
-    /// chính xác. Không tìm trong font hệ thống chưa xin id. Trùng tên giữa font app nạp và font hệ
-    /// thống thì font app thắng (xem `TextSystem::font_by_name`).
+    /// The `FontId` of a loaded font (or one requested with [`Context::system_font`]) with the family name `name`,
+    /// matched exactly. It does not search system fonts that have no id yet. When a font loaded by the application and
+    /// a system font have the same name, the application font wins (see `TextSystem::font_by_name`).
     pub fn font_by_name(&self, name: &str) -> Option<FontId> {
         self.text.font_by_name(name)
     }
 
-    /// Tìm font của hệ điều hành theo tên họ (vd. `"Cascadia Mono"`, `"Consolas"`) và cấp `FontId`.
-    /// Không tốn ngân sách byte font; gọi lại cùng tên trả cùng id; không đổi họ generic. `None`
-    /// nếu máy không có font đó, hoặc đã đủ `MAX_FONTS` mà face chưa có id. Khi đã đủ `MAX_FONTS`,
-    /// vẫn tra lại được face đã có id, kể cả qua một tên họ khác của face đó. Chi tiết:
-    /// `TextSystem::system_font`.
+    /// Finds a font of the operating system by family name (for example `"Cascadia Mono"`, `"Consolas"`) and gives it a
+    /// `FontId`. It uses none of the font byte budget; calling again with the same name returns the same id; generic
+    /// families do not change. `None` if the machine does not have that font, or if `MAX_FONTS` is reached and the face
+    /// has no id yet. When `MAX_FONTS` is reached, a face that already has an id can still be looked up, also through
+    /// another family name of that face. Details: `TextSystem::system_font`.
     ///
-    /// Headless dùng `TextSystem::new()` (font của máy) nên cũng tìm được font hệ thống, nhưng kết
-    /// quả phụ thuộc máy.
+    /// Headless uses `TextSystem::new()` (the fonts of the machine), so it also finds system fonts, but the result
+    /// depends on the machine.
     ///
-    /// `App::event` trả `()` nên không dùng được `?` trực tiếp: đặt phần có thể lỗi vào hàm trợ giúp
-    /// trả `Result` rồi xử lý lỗi ở callback.
+    /// `App::event` returns `()`, so `?` cannot be used directly: put the part that can fail in a helper function that
+    /// returns `Result` and handle the error in the callback.
     ///
     /// ```no_run
     /// use pavo_engine::platform::{Context, PlatformEvent};
     /// use pavo_engine::text::FontFamily;
     ///
-    /// // Chọn font đơn cách có thật trên máy làm `Monospace`.
+    /// // Use a monospace font that exists on the machine as `Monospace`.
     /// fn pick_monospace(ctx: &mut Context) -> Result<(), pavo_engine::Error> {
     ///     if let Some(id) = ctx.system_font("Cascadia Mono").or_else(|| ctx.system_font("Consolas")) {
     ///         ctx.set_generic(FontFamily::Monospace, id)?;
@@ -1082,7 +1108,7 @@ impl Context<'_> {
     ///     Ok(())
     /// }
     ///
-    /// // Gọi ở sự kiện đầu của `App::event` (trả `()`): lỗi được xử lý tại đây.
+    /// // Called at the first event of `App::event` (which returns `()`): the error is handled here.
     /// fn on_first_event(_event: PlatformEvent, ctx: &mut Context) {
     ///     if let Err(error) = pick_monospace(ctx) {
     ///         eprintln!("không đặt được font đơn cách: {error}");
@@ -1093,73 +1119,76 @@ impl Context<'_> {
         self.text.system_font(family_name)
     }
 
-    /// `Some(true)` nếu font `id` tự khai báo là đơn cách; `None` nếu `id` lạ. Chi tiết:
+    /// `Some(true)` if the font `id` declares itself monospace; `None` if `id` is unknown. Details:
     /// `TextSystem::is_monospace`.
     pub fn is_monospace(&self, id: FontId) -> Option<bool> {
         self.text.is_monospace(id)
     }
 
-    /// Gán họ generic (`SansSerif`, `Serif`, `Monospace`) cho một font đã có `FontId`. Có hiệu lực
-    /// ngay và xoá bộ nhớ đệm bố cục. Lỗi nếu `family` không phải generic hoặc `font` lạ.
+    /// Assigns a generic family (`SansSerif`, `Serif`, `Monospace`) to a font that already has a `FontId`. It takes
+    /// effect at once and clears the layout cache. Fails if `family` is not generic or `font` is unknown.
     pub fn set_generic(&mut self, family: FontFamily, font: FontId) -> Result<(), Error> {
         self.text.set_generic(family, font)
     }
 
-    /// Đặt cấu hình font (danh sách dự phòng + chế độ). Lỗi nếu có `FontId` lạ (cấu hình cũ giữ
-    /// nguyên). Có hiệu lực ngay.
+    /// Sets the font configuration (fallback list and mode). Fails if there is an unknown `FontId` (the old
+    /// configuration stays). It takes effect at once.
     pub fn set_font_config(&mut self, config: FontConfig) -> Result<(), Error> {
         self.text.set_font_config(config)
     }
 
-    /// Thế hệ chữ: giá trị KHÔNG TRONG SUỐT chỉ để so bằng/khác, không bao giờ giảm. Đọc O(1), không
-    /// cấp phát, rẻ để đọc mỗi khung. Chỉ có nghĩa khi so với giá trị đã đọc trước đó từ CÙNG một hệ
-    /// thống chữ (cùng một lần chạy). KHÔNG hứa giá trị đầu tiên bằng 0 hay bằng bất kỳ mốc nào: việc
-    /// dựng hệ thống chữ có thể đã tăng nó (vd. trên Windows `TextSystem::new` gán họ generic mặc định
-    /// theo font hệ thống; `with_font_data` gán generic cho font đầu tiên), nên giá trị đầu app thấy
-    /// có thể khác nhau giữa nền tảng. Đừng lưu xuống đĩa, đừng so giữa hai lần chạy hay hai hệ thống.
+    /// The text generation: an OPAQUE value that is only for equal/not-equal comparison and never decreases. Read in
+    /// O(1), with no allocation, cheap to read every frame. It only has a meaning when compared with a value read
+    /// earlier from the SAME text system (the same run). There is NO promise that the first value is 0 or any other
+    /// baseline: building the text system may already have increased it (for example on Windows `TextSystem::new`
+    /// assigns the default generic families from the system fonts; `with_font_data` assigns the generics to the first
+    /// font), so the first value the application sees may differ between platforms. Do not save it to disk, do not
+    /// compare it between two runs or two text systems.
     ///
-    /// UI dùng nó làm một thành phần của khoá cache bố cục/vẽ chữ (ADR 0017 QĐ-3.4, K6): nếu giá trị
-    /// khác lần đã ghi thì kết quả đo, dàn hay vẽ chữ có thể đã đổi và cache phải bỏ. CHỈ so bằng/khác,
-    /// không suy ra "đổi bao nhiêu" từ hiệu hai giá trị, không suy ra "đổi mấy lần".
+    /// A UI uses it as one part of the cache key of layout and text drawing (ADR 0017, decision 3.4, K6): if the value
+    /// differs from the one recorded, the result of measuring, laying out or drawing text may have changed and the
+    /// cache must be dropped. ONLY compare for equal/not equal; do not infer "how much changed" from the difference of
+    /// two values, and do not infer "how many times it changed".
     ///
-    /// Tăng khi: [`Context::load_font`] thành công, [`Context::set_generic`] thành công,
-    /// [`Context::set_font_config`] thành công (kể cả khi cấu hình mới bằng cấu hình cũ: tăng thừa là
-    /// an toàn, bỏ sót thì không). Lời gọi lỗi không đổi trạng thái nên không tăng. KHÔNG tăng khi:
-    /// đo hay vẽ chữ, đổi `scale_factor` (đã có khoá riêng trong `Resized`), [`Context::system_font`]
-    /// hay [`Context::font_by_name`] (không đổi kết quả dàn chữ), và khi cache bố cục bị đuổi theo
-    /// ngân sách bộ nhớ (dàn lại ra cùng kết quả). Giá trị có thể tăng dù kết quả chữ thực tế không
-    /// đổi; không bao giờ ngược lại.
+    /// It increases when: [`Context::load_font`] succeeds, [`Context::set_generic`] succeeds,
+    /// [`Context::set_font_config`] succeeds (even when the new configuration equals the old one: an extra increase is
+    /// safe, a missed one is not). A failed call changes no state, so there is no increase. It does NOT increase when:
+    /// text is measured or drawn, `scale_factor` changes (it has its own key in `Resized`), [`Context::system_font`] or
+    /// [`Context::font_by_name`] is called (they do not change text layout results), and when the layout cache is
+    /// evicted because of the memory budget (laying out again gives the same result). The value may increase although
+    /// the actual text result did not change; never the other way round.
     ///
-    /// Ngoại lệ duy nhất: bộ đếm `u64` bão hoà ở `u64::MAX` (dùng `saturating_add`, không quay vòng) nên
-    /// ở đó một lần đổi không còn làm giá trị khác đi. Cần 2^64 lần đổi font nên không đạt được trong
-    /// thực tế; chọn bão hoà thay vì quay vòng để giá trị cũ không bao giờ xuất hiện lại.
+    /// The only exception: the `u64` counter saturates at `u64::MAX` (it uses `saturating_add`, no wrap-around), so
+    /// there a change no longer makes the value differ. That needs 2^64 font changes, so it cannot be reached in
+    /// practice; saturating was chosen over wrapping so that an old value never appears again.
     ///
-    /// Headless: cùng ngữ nghĩa như cửa sổ, app đọc ở bất kỳ sự kiện nào (kể cả sự kiện từ `InputScript`)
-    /// và ghi vào log của mình; không cần GPU.
+    /// Headless: the same meaning as in a window; the application reads it at any event (events from `InputScript`
+    /// included) and writes it to its own log; no GPU is needed.
     pub fn text_generation(&self) -> u64 {
         self.text.generation()
     }
 
     // --- Sổ cái bộ nhớ (ADR 0017 QĐ-12). Có hiệu lực NGAY, trừ `set_memory_profile` (lệnh hoãn). ---
 
-    /// Đăng ký một cache của app vào sổ cái của vòng lặp (xem [`MemoryLedger::register_cache`]).
-    /// Trùng `(name, instance)` với cache đang sống thì `Err(CacheError::DuplicateName)`. Tên bắt đầu
-    /// bằng `"pavo."` dành cho cache của engine (`"pavo.text_layout"`, `"pavo.viewport_pool"`, kể
-    /// cả khi bộ vẽ chưa tạo) nên luôn `Err(CacheError::ReservedName)`. Thêm cache chia lại hạn mức
-    /// của loại: cache của engine cùng loại cắt về hạn mức mới ngay sau khi `App::event` trả về.
+    /// Registers a cache of the application in the memory ledger of the loop (see [`MemoryLedger::register_cache`]).
+    /// The same `(name, instance)` as a live cache gives `Err(CacheError::DuplicateName)`. Names starting with
+    /// `"pavo."` are reserved for the caches of the engine (`"pavo.text_layout"`, `"pavo.viewport_pool"`, even when the
+    /// renderer has not been created yet), so they always give `Err(CacheError::ReservedName)`. Adding a cache divides
+    /// the quota of its kind again: the engine caches of the same kind are cut to the new quota right after
+    /// `App::event` returns.
     ///
-    /// Hạn mức của cache app ([`Context::cache_quota`]) có thể giảm mà KHÔNG có
-    /// `PlatformEvent::MemoryPressure`: cache khác cùng loại đăng ký, đổi trọng số, đổi hồ sơ
-    /// ([`Context::set_memory_profile`] áp sau khi `App::event` trả về). Vì vậy cắt theo hạn mức hiện
-    /// hành ở ĐẦU mỗi sự kiện (một phép so `u64` khi không vượt), không chỉ khi nhận `MemoryPressure`:
-    /// thay đổi trong một lần xử lý được cắt chậm nhất ở đầu sự kiện kế tiếp.
+    /// The quota of an application cache ([`Context::cache_quota`]) can go down with NO
+    /// `PlatformEvent::MemoryPressure`: another cache of the same kind is registered, a weight changes, the profile
+    /// changes ([`Context::set_memory_profile`] is applied after `App::event` returns). So cut to the current quota at
+    /// the START of every event (one `u64` comparison when not over), not only on `MemoryPressure`: a change made
+    /// during one handling is cut at the start of the next event at the latest.
     ///
-    /// Số byte đặt trước phải là bộ nhớ app THỰC SỰ giữ, không phải độ dài nội dung: `Vec<u8>` có thể
-    /// có `capacity()` lớn hơn `len()` (`Vec::with_capacity(4096)` rỗng đặt trước 0 byte vẫn giữ 4096
-    /// byte), và `Vec` chứa các hàng cũng tăng dung lượng ngầm. Ví dụ dưới đây giữ mỗi hàng dưới dạng
-    /// `Box<[u8]>` (`into_boxed_slice` bỏ phần dư nên `len() == capacity()`) trong một `LinkedList` (mỗi
-    /// nút đúng một lần cấp phát, không có dung lượng dư), và tính chi phí = độ dài hàng + kích thước
-    /// nút. Đó là số byte app đo được; phần làm tròn của bộ cấp phát thì không đo được.
+    /// The bytes reserved must be the memory the application REALLY holds, not the length of the content: a `Vec<u8>`
+    /// may have a `capacity()` larger than `len()` (an empty `Vec::with_capacity(4096)` reserves 0 bytes but still
+    /// holds 4096 bytes), and a `Vec` of rows also grows its capacity silently. The example below holds each row as a
+    /// `Box<[u8]>` (`into_boxed_slice` drops the excess, so `len() == capacity()`) in a `LinkedList` (exactly one
+    /// allocation per node, no spare capacity), and counts the cost = row length + node size. That is the number of
+    /// bytes the application can measure; the rounding of the allocator cannot be measured.
     ///
     /// ```
     /// use std::collections::LinkedList;
@@ -1167,21 +1196,21 @@ impl Context<'_> {
     /// use pavo_engine::memory::{CacheDesc, CacheHandle, CacheKind, MemoryProfile, Reservation};
     /// use pavo_engine::platform::{App, Context, PlatformEvent};
     ///
-    /// /// Byte THỰC một hàng giữ: vùng nội dung (`Box<[u8]>` nên `len == capacity`) cộng nút danh sách
-    /// /// (hộp con trỏ + hai liên kết). Không dùng `Vec::len` của hàng chưa thu nhỏ.
+    /// /// The bytes a row REALLY holds: the content (a `Box<[u8]>`, so `len == capacity`) plus the list node
+    /// /// (the boxed pointer and two links). Do not use `Vec::len` of a row that has not been shrunk.
     /// fn cost(row: &[u8]) -> u64 {
     ///     (row.len() + size_of::<Box<[u8]>>() + 2 * size_of::<usize>()) as u64
     /// }
     ///
-    /// /// Cache dòng đã dựng của app: đặt trước, tự đuổi LRU, rơi về đường không cache.
+    /// /// The application's cache of built rows: reserves first, evicts LRU itself, falls back to no cache.
     /// struct Rows {
     ///     cache: Option<CacheHandle>,
-    ///     rows: LinkedList<Box<[u8]>>, // mục cũ nhất ở đầu
-    ///     held: u64,                   // tổng `cost` đang giữ (đã đặt trước)
+    ///     rows: LinkedList<Box<[u8]>>, // oldest entry first
+    ///     held: u64,                   // sum of the `cost` held (already reserved)
     /// }
     ///
     /// impl Rows {
-    ///     /// Đuổi mục cũ nhất cho tới khi bộ nhớ giữ không vượt hạn mức hiện hành.
+    ///     /// Evicts the oldest entries until the memory held is not over the current quota.
     ///     fn trim(&mut self, ctx: &mut Context) {
     ///         let Some(cache) = &self.cache else { return };
     ///         let quota = ctx.cache_quota(cache);
@@ -1195,7 +1224,7 @@ impl Context<'_> {
     ///
     ///     fn store(&mut self, ctx: &mut Context, row: Vec<u8>) {
     ///         let Some(cache) = &self.cache else { return };
-    ///         let row = row.into_boxed_slice(); // bỏ phần dư của Vec trước khi tính
+    ///         let row = row.into_boxed_slice(); // drop the excess of the Vec before counting
     ///         let bytes = cost(&row);
     ///         if let Reservation::Denied { shortfall } = ctx.try_reserve(cache, bytes) {
     ///             let mut freed = 0;
@@ -1206,7 +1235,7 @@ impl Context<'_> {
     ///             ctx.release(cache, freed);
     ///             self.held -= freed;
     ///             if !ctx.try_reserve(cache, bytes).is_granted() {
-    ///                 return; // không lưu: lần sau tính lại
+    ///                 return; // do not store: compute again next time
     ///             }
     ///         }
     ///         self.held += bytes;
@@ -1221,12 +1250,12 @@ impl Context<'_> {
     ///                 .register_cache(CacheDesc::new("app.rows", CacheKind::DisplayList))
     ///                 .ok();
     ///         }
-    ///         // Mọi sự kiện, kể cả `MemoryPressure`: cắt về hạn mức HIỆN HÀNH (có thể đã giảm
-    ///         // vì đăng ký cache cùng loại, đổi trọng số hay hồ sơ mà không có sự kiện nào báo).
+    ///         // Every event, `MemoryPressure` included: cut to the CURRENT quota (it may have gone down because a
+    ///         // cache of the same kind was registered, or a weight or the profile changed, with no event to say so).
     ///         self.trim(ctx);
     ///         match event {
     ///             PlatformEvent::RedrawRequested => self.store(ctx, vec![0; 256]),
-    ///             // App tự đổi hồ sơ: hạn mức mới áp sau khi `event` trả về, cắt ở sự kiện kế tiếp.
+    ///             // The application changes the profile: the new quota applies after `event` returns, cut next time.
     ///             PlatformEvent::FocusChanged(false) => {
     ///                 ctx.set_memory_profile(MemoryProfile::LowMemory);
     ///             }
@@ -1239,57 +1268,57 @@ impl Context<'_> {
         self.memory.register_cache(desc)
     }
 
-    /// Hủy cache (tiêu thụ handle); byte của nó trả về loại ngay. Handle không thuộc sổ này thì
-    /// không đổi gì và được trả lại trong `Err`. Xem [`MemoryLedger::unregister_cache`].
+    /// Removes a cache (consumes the handle); its bytes go back to the kind at once. A handle that does not belong to
+    /// this ledger changes nothing and is given back in `Err`. See [`MemoryLedger::unregister_cache`].
     pub fn unregister_cache(&mut self, cache: CacheHandle) -> Result<(), CacheHandle> {
         self.memory.unregister_cache(cache)
     }
 
-    /// Đổi trọng số của cache khi chia hạn mức trong loại; cache của engine cùng loại cắt về hạn
-    /// mức mới ngay sau khi `App::event` trả về. Xem [`MemoryLedger::set_cache_weight`].
+    /// Changes the weight of a cache when the quota of its kind is divided; the engine caches of the same kind are cut
+    /// to the new quota right after `App::event` returns. See [`MemoryLedger::set_cache_weight`].
     pub fn set_cache_weight(&mut self, cache: &CacheHandle, weight: u32) {
         self.memory.set_cache_weight(cache, weight);
     }
 
-    /// Đặt trước `bytes` byte TRƯỚC khi cache tăng bộ nhớ giữ lại. Xem [`MemoryLedger::try_reserve`].
+    /// Reserves `bytes` bytes BEFORE the cache increases the memory it holds. See [`MemoryLedger::try_reserve`].
     pub fn try_reserve(&mut self, cache: &CacheHandle, bytes: u64) -> Reservation {
         self.memory.try_reserve(cache, bytes)
     }
 
-    /// Trả byte khi đuổi hoặc thu nhỏ. Xem [`MemoryLedger::release`].
+    /// Gives bytes back after evicting or shrinking. See [`MemoryLedger::release`].
     pub fn release(&mut self, cache: &CacheHandle, bytes: u64) {
         self.memory.release(cache, bytes);
     }
 
-    /// Đối chiếu số thật của cache (mỗi khung). Xem [`MemoryLedger::report_cache`].
+    /// Reconciles the real numbers of a cache (every frame). See [`MemoryLedger::report_cache`].
     pub fn report_cache(&mut self, cache: &CacheHandle, bytes: u64, entries: u64) {
         self.memory.report_cache(cache, bytes, entries);
     }
 
-    /// Hạn mức hiện tại của cache. Xem [`MemoryLedger::cache_quota`].
+    /// The current quota of a cache. See [`MemoryLedger::cache_quota`].
     pub fn cache_quota(&self, cache: &CacheHandle) -> u64 {
         self.memory.cache_quota(cache)
     }
 
-    /// Hồ sơ bộ nhớ đang áp (mặc định [`MemoryProfile::Balanced`]).
+    /// The memory profile in use (the default is [`MemoryProfile::Balanced`]).
     pub fn memory_profile(&self) -> MemoryProfile {
         self.memory.memory_profile()
     }
 
-    /// Đổi hồ sơ bộ nhớ. Lệnh hoãn: áp sau khi `App::event` trả về (lần gọi cuối thắng), rồi cache
-    /// của engine đuổi về dưới hạn mức mới ngay. Không phát `PlatformEvent::MemoryPressure` (app tự
-    /// đổi thì app đã biết): cache của app cắt theo [`Context::cache_quota`] ở đầu sự kiện kế tiếp,
-    /// như mọi lần hạn mức đổi (ví dụ ở [`Context::register_cache`]).
+    /// Changes the memory profile. A deferred command: applied after `App::event` returns (the last call wins), then
+    /// the engine caches evict down to the new quotas at once. It sends no `PlatformEvent::MemoryPressure` (the
+    /// application made the change, so it knows): application caches cut by [`Context::cache_quota`] at the start of
+    /// the next event, as with every other quota change (for example by [`Context::register_cache`]).
     pub fn set_memory_profile(&mut self, profile: MemoryProfile) {
         self.commands.memory_profile = Some(profile);
     }
 
-    /// Mức áp lực bộ nhớ hiện tại (xem `PlatformEvent::MemoryPressure`).
+    /// The current level of memory pressure (see `PlatformEvent::MemoryPressure`).
     pub fn memory_pressure(&self) -> MemoryPressure {
         self.memory.memory_pressure()
     }
 
-    /// Ảnh chụp sổ cái: hồ sơ, áp lực, từng cache (kể cả cache của engine) và từng loại.
+    /// A snapshot of the ledger: profile, pressure, every cache (engine caches included) and every kind.
     pub fn memory_stats(&self) -> MemoryStats {
         self.memory.memory_stats()
     }

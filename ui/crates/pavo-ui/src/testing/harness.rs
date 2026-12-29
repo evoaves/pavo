@@ -150,13 +150,13 @@ where
         let region = self
             .app
             .effective_hit_rect(id)
-            .unwrap_or_else(|| panic!("click: widget {id} không có trong cây của khung gần nhất"));
+            .unwrap_or_else(|| panic!("click: widget {id} is not in the tree of the latest frame"));
         let (x1, y1) = (region.origin.x, region.origin.y);
         let (x2, y2) = (x1 + region.size.width, y1 + region.size.height);
         // `!(rộng > 0 && cao > 0)`: NaN cũng là rỗng.
         assert!(
             region.size.width > 0.0 && region.size.height > 0.0,
-            "click: widget {id} không có phần nào nhìn thấy trong cửa sổ (hộp ∩ clip ∩ cửa sổ = {region:?})"
+            "click: no part of widget {id} is visible in the window (box ∩ clip ∩ window = {region:?})"
         );
         self.click_at(Point::new((x1 + x2) / 2.0, (y1 + y2) / 2.0))
     }
@@ -184,7 +184,7 @@ where
     #[allow(clippy::field_reassign_with_default)]
     pub fn press(&mut self, chord: &str) -> &mut Self {
         let chord = KeyChord::parse(chord)
-            .unwrap_or_else(|e| panic!("press: hợp phím `{chord}` không hợp lệ: {e}"));
+            .unwrap_or_else(|e| panic!("press: invalid key combination `{chord}`: {e}"));
         let key = match chord.key() {
             ChordKey::Named(named) => Key::Named(*named),
             ChordKey::Char(c) if chord.shift() => Key::Character(c.to_uppercase()),
@@ -260,7 +260,7 @@ where
     pub fn accessibility_tree(&self) -> &AccessTree {
         self.host
             .accessibility_tree()
-            .expect("UI chưa gửi cây trợ năng nào")
+            .expect("the UI has not sent an accessibility tree yet")
     }
 
     /// Experimental: The first node with `role` and `name` in reading order.
@@ -323,7 +323,7 @@ where
     pub fn advance(&mut self, by: Duration) -> &mut Self {
         let now = self.host.now();
         let target = now.checked_add(by).unwrap_or_else(|| {
-            panic!("Harness::advance({by:?}) làm tràn Instant: không thể tiến đủ thời gian ảo")
+            panic!("Harness::advance({by:?}) overflows Instant: virtual time cannot move that far")
         });
         let mut stalled = 0;
         while let Some(deadline) = self.host.next_deadline().filter(|d| *d <= target) {
@@ -335,7 +335,7 @@ where
                 stalled += 1;
                 assert!(
                     stalled <= MAX_CASCADE,
-                    "app liên tục đặt hẹn giờ đến hạn ngay: quá {MAX_CASCADE} hẹn không tiến thời gian"
+                    "the app keeps setting timers that are due at once: more than {MAX_CASCADE} timers without time moving forward"
                 );
             } else {
                 stalled = 0;
@@ -347,7 +347,7 @@ where
         }
         // Không còn hẹn nào `<= target`: chỉ còn đặt đồng hồ tới đích.
         let rest = self.host.advance_to(target);
-        debug_assert!(rest.is_empty(), "còn hẹn đến hạn chưa bắn: {rest:?}");
+        debug_assert!(rest.is_empty(), "due timers have not fired: {rest:?}");
         self
     }
 
@@ -379,11 +379,11 @@ where
         self.drain_redraws();
         assert!(
             self.draws > before,
-            "RedrawRequested không present danh sách nào"
+            "RedrawRequested did not present a display list"
         );
         self.presented
             .as_ref()
-            .expect("đã present thì có danh sách")
+            .expect("a present leaves a display list")
     }
 
     /// Experimental: The list of the latest present (including the first frame).
@@ -514,7 +514,7 @@ where
             }
             self.dispatch(PlatformEvent::RedrawRequested);
         }
-        panic!("app tự xin khung liên tục: quá {MAX_CASCADE} khung sau một sự kiện");
+        panic!("the app keeps asking for frames: more than {MAX_CASCADE} frames after one event");
     }
 }
 

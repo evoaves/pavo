@@ -60,7 +60,9 @@
 //! - A process that is killed can leave its icon behind on Windows until the pointer moves over it.
 //! - On Windows the thread of the tray is per-monitor DPI aware, so the menu is sharp at every display scale even if the process says
 //!   nothing about DPI. The callback of [`Tray::new`] runs in that mode too. The rest of the process is not changed.
-//! - On Windows the icon waits when Explorer is not running, and comes back by itself when Explorer does.
+//! - On Windows the icon waits when Explorer is not running, and comes back by itself when Explorer does. If Explorer is too busy to
+//!   take the icon or a change to it, the engine tries again by itself after 1, 2, 4... seconds, at most 30 seconds apart, until it
+//!   succeeds. No event tells the application.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -337,7 +339,8 @@ impl Tray {
     /// # Errors
     ///
     /// [`TrayError::InvalidConfig`] on every system if the config breaks a rule, [`TrayError::Unsupported`] or
-    /// [`TrayError::Unavailable`] if there can be no icon. On Windows an icon created before Explorer runs appears once it does.
+    /// [`TrayError::Unavailable`] if there can be no icon. On Windows it is not an error if Explorer is not running or is busy: the
+    /// engine tries again until the icon appears.
     pub fn new(
         config: TrayConfig,
         on_event: impl FnMut(TrayEvent) + Send + 'static,

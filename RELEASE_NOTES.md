@@ -1,5 +1,30 @@
 # Release notes
 
+## 1.1.1 (2026-12-29)
+
+Bug fixes, documentation and tests only. No new names and no changed behaviour of the API: an application that compiles with 1.1.0 compiles with this version.
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.1" }
+```
+
+### Fixed
+
+- **Tray icon on Windows** (`pavo-engine`, feature `tray`): when Explorer was busy at the moment the application set the icon, the icon could stay away for good. The engine now tries again after 1, 2, 4... seconds, at most 30 seconds apart, until Explorer takes it. A changed tooltip or picture that Explorer did not take could remove an icon that was showing; now the icon stays and the change is sent again. Tested with a simulated Explorer; the fault itself was not reproduced with the real one.
+
+### Documentation
+
+- The public API documentation of all three crates is now in English. A few strings inside code examples are still Vietnamese.
+- Sentences that did not match the code were corrected. The main ones: `TextSystem::load_font` can return `Error::Budget`; measuring text with an invalid font size gives 0, also for empty text; a window size that is negative or not finite is an error of `Application::run`; and with a high contrast theme on Windows the system mode is reported as light.
+- The messages of the test harness of `pavo-ui` and the SDK are in English too.
+
+### Known limits
+
+- **Pasting a very large image on Windows raises the memory for a moment**, even when the image is above the limit and is refused: Windows copies the picture into the process before the engine knows its size. In one test with a refused image, the memory of the program went from 263 MB to 629 MB and back. The limits of 1.1.0 below still apply.
+
 ## 1.1.0 (2026-12-29)
 
 An application that compiles with 1.0.0 compiles with this version. Every new name below is experimental. The names belong to `pavo-engine`, except `UiFrameStats::nodes_laid_out` of `pavo-ui` and those of the screen reader support, which `pavo-ui` and the SDK have too. **File dialogs, pasting images, the tray icon, Mica and Acrylic are only in `pavo-engine`:** an application built with the SDK or `pavo-ui` alone cannot use them yet.

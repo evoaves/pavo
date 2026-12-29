@@ -1,12 +1,12 @@
-//! Chạy một `App` không cửa sổ: cùng trait `App`, cùng `Context`, cùng `LoopState`/hẹn giờ/`Proxy`
-//! với đường cửa sổ. Dùng cho test animation, screenshot và CI không có màn hình.
+//! Runs an `App` without a window: the same `App` trait, the same `Context`, the same `LoopState`, timers and `Proxy`
+//! as the window path. Use it for animation tests, screenshots and CI without a screen.
 //!
-//! Chờ bằng `Condvar` (không busy-loop) tới hẹn kế tiếp hoặc tới khi `Proxy::wake`. Ở chế độ
-//! [`TimeMode::Virtual`] đồng hồ là `ManualClock`: driver nhảy thẳng tới hẹn kế tiếp, không ngủ.
-//! Không giữ khoá GPU lúc chờ (`OffscreenRenderer::render` chỉ khoá trong lúc vẽ).
+//! It waits with a `Condvar` (no busy loop) until the next timer or until `Proxy::wake`. In [`TimeMode::Virtual`] the
+//! clock is a `ManualClock`: the driver jumps straight to the next timer and does not sleep. It holds no GPU lock while
+//! it waits (`OffscreenRenderer::render` locks only while it draws).
 //!
-//! Cần bơm input vào app (phím, chuột, văn bản) thì dựng [`InputScript`] và chạy bằng
-//! [`HeadlessRunner`]; [`run`] giữ nguyên cho trường hợp không có kịch bản.
+//! To feed input into the app (keys, mouse, text), build an [`InputScript`] and run it with [`HeadlessRunner`]; [`run`]
+//! stays for the case without a script.
 
 #[cfg(test)]
 mod accessibility_tests;
@@ -48,20 +48,20 @@ use crate::time::{Clock, Instant, ManualClock, SystemClock};
 /// Nhịp tối thiểu giữa hai khung khi app dùng `RedrawMode::Continuous` (danh nghĩa 60 Hz).
 const CONTINUOUS_INTERVAL: Duration = Duration::from_micros(16_667);
 
-/// Đồng hồ của driver.
+/// The clock of the driver.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum TimeMode {
-    /// Đồng hồ thật; chờ thật bằng `Condvar::wait_timeout`.
+    /// The real clock; really waits, with `Condvar::wait_timeout`.
     #[default]
     Real,
-    /// Đồng hồ ảo (`ManualClock`): nhảy tới hẹn kế tiếp, không ngủ. Xác định, nhanh.
+    /// A virtual clock (`ManualClock`): jumps to the next timer and does not sleep. Deterministic and fast.
     Virtual,
 }
 
-/// Cấu hình chạy headless.
+/// The configuration of a headless run.
 ///
-/// `#[non_exhaustive]`: bên ngoài crate không dựng bằng struct literal (kể cả `..mặc định`); dùng
-/// `HeadlessConfig::new(size)`, để thêm trường sau này không làm hỏng mã dùng.
+/// `#[non_exhaustive]`: outside the crate it cannot be built with a struct literal (not even with `..default`); use
+/// `HeadlessConfig::new(size)`, so that a field added later does not break your code.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::headless::HeadlessConfig;
@@ -73,41 +73,43 @@ pub enum TimeMode {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct HeadlessConfig {
-    /// Kích thước vùng vẽ (dp), gửi trong `Resized` đầu tiên.
+    /// The size of the drawing area (dp), sent in the first `Resized`.
     pub size: Size,
-    /// Hệ số tỉ lệ; ảnh có `ceil(size * scale_factor)` pixel.
+    /// The scale factor; the image has `ceil(size * scale_factor)` pixels.
     pub scale_factor: f32,
-    /// Đồng hồ thật hay ảo.
+    /// Real or virtual clock.
     pub time: TimeMode,
-    /// Dừng sau khoảng thời gian này (theo đồng hồ đã chọn). `None`: chạy tới khi app `exit`.
+    /// Stops after this much time (on the chosen clock). `None`: runs until the app calls `exit`.
     pub duration: Option<Duration>,
-    /// Ép dùng adapter phần mềm (WARP/lavapipe).
+    /// Forces a software adapter (WARP/lavapipe).
     pub prefer_software: bool,
-    /// Số sự kiện tối đa phát cho app (mỗi `Resized`/`Timer`/`Woken`/`RedrawRequested`/`ClipboardText`/`TextureStatus`
-    /// và mỗi sự kiện của [`InputScript`] tính một).
-    /// Vượt thì `Error::Budget` thay vì chạy mãi: chặn app tự xin khung hoặc tự hẹn `0 ms` liên
-    /// tục, khi đồng hồ ảo không tiến nên `duration` không bao giờ tới.
+    /// The largest number of events sent to the app (each
+    /// `Resized`/`Timer`/`Woken`/`RedrawRequested`/`ClipboardText`/`TextureStatus` and each event of the
+    /// [`InputScript`] counts as one). Above it, the run ends with `Error::Budget` instead of going on forever: this
+    /// stops an app that keeps asking for frames or keeps setting `0 ms` timers, when the virtual clock does not move
+    /// and `duration` is never reached.
     pub max_events: u64,
-    /// Số mẫu mỗi pixel khi vẽ. Mặc định `Msaa::Off`. Xem [`HeadlessConfig::with_msaa`].
+    /// The number of samples per pixel when drawing. Default `Msaa::Off`. See [`HeadlessConfig::with_msaa`].
     pub msaa: Msaa,
     /// Whether a screen reader is simulated. Off by default. See [`HeadlessConfig::with_accessibility`].
     pub accessibility: bool,
 }
 
-/// `max_events` mặc định: đủ cho vài giờ ảo ở 60 Hz, vẫn dừng nhanh khi app lặp vô hạn.
+/// The default `max_events`: enough for a few virtual hours at 60 Hz, and still stops quickly when the app loops
+/// forever.
 pub const DEFAULT_MAX_EVENTS: u64 = 1_000_000;
 
-/// Trần tổng số sự kiện của một [`InputScript`], bằng [`DEFAULT_MAX_EVENTS`]: kịch bản dài hơn
-/// mức này sẽ vượt `max_events` mặc định khi chạy nên ít có ích. [`InputScript::push`],
-/// [`InputScript::with`] và [`InputScript::type_text`] trả [`Error::Budget`] khi thêm sự kiện làm
-/// kịch bản vượt trần; `type_text` tính trước số sự kiện cần nên chuỗi quá lớn bị từ chối mà
-/// chưa cấp phát gì cho sự kiện.
+/// The limit on the total number of events of one [`InputScript`], equal to [`DEFAULT_MAX_EVENTS`]: a longer script
+/// would exceed the default `max_events` when it runs, so it is of little use. [`InputScript::push`],
+/// [`InputScript::with`] and [`InputScript::type_text`] return [`Error::Budget`] when the added events would take the
+/// script over the limit; `type_text` computes the number of events first, so a string that is too large is refused
+/// before anything is allocated for the events.
 pub const MAX_SCRIPT_EVENTS: usize = 1_000_000;
 
 impl HeadlessConfig {
-    /// Cấu hình mặc định: tỉ lệ 1, đồng hồ thật, không giới hạn thời lượng.
+    /// The default configuration: scale 1, real clock, no time limit.
     ///
-    /// Đổi từng trường bằng các hàm `with_*`:
+    /// Change each field with the `with_*` functions:
     ///
     /// ```
     /// use std::time::Duration;
@@ -143,43 +145,44 @@ impl HeadlessConfig {
         }
     }
 
-    /// Đặt hệ số tỉ lệ (ảnh có `ceil(size * scale_factor)` pixel).
+    /// Sets the scale factor (the image has `ceil(size * scale_factor)` pixels).
     #[must_use]
     pub const fn with_scale_factor(mut self, scale_factor: f32) -> Self {
         self.scale_factor = scale_factor;
         self
     }
 
-    /// Đặt đồng hồ thật hay ảo.
+    /// Chooses the real or the virtual clock.
     #[must_use]
     pub const fn with_time(mut self, time: TimeMode) -> Self {
         self.time = time;
         self
     }
 
-    /// Đặt thời lượng chạy tối đa; `None` là chạy tới khi app `exit`.
+    /// Sets the longest run time; `None` runs until the app calls `exit`.
     #[must_use]
     pub const fn with_duration(mut self, duration: Option<Duration>) -> Self {
         self.duration = duration;
         self
     }
 
-    /// Đặt có ép dùng adapter phần mềm (WARP/lavapipe) hay không.
+    /// Sets whether to force a software adapter (WARP/lavapipe).
     #[must_use]
     pub const fn with_prefer_software(mut self, prefer_software: bool) -> Self {
         self.prefer_software = prefer_software;
         self
     }
 
-    /// Đặt số sự kiện tối đa phát cho app; vượt thì `Error::Budget`.
+    /// Sets the largest number of events sent to the app; above it, `Error::Budget`.
     #[must_use]
     pub const fn with_max_events(mut self, max_events: u64) -> Self {
         self.max_events = max_events;
         self
     }
 
-    /// Đặt số mẫu mỗi pixel (MSAA) cho mọi khung, như `OffscreenConfig::with_msaa`. Adapter không hỗ trợ
-    /// [`Msaa::X4`] (hay [`Msaa::Auto`]) thì lượt chạy trả [`Error::Unsupported`] ở khung đầu được vẽ (bộ vẽ tạo lười ở đó).
+    /// Sets the number of samples per pixel (MSAA) for every frame, like `OffscreenConfig::with_msaa`. If the adapter
+    /// does not support [`Msaa::X4`] (or [`Msaa::Auto`]), the run returns [`Error::Unsupported`] at the first frame
+    /// that is drawn (the renderer is created lazily there).
     #[must_use]
     pub const fn with_msaa(mut self, msaa: Msaa) -> Self {
         self.msaa = msaa;
@@ -290,13 +293,13 @@ impl Pacer for VirtualPacer {
     }
 }
 
-/// Danh sách sự kiện input bơm vào app tại các mốc thời gian, dùng với [`HeadlessRunner::with_script`].
+/// A list of input events fed into the app at given times, used with [`HeadlessRunner::with_script`].
 ///
-/// Mốc tính từ lúc bắt đầu chạy, theo đồng hồ đã chọn trong [`HeadlessConfig::time`]. Sự kiện
-/// trùng mốc giữ nguyên thứ tự đã thêm. Chỉ nhận sự kiện input/cửa sổ; sự kiện do engine sở hữu
-/// bị từ chối bằng [`Error::InvalidEvent`]. Kịch bản có trần [`MAX_SCRIPT_EVENTS`] sự kiện; thêm
-/// quá trần thì trả [`Error::Budget`] (với `push` kịch bản giữ nguyên; `with` và `type_text` nhận
-/// kịch bản theo giá trị nên lỗi làm kịch bản đó bị bỏ).
+/// Times count from the start of the run, on the clock chosen in [`HeadlessConfig::time`]. Events with the same time
+/// keep the order in which they were added. Only input and window events are accepted; events owned by the engine are
+/// refused with [`Error::InvalidEvent`]. A script holds at most [`MAX_SCRIPT_EVENTS`] events; adding more returns
+/// [`Error::Budget`] (with `push` the script does not change; `with` and `type_text` take the script by value, so an
+/// error drops that script).
 ///
 /// ```
 /// use std::time::Duration;
@@ -308,56 +311,55 @@ impl Pacer for VirtualPacer {
 ///     .unwrap()
 ///     .type_text(Duration::from_millis(20), "ấ", Duration::from_millis(5))
 ///     .unwrap();
-/// // 1 sự kiện focus + (Key nhấn, TextInput, Key nhả) cho một ký tự.
+/// // 1 focus event + (Key press, TextInput, Key release) for one character.
 /// assert_eq!(script.len(), 4);
 ///
-/// // Sự kiện do engine sở hữu bị từ chối.
+/// // An event owned by the engine is refused.
 /// assert!(InputScript::new().with(Duration::ZERO, PlatformEvent::Woken).is_err());
 /// ```
 ///
-/// # Văn bản
+/// # Text
 ///
-/// Kịch bản là NGUYÊN VĂN những gì app nhận: headless không sửa, không bỏ, không gán nguồn cho sự
-/// kiện nào, và không mô phỏng khử trùng của IME. Thay vào đó [`HeadlessRunner::run`] kiểm rằng
-/// đường cửa sổ thật sự có thể phát chuỗi `Key`/`TextInput` của kịch bản, và trả
-/// [`Error::InvalidEvent`] nêu vị trí sự kiện (đếm từ 0 theo thứ tự phát) nếu không. Kiểm sau khi
-/// mọi mốc đã được đổi sang `Instant` (mốc tràn vẫn là [`Error::Budget`]) và trước khi phát sự kiện
-/// nào. Quy tắc:
+/// The script is EXACTLY what the app receives: headless does not change, drop or assign a source to any event, and
+/// does not simulate the de-duplication of the IME. Instead, [`HeadlessRunner::run`] checks that the real window path
+/// could send the `Key`/`TextInput` sequence of the script, and otherwise returns [`Error::InvalidEvent`] with the
+/// position of the event (counted from 0 in delivery order). The check runs after all times have been converted to
+/// `Instant` (a time that overflows is still [`Error::Budget`]) and before any event is sent. The rules:
 ///
-/// - **(a)** `Key` nhấn có `text: Some(t)` phải được theo NGAY bởi `TextInput(t)` thêm bằng
-///   [`with`](Self::with)/[`push`](Self::push) (không phải [`with_ime_commit`](Self::with_ime_commit)),
-///   cùng mốc, không sự kiện kịch bản nào chen giữa. Đó là chữ của phím; driver phát hai sự kiện
-///   trong cùng một bước, nên không hẹn giờ hay khung nào chen giữa (như đường cửa sổ).
-/// - **(b)** Commit IME ([`with_ime_commit`](Self::with_ime_commit)) mà đường cửa sổ sẽ nuốt (cùng
-///   chuỗi với chữ của phím vừa tới, chưa qua lần nhả) bị từ chối: bỏ commit, hoặc đổi thứ tự hay chuỗi.
-///   Mỗi sự kiện kịch bản là MỘT sự kiện nền tảng mà app nhận, và kịch bản không ngầm chứa commit bị
-///   nuốt (app không nhận nó). Nên `Key{text a}`, `TextInput(a)`, commit `a` bị từ chối dù đường cửa
-///   sổ phát được đúng chuỗi đó khi IME commit `a` HAI lần (lần đầu bị nuốt): người viết kịch bản đó
-///   gần như chắc chắn tưởng commit duy nhất của mình được phát.
-/// - **(c)** `Key::text` phải qua bộ lọc chữ của đường cửa sổ (kiểm ngay ở [`push`](Self::push)).
-/// - **(d)** Chạy lại khử trùng của đường cửa sổ như một bộ KIỂM: chữ mà kịch bản khai là có (lần
-///   nhấn có `text`, `TextInput` độc lập) nhưng đường cửa sổ sẽ nuốt thì lỗi. `TextInput` không phải
-///   chữ của phím (commit, hay `TextInput` trần không ngay sau `Key` báo nó) được kiểm như commit IME.
-///   Lần nhấn có `text: None` có thể là phím không chữ hay phím có chữ đã bị khử trùng: kịch bản hợp
-///   lệ nếu một trong hai cách khớp. Lặp phím cùng chữ luôn hợp lệ.
+/// - **(a)** A `Key` press with `text: Some(t)` must be followed IMMEDIATELY by a `TextInput(t)` added with
+///   [`with`](Self::with)/[`push`](Self::push) (not [`with_ime_commit`](Self::with_ime_commit)), at the same time, with
+///   no script event in between. That is the text of the key; the driver sends the two events in the same step, so no
+///   timer or frame comes in between (as in the window path).
+/// - **(b)** An IME commit ([`with_ime_commit`](Self::with_ime_commit)) that the window path would swallow (the same
+///   string as the text of the key that has just arrived, with no release yet) is refused: remove the commit, or change
+///   the order or the string. Each script event is ONE platform event that the app receives, and a script never
+///   silently contains a swallowed commit (the app does not receive it). So `Key{text a}`, `TextInput(a)`, commit `a`
+///   is refused although the window path can produce exactly that sequence when the IME commits `a` TWICE (the first
+///   one is swallowed): whoever writes that script almost certainly believes that their only commit is delivered.
+/// - **(c)** `Key::text` must pass the text filter of the window path (checked at once in [`push`](Self::push)).
+/// - **(d)** The de-duplication of the window path is run again as a CHECK: text that the script declares (a press with
+///   `text`, an independent `TextInput`) but that the window path would swallow is an error. A `TextInput` that is not
+///   the text of a key (a commit, or a bare `TextInput` that does not come right after the `Key` that announces it) is
+///   checked like an IME commit. A press with `text: None` may be a key without text or a key whose text was removed as
+///   a duplicate: the script is valid if either reading fits. Key repeat with the same text is always valid.
 ///
-/// | Kịch bản (cùng mốc) | Đường cửa sổ | Headless |
+/// | Script (same time) | Window path | Headless |
 /// |---|---|---|
-/// | `Key{text a}`, `TextInput(a)` | phím `a` rồi `Commit(a)` (commit bị nuốt) | hợp lệ |
-/// | `Key{text a}`, `TextInput(a)`, commit `a` | không thể | lỗi (b) |
-/// | `Key{text a}`, commit `a` | không thể | lỗi (b) |
-/// | commit `a`, `Key{text None}` | `Commit(a)` rồi phím `a` | hợp lệ |
-/// | commit `a`, `Key{text a}`, `TextInput(a)` | không thể | lỗi (d) |
-/// | `Key{text a}`, `TextInput(a)`, commit `ấ` | phím `a` rồi `Commit(ấ)` | hợp lệ |
-/// | `Key{text a}`, `TextInput(a)`, `Key{lặp, text a}`, `TextInput(a)` | giữ phím `a` | hợp lệ |
-/// | `Key{lặp, text a}`, `TextInput(a)`, commit `a` | không thể (commit bị nuốt) | lỗi (b) |
-/// | commit `a`, `Key{text None}`, `Key{lặp, text a}`, `TextInput(a)` | `Commit(a)`, phím `a` (chữ bị bỏ), lặp `a` | hợp lệ |
-/// | như hàng trên, thêm commit `a` | không thể (commit bị nuốt) | lỗi (b) |
-/// | `Key{text a}` 10 ms, `TextInput(a)` 20 ms | không thể (cùng callback) | lỗi (a) |
-/// | `Key{text a}`, sự kiện khác, `TextInput(a)` | không thể (cùng callback) | lỗi (a) |
-/// | `Key{Ctrl, text c}` | `Ctrl+C` không có `TextInput` | lỗi (c), ở `push` |
-/// | `Key{text a}`, `TextInput(a)`, commit `a` ở `Duration::MAX` | | [`Error::Budget`] (mốc kiểm trước) |
-/// | [`type_text`](Self::type_text) | gõ không IME | hợp lệ |
+/// | `Key{text a}`, `TextInput(a)` | key `a`, then `Commit(a)` (the commit is swallowed) | valid |
+/// | `Key{text a}`, `TextInput(a)`, commit `a` | impossible | error (b) |
+/// | `Key{text a}`, commit `a` | impossible | error (b) |
+/// | commit `a`, `Key{text None}` | `Commit(a)`, then key `a` | valid |
+/// | commit `a`, `Key{text a}`, `TextInput(a)` | impossible | error (d) |
+/// | `Key{text a}`, `TextInput(a)`, commit `ấ` | key `a`, then `Commit(ấ)` | valid |
+/// | `Key{text a}`, `TextInput(a)`, `Key{repeat, text a}`, `TextInput(a)` | key `a` held | valid |
+/// | `Key{repeat, text a}`, `TextInput(a)`, commit `a` | impossible (the commit is swallowed) | error (b) |
+/// | commit `a`, `Key{text None}`, `Key{repeat, text a}`, `TextInput(a)` | `Commit(a)`, key `a` (its text is dropped), repeat `a` | valid |
+/// | as the row above, plus commit `a` | impossible (the commit is swallowed) | error (b) |
+/// | `Key{text a}` at 10 ms, `TextInput(a)` at 20 ms | impossible (same callback) | error (a) |
+/// | `Key{text a}`, another event, `TextInput(a)` | impossible (same callback) | error (a) |
+/// | `Key{Ctrl, text c}` | `Ctrl+C` has no `TextInput` | error (c), in `push` |
+/// | `Key{text a}`, `TextInput(a)`, commit `a` at `Duration::MAX` | | [`Error::Budget`] (times are checked first) |
+/// | [`type_text`](Self::type_text) | typing without an IME | valid |
 ///
 /// ```
 /// use std::time::Duration;
@@ -375,7 +377,7 @@ impl Pacer for VirtualPacer {
 /// let ms = Duration::from_millis;
 /// let press = PlatformEvent::key(Key::Character("a".into()), ButtonState::Pressed, false, Modifiers::default())
 ///     .with_text("a");
-/// // Commit "a" ngay sau chữ "a" của phím: đường cửa sổ nuốt nó, nên kịch bản bị từ chối.
+/// // A commit "a" right after the text "a" of the key: the window path swallows it, so the script is refused.
 /// let script = InputScript::new()
 ///     .with(ms(10), press)
 ///     .unwrap()
@@ -512,7 +514,7 @@ fn key_for_char(ch: char) -> (Key, bool) {
 }
 
 impl InputScript {
-    /// Kịch bản rỗng.
+    /// An empty script.
     pub fn new() -> Self {
         Self::default()
     }
@@ -528,34 +530,42 @@ impl InputScript {
         }
     }
 
-    /// Thêm một sự kiện tại mốc `at`.
+    /// Adds an event at the time `at`.
     ///
-    /// Trả [`Error::InvalidEvent`] nếu sự kiện do engine sở hữu: `RedrawRequested`, `Woken`,
-    /// `Timer`, `Frame`, `ClipboardText`, `ClipboardFiles`, `ClipboardImage`, `TextureStatus`, `GpuRestored` và `GpuUnavailable` (giả lập mất GPU:
-    /// [`with_gpu_loss`](Self::with_gpu_loss); giả lập lỗi texture: [`with_texture_failure`](Self::with_texture_failure)); các sự kiện này do driver tự phát, đưa vào kịch bản sẽ
-    /// làm sai trình tự khung và hẹn giờ (hoặc giả kết quả clipboard). Cũng trả lỗi này với `ImePreedit` có `cursor` vi phạm hợp đồng của nó
-    /// (đầu > cuối, vượt độ dài `text`, hoặc nằm giữa một ký tự UTF-8): đường cửa sổ bỏ cursor sai
-    /// thành `None`, còn kịch bản từ chối để lỗi của người viết test lộ ra thay vì bị che. Cũng
-    /// trả lỗi này với `Key` có `text` mà bộ lọc chữ của đường cửa sổ không bao giờ cho qua (cùng
-    /// một hàm cho hai đường): `text` ở lần nhả, chuỗi rỗng, có ký tự điều khiển, hay phím tắt (Ctrl
-    /// không kèm Alt, Alt không kèm Ctrl trừ trên macOS, hoặc Logo; Ctrl+Alt là AltGr nên được) (xem [`PlatformEvent::with_text`]).
-    /// Quy tắc nối nhiều sự kiện (`TextInput` theo sau `Key` có `text`, commit bị khử trùng) không
-    /// kiểm ở đây vì sự kiện có thể được thêm theo bất kỳ thứ tự nào; [`HeadlessRunner::run`] kiểm
-    /// cả kịch bản (mục "Văn bản" ở [`InputScript`]).
-    /// `MemoryPressure` được nhận (headless không có cửa sổ nên không tự sinh áp lực): driver áp mức
-    /// đó vào sổ cái bộ nhớ và cho cache của engine đuổi trước khi phát cho app.
-    /// `SafeAreaChanged` giả lập vùng an toàn của di động: từ sự kiện đó `Context::safe_area_insets` trả giá trị của nó (trước đó là
-    /// 0). Phát nguyên văn, kể cả khi trùng giá trị cũ; lề âm hoặc không hữu hạn trả [`Error::InvalidEvent`].
-    /// `SystemThemeChanged` giả lập chế độ sáng/tối của hệ thống: từ sự kiện đó `Context::system_theme` trả giá trị của nó (trước đó
-    /// là `None`). Phát nguyên văn, kể cả khi trùng giá trị cũ.
-    /// `AccessibilityAction` is accepted, but running the script needs [`HeadlessConfig::with_accessibility`], because a window sends
-    /// no action before a reader has asked. A `SetNumericValue` that is not finite is refused here: a window drops it.
-    /// Mọi sự kiện khác được nhận, kể cả `Resized` có kích thước không hợp lệ
-    /// (0, âm, NaN): `push` không kiểm, và khung vẽ sau đó làm `HeadlessRunner::run` trả
-    /// [`Error::InvalidSize`] thay vì panic. Trả [`Error::Budget`] nếu kịch bản đã đủ
-    /// [`MAX_SCRIPT_EVENTS`] sự kiện.
+    /// Returns [`Error::InvalidEvent`] for an event owned by the engine: `RedrawRequested`, `Woken`, `Timer`, `Frame`,
+    /// `ClipboardText`, `ClipboardFiles`, `ClipboardImage`, `TextureStatus`, `GpuRestored`, `GpuUnavailable` and
+    /// `AccessibilityRequested` (to simulate a lost GPU: [`with_gpu_loss`](Self::with_gpu_loss); to simulate a texture
+    /// error: [`with_texture_failure`](Self::with_texture_failure)). The driver sends these events itself; in a script
+    /// they would break the order of frames and timers (or fake a clipboard result).
     ///
-    /// Thêm theo thứ tự mốc tăng dần là O(1); thêm mốc sớm hơn sự kiện cuối thì chèn O(n).
+    /// It returns the same error for an `ImePreedit` whose `cursor` breaks its contract (start > end, past the length
+    /// of `text`, or inside a UTF-8 character): the window path turns a wrong cursor into `None`, but a script refuses
+    /// it, so that a mistake of the test author shows instead of being hidden. And for a `Key` whose `text` the text
+    /// filter of the window path would never let through (one function serves both paths): `text` on a release, an
+    /// empty string, a control character, or a shortcut (Ctrl without Alt, Alt without Ctrl except on macOS, or Logo;
+    /// Ctrl+Alt is AltGr, so it is allowed) (see [`PlatformEvent::with_text`]).
+    ///
+    /// The rules that link several events (a `TextInput` after a `Key` with `text`, a commit removed as a duplicate)
+    /// are not checked here, because events may be added in any order; [`HeadlessRunner::run`] checks the whole script
+    /// (the section "Text" at [`InputScript`]).
+    ///
+    /// - `MemoryPressure` is accepted (headless has no window, so it produces no pressure by itself): the driver
+    ///   applies that level to the memory ledger and lets the caches of the engine evict before it sends the event to
+    ///   the app.
+    /// - `SafeAreaChanged` simulates the safe area of a mobile device: from that event on, `Context::safe_area_insets`
+    ///   returns its value (0 before it). It is sent as written, even when the value does not change; an inset that is
+    ///   negative or not finite returns [`Error::InvalidEvent`].
+    /// - `SystemThemeChanged` simulates the light/dark mode of the system: from that event on, `Context::system_theme`
+    ///   returns its value (`None` before it). It is sent as written, even when the value does not change.
+    /// - `AccessibilityAction` is accepted, but running the script needs [`HeadlessConfig::with_accessibility`],
+    ///   because a window sends no action before a reader has asked. A `SetNumericValue` that is not finite is refused
+    ///   here: a window drops it.
+    ///
+    /// Every other event is accepted, even a `Resized` with an invalid size (0, negative, NaN): `push` does not check
+    /// it, and the next frame that is drawn makes `HeadlessRunner::run` return [`Error::InvalidSize`] instead of
+    /// panicking. Returns [`Error::Budget`] if the script already has [`MAX_SCRIPT_EVENTS`] events.
+    ///
+    /// Adding in increasing order of time is O(1); a time earlier than the last event is inserted in O(n).
     pub fn push(&mut self, at: Duration, event: PlatformEvent) -> Result<(), Error> {
         if let Some(name) = engine_owned_name(&event) {
             return Err(Error::InvalidEvent(format!(
@@ -634,32 +644,32 @@ impl InputScript {
         Ok(())
     }
 
-    /// Như [`push`](Self::push) nhưng nhận và trả kịch bản để nối chuỗi.
+    /// Like [`push`](Self::push), but takes and returns the script, for chaining.
     pub fn with(mut self, at: Duration, event: PlatformEvent) -> Result<Self, Error> {
         self.push(at, event)?;
         Ok(self)
     }
 
-    /// Gõ `text`: mỗi ký tự thành `Key` nhấn, rồi `TextInput`, rồi `Key` nhả, đúng thứ tự như
-    /// đường cửa sổ. Ký tự thứ `i` ở mốc `at + i * step`; ba sự kiện của một ký tự cùng mốc. Lần nhấn
-    /// sinh chữ có `text: Some(ký tự)` nên `TextInput` theo sau có nguồn là phím (xem
-    /// [`PlatformEvent::TextInput`]); chữ độc lập của IME thì dùng
+    /// Types `text`: each character becomes a `Key` press, then a `TextInput`, then a `Key` release, in the same order
+    /// as the window path. Character `i` is at `at + i * step`; the three events of a character have the same time. A
+    /// press that produces text has `text: Some(character)`, so the `TextInput` that follows has the key as its source
+    /// (see [`PlatformEvent::TextInput`]); for independent text from an IME, use
     /// [`with_ime_commit`](Self::with_ime_commit).
     ///
-    /// Phím: dấu cách là `NamedKey::Space`, `\n` là `NamedKey::Enter`, `\t` là `NamedKey::Tab`,
-    /// ký tự khác là `Key::Character`. Ký tự điều khiển (`\n`, `\t`) không sinh `TextInput`,
-    /// giống đường cửa sổ. Không có phím bổ trợ.
+    /// Keys: a space is `NamedKey::Space`, `\n` is `NamedKey::Enter`, `\t` is `NamedKey::Tab`, any other character is
+    /// `Key::Character`. Control characters (`\n`, `\t`) produce no `TextInput`, as in the window path. There are no
+    /// modifiers.
     ///
-    /// Phím vật lý theo bố cục US, cùng giá trị cho lần nhấn và lần nhả của một ký tự: chữ hoa và
-    /// thường là `KeyA`..`KeyZ`, ký tự cần Shift là phím gõ ra nó (`'!'` là `Digit1`, `'?'` là
-    /// `Slash`), dấu cách/`\n`/`\t` là `Space`/`Enter`/`Tab`; ký tự ngoài bố cục US (vd. `'ấ'`) là
-    /// `PhysicalKey::Unidentified(0)`. Cần phím vật lý khác thì dùng [`with_key`](Self::with_key).
+    /// Physical keys follow the US layout, with the same value for the press and the release of a character: upper and
+    /// lower case letters are `KeyA`..`KeyZ`, a character that needs Shift is the key that types it (`'!'` is `Digit1`,
+    /// `'?'` is `Slash`), space/`\n`/`\t` are `Space`/`Enter`/`Tab`; a character outside the US layout (for example
+    /// `'ấ'`) is `PhysicalKey::Unidentified(0)`. For another physical key, use [`with_key`](Self::with_key).
     ///
-    /// Số sự kiện cần (2 hoặc 3 mỗi ký tự) được tính trước khi cấp phát; nếu kịch bản sẽ vượt
-    /// [`MAX_SCRIPT_EVENTS`] thì trả [`Error::Budget`] (kịch bản nhận theo giá trị nên bị bỏ) và không
-    /// cấp phát gì cho sự kiện. Sự kiện mới được nối vào đuôi; chỉ khi mốc đầu của chúng sớm hơn sự
-    /// kiện cuối đã có thì cả kịch bản được sắp lại bằng `sort_by_key` (ổn định: sự kiện đã có đứng
-    /// trước khi trùng mốc), không chèn từng cái.
+    /// The number of events needed (2 or 3 per character) is computed before allocating; if the script would exceed
+    /// [`MAX_SCRIPT_EVENTS`], it returns [`Error::Budget`] (the script is taken by value, so it is dropped) and
+    /// allocates nothing for the events. The new events are appended; only when the first of them is earlier than the
+    /// last existing event is the whole script sorted again with `sort_by_key` (stable: existing events come first at
+    /// the same time), instead of inserting them one by one.
     pub fn type_text(mut self, at: Duration, text: &str, step: Duration) -> Result<Self, Error> {
         let mut needed = 0usize;
         for ch in text.chars() {
@@ -715,9 +725,9 @@ impl InputScript {
         Ok(self)
     }
 
-    /// Thêm một sự kiện phím (không lặp) với phím logic và phím vật lý tường minh tại mốc `at`; như
-    /// [`with`](Self::with) với [`PlatformEvent::key_with_physical`]. Dùng khi phím vật lý không
-    /// suy được từ phím logic, vd. nhấn Shift+1 (`"!"`), thả Shift, rồi nhả phím 1 (`"1"`).
+    /// Adds one key event (not a repeat) with an explicit logical key and physical key at the time `at`; like
+    /// [`with`](Self::with) with [`PlatformEvent::key_with_physical`]. Use it when the physical key cannot be derived
+    /// from the logical key, for example press Shift+1 (`"!"`), release Shift, then release the 1 key (`"1"`).
     ///
     /// ```
     /// use std::time::Duration;
@@ -750,22 +760,22 @@ impl InputScript {
         )
     }
 
-    /// Commit của IME (`Ime::Commit`) tại mốc `at`: app nhận `TextInput(text)` nguyên văn, và
-    /// kịch bản đánh dấu NỘI BỘ sự kiện này là commit (văn bản **độc lập**, không bao giờ là chữ của
-    /// phím). Cùng kiểm tra như [`push`](Self::push) với `PlatformEvent::TextInput`.
+    /// An IME commit (`Ime::Commit`) at the time `at`: the app receives `TextInput(text)` as written, and the script
+    /// marks this event INTERNALLY as a commit (**independent** text, never the text of a key). It has the same checks
+    /// as [`push`](Self::push) with `PlatformEvent::TextInput`.
     ///
-    /// Headless không mô phỏng IME và không bỏ commit nào. Commit mà đường cửa sổ sẽ nuốt (cùng chuỗi
-    /// với chữ mà lần nhấn vừa báo qua `Key::text`, chưa có lần nhả ở giữa) làm
-    /// [`HeadlessRunner::run`] trả [`Error::InvalidEvent`] (quy tắc (b), mục "Văn bản" ở
-    /// [`InputScript`]): bỏ commit đó khỏi kịch bản, hoặc đổi thứ tự hay chuỗi.
+    /// Headless does not simulate an IME and drops no commit. A commit that the window path would swallow (the same
+    /// string as the text that the latest press announced through `Key::text`, with no release in between) makes
+    /// [`HeadlessRunner::run`] return [`Error::InvalidEvent`] (rule (b), the section "Text" at [`InputScript`]): remove
+    /// that commit from the script, or change the order or the string.
     ///
-    /// Nguồn đúng theo quy tắc ở [`PlatformEvent::TextInput`]: không `Key` nào báo trước chuỗi này,
-    /// kể cả khi nó tới ngay sau một lần nhấn. Hai thứ tự mà Windows có thể sinh (thứ tự thật chưa
-    /// kiểm trên máy thật):
+    /// The source follows the rule at [`PlatformEvent::TextInput`]: no `Key` announces this string, even when it comes
+    /// right after a press. Windows can produce two orders (the real order has not been checked on a real machine):
     ///
-    /// - phím chốt chữ (IME xử lý, không chữ: `Key::Unidentified`, `text: None`) rồi commit;
-    /// - commit rồi phím có cùng chữ: đường cửa sổ bỏ chữ trùng của phím, nên lần nhấn có
-    ///   `text: None` (dùng [`with_key`](Self::with_key), không dùng [`type_text`](Self::type_text)).
+    /// - the key that commits the text (handled by the IME, no text: `Key::Unidentified`, `text: None`), then the
+    ///   commit;
+    /// - the commit, then a key with the same text: the window path drops the duplicate text of the key, so the press
+    ///   has `text: None` (use [`with_key`](Self::with_key), not [`type_text`](Self::type_text)).
     ///
     /// ```
     /// use std::time::Duration;
@@ -774,7 +784,7 @@ impl InputScript {
     ///
     /// let none = Modifiers::default();
     /// let ms = Duration::from_millis;
-    /// // Phím chốt chữ (IME đang xử lý) rồi commit "ấ" ngay sau, cùng mốc.
+    /// // The key that commits the text (handled by the IME), then the commit "ấ" right after it, at the same time.
     /// let script = InputScript::new()
     ///     .with_key(ms(10), Key::Unidentified, PhysicalKey::KeyS, ButtonState::Pressed, none)
     ///     .unwrap()
@@ -791,25 +801,28 @@ impl InputScript {
         Ok(self)
     }
 
-    /// **Experimental.** GPU mất tại mốc `at` rồi có lại ngay: để kiểm ứng dụng nạp lại texture khi nhận
-    /// [`PlatformEvent::GpuRestored`]. Đổi không tương thích chỉ ở bản 2.0.
+    /// **Experimental.** The GPU is lost at the time `at` and comes back at once: to check that the application loads
+    /// its textures again when it receives [`PlatformEvent::GpuRestored`]. Incompatible changes only come in version
+    /// 2.0.
     ///
-    /// Ứng dụng nhận đúng chuỗi sự kiện của cửa sổ, trong cùng một bước:
+    /// The application receives exactly the event sequence of a window, in one step:
     ///
-    /// 1. `Frame(GpuError(Error::DeviceLost(..)))`. Từ đây các lời gọi texture trả [`Error::DeviceLost`].
-    /// 2. `TextureStatus` của các texture còn chờ kết quả.
-    /// 3. `GpuRestored`. Mọi tay cầm cũ là [`Error::InvalidHandle`]; ngân sách và các bộ đếm cộng dồn giữ nguyên.
-    /// 4. Một `RedrawRequested`, sau các việc khác đã đến hạn.
+    /// 1. `Frame(GpuError(Error::DeviceLost(..)))`. From here on, texture calls return [`Error::DeviceLost`].
+    /// 2. `TextureStatus` for the textures that still wait for a result.
+    /// 3. `GpuRestored`. Every old handle is [`Error::InvalidHandle`]; budgets and accumulated counters are kept.
+    /// 4. One `RedrawRequested`, after the other work that is already due.
     ///
-    /// Ứng dụng gọi `exit` ở bước nào thì các bước sau không xảy ra. Trong kịch bản đây là một sự kiện; mỗi sự kiện ứng dụng nhận
-    /// vẫn tính vào [`HeadlessConfig::max_events`].
+    /// If the application calls `exit` in one of these steps, the later ones do not happen. In the script this is one
+    /// event; each event that the application receives still counts towards [`HeadlessConfig::max_events`].
     ///
-    /// Khác cửa sổ: phục hồi luôn được ở lần đầu, nên không có khoảng chờ giữa bước 2 và 3, không giới hạn số lần mất, và
-    /// `GpuUnavailable` không bao giờ tới. Không tạo lại được bộ vẽ thì [`HeadlessRunner::run`] trả lỗi đó. Ứng dụng chưa vẽ và chưa
-    /// tạo texture nào vẫn nhận các sự kiện trên mà không cần adapter. Đây là giả lập: driver và thiết bị thật không bị động tới.
-    /// GPU đang mất thật và chưa có lại ở mốc `at` thì sự kiện này bị bỏ qua. GPU mất thật: xem "Mất GPU" ở [`HeadlessRunner`].
+    /// Unlike a window: recovery always succeeds the first time, so there is no wait between steps 2 and 3, no limit on
+    /// the number of losses, and `GpuUnavailable` never comes. If the renderer cannot be created again,
+    /// [`HeadlessRunner::run`] returns that error. An application that has not drawn and has created no texture still
+    /// receives the events above, and needs no adapter. This is a simulation: the real driver and device are not
+    /// touched. If the GPU is really lost and not back yet at the time `at`, this event is ignored. For a real loss,
+    /// see "Losing the GPU" at [`HeadlessRunner`].
     ///
-    /// Trả [`Error::Budget`] nếu kịch bản đã đủ [`MAX_SCRIPT_EVENTS`] sự kiện.
+    /// Returns [`Error::Budget`] if the script already has [`MAX_SCRIPT_EVENTS`] events.
     ///
     /// ```
     /// use std::time::Duration;
@@ -821,7 +834,7 @@ impl InputScript {
     /// impl App for Viewer {
     ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
     ///         if event == PlatformEvent::GpuRestored {
-    ///             // Nạp lại texture ở đây.
+    ///             // Load the textures again here.
     ///             ctx.exit();
     ///         }
     ///     }
@@ -829,7 +842,7 @@ impl InputScript {
     ///
     /// let config = HeadlessConfig::new(Size::new(64.0, 48.0)).with_time(TimeMode::Virtual);
     /// let script = InputScript::new().with_gpu_loss(Duration::from_millis(10)).unwrap();
-    /// // Nhánh `Err` (máy không có font hệ thống) vẫn hợp lệ ở đây.
+    /// // The `Err` branch (a machine without system fonts) is also valid here.
     /// let _ = HeadlessRunner::new(config).with_script(script).run(Viewer, |_image| {});
     /// ```
     pub fn with_gpu_loss(mut self, at: Duration) -> Result<Self, Error> {
@@ -839,30 +852,35 @@ impl InputScript {
         Ok(self)
     }
 
-    /// **Experimental.** Từ mốc `at`, thao tác tạo hay cập nhật texture kế tiếp mà engine nhận sẽ hỏng với `failure`: để kiểm
-    /// ứng dụng xử lý [`TextureStatus::Failed`](crate::graphics::texture::TextureStatus::Failed). Đổi không tương thích chỉ ở bản 2.0.
+    /// **Experimental.** From the time `at`, the next create or update of a texture that the engine accepts fails with
+    /// `failure`: to check how the application handles
+    /// [`TextureStatus::Failed`](crate::graphics::texture::TextureStatus::Failed). Incompatible changes only come in
+    /// version 2.0.
     ///
-    /// Mỗi lần gọi làm hỏng đúng một thao tác; nhiều lần gọi được dùng theo thứ tự trong kịch bản. Ứng dụng không nhận sự kiện
-    /// riêng cho bước này, chỉ thấy kết quả như của lỗi GPU thật: texture là `Pending` rồi `Failed(failure)`, kèm
-    /// [`PlatformEvent::TextureStatus`]; các hàm `*_blocking` trả `Err`. GPU không bị động tới.
+    /// Each call makes exactly one operation fail; several calls are used in the order of the script. The application
+    /// receives no event of its own for this step; it only sees the result, as with a real GPU error: the texture is
+    /// `Pending`, then `Failed(failure)`, with a [`PlatformEvent::TextureStatus`]; the `*_blocking` functions return
+    /// `Err`. The GPU is not touched.
     ///
-    /// Không dùng tới lỗi này: lời gọi bị từ chối ngay (kích thước, ngân sách, tay cầm sai, GPU đang mất) và thao tác tự hỏng vì
-    /// lỗi GPU thật. Lỗi chưa dùng còn nguyên qua lần GPU mất rồi có lại; hết lượt chạy mà chưa dùng thì bị bỏ, không báo.
+    /// These do not use up the failure: a call that is refused at once (size, budget, wrong handle, GPU lost at the
+    /// moment) and an operation that fails by itself because of a real GPU error. An unused failure survives a GPU loss
+    /// and recovery; if it is still unused at the end of the run, it is dropped without a report.
     ///
-    /// Các bước mốc 0 đứng ĐẦU kịch bản (trước mọi sự kiện) có hiệu lực trước `Resized` đầu tiên, nên trúng cả texture tạo ở đó.
-    /// Bước khác có hiệu lực theo thứ tự kịch bản. Bước này tính là một sự kiện ở [`len`](Self::len) và [`MAX_SCRIPT_EVENTS`],
-    /// không tính vào [`HeadlessConfig::max_events`], và không được chen giữa `Key` có `text` và `TextInput` của nó
-    /// (mục "Văn bản", quy tắc a).
+    /// Steps at time 0 at the START of the script (before every event) take effect before the first `Resized`, so they
+    /// also hit a texture created there. Other steps take effect in script order. This step counts as one event in
+    /// [`len`](Self::len) and [`MAX_SCRIPT_EVENTS`], does not count towards [`HeadlessConfig::max_events`], and must
+    /// not come between a `Key` with `text` and its `TextInput` (the section "Text", rule a).
     ///
-    /// Trả [`Error::InvalidEvent`] nếu `failure` là [`TextureFailure::DeviceLost`]: mất GPU ảnh hưởng mọi texture, dùng
-    /// [`with_gpu_loss`](Self::with_gpu_loss). Trả [`Error::Budget`] nếu kịch bản đã đủ [`MAX_SCRIPT_EVENTS`] sự kiện.
+    /// Returns [`Error::InvalidEvent`] if `failure` is [`TextureFailure::DeviceLost`]: losing the GPU affects every
+    /// texture, so use [`with_gpu_loss`](Self::with_gpu_loss). Returns [`Error::Budget`] if the script already has
+    /// [`MAX_SCRIPT_EVENTS`] events.
     ///
     /// ```
     /// use std::time::Duration;
     /// use pavo_engine::graphics::texture::TextureFailure;
     /// use pavo_engine::headless::InputScript;
     ///
-    /// // Texture đầu tiên của ứng dụng hỏng, kể cả khi tạo ngay ở `Resized` đầu.
+    /// // The first texture of the application fails, even when it is created in the first `Resized`.
     /// let script = InputScript::new()
     ///     .with_texture_failure(Duration::ZERO, TextureFailure::OutOfMemory)
     ///     .unwrap();
@@ -886,7 +904,7 @@ impl InputScript {
         Ok(self)
     }
 
-    /// Kiểm các quy tắc văn bản (a), (b), (d) của mục "Văn bản" ở [`InputScript`] trên toàn kịch
+    /// Kiểm các quy tắc văn bản (a), (b), (d) của mục "Text" ở [`InputScript`] trên toàn kịch
     /// bản; (c) đã kiểm ở [`push`](Self::push). Không sửa kịch bản. Lỗi nêu vị trí sự kiện (đếm từ
     /// 0 theo thứ tự phát), không chứa văn bản.
     ///
@@ -1017,94 +1035,100 @@ impl InputScript {
         }
     }
 
-    /// Số sự kiện trong kịch bản.
+    /// The number of events in the script.
     pub fn len(&self) -> usize {
         self.events.len()
     }
 
-    /// `true` nếu kịch bản không có sự kiện nào.
+    /// `true` if the script has no events.
     pub fn is_empty(&self) -> bool {
         self.events.is_empty()
     }
 }
 
-/// Chạy headless có tuỳ chọn mở rộng (kịch bản sự kiện). Khác [`HeadlessConfig`], không phải
-/// `Copy`. [`run`] tương đương `HeadlessRunner::new(config).run(app, on_frame)`.
+/// A headless run with extra options (an event script). Unlike [`HeadlessConfig`], it is not `Copy`. [`run`] is the
+/// same as `HeadlessRunner::new(config).run(app, on_frame)`.
 ///
-/// Sự kiện kịch bản được phát sau `Resized` đầu tiên. Mỗi sự kiện kịch bản tính vào
-/// [`HeadlessConfig::max_events`]. Một `Resized` trong kịch bản đổi kích thước và hệ số tỉ lệ của
-/// các khung vẽ sau đó.
+/// Script events are sent after the first `Resized`. Each script event counts towards [`HeadlessConfig::max_events`]. A
+/// `Resized` in the script changes the size and the scale factor of the frames drawn after it.
 ///
-/// # Thứ tự phát
+/// # Delivery order
 ///
-/// Mọi việc đang chờ (sự kiện kịch bản, hẹn giờ, `Woken`, lượt phát texture, khung `RedrawRequested`) có một **mốc**
-/// và một **dấu tạo**. Mỗi bước, driver đọc lại đồng hồ và mọi nguồn rồi phát đúng MỘT việc: việc
-/// có cặp `(mốc, dấu tạo)` nhỏ nhất trong các việc có mốc `<= bây giờ` và `<= duration`. Thứ tự này
-/// giữ cả khi đồng hồ thật vượt qua nhiều mốc cùng lúc (vd. một callback chạy lâu): hẹn 10 ms luôn
-/// tới trước sự kiện kịch bản 20 ms, và hẹn do một callback vừa tạo được xếp đúng chỗ ngay ở bước
-/// sau.
+/// Every pending item (a script event, a timer, a `Woken`, a texture round, a `RedrawRequested` frame) has a **time**
+/// and a **creation mark**. In each step the driver reads the clock and all sources again and sends exactly ONE item:
+/// the one with the smallest pair `(time, creation mark)` among the items whose time is `<= now` and `<= duration`.
+/// This order also holds when the real clock passes several times at once (for example after a long callback): a 10 ms
+/// timer always comes before a script event at 20 ms, and a timer that a callback has just created takes its right
+/// place already in the next step.
 ///
-/// - Mốc: sự kiện kịch bản là mốc của nó; hẹn giờ là deadline. Khung xin trong một callback có mốc
-///   là lúc callback đó bắt đầu (đồng hồ đọc ngay trước callback); khung do
-///   `request_redraw_after`/`request_redraw_at` có mốc là deadline của hẹn; khung và `Woken` xin
-///   qua `Proxy` có mốc là lúc driver nhận yêu cầu (đầu mỗi bước). Ở `RedrawMode::Continuous`,
-///   khung xin trong `RedrawRequested` có mốc không sớm hơn lúc đó cộng một nhịp (khoảng 16,7 ms).
-/// - Dấu tạo là thứ tự được tạo: mọi sự kiện kịch bản có trước khi chạy (giữ thứ tự đã thêm), rồi
-///   hẹn giờ, khung và `Woken` theo lúc chúng được tạo. Khung xin trong một callback được tạo khi
-///   callback trả về, tức sau các hẹn chính callback đó đặt. Một `Woken` đang chờ gộp mọi
-///   `Proxy::wake` tới sau, cho tới khi được phát.
-/// - Gộp khung: chỉ có một khung chờ. Yêu cầu khung rõ ràng (`request_redraw`, hẹn redraw,
-///   `Proxy::request_redraw`) có mốc không sớm hơn mốc khung chờ thì gộp vào đó; sớm hơn thì khung
-///   được ĐẶT LẠI tại mốc của yêu cầu (khung chờ luôn ở `min(mốc khung chờ, mốc yêu cầu)`, dấu tạo
-///   là của yêu cầu này). Vd. ở `RedrawMode::Continuous`, sau khung 0 ms khung kế chờ tới 16,667 ms;
-///   hẹn redraw đến hạn ở 5 ms đưa khung đó về 5 ms, nên với `duration` 10 ms hẹn vẫn có khung.
-///   Khung do vẽ liên tục tự xin chỉ lấp chỗ trống: nó không kéo khung đã hẹn sớm lên, nên sự kiện
-///   thường giữa hai khung không phá nhịp 16,667 ms.
+/// - Time: for a script event, its own time; for a timer, its deadline. A frame requested in a callback has the time at
+///   which that callback started (the clock is read right before the callback); a frame from
+///   `request_redraw_after`/`request_redraw_at` has the deadline of that request; a frame or a `Woken` requested
+///   through a `Proxy` has the time at which the driver took the request (at the start of each step). In
+///   `RedrawMode::Continuous`, a frame requested in `RedrawRequested` is no earlier than that time plus one beat (about
+///   16.7 ms).
+/// - The creation mark is the order of creation: all script events exist before the run (in the order in which they
+///   were added), then timers, frames and `Woken` as they are created. A frame requested in a callback is created when
+///   the callback returns, that is, after the timers which that same callback set. A pending `Woken` absorbs every
+///   later `Proxy::wake` until it is sent.
+/// - Merging frames: only one frame is pending at a time. An explicit frame request (`request_redraw`, a redraw timer,
+///   `Proxy::request_redraw`) whose time is no earlier than the pending frame merges into it; if it is earlier, the
+///   frame is MOVED to the time of the request (the pending frame is always at `min(time of the pending frame, time of
+///   the request)`, and takes the creation mark of this request). For example, in `RedrawMode::Continuous`, after the
+///   frame at 0 ms the next frame waits until 16.667 ms; a redraw timer due at 5 ms brings that frame to 5 ms, so with
+///   a `duration` of 10 ms the timer still gets its frame. The frame that continuous drawing requests by itself only
+///   fills a gap: it does not pull an already planned frame earlier, so ordinary events between two frames do not break
+///   the 16.667 ms beat.
 ///
-/// - Cặp phím/chữ: `Key` nhấn có `text` và `TextInput` đứng liền sau nó (cùng mốc, bắt buộc bởi mục
-///   "Văn bản" ở [`InputScript`]) là MỘT việc: phát trong cùng bước, như đường cửa sổ phát cả hai
-///   trong một callback winit. Không hẹn giờ hay khung nào chen giữa, kể cả hẹn vào quá khứ do
-///   callback của phím đặt; phím làm app thoát thì `TextInput` không được phát. Mỗi sự kiện của cặp
-///   vẫn tính riêng vào [`HeadlessConfig::max_events`].
+/// - Key/text pair: a `Key` press with `text` and the `TextInput` right after it (at the same time, as the section
+///   "Text" at [`InputScript`] requires) are ONE item: sent in the same step, as the window path sends both in one
+///   winit callback. No timer or frame comes in between, not even a timer in the past set by the callback of the key;
+///   if the key makes the app exit, the `TextInput` is not sent. Each event of the pair still counts separately towards
+///   [`HeadlessConfig::max_events`].
 ///
-/// - Clipboard: kết quả `Context::request_clipboard_text` (`PlatformEvent::ClipboardText`) không phải
-///   việc đang chờ: nó được phát ngay sau callback đã xin, trong cùng bước, trừ khi callback đó gọi
-///   `exit`. Clipboard là bộ nhớ của lần chạy (bắt đầu rỗng), không chạm clipboard của hệ thống; luôn
-///   coi là có focus, cổng cử chỉ vẫn áp (chỉ `Key`/`PointerButton` của kịch bản được đọc).
+/// - Clipboard: the result of `Context::request_clipboard_text` (`PlatformEvent::ClipboardText`) is not a pending item:
+///   it is sent right after the callback that asked, in the same step, unless that callback calls `exit`. The clipboard
+///   is a memory of the run (empty at the start) and does not touch the system clipboard; the run always counts as
+///   focused, and the gesture gate still applies (only a `Key`/`PointerButton` of the script may read).
 ///
-/// - Texture: callback để lại thao tác texture chưa báo thì hẹn một **lượt phát** `PlatformEvent::TextureStatus`, có mốc
-///   là lúc callback đó bắt đầu và dấu tạo là lúc nó trả về (trước khung mà chính nó xin). Mỗi sự kiện của lượt là một bước.
-///   Thao tác mà callback gửi trong lúc nhận sự kiện của lượt thuộc lượt sau, nên ứng dụng cập nhật texture ở mỗi sự kiện
-///   không chặn các việc cùng mốc khác. Không cần vẽ khung nào.
+/// - Textures: a callback that leaves texture operations not yet reported schedules a **round** of
+///   `PlatformEvent::TextureStatus`, whose time is the start of that callback and whose creation mark is its return
+///   (before the frame that it requested itself). Each event of the round is one step. Operations that a callback
+///   submits while it receives an event of the round belong to the next round, so an application that updates a texture
+///   at every event does not block other work with the same time. No frame has to be drawn.
 ///
-/// Hệ quả khi hòa mốc: kịch bản trước hẹn giờ, hẹn giờ và khung theo thứ tự tạo. Giới hạn công bằng:
-/// khi một khung đang chờ đã tới mốc, chỉ những việc có sẵn lúc nó được xin (hoặc tạo sau nhưng có
-/// mốc sớm hơn hẳn, chỉ có được bằng `set_timer_at` vào quá khứ) mới đi trước nó; hẹn mới đặt bằng
-/// `set_timer_after` (kể cả `0 ms`) luôn đi sau. Vì vậy app tự hẹn lại `0 ms` và xin khung ở mỗi
-/// lần hẹn vẫn nhận khung (sau mỗi hai hẹn), không chạy tới `Error::Budget` mà không có khung nào.
+/// What follows when times are equal: the script comes before timers; timers and frames come in creation order. The
+/// limit of fairness: when a pending frame is due, only work that existed when it was requested (or was created later
+/// with a strictly earlier time, which is only possible with `set_timer_at` in the past) can come before it; a new
+/// timer from `set_timer_after` (even `0 ms`) always comes after. So an app that keeps setting a `0 ms` timer and
+/// requests a frame at each one still gets frames (after every two timers); it does not run into `Error::Budget`
+/// without any frame.
 ///
-/// Việc có mốc sau `duration` không bao giờ được phát, kể cả khi đồng hồ thật đã vượt `duration`.
-/// Chạy dừng khi không còn việc nào phát được và đồng hồ đã tới `duration`. Không có việc nào đến
-/// hạn thì driver chờ tới mốc nhỏ nhất (hoặc `duration`); ở [`TimeMode::Virtual`] đồng hồ ảo nhảy
-/// thẳng tới đó, nên kịch bản chỉ gồm sự kiện kịch bản, hẹn giờ và `Proxy` gọi trong callback của
-/// app cho kết quả xác định. Yêu cầu `Proxy` từ luồng khác được nhận ở đầu mỗi bước, và lúc nó tới
-/// so với các bước của driver do lịch chạy luồng quyết định, không do đồng hồ ảo: kết quả chỉ xác
-/// định nếu luồng đó tự đồng bộ với driver (vd. chỉ gọi sau khi nhận một sự kiện đã phát).
+/// Work with a time after `duration` is never sent, even when the real clock has passed `duration`. The run stops when
+/// nothing more can be sent and the clock has reached `duration`. When nothing is due, the driver waits for the
+/// smallest time (or `duration`); in [`TimeMode::Virtual`] the virtual clock jumps straight there, so a run made only
+/// of script events, timers and `Proxy` calls in the callbacks of the app gives a deterministic result. `Proxy`
+/// requests from another thread are taken at the start of each step, and when they arrive relative to the steps of the
+/// driver depends on thread scheduling, not on the virtual clock: the result is only deterministic if that thread
+/// synchronizes with the driver itself (for example only calls after it has received an event that was sent).
 ///
-/// # Mất GPU
+/// # Losing the GPU
 ///
-/// GPU mất thật (driver khởi động lại, thiết bị bị huỷ) thì runner tạo lại bộ vẽ như cửa sổ, giữa hai bước. Ứng dụng nhận
-/// `Frame(GpuError(Error::DeviceLost(..)))` một lần, `TextureStatus` của các texture còn chờ, rồi [`PlatformEvent::GpuRestored`]
-/// (nạp lại texture ở đây) và một `RedrawRequested`. Tạo chưa được thì runner thử lại vài lần, thưa dần, theo đồng hồ của lần
-/// chạy: ở [`TimeMode::Virtual`] các lần thử đi liền nhau, không chờ thật. Lúc đó các việc khác vẫn được phát, trừ khung.
+/// When the GPU is really lost (the driver restarts, the device is removed), the runner creates the renderer again like
+/// a window, between two steps. The application receives `Frame(GpuError(Error::DeviceLost(..)))` once, `TextureStatus`
+/// for the textures that still wait, then [`PlatformEvent::GpuRestored`] (load the textures again here) and one
+/// `RedrawRequested`. If the renderer cannot be created yet, the runner tries again a few times, less and less often,
+/// on the clock of the run: in [`TimeMode::Virtual`] the attempts follow each other without a real wait. Meanwhile
+/// other work is still sent, except frames.
 ///
-/// Thôi thử thì ứng dụng nhận [`PlatformEvent::GpuUnavailable`], rồi [`run`](Self::run) trả chính lỗi đó. Hết `duration` khi GPU
-/// chưa có lại thì `run` trả [`Error::DeviceLost`]. Ứng dụng gọi `exit` thì `run` trả `Ok`, trừ khi chính khung
-/// được vẽ trong lần gọi đó mất GPU: khi đó `run` trả [`Error::DeviceLost`]. GPU hết bộ nhớ trong một khung vẫn
-/// kết thúc lần chạy bằng [`Error::Budget`], kể cả khi thiết bị mất theo.
+/// When it gives up, the application receives [`PlatformEvent::GpuUnavailable`], and then [`run`](Self::run) returns
+/// that same error. If `duration` ends while the GPU is not back, `run` returns [`Error::DeviceLost`]. If the
+/// application calls `exit`, `run` returns `Ok`, unless the very frame drawn in that call loses the GPU: then `run`
+/// returns [`Error::DeviceLost`]. A GPU that runs out of memory in a frame still ends the run with [`Error::Budget`],
+/// even when the device is lost with it.
 ///
-/// Cảnh báo: hết kịch bản, không còn hẹn giờ và `duration = None` ở chế độ ảo thì vòng lặp chờ
-/// `Proxy::wake` mãi. Đặt `duration` hoặc để app gọi `exit`.
+/// Warning: when the script is finished, no timer is left and `duration = None` in virtual mode, the loop waits for
+/// `Proxy::wake` forever. Set `duration` or let the app call `exit`.
 ///
 /// ```
 /// use std::time::Duration;
@@ -1125,7 +1149,7 @@ impl InputScript {
 /// let script = InputScript::new()
 ///     .type_text(Duration::from_millis(5), "a", Duration::ZERO)
 ///     .unwrap();
-/// // Nhánh `Err` (máy không có font hệ thống) vẫn hợp lệ ở đây.
+/// // The `Err` branch (a machine without system fonts) is also valid here.
 /// let _ = HeadlessRunner::new(config)
 ///     .with_script(script)
 ///     .run(Quit, |_image| {});
@@ -1137,7 +1161,7 @@ pub struct HeadlessRunner {
 }
 
 impl HeadlessRunner {
-    /// Runner với `config` và kịch bản rỗng.
+    /// A runner with `config` and an empty script.
     pub fn new(config: HeadlessConfig) -> Self {
         Self {
             config,
@@ -1145,23 +1169,26 @@ impl HeadlessRunner {
         }
     }
 
-    /// Đặt kịch bản sự kiện (thay kịch bản đã đặt trước đó).
+    /// Sets the event script (replaces a script set before).
     pub fn with_script(mut self, script: InputScript) -> Self {
         self.script = script;
         self
     }
 
-    /// Chạy `app` như [`run`], kèm kịch bản đã đặt.
+    /// Runs `app` like [`run`], with the script that was set.
     ///
-    /// Trên `wasm32`, `TimeMode::Real` trả `Error::EventLoop` ngay (chưa hỗ trợ trên web, ADR 0018): nó chờ
-    /// bằng `Condvar`, chặn luồng. Vẽ cần `OffscreenRenderer`, cũng chưa có trên web.
+    /// On `wasm32`, `TimeMode::Real` returns `Error::EventLoop` at once (not supported on the web yet, ADR 0018): it
+    /// waits with a `Condvar`, which blocks the thread. Drawing needs an `OffscreenRenderer`, which does not exist on
+    /// the web yet either.
     ///
-    /// `TimeMode::Virtual` cũng còn một chỗ chờ `Condvar`: khi app chưa `exit`, `duration` là `None` và không còn
-    /// việc nào có mốc (hẹn, khung xin vẽ, sự kiện kịch bản), runner chờ `wake` từ luồng khác. Trên `wasm32` chỗ
-    /// đó có thể panic hoặc chặn luồng; trên web hãy đặt `duration` hoặc bảo đảm app gọi `exit`. Bỏ chỗ chờ này
-    /// là việc của scheduler hợp tác (ADR 0018 QĐ-4).
+    /// `TimeMode::Virtual` also has one place that waits with a `Condvar`: when the app has not called `exit`,
+    /// `duration` is `None` and no work with a time is left (timers, requested frames, script events), the runner waits
+    /// for a `wake` from another thread. On `wasm32` that place may panic or block the thread; on the web, set
+    /// `duration` or make sure that the app calls `exit`. Removing this wait is a task for the cooperative scheduler
+    /// (ADR 0018, decision 4).
     ///
-    /// Khung có primitive bị bỏ vì ngân sách kết thúc lần chạy bằng [`Error::Budget`], khác cửa sổ: xem [`run`].
+    /// A frame in which a primitive was dropped because of the budget ends the run with [`Error::Budget`], unlike a
+    /// window: see [`run`].
     pub fn run(self, app: impl App, on_frame: impl FnMut(&Image)) -> Result<(), Error> {
         self.run_to(app, (on_frame, |_: &AccessTree| {}))
     }
@@ -1273,17 +1300,19 @@ impl<F: FnMut(&Image), T: FnMut(&AccessTree)> Output for (F, T) {
     }
 }
 
-/// Chạy `app` không cửa sổ tới khi nó gọi `exit` hoặc hết `config.duration`. Mỗi khung có
-/// `draw`/`clear` được vẽ bằng `OffscreenRenderer` (tạo lười ở khung đầu tiên hoặc ở lần tạo texture đầu tiên) và đưa cho
-/// `on_frame`. App không bao giờ vẽ và không tạo texture thì không cần adapter GPU.
+/// Runs `app` without a window until it calls `exit` or `config.duration` is over. Each frame that has a `draw`/`clear`
+/// is drawn with an `OffscreenRenderer` (created lazily at the first frame or at the first texture) and handed to
+/// `on_frame`. An app that never draws and creates no texture needs no GPU adapter.
 ///
-/// Khung có primitive bị bỏ vì ngân sách ([`Diagnostics::over_budget`](crate::Diagnostics::over_budget) tăng) làm
-/// `run` trả [`Error::Budget`] ở chính khung đó, và khung đó không tới `on_frame`. Áp cho mọi loại primitive không vừa
-/// [`ResourceBudget`](crate::ResourceBudget), và cho path quá phức tạp (vượt trần công, đỉnh hay chỉ số của một path)
-/// dù ngân sách còn chỗ. Cửa sổ thì khác: nó bỏ primitive đó, đếm và vẫn hiển thị khung. Path chỉ bị hoãn vì hết công
-/// của khung (`Diagnostics::paths_deferred`) không phải lỗi: runner tự xin khung sau, như cửa sổ.
+/// A frame in which a primitive was dropped because of the budget
+/// ([`Diagnostics::over_budget`](crate::Diagnostics::over_budget) grows) makes `run` return [`Error::Budget`] at that
+/// very frame, and that frame does not reach `on_frame`. This applies to every kind of primitive that does not fit
+/// [`ResourceBudget`](crate::ResourceBudget), and to a path that is too complex (above the work, vertex or index limit
+/// of one path) even when the budget has room. A window is different: it drops that primitive, counts it and still
+/// shows the frame. A path that is only deferred because the work of the frame is used up
+/// (`Diagnostics::paths_deferred`) is not an error: the runner requests the next frame itself, like a window.
 ///
-/// Cần bơm sự kiện input vào app thì dùng [`HeadlessRunner`] với [`InputScript`].
+/// To feed input events into the app, use [`HeadlessRunner`] with an [`InputScript`].
 pub fn run(
     config: HeadlessConfig,
     app: impl App,

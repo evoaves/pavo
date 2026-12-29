@@ -79,13 +79,15 @@ pub enum CacheHint {
     Retain(SegmentKey),
 }
 
-/// Một lớp: nội dung (`Arc`, dùng lại giữa các khung như segment), hình tuỳ chọn, opacity nhóm và gợi ý cache.
+/// A layer: its content (an `Arc`, reused between frames like a segment), an optional shape, a group opacity and a
+/// cache hint.
 ///
-/// Dựng bằng `LayerPrimitive::new`: lớp làm vượt `MAX_LAYER_DEPTH` bị từ chối ngay, nên `DisplayList` không chứa
-/// lớp sai. Lớp là một tầng lồng (tính chung với segment, nhóm clip, viewport ở `MAX_SEGMENT_DEPTH`); clip bên trong
-/// lớp tính độ sâu clip như clip đặt tại chỗ (`MAX_CLIP_DEPTH` đi xuyên lớp).
+/// Build it with `LayerPrimitive::new`: a layer that would exceed `MAX_LAYER_DEPTH` is refused at once, so a
+/// `DisplayList` holds no wrong layer. A layer is one nesting level (counted together with segments, clip groups and
+/// viewports in `MAX_SEGMENT_DEPTH`); a clip inside a layer counts towards the clip depth like a clip placed there
+/// (`MAX_CLIP_DEPTH` goes through layers).
 ///
-/// `==`: tham số bằng nhau và cùng con trỏ `Arc` nội dung hoặc nội dung bằng nhau (như `SegmentPrimitive`).
+/// `==`: equal parameters, and the same `Arc` pointer of the content or equal content (like `SegmentPrimitive`).
 #[derive(Debug, Clone)]
 pub struct LayerPrimitive {
     /// Nội dung; chỉ `limit_content` của display list sửa (qua `Arc::make_mut`) khi kẹp độ sâu.

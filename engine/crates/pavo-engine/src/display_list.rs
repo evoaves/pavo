@@ -1,27 +1,29 @@
-//! Display list: dữ liệu thuần mô tả những gì cần vẽ, theo đơn vị logic (dp).
+//! Display list: plain data that describes what to draw, in logical units (dp).
 //!
-//! Không phụ thuộc `wgpu`/`winit`; renderer đổi sang pixel vật lý khi vẽ.
+//! It does not depend on `wgpu`/`winit`. The renderer converts to physical pixels when it draws.
 //!
-//! # Primitive được hỗ trợ và giới hạn
-//! [`Primitive::Rect`] (bo góc, viền), [`Primitive::Text`], [`Primitive::Viewport`],
-//! [`Primitive::Clip`] (nhóm clip hình chữ nhật hoặc chữ nhật bo góc, lồng nhau), [`Primitive::Segment`] (nhóm lệnh có
-//! khoá, dùng lại được giữa các khung; vẽ y như nội dung đặt tại chỗ) và [`Primitive::Path`] (path tô hay nét, màu
-//! đặc hay gradient; xem [`PathPrimitive`]). Glyph màu bitmap (emoji CBDT, sbix), COLR
-//! (v0, v1) và SVG được vẽ bằng atlas RGBA; glyph SVG có thứ engine không vẽ được (chữ, ảnh, bộ lọc...) để trống và được
-//! đếm trong `Diagnostics::glyphs_unsupported`. Hình chữ nhật tô được gradient tuyến tính/xuyên tâm
-//! ([`RectPrimitive::with_paint`]) và mang một bóng ngoài, một bóng trong giải tích
-//! ([`RectPrimitive::with_shadow`], [`RectPrimitive::with_inner_shadow`]). CHƯA hỗ trợ: ảnh/texture của ứng
-//! dụng, gradient cho chữ hay viền, bóng cho chữ hay path, clip theo
-//! path, blur, độ trong suốt cho cả nhóm, vẽ wgpu thô. Viewport lồng trong viewport bị bỏ qua
-//! (chỉ một tầng) và được đếm ở `Diagnostics::viewports_skipped`. Thứ tự vẽ là thứ tự thêm vào list.
-//! Độ sâu lồng (segment, nhóm clip, viewport tính chung) bị kẹp lúc dựng ở [`MAX_SEGMENT_DEPTH`].
+//! # Supported primitives and limits
+//! [`Primitive::Rect`] (rounded corners, border), [`Primitive::Text`], [`Primitive::Viewport`],
+//! [`Primitive::Clip`] (a clip group, rectangular or rounded rectangular, can be nested), [`Primitive::Segment`] (a group
+//! of commands with a key, reusable between frames; it draws exactly like its content placed there),
+//! [`Primitive::Path`] (a filled or stroked path, solid colour or gradient; see [`PathPrimitive`]) and
+//! [`Primitive::Image`] (a texture of the application; see [`ImagePrimitive`]). Two more are experimental:
+//! [`Primitive::Quads`] (a retained group of quads) and [`Primitive::Scene3d`] (a 3D scene). Colour bitmap glyphs
+//! (CBDT and sbix emoji), COLR (v0, v1) and SVG are drawn with an RGBA atlas. An SVG glyph that has something the engine
+//! cannot draw (text, image, filter...) is left empty and counted in `Diagnostics::glyphs_unsupported`. A rectangle can be
+//! filled with a linear/radial gradient ([`RectPrimitive::with_paint`]) and can carry one analytic outer shadow and one
+//! analytic inner shadow ([`RectPrimitive::with_shadow`], [`RectPrimitive::with_inner_shadow`]). NOT yet supported:
+//! gradients for text or borders, shadows for text or paths, clipping by a path, blur, opacity for a whole group, raw
+//! wgpu drawing. A viewport nested in a viewport is skipped (only one level) and is counted
+//! in `Diagnostics::viewports_skipped`. The drawing order is the order in which you add to the list. The nesting depth
+//! (segments, clip groups and viewports together) is clamped at build time to [`MAX_SEGMENT_DEPTH`].
 //!
-//! # Cái bị bỏ thì đi đâu
-//! Không có primitive nào bị bỏ im lặng: glyph/viewport/hình bị bỏ vì giới hạn được đếm trong
-//! [`crate::Diagnostics`] (đọc qua `ResourceStats::diagnostics`, lấy từ `OffscreenRenderer::resource_stats` hay
-//! `Context::resource_stats`), và bộ vẽ offscreen trả [`crate::Error`] khi vượt ngân sách hoặc mất glyph. Đường cửa
-//! sổ và headless không có kênh lỗi theo khung nên chỉ đếm: ứng dụng đọc bộ đếm qua `Context::resource_stats` (ảnh
-//! chụp lúc bắt đầu sự kiện).
+//! # Where skipped things go
+//! No primitive is skipped silently: glyphs/viewports/shapes that are skipped because of a limit are counted in
+//! [`crate::Diagnostics`] (read it through `ResourceStats::diagnostics`, from `OffscreenRenderer::resource_stats` or
+//! `Context::resource_stats`), and the offscreen renderer returns [`crate::Error`] when the budget is exceeded or glyphs
+//! are lost. The window and headless paths have no error channel per frame, so they only count: the application reads the
+//! counters through `Context::resource_stats` (a snapshot taken at the start of the event).
 
 use std::sync::Arc;
 
@@ -40,41 +42,45 @@ mod layer_tests;
 
 use layer::LayerPrimitive;
 
-/// Độ sâu lồng tối đa của [`ClipGroup`] (đề xuất ban đầu, chưa đo). Nhóm sâu hơn bị từ chối khi dựng.
+/// The maximum nesting depth of [`ClipGroup`] (an initial proposal, not measured). A deeper group is rejected when it is
+/// built.
 pub const MAX_CLIP_DEPTH: usize = 16;
 
-/// Số nhóm clip bo góc ([`ClipShape::RoundedRect`]) lồng nhau tối đa; nhóm sâu hơn bị [`ClipGroup::new`] từ chối.
+/// The maximum number of nested rounded clip groups ([`ClipShape::RoundedRect`]). [`ClipGroup::new`] rejects a deeper
+/// group.
 ///
-/// Đếm xuyên [`SegmentPrimitive`] và nhóm clip chữ nhật, đếm lại từ đầu trong nội dung của mỗi viewport. Nhóm bán kính 0
-/// cũng tính. Nhóm này vẫn tính vào [`MAX_CLIP_DEPTH`]. Trần có thể TĂNG ở bản sau, nên đừng viết mã dựa vào việc bị từ
-/// chối; gặp [`Error::InvalidClip`] vì quá trần thì lùi về [`ClipShape::Rect`].
+/// The count goes through [`SegmentPrimitive`] and rectangular clip groups, and starts again from zero in the content of
+/// each viewport. A group with radius 0 also counts. This group still counts toward [`MAX_CLIP_DEPTH`]. The limit may GO
+/// UP in a later release, so do not write code that relies on being rejected. When you get [`Error::InvalidClip`] because
+/// of this limit, fall back to [`ClipShape::Rect`].
 pub const MAX_ROUNDED_CLIP_DEPTH: usize = 4;
 
-/// Độ sâu lồng tối đa của MỌI [`DisplayList`]. "Lệnh lồng" là lệnh có nội dung là một list khác:
-/// [`SegmentPrimitive`], [`ClipGroup`] và [`ViewportPrimitive`], ba loại TÍNH CHUNG một độ sâu. Lệnh lồng
-/// nằm thẳng trong list có độ sâu 1; lệnh lồng trong nội dung một lệnh lồng độ sâu `d` có độ sâu `d + 1`
-/// (nội dung viewport KHÔNG tính lại từ 0). Độ sâu của list là độ sâu lớn nhất của các lệnh lồng trong
-/// nó ([`DisplayList::depth`]; 0 nếu không có lệnh lồng).
+/// The maximum nesting depth of EVERY [`DisplayList`]. A "nested command" is a command whose content is another list:
+/// [`SegmentPrimitive`], [`ClipGroup`] and [`ViewportPrimitive`]. The three kinds SHARE one depth count. A nested command
+/// placed directly in the list has depth 1. A nested command in the content of a nested command of depth `d` has depth
+/// `d + 1` (viewport content does NOT start again from 0). The depth of a list is the largest depth of the nested commands
+/// in it ([`DisplayList::depth`]; 0 if there is no nested command).
 ///
-/// # Bất biến lúc dựng
-/// Không list nào sâu hơn trần: [`DisplayList::push`] (mọi `push_*` đi qua nó; đây là đường DUY NHẤT thêm
-/// lệnh vào list) KẸP lệnh vừa thêm. Nếu lệnh đó làm list sâu hơn trần thì mọi lệnh lồng trong nó nằm ở
-/// độ sâu vượt trần (tính từ list đang dựng) bị bỏ cùng nội dung của chúng; không panic, không lỗi. Mỗi
-/// lệnh bị bỏ (lệnh ngoài cùng vượt trần, không tính các tầng bên trong nó) được ghi vào list trực tiếp
-/// chứa nó, và mỗi lần vẽ, bộ vẽ cộng số này của phần được vẽ vào `Diagnostics::nested_too_deep`. List
-/// dựng từ dưới lên, và lệnh sâu hơn trần tính từ một list con thì cũng sâu hơn trần tính từ mọi list chứa
-/// nó, nên kết quả đúng bằng "bỏ mọi lệnh lồng sâu hơn trần tính từ list được vẽ". Segment có nội dung bị
-/// kẹp nhận `Arc` nội dung mới khi `Arc` cũ đang được chia sẻ (chỗ khác dùng cùng `Arc` không bị đổi), nên
-/// nhánh đó mất phần dùng lại của damage; chỉ xảy ra ở list chạm trần.
+/// # Build-time invariant
+/// No list is deeper than the limit: [`DisplayList::push`] (every `push_*` goes through it; it is the ONLY way to add a
+/// command to a list) CLAMPS the command that was just added. If that command makes the list deeper than the limit, every
+/// nested command in it that lies deeper than the limit (counted from the list being built) is removed with its content.
+/// There is no panic and no error. Each removed command (the outermost command over the limit, not the levels inside it)
+/// is recorded in the list that directly contains it, and each time the renderer draws, it adds this number for the part
+/// that is drawn to `Diagnostics::nested_too_deep`. A list is built from the bottom up, and a command that is deeper than
+/// the limit counted from a child list is also deeper than the limit counted from every list that contains it, so the
+/// result is exactly "remove every nested command that is deeper than the limit counted from the list being drawn". A
+/// segment whose content is clamped gets a new content `Arc` when the old `Arc` is shared (other users of the same `Arc`
+/// are not changed), so that branch loses its damage reuse. This happens only in a list that hits the limit.
 ///
-/// Vì bất biến này, mọi phép duyệt đệ quy trên list (`Clone`, `Debug`, bộ vẽ, damage) có độ sâu đệ quy
-/// không quá trần cộng một; huỷ và so sánh (`==`) vẫn không đệ quy.
+/// Because of this invariant, every recursive walk over a list (`Clone`, `Debug`, the renderer, damage) has a recursion
+/// depth of at most the limit plus one. Drop and comparison (`==`) are still not recursive.
 ///
-/// Lý do chọn 64: bộ vẽ duyệt lệnh lồng bằng đệ quy (mỗi tầng một khung `add_list`, cộng một khung so
-/// damage khi nhánh đổi), nên stack cần tăng tuyến tính theo độ sâu: đo được khoảng 2,8 KiB mỗi tầng ở bản
-/// debug và 0,7 KiB ở bản release (Linux x86-64). Vẽ không trần thì tràn stack 1 MiB (cỡ luồng chính
-/// Windows) từ khoảng 357 tầng ở debug và 1 365 tầng ở release; 64 tầng dùng khoảng 180 KiB ở debug.
-/// Cây widget thật hiếm khi sâu quá vài chục tầng.
+/// Why 64: the renderer walks nested commands by recursion (one `add_list` frame per level, plus one damage comparison
+/// frame when a branch changes), so the stack needed grows linearly with depth: about 2.8 KiB per level was measured in a
+/// debug build and 0.7 KiB in a release build (Linux x86-64). Drawing without a limit overflows a 1 MiB stack (the size of
+/// the Windows main thread) from about 357 levels in debug and 1,365 levels in release. 64 levels use about 180 KiB in
+/// debug. A real widget tree is rarely deeper than a few tens of levels.
 ///
 /// ```
 /// use pavo_engine::display_list::{DisplayList, MAX_SEGMENT_DEPTH, SegmentKey, SegmentPrimitive};
@@ -89,96 +95,96 @@ pub const MAX_ROUNDED_CLIP_DEPTH: usize = 4;
 /// ```
 pub const MAX_SEGMENT_DEPTH: usize = 64;
 
-/// Viền hình chữ nhật, nằm bên trong cạnh của `rect`.
+/// The border of a rectangle. It lies inside the edge of `rect`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct Border {
-    /// Độ dày (dp).
+    /// Thickness (dp).
     pub width: f32,
-    /// Màu viền.
+    /// Border colour.
     pub color: Color,
 }
 
-/// Hình chữ nhật tô màu hoặc gradient, tuỳ chọn bo góc và viền.
+/// A rectangle filled with a colour or a gradient, with optional rounded corners and border.
 ///
-/// Struct này (và `Border`, `TextPrimitive`, `ViewportPrimitive`) là `#[non_exhaustive]`: bên ngoài
-/// crate không dựng bằng cú pháp literal `RectPrimitive { .. }` mà dùng hàm dựng (`new`, `rounded`,
-/// `bordered`, `with_paint`), để thêm trường không phá mã dựng hình của người dùng.
+/// This struct (and `Border`, `TextPrimitive`, `ViewportPrimitive`) is `#[non_exhaustive]`: outside the crate you cannot
+/// build it with the literal syntax `RectPrimitive { .. }`. Use the constructors (`new`, `rounded`, `bordered`,
+/// `with_paint`), so that a new field does not break the drawing code of users.
 ///
-/// # Không còn `Copy`
-/// Từ khi có trường `paint`, `RectPrimitive` chỉ `Clone` (không `Copy`): chỗ chép ngầm (`*r` từ
-/// `&RectPrimitive`, dùng lại một biến sau khi truyền theo giá trị) phải gọi `.clone()`. `clone` không
-/// cấp phát: paint nằm sau `Arc`, chép hình chỉ tăng bộ đếm tham chiếu.
+/// # No longer `Copy`
+/// Since the field `paint` exists, `RectPrimitive` is only `Clone` (not `Copy`): a place that copied implicitly (`*r` from
+/// `&RectPrimitive`, using a variable again after passing it by value) must call `.clone()`. `clone` does not allocate:
+/// the paint is behind an `Arc`, so copying the shape only increments a reference count.
 ///
 /// # Gradient
-/// Bộ vẽ GPU tính màu gradient ở từng pixel (tâm pixel vật lý) theo cùng thuật toán với
-/// [`LinearGradient::sample`](crate::graphics::gradient::LinearGradient::sample) và
-/// [`RadialGradient::sample`](crate::graphics::gradient::RadialGradient::sample): nội suy Linear RGB
-/// premultiplied, nhưng bằng `f32`. Sai số đã kiểm không quá 3/255 mỗi kênh (hợp lên nền như golden CPU)
-/// ở scale 1; 1,25; 1,5; 2, với pixel trong `[0, 4096)²` px vật lý của đích, `|t| <= 9` tại pixel đó và
-/// hai offset khác nhau liền kề cách nhau ít nhất 0,05 (trùng nhau thì được), trong ba nhóm hình học. Gọi
-/// `O` là điểm đầu (tuyến tính) hay tâm (xuyên tâm), `L` là `|end − start|` hay bán kính, đều tính bằng dp:
-/// - `O` trong `[900, 1100]²`, `L` từ 10 tới 100 (tuyến tính, pixel cách `O` tới 900 dọc trục và 200
-///   ngang trục) hay từ 5 tới 300 (xuyên tâm, pixel cách `O` tới 800) (mô hình CPU của shader, 2.000 ca
-///   ngẫu nhiên);
-/// - `|O|` từ 1e3 tới 1e20 (tuyến tính tới 1e19, vì `|end − start|²` phải hữu hạn trong `f32`), hướng bất
-///   kỳ, `|O| / L` từ 0,2 tới 9 (mô hình CPU, 2.000 ca ngẫu nhiên), cùng các ca cố định tâm và bán kính cùng
-///   lớn tới `1e20` / `1e19` (mô hình CPU, và trên GPU ở vùng 160 × 48 dp);
-/// - 8 ô golden và các ca thêm (32 stop, chuyển cứng, gradient dài `1e-3` dp…) trên GPU.
+/// The GPU renderer computes the gradient colour at each pixel (the centre of the physical pixel) with the same algorithm
+/// as [`LinearGradient::sample`](crate::graphics::gradient::LinearGradient::sample) and
+/// [`RadialGradient::sample`](crate::graphics::gradient::RadialGradient::sample): interpolation in premultiplied Linear
+/// RGB, but with `f32`. The checked error is at most 3/255 per channel (composited over the background like the CPU
+/// golden) at scale 1, 1.25, 1.5 and 2, with pixels in `[0, 4096)²` physical px of the target, `|t| <= 9` at that pixel,
+/// and two different neighbouring offsets at least 0.05 apart (equal offsets are fine), in three groups of geometry. Let
+/// `O` be the start point (linear) or the centre (radial), and `L` be `|end − start|` or the radius, all in dp:
+/// - `O` in `[900, 1100]²`, `L` from 10 to 100 (linear, pixels up to 900 from `O` along the axis and 200 across the axis)
+///   or from 5 to 300 (radial, pixels up to 800 from `O`) (CPU model of the shader, 2,000 random cases);
+/// - `|O|` from 1e3 to 1e20 (linear up to 1e19, because `|end − start|²` must be finite in `f32`), any direction,
+///   `|O| / L` from 0.2 to 9 (CPU model, 2,000 random cases), and fixed cases where the centre and radius are both as
+///   large as `1e20` / `1e19` (CPU model, and on the GPU in a 160 × 48 dp region);
+/// - 8 golden cells and more cases (32 stops, hard transitions, a gradient `1e-3` dp long…) on the GPU.
 ///
-/// Điều kiện loại trừ: pixel mà `t` (tính bằng `f64`) cách một điểm gián đoạn (chuyển cứng, chỗ nối của
-/// `Repeat`) dưới `1e-4 · (1 + |t|)` có thể lấy màu bên này hoặc bên kia, không được so. Ngoài các nhóm
-/// trên chưa kiểm sai số: sai số của `t` tăng theo `(|p| + |O|) / L` (gradient ngắn đặt xa gốc toạ độ) và
-/// sai số màu tăng khi stop sát nhau hơn. Với toạ độ hữu hạn bất kỳ, màu luôn hữu hạn, không NaN: `Clamp`
-/// cho đúng màu đầu mút ở pixel có `t` ra ngoài `[0, 1]` quá sai số đó (hình học cực lớn hay cực nhỏ cũng
-/// vậy, trừ pixel cách đường/điểm `t = 0` dưới `2^−64` px), `Repeat`/`Reflect` cho một màu của gradient
-/// (không hứa đúng pha khi `|t|` rất lớn).
+/// Exclusion: a pixel whose `t` (computed in `f64`) is within `1e-4 · (1 + |t|)` of a discontinuity (a hard transition,
+/// the seam of `Repeat`) may take the colour of either side, and is not compared. Outside the groups above the error was
+/// not checked: the error of `t` grows with `(|p| + |O|) / L` (a short gradient far from the coordinate origin) and the
+/// colour error grows as stops get closer. With any finite coordinates the colour is always finite, not NaN: `Clamp` gives
+/// the exact end colour at pixels where `t` is outside `[0, 1]` by more than that error (also for extremely large or small
+/// geometry, except pixels closer than `2^−64` px to the `t = 0` line/point), and `Repeat`/`Reflect` give some colour of
+/// the gradient (the correct phase is not promised when `|t|` is very large).
 ///
-/// Có viền thì dải chuyển giữa viền và nền (khử răng cưa) được trộn ở màu **premultiplied** (màu viền
-/// nhân alpha, trộn với màu gradient theo độ phủ của nền). Hình tô đặc trộn dải này ở alpha thẳng rồi mới
-/// nhân, nên hai cách cho kết quả khác nhau **chỉ** ở dải viền/nền và chỉ khi alpha của viền và của nền
-/// khác nhau; trong nền, trên viền và ở cạnh ngoài, công thức trùng hình tô đặc.
+/// With a border, the transition band between border and fill (anti-aliasing) is mixed in **premultiplied** colour (the
+/// border colour is multiplied by alpha, and mixed with the gradient colour by the coverage of the fill). A solid shape
+/// mixes this band in straight alpha and multiplies afterwards, so the two give different results **only** in the
+/// border/fill band and only when the alpha of the border and of the fill differ. Inside the fill, on the border and at
+/// the outer edge, the formula is the same as for a solid shape.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0639
 /// use pavo_engine::display_list::RectPrimitive;
 /// use pavo_engine::geometry::{Color, Point, Rect, Size};
 ///
-/// let _ = RectPrimitive {
-///     rect: Rect::new(Point::new(0.0, 0.0), Size::new(1.0, 1.0)),
-///     fill: Color::BLACK,
-///     corner_radius: 0.0,
-///     border: None,
-/// };
+/// let rect = Rect::new(Point::new(0.0, 0.0), Size::new(1.0, 1.0));
+///
+/// let _ = RectPrimitive { corner_radius: 4.0, ..RectPrimitive::new(rect, Color::BLACK) };
 /// ```
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct RectPrimitive {
-    /// Vùng vẽ (dp).
+    /// The area to draw (dp).
     pub rect: Rect,
-    /// Màu nền khi `paint` là `None`. Khi có `paint`, đây là **màu lùi**: bộ vẽ tô `fill` (cùng hình,
-    /// cùng viền) nếu không vẽ được gradient (trần stop của khung, ngân sách, device không hỗ trợ), và
-    /// đếm vào `Diagnostics::effects_skipped`. Nên đặt màu đại diện của gradient (vd. màu stop đầu).
+    /// The fill colour when `paint` is `None`. With `paint`, this is the **fallback colour**: the renderer fills with `fill`
+    /// (same shape, same border) if it cannot draw the gradient (the stop limit of the frame, the budget, a device that does
+    /// not support it), and counts this in `Diagnostics::effects_skipped`. Set it to a colour that represents the gradient
+    /// (for example the colour of the first stop).
     pub fill: Color,
-    /// Bán kính bo góc (dp).
+    /// Corner radius (dp).
     pub corner_radius: f32,
-    /// Viền, nếu có.
+    /// The border, if any.
     pub border: Option<Border>,
-    /// Gradient tô nền (thay `fill`), đặt bằng [`RectPrimitive::with_paint`]. `Arc`: `clone` của hình
-    /// không cấp phát. Toạ độ của gradient (`start`/`end`, `center`/`radius`) tính trong cùng hệ toạ độ
-    /// với `rect` (dp, tuyệt đối), không tương đối với góc hình. `Some(Paint::Solid(c))` gán thẳng vào
-    /// trường được vẽ như `fill = c` (không lỗi, không đếm).
+    /// The gradient that fills the shape (replaces `fill`), set with [`RectPrimitive::with_paint`]. `Arc`: `clone` of the
+    /// shape does not allocate. The gradient coordinates (`start`/`end`, `center`/`radius`) are in the same coordinate system
+    /// as `rect` (dp, absolute), not relative to the corner of the shape. `Some(Paint::Solid(c))` assigned directly to the
+    /// field is drawn like `fill = c` (no error, not counted).
     pub paint: Option<Arc<Paint>>,
-    /// Bóng ngoài (ngữ nghĩa CSS `box-shadow`), đặt bằng [`RectPrimitive::with_shadow`]. Vẽ ngay trước hình,
-    /// bị cắt trong vùng của chính hình. `Arc`: `clone` của hình không cấp phát; so sánh (`==`, damage) theo
-    /// **giá trị** của bóng. Tham số gán thẳng được kẹp lại lúc vẽ như ở [`BoxShadow`].
+    /// The outer shadow (the semantics of CSS `box-shadow`), set with [`RectPrimitive::with_shadow`]. It is drawn right before
+    /// the shape and is cut inside the area of the shape itself. `Arc`: `clone` of the shape does not allocate; comparison
+    /// (`==`, damage) is by the **value** of the shadow. Parameters that were assigned directly are clamped again at draw time
+    /// as in [`BoxShadow`].
     pub shadow: Option<Arc<BoxShadow>>,
-    /// Bóng trong (ngữ nghĩa CSS `inset`), đặt bằng [`RectPrimitive::with_inner_shadow`]. Vẽ ngay sau hình,
-    /// trong vùng bên trong viền (không viền: cả hình). Như `shadow` về `Arc`, so sánh và kẹp.
+    /// The inner shadow (the semantics of CSS `inset`), set with [`RectPrimitive::with_inner_shadow`]. It is drawn right after
+    /// the shape, in the area inside the border (without a border: the whole shape). Like `shadow` for `Arc`, comparison and
+    /// clamping.
     pub inner_shadow: Option<Arc<BoxShadow>>,
 }
 
 impl RectPrimitive {
-    /// Hình chữ nhật tô đặc, không bo góc, không viền.
+    /// A solid rectangle, no rounded corners, no border.
     pub const fn new(rect: Rect, fill: Color) -> Self {
         Self {
             rect,
@@ -191,8 +197,8 @@ impl RectPrimitive {
         }
     }
 
-    /// Đặt cách tô nền. `Paint::Solid(c)` chuẩn hoá thành `fill = c`, `paint = None`; gradient đặt
-    /// `paint` và giữ `fill` làm màu lùi.
+    /// Sets how the background is filled. `Paint::Solid(c)` is normalised to `fill = c`, `paint = None`; a gradient sets
+    /// `paint` and keeps `fill` as the fallback colour.
     ///
     /// ```
     /// use pavo_engine::display_list::RectPrimitive;
@@ -202,7 +208,7 @@ impl RectPrimitive {
     /// let rect = Rect::new(Point::new(10.0, 10.0), Size::new(100.0, 40.0));
     /// let red = Color::rgb(1.0, 0.0, 0.0);
     /// let blue = Color::rgb(0.0, 0.0, 1.0);
-    /// // Toạ độ gradient cùng hệ với `rect`: từ cạnh trái tới cạnh phải của hình.
+    /// // The gradient coordinates use the system of `rect`: from the left edge to the right edge of the shape.
     /// let gradient = LinearGradient::new(
     ///     Point::new(10.0, 0.0),
     ///     Point::new(110.0, 0.0),
@@ -212,7 +218,7 @@ impl RectPrimitive {
     /// .expect("gradient hợp lệ");
     /// let shape = RectPrimitive::new(rect, red).rounded(8.0).with_paint(gradient);
     /// assert!(shape.paint.is_some());
-    /// assert_eq!(shape.fill, red); // màu lùi
+    /// assert_eq!(shape.fill, red); // fallback colour
     /// let solid = RectPrimitive::new(rect, red).with_paint(blue);
     /// assert_eq!((solid.fill, solid.paint), (blue, None));
     /// ```
@@ -228,9 +234,9 @@ impl RectPrimitive {
         self
     }
 
-    /// Đặt bóng ngoài (ngữ nghĩa CSS `box-shadow`, xem [`BoxShadow`]); gọi lại thì bóng sau thay bóng trước
-    /// (một bóng ngoài mỗi hình). Nhiều bóng: thêm hình trong suốt chỉ mang bóng. Không `const` (bóng nằm sau
-    /// `Arc`, cấp phát một lần ở đây; `clone` của hình sau đó không cấp phát).
+    /// Sets the outer shadow (the semantics of CSS `box-shadow`, see [`BoxShadow`]). Calling it again replaces the earlier
+    /// shadow (one outer shadow per shape). For several shadows, add transparent shapes that carry only a shadow. Not `const`
+    /// (the shadow is behind an `Arc`, allocated once here; `clone` of the shape afterwards does not allocate).
     ///
     /// ```
     /// use pavo_engine::display_list::RectPrimitive;
@@ -251,22 +257,22 @@ impl RectPrimitive {
         self
     }
 
-    /// Đặt bóng trong (ngữ nghĩa CSS `inset`, xem [`BoxShadow`]); gọi lại thì bóng sau thay bóng trước (một bóng
-    /// trong mỗi hình). Không `const`, như [`RectPrimitive::with_shadow`].
+    /// Sets the inner shadow (the semantics of CSS `inset`, see [`BoxShadow`]). Calling it again replaces the earlier shadow
+    /// (one inner shadow per shape). Not `const`, like [`RectPrimitive::with_shadow`].
     #[must_use]
     pub fn with_inner_shadow(mut self, shadow: BoxShadow) -> Self {
         self.inner_shadow = Some(Arc::new(shadow.effective()));
         self
     }
 
-    /// Đặt bán kính bo góc (dp).
+    /// Sets the corner radius (dp).
     #[must_use]
     pub const fn rounded(mut self, corner_radius: f32) -> Self {
         self.corner_radius = corner_radius;
         self
     }
 
-    /// Đặt viền.
+    /// Sets the border.
     #[must_use]
     pub const fn bordered(mut self, width: f32, color: Color) -> Self {
         self.border = Some(Border { width, color });
@@ -278,53 +284,61 @@ impl RectPrimitive {
         (self.rect.size.width.min(self.rect.size.height) / 2.0).max(0.0)
     }
 
-    /// Bán kính bo góc sau khi giới hạn vào `[0, min(w, h) / 2]` (NaN thành 0).
+    /// The corner radius after it is limited to `[0, min(w, h) / 2]` (NaN becomes 0).
     pub fn effective_corner_radius(&self) -> f32 {
         self.corner_radius.max(0.0).min(self.half_short_side())
     }
 
-    /// Độ dày viền sau khi giới hạn vào `[0, min(w, h) / 2]`; 0 nếu không có viền.
+    /// The border thickness after it is limited to `[0, min(w, h) / 2]`; 0 if there is no border.
     pub fn effective_border_width(&self) -> f32 {
         self.border
             .map_or(0.0, |b| b.width.max(0.0).min(self.half_short_side()))
     }
 }
 
-/// Path 2D (dp) tô hoặc vẽ nét, có màu và có thể dịch.
+/// A 2D path (dp), filled or stroked, with a colour and an optional offset.
 ///
-/// Bộ vẽ tessellate path ở pixel vật lý và giữ lưới trong cache theo khoá ([`Path`], kiểu, scale), nên vẽ
-/// lại cùng một `Path` (cùng `Arc`, kể cả `clone`) ở khung sau không dựng lại lưới. `offset` dịch lưới sau
-/// tessellation: cuộn một hình chỉ đổi `offset`, không dựng lại `Path`. Ở `Msaa::Off` cạnh path có răng
-/// cưa (1 mẫu mỗi pixel). Ở `Msaa::X4` path vẽ ở 4 mẫu như mọi hình; ở `Msaa::Auto` chỉ pass (lớp chính hay
-/// viewport) có path vẽ 4 mẫu, mọi pass khác 1 mẫu. Ở 4 mẫu, vị trí của bốn mẫu trong pixel do adapter quyết định (engine
-/// không đặt hay kiểm lúc chạy).
+/// The renderer tessellates the path in physical pixels and keeps the mesh in a cache by key ([`Path`], style, scale), so
+/// drawing the same `Path` again (same `Arc`, also a `clone`) in a later frame does not rebuild the mesh. `offset` moves
+/// the mesh after tessellation: scrolling a shape only changes `offset` and does not rebuild the `Path`. With `Msaa::Off`
+/// path edges are jagged (1 sample per pixel). With `Msaa::X4` paths are drawn with 4 samples like every shape; with
+/// `Msaa::Auto` only a pass (the main layer or a viewport) that has paths uses 4 samples, every other pass uses 1 sample.
+/// With 4 samples, the adapter decides where the four samples are in the pixel (the engine does not set or check this at
+/// run time).
 ///
 /// # Gradient
-/// `paint` (đặt bằng [`PathPrimitive::with_paint`]) tô cả phần tô lẫn nét. Toạ độ của gradient cùng hệ với `path`
-/// (trước `offset`) và dịch cùng `offset`, nên cuộn bằng `offset` không làm gradient trôi. Màu được tính một lần mỗi
-/// pixel ở tâm pixel cho mỗi tam giác của lưới; gradient có alpha trên nét tự cắt hay chỗ nối trộn hai lần ở chỗ chồng
-/// (sẫm hơn), như màu đặc có alpha. Gradient không vẽ được mà path vẫn vẽ được thì path được tô bằng `color` (màu lùi)
-/// và `Diagnostics::effects_skipped` tăng một: device có storage buffer nhưng giới hạn binding nhỏ hơn gradient lớn nhất,
-/// tổng stop của khung vượt trần, buffer paint của lớp còn chỗ cho bản ghi màu 32 B của path nhưng không đủ cho cả
-/// gradient, hay ngân sách chỉ đủ cho lưới và bản ghi. Ba trường hợp sau (trần stop, chỗ của buffer paint, ngân sách) làm
-/// khung coi như có primitive bị bỏ (khung sau vẽ lại toàn bộ); lùi vì device thì không. Device không có storage buffer ở
-/// fragment shader, hay buffer paint của lớp không còn 32 B cho bản ghi, thì không có màu lùi: path bị bỏ và đếm ở
-/// `Diagnostics::paths_dropped`. Miền chính xác như gradient của [`RectPrimitive`].
+/// `paint` (set with [`PathPrimitive::with_paint`]) fills both fills and strokes. The gradient coordinates use the system
+/// of `path` (before `offset`) and move with `offset`, so scrolling with `offset` does not make the gradient drift. The
+/// colour is computed once per pixel at the pixel centre for each triangle of the mesh. A gradient with alpha on a stroke
+/// that crosses itself, or at a join, is blended twice where it overlaps (darker), like a solid colour with alpha. When
+/// the gradient cannot be drawn but the path can, the path is filled with `color` (the fallback colour) and
+/// `Diagnostics::effects_skipped` goes up by one: the device has storage buffers but its binding limit is smaller than the
+/// largest gradient, the total stops of the frame exceed the limit, the paint buffer of the layer has room for the 32 B
+/// colour record of the path but not for the whole gradient, or the budget is enough only for the mesh and the record.
+/// The last three cases (stop limit, room in the paint buffer, budget) make the frame count as having a skipped primitive
+/// (the next frame redraws everything); falling back because of the device does not. A device without storage buffers in
+/// the fragment shader, or a layer paint buffer without 32 B left for the record, has no fallback colour: the path is
+/// dropped and counted in `Diagnostics::paths_dropped`. The accuracy domain is like that of gradients of
+/// [`RectPrimitive`].
 ///
-/// Path không vẽ được thì không bị bỏ im lặng: tràn toạ độ sau scale, trường [`StrokeStyle`] gán thẳng
-/// không hợp lệ (vd. NaN) hay thiếu chỗ đều đếm ở `Diagnostics::paths_dropped`. Hết công tessellation
-/// của khung (chỉ cửa sổ và headless) thì path được hoãn, đếm ở `Diagnostics::paths_deferred`, và bộ vẽ tự
-/// xin khung tiếp. Số khung tự xin liền nhau luôn bị chặn (không lặp vô tận): mỗi chuỗi tự xin tối đa số path hoãn ở
-/// khung đầu chuỗi; list đổi ở khung tự xin (cùng scale, cùng cỡ đích) mở chuỗi mới, tối đa 4 lần liền. Ngoại lệ: từ
-/// lần đổi thứ 5 trong cùng đợt tự xin, list mới không mở chuỗi nên bộ vẽ có thể thôi tự xin ngay ở khung đầu của nó dù
-/// còn path hoãn; phần path hoãn còn lại chờ khung do ứng dụng tự yêu cầu (khung đó bắt đầu lại việc tự xin). Path chắc chắn
-/// có kết quả sau tối đa `N` khung (`N` = số path chưa có lưới trong cache ở khung đầu) chỉ khi list, scale và cỡ đích
-/// không đổi, cửa sổ không bị ẩn và không path nào thiếu ngân sách; ngoài các điều kiện đó bộ vẽ có thể thôi tự xin
-/// khi còn path hoãn, và path đó chờ khung do ứng dụng hay sự kiện xin.
+/// A path that cannot be drawn is not dropped silently: coordinate overflow after scaling, an invalid [`StrokeStyle`]
+/// field that was assigned directly (for example NaN) or not enough room are all counted in `Diagnostics::paths_dropped`.
+/// When the tessellation work of the frame runs out (window and headless only), the path is deferred, counted in
+/// `Diagnostics::paths_deferred`, and the renderer asks for the next frame by itself. The number of consecutive frames it
+/// asks for is always bounded (no endless loop): each chain of self-requests asks for at most the number of paths deferred
+/// in the first frame of the chain. A list that changes in a self-requested frame (same scale, same target size) starts a
+/// new chain, at most 4 times in a row. Exception: from the 5th change in the same run of self-requests, a new list does
+/// not start a chain, so the renderer may stop asking already in its first frame even though paths are still deferred; the
+/// remaining deferred paths wait for a frame that the application asks for (that frame starts self-requesting again). A
+/// path is sure to have a result after at most `N` frames (`N` = the number of paths without a mesh in the cache in the
+/// first frame) only when the list, scale and target size do not change, the window is not hidden and no path lacks budget.
+/// Outside these conditions the renderer may stop asking while paths are still deferred, and those paths wait for a frame
+/// that the application or an event asks for.
 ///
-/// Cache lưới có trần nội bộ 8 MiB (CPU) cho phần không ghim; tập lưới của chính khung đang vẽ được vượt trần.
+/// The mesh cache has an internal limit of 8 MiB (CPU) for the unpinned part; the set of meshes of the frame being drawn
+/// may exceed the limit.
 ///
-/// Struct `#[non_exhaustive]`: ngoài crate dựng bằng [`PathPrimitive::fill`]/[`PathPrimitive::stroke`].
+/// The struct is `#[non_exhaustive]`: outside the crate, build it with [`PathPrimitive::fill`]/[`PathPrimitive::stroke`].
 ///
 /// ```
 /// use pavo_engine::display_list::{DisplayList, PathPrimitive};
@@ -341,17 +355,17 @@ impl RectPrimitive {
 /// let red = Color::rgb(1.0, 0.0, 0.0);
 ///
 /// let mut list = DisplayList::new();
-/// // Tô, dịch tới (10, 10): lưới trong cache vẫn là lưới ở gốc.
+/// // Fill, moved to (10, 10): the mesh in the cache is still the mesh at the origin.
 /// list.push_path(
 ///     PathPrimitive::fill(triangle.clone(), FillRule::NonZero, red)
 ///         .with_offset(Point::new(10.0, 10.0)),
 /// );
-/// // Nét dày 2 dp của cùng path.
+/// // A 2 dp stroke of the same path.
 /// let stroke = StrokeStyle::new(2.0).expect("độ rộng hợp lệ");
 /// list.push_path(PathPrimitive::stroke(triangle.clone(), stroke, Color::BLACK));
 /// assert_eq!(list.len(), 2);
 ///
-/// // `Paint::Solid` thành màu, không phải paint.
+/// // `Paint::Solid` becomes a colour, not a paint.
 /// let blue = Color::rgb(0.0, 0.0, 1.0);
 /// let solid = PathPrimitive::fill(triangle, FillRule::EvenOdd, red).with_paint(blue);
 /// assert_eq!((solid.color, solid.paint), (blue, None));
@@ -359,29 +373,29 @@ impl RectPrimitive {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct PathPrimitive {
-    /// Hình (dp). `Arc` bên trong: `clone` không cấp phát và giữ nguyên số nhận dạng (khoá cache).
+    /// The shape (dp). It holds an `Arc`: `clone` does not allocate and keeps the identity (the cache key).
     pub path: Path,
-    /// Tô theo luật hay vẽ nét theo kiểu.
+    /// Fill by a rule, or stroke with a style.
     pub style: PathStyle,
-    /// Màu tô hay màu nét. Khi có `paint`, đây là **màu lùi**, như `RectPrimitive::fill`.
+    /// The fill or stroke colour. With `paint`, this is the **fallback colour**, like `RectPrimitive::fill`.
     pub color: Color,
-    /// Gradient (thay `color`), đặt bằng [`PathPrimitive::with_paint`]; toạ độ cùng hệ với `path` (trước
-    /// `offset`), dịch cùng `offset`. Không vẽ được thì bộ vẽ tô `color` và đếm vào `Diagnostics::effects_skipped`
-    /// (mục "Gradient" ở trên).
+    /// The gradient (replaces `color`), set with [`PathPrimitive::with_paint`]; its coordinates use the system of `path`
+    /// (before `offset`) and move with `offset`. If it cannot be drawn, the renderer fills with `color` and counts this in
+    /// `Diagnostics::effects_skipped` (section "Gradient" above).
     pub paint: Option<Arc<Paint>>,
-    /// Dịch (dp), áp sau tessellation.
+    /// Offset (dp), applied after tessellation.
     pub offset: Point,
     /// Zoom around the origin of the path, applied after tessellation; see [`PathPrimitive::with_zoom`].
     pub zoom: Zoom,
 }
 
 impl PathPrimitive {
-    /// Tô `path` theo luật `rule` bằng màu `color`, không dịch.
+    /// Fills `path` by the rule `rule` with the colour `color`, without offset.
     pub fn fill(path: Path, rule: FillRule, color: Color) -> Self {
         Self::new(path, PathStyle::Fill(rule), color)
     }
 
-    /// Vẽ nét của `path` theo `style` bằng màu `color`, không dịch.
+    /// Strokes `path` with the style `style` and the colour `color`, without offset.
     pub fn stroke(path: Path, style: StrokeStyle, color: Color) -> Self {
         Self::new(path, PathStyle::Stroke(style), color)
     }
@@ -397,8 +411,8 @@ impl PathPrimitive {
         }
     }
 
-    /// Đặt cách tô. `Paint::Solid(c)` chuẩn hoá thành `color = c`, `paint = None`; gradient đặt `paint` và
-    /// giữ `color` làm màu lùi (mục "Gradient" của [`PathPrimitive`]).
+    /// Sets how to fill. `Paint::Solid(c)` is normalised to `color = c`, `paint = None`; a gradient sets `paint` and keeps
+    /// `color` as the fallback colour (section "Gradient" of [`PathPrimitive`]).
     #[must_use]
     pub fn with_paint(mut self, paint: impl Into<Paint>) -> Self {
         match paint.into() {
@@ -411,7 +425,7 @@ impl PathPrimitive {
         self
     }
 
-    /// Đặt độ dịch (dp), áp sau tessellation; đổi nó không dựng lại lưới.
+    /// Sets the offset (dp), applied after tessellation; changing it does not rebuild the mesh.
     #[must_use]
     pub const fn with_offset(mut self, offset: Point) -> Self {
         self.offset = offset;
@@ -434,40 +448,40 @@ impl PathPrimitive {
     }
 }
 
-/// Đoạn chữ.
+/// A piece of text.
 ///
-/// # Giới hạn glyph (đọc kỹ nếu vẽ nhiều chữ khác nhau)
-/// Bộ vẽ giữ một cache glyph tối đa **4096 mục** (khoá = glyph x cỡ chữ x vị trí con pixel) và một
-/// atlas 2048x2048. Khi cache hoặc atlas đầy GIỮA khung, các glyph/đoạn chữ còn lại của khung đó
-/// KHÔNG được vẽ (đoạn chữ sau khi cache đầy bị bỏ nguyên khối); khung kế tiếp xoá cache và được vẽ
-/// lại. Riêng chữ có mức phóng ([`TextPrimitive::with_zoom`]) không bị bỏ nguyên khối: glyph thiếu ảnh nét được vẽ bằng ảnh
-/// cỡ khác, kéo giãn, nếu có. Việc bị bỏ không gây panic mà được đếm trong [`crate::Diagnostics`]
-/// (`glyphs_dropped`, `texts_skipped`, `glyphs_unsupported` cho glyph không vẽ được, vd. SVG có bộ lọc hay lớn hơn atlas): ứng dụng PHẢI chủ động
-/// đọc qua `ResourceStats::diagnostics`, lấy từ `OffscreenRenderer::resource_stats` (offscreen trả thêm `Error`) hay
-/// `Context::resource_stats` (cửa sổ và headless, ảnh chụp lúc bắt đầu sự kiện). Cỡ chữ không hợp lệ (NaN, vô cực,
-/// <= 0) không vẽ gì; lớn hơn
-/// [`crate::text::MAX_FONT_DP`] bị kẹp.
+/// # Glyph limits (read carefully if you draw a lot of different text)
+/// The renderer keeps a glyph cache of at most **4096 entries** (key = glyph x font size x subpixel position) and a
+/// 2048x2048 atlas. When the cache or the atlas is full in the MIDDLE of a frame, the remaining glyphs/text pieces of that
+/// frame are NOT drawn (a text piece after the cache is full is skipped as a whole); the next frame clears the cache and
+/// draws again. Only text with a zoom level ([`TextPrimitive::with_zoom`]) is not skipped as a whole: a glyph without a
+/// sharp image is drawn with an image of another size, stretched, if there is one. Skipping does not panic. It is counted
+/// in [`crate::Diagnostics`] (`glyphs_dropped`, `texts_skipped`, `glyphs_unsupported` for glyphs that cannot be drawn,
+/// for example SVG with filters or larger than the atlas): the application MUST read it itself through
+/// `ResourceStats::diagnostics`, from `OffscreenRenderer::resource_stats` (offscreen also returns `Error`) or
+/// `Context::resource_stats` (window and headless, a snapshot taken at the start of the event). An invalid font size (NaN,
+/// infinity, <= 0) draws nothing; a size larger than [`crate::text::MAX_FONT_DP`] is clamped.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TextPrimitive {
-    /// Góc trên-trái hộp chữ (dp).
+    /// The upper left corner of the text box (dp).
     pub origin: Point,
-    /// Nội dung (Unicode; NFC hay NFD đều được).
+    /// The content (Unicode; NFC or NFD both work).
     pub text: String,
-    /// Màu chữ.
+    /// Text colour.
     pub color: Color,
-    /// Kiểu chữ.
+    /// Text style.
     pub style: TextStyle,
-    /// Cỡ, màu, độ đậm, kiểu nghiêng và họ font riêng theo khoảng (xem [`Span`]); rỗng là một kiểu cho cả đoạn. Nên đặt bằng
-    /// [`TextPrimitive::with_spans`] để dữ liệu sai bị từ chối ngay; span sai gán trực tiếp bị bỏ
-    /// khi vẽ.
+    /// Size, colour, weight, italic style and font family per range (see [`Span`]); empty means one style for the whole piece.
+    /// Set it with [`TextPrimitive::with_spans`] so that wrong data is rejected at once; a wrong span that was assigned
+    /// directly is skipped when drawing.
     pub spans: Vec<Span>,
     /// Zoom around `origin`, applied after layout; see [`TextPrimitive::with_zoom`].
     pub zoom: Zoom,
 }
 
 impl TextPrimitive {
-    /// Đoạn chữ tại `origin`.
+    /// A piece of text at `origin`.
     pub fn new(origin: Point, text: impl Into<String>, color: Color, style: TextStyle) -> Self {
         Self {
             origin,
@@ -493,8 +507,8 @@ impl TextPrimitive {
         self
     }
 
-    /// Đặt span (thuộc tính riêng theo khoảng byte). Lỗi nếu span vượt chuỗi, không ở ranh giới ký tự, rỗng,
-    /// chồng nhau hoặc có cỡ không hợp lệ.
+    /// Sets the spans (properties per byte range). It returns an error if a span goes past the string, is not on a character
+    /// boundary, is empty, overlaps another or has an invalid size.
     pub fn with_spans(mut self, spans: Vec<Span>) -> Result<Self, TextLayoutError> {
         crate::text::validate_spans(&self.text, &spans)?;
         self.spans = spans;
@@ -502,31 +516,31 @@ impl TextPrimitive {
     }
 }
 
-/// Viewport nhúng: một display list vẽ vào texture riêng rồi ghép vào UI tại `rect`.
+/// An embedded viewport: a display list that is drawn into its own texture and then composited into the UI at `rect`.
 ///
-/// Giới hạn: viewport lồng trong viewport bị bỏ qua (mỗi lần bỏ cộng một vào
-/// `Diagnostics::viewports_skipped`); chỉ cắt theo `rect` (không bo góc); nội dung được vẽ lại mỗi
-/// khung; chuyển sự kiện chuột/phím vào nội dung do lớp UI làm. Viewport là một tầng lồng: độ sâu trong
-/// nội dung của nó cộng tiếp độ sâu bên ngoài (xem [`MAX_SEGMENT_DEPTH`]); `content` sửa trực tiếp được
-/// trước khi thêm vào list, phần sâu quá trần bị kẹp lúc [`DisplayList::push`].
+/// Limits: a viewport nested in a viewport is skipped (each skip adds one to `Diagnostics::viewports_skipped`); it is cut
+/// only by `rect` (no rounded corners); the content is redrawn every frame; the UI layer forwards mouse/keyboard events to
+/// the content. A viewport is one nesting level: the depth in its content adds to the depth outside (see
+/// [`MAX_SEGMENT_DEPTH`]); `content` can be edited directly before it is added to a list, and the part that is deeper than
+/// the limit is clamped by [`DisplayList::push`].
 ///
-/// Viewport rỗng (không hữu hạn, kích thước 0) hoặc có cạnh vật lý lớn hơn giới hạn texture của GPU
-/// bị BỎ QUA có chủ ý, phần còn lại của khung vẫn vẽ bình thường. Lý do: đường cửa sổ không có kênh
-/// trả lỗi theo từng khung, và một viewport hỏng không nên làm mất cả UI; để bắt lỗi này hãy kiểm
-/// kích thước ở phía gọi.
+/// An empty viewport (not finite, size 0) or one with a physical side larger than the texture limit of the GPU is SKIPPED
+/// on purpose, and the rest of the frame is drawn as usual. Reason: the window path has no channel that returns an error
+/// per frame, and one broken viewport should not lose the whole UI. To catch this error, check the size on the caller
+/// side.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct ViewportPrimitive {
-    /// Vùng trong UI (dp).
+    /// The area in the UI (dp).
     pub rect: Rect,
-    /// Màu nền của viewport (xoá trước khi vẽ nội dung).
+    /// The background colour of the viewport (cleared before the content is drawn).
     pub background: Color,
-    /// Nội dung, toạ độ cục bộ dp: gốc ở góc trên-trái viewport, kích thước bằng `rect.size`.
+    /// The content, in local dp coordinates: the origin is the upper left corner of the viewport, the size is `rect.size`.
     pub content: Box<DisplayList>,
 }
 
 impl ViewportPrimitive {
-    /// Viewport tại `rect` với nội dung `content`.
+    /// A viewport at `rect` with the content `content`.
     pub fn new(rect: Rect, background: Color, content: DisplayList) -> Self {
         Self {
             rect,
@@ -536,10 +550,9 @@ impl ViewportPrimitive {
     }
 }
 
-/// Hình của một vùng clip. `#[non_exhaustive]`: sẽ thêm hình path.
+/// The shape of a clip area. `#[non_exhaustive]`: a path shape will be added.
 ///
-/// Không `Copy`, chỉ `Clone`: hình path sẽ giữ dữ liệu dùng chung (`Arc`). Muốn dùng tiếp thì
-/// `clone` trước khi chuyển quyền:
+/// Not `Copy`, only `Clone`: a path shape will hold shared data (`Arc`). To keep using it, `clone` it before you move it:
 ///
 /// ```
 /// use pavo_engine::display_list::ClipShape;
@@ -550,7 +563,7 @@ impl ViewportPrimitive {
 /// assert_eq!(shape, moved);
 /// ```
 ///
-/// Dùng lại sau khi đã chuyển quyền là lỗi biên dịch:
+/// Using it after it was moved is a compile error:
 ///
 /// ```compile_fail,E0382
 /// use pavo_engine::display_list::ClipShape;
@@ -563,40 +576,42 @@ impl ViewportPrimitive {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum ClipShape {
-    /// Hình chữ nhật (dp). Cạnh cứng theo pixel vật lý (scissor), không khử răng cưa.
+    /// A rectangle (dp). The edge is hard, on physical pixels (scissor), without anti-aliasing.
     Rect(Rect),
-    /// Hình chữ nhật bo góc (dp), cạnh và góc khử răng cưa. Dựng bằng [`ClipShape::rounded_rect`]; `#[non_exhaustive]`: có
-    /// thể thêm bán kính riêng từng góc, nên pattern phải có `..`.
+    /// A rounded rectangle (dp), with anti-aliased edges and corners. Build it with [`ClipShape::rounded_rect`];
+    /// `#[non_exhaustive]`: a radius per corner may be added, so a pattern must have `..`.
     #[non_exhaustive]
     RoundedRect {
-        /// Hình chữ nhật.
+        /// The rectangle.
         rect: Rect,
-        /// Bán kính của cả bốn góc, đã kẹp vào `[0, min(rộng, cao) / 2]`.
+        /// The radius of all four corners, already clamped to `[0, min(width, height) / 2]`.
         radius: f32,
     },
 }
 
 impl ClipShape {
-    /// Hình chữ nhật `rect` bo cả bốn góc bán kính `radius` (dp), cạnh và góc khử răng cưa.
+    /// The rectangle `rect` with all four corners rounded to radius `radius` (dp), with anti-aliased edges and corners.
     ///
-    /// Bán kính âm hoặc `NaN` thành 0, lớn hơn nửa cạnh ngắn thì thành nửa cạnh ngắn. Hàm không báo lỗi và không panic với
-    /// mọi đầu vào: `rect` không hữu hạn, hoặc rộng hay cao `<= 0`, được giữ nguyên và bị từ chối ở [`ClipGroup::new`] (vùng
-    /// thu gọn về 0 thì bỏ hẳn nhóm).
+    /// A negative or `NaN` radius becomes 0, and a radius larger than half of the short side becomes half of the short side.
+    /// The function returns no error and does not panic for any input: a `rect` that is not finite, or has width or height
+    /// `<= 0`, is kept as it is and is rejected by [`ClipGroup::new`] (an area that shrinks to 0 drops the whole group).
     ///
-    /// # Khác với [`ClipShape::Rect`]
-    /// Cạnh KHÔNG làm tròn về lưới pixel: độ phủ của mỗi pixel ở mép tính như mép của
-    /// [`RectPrimitive::rounded`], nên thẻ và clip cùng `rect`, cùng bán kính thì có cùng mép. Bán kính 0 với gốc và cỡ
-    /// nguyên ở pixel vật lý cho đúng ảnh của `ClipShape::Rect`; lệch lưới thì cạnh mượt.
+    /// # Difference from [`ClipShape::Rect`]
+    /// The edge is NOT rounded to the pixel grid: the coverage of each pixel at the edge is computed like the edge of
+    /// [`RectPrimitive::rounded`], so a card and a clip with the same `rect` and the same radius have the same edge. Radius 0
+    /// with a whole-number origin and size in physical pixels gives exactly the image of `ClipShape::Rect`; off the grid, the
+    /// edge is smooth.
     ///
-    /// # Viền lộ màu khoảng một pixel
-    /// Độ phủ nhân vào TỪNG lệnh vẽ. Ở pixel mép chỉ phủ một phần, hai hình đục chồng nhau trong cùng nhóm để lộ một phần
-    /// màu của hình dưới, dễ thấy khi hai màu tương phản mạnh (hàng trắng trên thẻ đỏ có viền hồng nhạt dày một pixel ở
-    /// góc). Bên trong và bên ngoài mép đều đúng. Để giảm: đặt cạnh trùng lưới pixel vật lý (chỉ còn ở góc), và dùng
-    /// [`ClipShape::Rect`] khi không cần bo góc.
+    /// # About one pixel of colour showing at the edge
+    /// The coverage is multiplied into EACH draw command. At an edge pixel that is only partly covered, two opaque shapes on
+    /// top of each other in the same group let part of the colour of the lower shape show. This is easy to see when the two
+    /// colours contrast strongly (a white row on a red card has a one pixel wide pale pink border at the corner). Inside and
+    /// outside the edge everything is correct. To reduce it: put the sides on the physical pixel grid (it then remains only at
+    /// the corners), and use [`ClipShape::Rect`] when you do not need rounded corners.
     ///
-    /// # Giới hạn
-    /// Lồng nhau tối đa [`MAX_ROUNDED_CLIP_DEPTH`] nhóm. Hình có toạ độ, cỡ hay cạnh phải/dưới vượt 32768 pixel vật lý chỉ
-    /// cắt theo hộp bao, góc vuông.
+    /// # Limits
+    /// At most [`MAX_ROUNDED_CLIP_DEPTH`] groups can be nested. A shape whose coordinates, size or right/bottom side exceed
+    /// 32768 physical pixels is cut only by its bounding box, with square corners.
     ///
     /// ```
     /// use pavo_engine::display_list::{ClipGroup, ClipShape, DisplayList};
@@ -607,7 +622,7 @@ impl ClipShape {
     /// let mut list = DisplayList::new();
     /// list.push_clip(ClipGroup::new(ClipShape::rounded_rect(card, 12.0), DisplayList::new())?);
     ///
-    /// // Bán kính quá lớn thì thành nửa cạnh ngắn.
+    /// // A radius that is too large becomes half of the short side.
     /// match ClipShape::rounded_rect(card, 1_000.0) {
     ///     ClipShape::RoundedRect { radius, .. } => assert_eq!(radius, 40.0),
     ///     _ => unreachable!(),
@@ -630,20 +645,20 @@ struct ClipDepths {
     rounded: usize,
 }
 
-/// Nhóm clip: mọi lệnh trong `content` chỉ hiện trong `shape`; lệnh ngoài nhóm không bị ảnh hưởng.
+/// A clip group: every command in `content` shows only inside `shape`; commands outside the group are not affected.
 ///
-/// Clip lồng nhau **giao** với clip cha. Áp dụng cho hình, bóng, chữ, path, ảnh và viewport (cắt phần ghép).
-/// `content` của một viewport có toạ độ riêng: clip bên ngoài cắt ảnh ghép, clip bên trong chỉ có
-/// tác dụng trong viewport đó (độ sâu tính riêng từng viewport).
+/// Nested clips **intersect** with the parent clip. It applies to shapes, shadows, text, paths, images and viewports (it
+/// cuts the composited part). The `content` of a viewport has its own coordinates: an outer clip cuts the composited
+/// image, an inner clip has an effect only inside that viewport (the depth is counted separately for each viewport).
 ///
-/// # Cạnh
-/// [`ClipShape::Rect`]: hình chữ nhật được đổi sang pixel vật lý cùng quy tắc với viewport (làm tròn gốc, `ceil` kích
-/// thước) rồi vẽ bằng scissor, nên cạnh clip luôn khớp pixel và không mượt.
-/// [`ClipShape::RoundedRect`]: cạnh và góc khử răng cưa, không làm tròn; ở mép có thể lộ màu của hình bị che khoảng một
-/// pixel (xem [`ClipShape::rounded_rect`]). Clip bo góc lồng nhau lấy độ phủ NHỎ NHẤT, nên hai clip chung cạnh không làm mép
-/// mỏng đi.
+/// # Edges
+/// [`ClipShape::Rect`]: the rectangle is converted to physical pixels by the same rule as for a viewport (round the
+/// origin, `ceil` the size) and then drawn with a scissor, so the clip edge always matches pixels and is not smooth.
+/// [`ClipShape::RoundedRect`]: the edges and corners are anti-aliased, without rounding; at the edge, about one pixel of
+/// the colour of a covered shape can show (see [`ClipShape::rounded_rect`]). Nested rounded clips take the SMALLEST
+/// coverage, so two clips that share a side do not make the edge thinner.
 ///
-/// Dựng bằng [`ClipGroup::new`]: dữ liệu sai bị từ chối ngay, nên `DisplayList` không chứa nhóm sai.
+/// Build it with [`ClipGroup::new`]: wrong data is rejected at once, so a `DisplayList` does not contain a wrong group.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ClipGroup {
     shape: ClipShape,
@@ -655,10 +670,10 @@ pub struct ClipGroup {
 }
 
 impl ClipGroup {
-    /// Nhóm clip `shape` bao `content`.
+    /// A clip group `shape` around `content`.
     ///
-    /// Lỗi ([`Error::InvalidClip`]): hình không hữu hạn, rộng hoặc cao `<= 0`, hoặc độ sâu lồng
-    /// vượt [`MAX_CLIP_DEPTH`], hoặc số nhóm bo góc lồng nhau vượt [`MAX_ROUNDED_CLIP_DEPTH`].
+    /// Error ([`Error::InvalidClip`]): the shape is not finite, the width or height is `<= 0`, the nesting depth exceeds
+    /// [`MAX_CLIP_DEPTH`], or the number of nested rounded groups exceeds [`MAX_ROUNDED_CLIP_DEPTH`].
     pub fn new(shape: ClipShape, content: DisplayList) -> Result<Self, Error> {
         let (ClipShape::Rect(rect) | ClipShape::RoundedRect { rect, .. }) = shape;
         let finite = [
@@ -709,51 +724,52 @@ impl ClipGroup {
             inner.rounded + usize::from(matches!(self.shape, ClipShape::RoundedRect { .. }));
     }
 
-    /// Hình clip.
+    /// The clip shape.
     pub fn shape(&self) -> &ClipShape {
         &self.shape
     }
 
-    /// Nội dung bị clip.
+    /// The clipped content.
     pub fn content(&self) -> &DisplayList {
         &self.content
     }
 }
 
-/// Khoá của một [`SegmentPrimitive`]: định danh do lớp UI cấp, ổn định giữa các khung (ADR 0017 QĐ-4:
-/// băm 64 bit của `WidgetId` cộng vai trò). Engine chỉ so bằng/khác để ghép segment của khung này với
-/// segment cùng khoá của khung trước khi tính damage.
+/// The key of a [`SegmentPrimitive`]: an identifier given by the UI layer, stable between frames (ADR 0017, decision 4: a
+/// 64-bit hash of the `WidgetId` plus the role). The engine only compares it for equality, to match a segment of this
+/// frame with the segment of the same key in the previous frame before it computes damage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct SegmentKey(pub u64);
 
-/// Segment: một nhóm lệnh có khoá, nội dung nằm sau `Arc` để dùng lại nguyên giữa các khung mà không
-/// chép (ADR 0017 QĐ-7).
+/// A segment: a group of commands with a key, whose content is behind an `Arc` so that it can be reused as it is between
+/// frames without copying (ADR 0017, decision 7).
 ///
-/// # Ngữ nghĩa vẽ
-/// Segment vẽ ĐÚNG NHƯ các lệnh của `content` đặt tại chỗ: cùng toạ độ, cùng thứ tự, chịu clip của các
-/// nhóm clip bao nó. Segment không tạo clip, không tạo lớp, không đổi toạ độ. Segment lồng được trong
-/// segment, nằm được trong [`ClipGroup`] và trong nội dung viewport, và chứa được `ClipGroup`. Duyệt
-/// list như thể không có segment: [`DisplayList::iter_flat`].
+/// # Drawing semantics
+/// A segment draws EXACTLY like the commands of `content` placed there: same coordinates, same order, under the clip of
+/// the clip groups around it. A segment does not create a clip, does not create a layer and does not change coordinates. A
+/// segment can be nested in a segment, can be in a [`ClipGroup`] and in viewport content, and can contain a `ClipGroup`.
+/// To walk a list as if there were no segments: [`DisplayList::iter_flat`].
 ///
-/// # Damage (ADR 0017 QĐ-8)
-/// Engine so segment với segment cùng khoá của khung trước: cùng con trỏ `Arc` (hoặc nội dung bằng
-/// nhau), cùng vùng clip, cùng vị trí so với các lệnh không thuộc segment của mức, và không đổi thứ tự
-/// so với các segment anh em thì cả nhánh không có damage. Khoá chỉ cần duy nhất trong cùng một mức: các
-/// segment con của cùng một segment (hoặc của gốc list), kể cả những segment nằm trong nhóm clip của mức
-/// đó. Còn khoá trùng trong một mức thì MỌI khung vẽ list đó là toàn khung, kể cả khi dãy khoá không đổi
-/// so với khung trước và khi khoá trùng nằm trong nhánh không đổi (số khoá trùng ở
-/// `FrameStats::duplicate_segment_keys`). Engine báo damage qua `FrameStats` (`full_redraw`,
-/// `damage_rects` sau gộp vùng, `damage_px`, `damage_px_merged`). Mọi khung vẫn được vẽ toàn bộ, trừ
-/// `OffscreenRenderer` bật `OffscreenConfig::with_retained_target`: nó có thể chỉ vẽ lại vùng damage.
+/// # Damage (ADR 0017, decision 8)
+/// The engine compares a segment with the segment of the same key in the previous frame: with the same `Arc` pointer (or
+/// equal content), the same clip area, the same position relative to the commands of the level that are not in a segment,
+/// and no change of order relative to the sibling segments, the whole branch has no damage. A key only needs to be unique
+/// within one level: the child segments of the same segment (or of the list root), including segments that are inside a
+/// clip group of that level. But if a key is duplicated within a level, EVERY frame that draws that list is a full frame,
+/// even when the sequence of keys does not change from the previous frame and even when the duplicate key is in an
+/// unchanged branch (the number of duplicate keys is in `FrameStats::duplicate_segment_keys`). The engine reports damage
+/// through `FrameStats` (`full_redraw`, `damage_rects` after region merging, `damage_px`, `damage_px_merged`). Every frame
+/// is still drawn completely, except by an `OffscreenRenderer` with `OffscreenConfig::with_retained_target` on: it may
+/// redraw only the damaged area.
 ///
-/// # So sánh
-/// Hai segment bằng nhau khi cùng khoá và cùng con trỏ `Arc` hoặc nội dung bằng nhau (`==`). Cùng con trỏ
-/// thì bằng nhau mà không so nội dung, kể cả khi nội dung có `NaN` (khác với so nội dung).
+/// # Comparison
+/// Two segments are equal when they have the same key and the same `Arc` pointer or equal content (`==`). With the same
+/// pointer they are equal without comparing content, also when the content has `NaN` (unlike a content comparison).
 ///
-/// # Độ sâu lồng
-/// Segment là một tầng lồng (tính chung với nhóm clip và viewport). List không bao giờ sâu hơn
-/// [`MAX_SEGMENT_DEPTH`]: phần sâu hơn bị kẹp lúc thêm vào list ([`DisplayList::push`]) và được đếm ở
-/// `Diagnostics::nested_too_deep` mỗi lần vẽ. Chép một segment chỉ chép `Arc`, không chép nội dung.
+/// # Nesting depth
+/// A segment is one nesting level (counted together with clip groups and viewports). A list is never deeper than
+/// [`MAX_SEGMENT_DEPTH`]: the deeper part is clamped when it is added to the list ([`DisplayList::push`]) and is counted
+/// in `Diagnostics::nested_too_deep` at each draw. Copying a segment copies only the `Arc`, not the content.
 ///
 /// ```
 /// use std::sync::Arc;
@@ -788,8 +804,8 @@ pub struct SegmentPrimitive {
 }
 
 impl SegmentPrimitive {
-    /// Segment khoá `key` với nội dung `content` (một `DisplayList` hoặc một `Arc<DisplayList>` dùng
-    /// lại từ khung trước).
+    /// A segment with key `key` and content `content` (a `DisplayList`, or an `Arc<DisplayList>` that is reused from the
+    /// previous frame).
     pub fn new(key: SegmentKey, content: impl Into<Arc<DisplayList>>) -> Self {
         let content = content.into();
         let clip_depths = content.clip_depths();
@@ -800,12 +816,12 @@ impl SegmentPrimitive {
         }
     }
 
-    /// Khoá.
+    /// The key.
     pub fn key(&self) -> SegmentKey {
         self.key
     }
 
-    /// Nội dung.
+    /// The content.
     pub fn content(&self) -> &Arc<DisplayList> {
         &self.content
     }
@@ -818,7 +834,7 @@ impl PartialEq for SegmentPrimitive {
     }
 }
 
-/// Cách lấy mẫu texture khi vẽ ảnh ([`ImagePrimitive::with_sampling`]).
+/// How a texture is sampled when an image is drawn ([`ImagePrimitive::with_sampling`]).
 ///
 /// ```
 /// use pavo_engine::display_list::ImageSampling;
@@ -828,25 +844,28 @@ impl PartialEq for SegmentPrimitive {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum ImageSampling {
-    /// Nội suy hai chiều giữa bốn texel gần nhất.
+    /// Bilinear interpolation between the four nearest texels.
     #[default]
     Linear,
-    /// Lấy đúng một texel, không nội suy. Tâm pixel rơi đúng biên hai texel thì lấy texel bên phải, bên dưới.
+    /// Takes exactly one texel, without interpolation. A pixel centre that falls exactly on the border of two texels takes the
+    /// texel to the right, below.
     Nearest,
 }
 
-/// Ảnh: vẽ một texture của ứng dụng (hay một vùng của nó) vào `rect` (dp), co giãn cho vừa.
+/// An image: draws a texture of the application (or a region of it) into `rect` (dp), scaled to fit.
 ///
-/// Đích theo lưới pixel như [`ViewportPrimitive`]: gốc làm tròn, cỡ làm tròn lên; cạnh ảnh không khử răng cưa. Texture phải
-/// do chính bộ vẽ đang vẽ tạo ra. Mẫu `Linear` không lấy màu ngoài vùng nguồn, nên các sprite sát nhau trong một atlas
-/// không lẫn vào nhau.
+/// The target follows the pixel grid like [`ViewportPrimitive`]: the origin is rounded, the size is rounded up; image
+/// edges are not anti-aliased. The texture must have been created by the renderer that draws it. `Linear` sampling does
+/// not take colour from outside the source region, so sprites that are next to each other in an atlas do not bleed into
+/// each other.
 ///
-/// Ảnh nhìn thấy được mà không vẽ được thì bị bỏ, không làm hỏng khung, và đếm ở `Diagnostics::images_skipped`: texture đã
-/// huỷ, của bộ vẽ khác hay ở trạng thái `Failed`; vùng nguồn không còn texel nào sau khi kẹp vào texture; hoặc thiếu
-/// `ResourceBudget` (đếm thêm `over_budget`, bộ vẽ offscreen trả lỗi). Ảnh không nhìn thấy (đích rỗng hay toạ độ không hữu
-/// hạn, opacity 0, nằm ngoài clip hay ngoài đích) thì không vẽ và không đếm.
+/// A visible image that cannot be drawn is skipped, does not break the frame, and is counted in
+/// `Diagnostics::images_skipped`: the texture was destroyed, belongs to another renderer or is in the `Failed` state; the
+/// source region has no texel left after it is clamped to the texture; or `ResourceBudget` is not enough (this also counts
+/// `over_budget`, and the offscreen renderer returns an error). An image that is not visible (an empty target or
+/// coordinates that are not finite, opacity 0, outside the clip or outside the target) is not drawn and not counted.
 ///
-/// Struct `#[non_exhaustive]`: ngoài crate dựng bằng [`ImagePrimitive::new`] và các hàm `with_*`.
+/// The struct is `#[non_exhaustive]`: outside the crate, build it with [`ImagePrimitive::new`] and the `with_*` functions.
 ///
 /// ```no_run
 /// use pavo_engine::display_list::{ImagePrimitive, ImageSampling};
@@ -864,20 +883,21 @@ pub enum ImageSampling {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct ImagePrimitive {
-    /// Texture cần vẽ.
+    /// The texture to draw.
     pub texture: TextureHandle,
-    /// Đích (dp).
+    /// The target (dp).
     pub rect: Rect,
-    /// Vùng nguồn, kẹp vào texture khi vẽ; `None`: cả texture.
+    /// The source region, clamped to the texture when drawing; `None`: the whole texture.
     pub source: Option<PixelRegion>,
-    /// Cách lấy mẫu.
+    /// How to sample.
     pub sampling: ImageSampling,
-    /// Độ đục, nhân vào màu và alpha của ảnh. Gán thẳng ngoài `[0, 1]` thì bộ vẽ kẹp; NaN thành 0.
+    /// Opacity, multiplied into the colour and alpha of the image. A value outside `[0, 1]` that was assigned directly is
+    /// clamped by the renderer; NaN becomes 0.
     pub opacity: f32,
 }
 
 impl ImagePrimitive {
-    /// Cả `texture` vẽ vào `rect` (dp), lấy mẫu `Linear`, opacity 1.
+    /// The whole `texture` drawn into `rect` (dp), `Linear` sampling, opacity 1.
     pub const fn new(texture: TextureHandle, rect: Rect) -> Self {
         Self {
             texture,
@@ -888,19 +908,19 @@ impl ImagePrimitive {
         }
     }
 
-    /// Chỉ vẽ vùng `source` của texture.
+    /// Draws only the region `source` of the texture.
     pub const fn with_source(mut self, source: PixelRegion) -> Self {
         self.source = Some(source);
         self
     }
 
-    /// Đặt cách lấy mẫu.
+    /// Sets how to sample.
     pub const fn with_sampling(mut self, sampling: ImageSampling) -> Self {
         self.sampling = sampling;
         self
     }
 
-    /// Đặt opacity, kẹp vào `[0, 1]`; NaN thành 0.
+    /// Sets the opacity, clamped to `[0, 1]`; NaN becomes 0.
     pub fn with_opacity(mut self, opacity: f32) -> Self {
         self.opacity = opacity;
         self.opacity = self.effective_opacity();
@@ -917,13 +937,12 @@ impl ImagePrimitive {
     }
 }
 
-/// Một lệnh vẽ.
+/// One draw command.
 ///
-/// `#[non_exhaustive]`: sẽ thêm biến thể (clip, ảnh, path...), nên bên ngoài crate `match` phải có
-/// nhánh `_`.
+/// `#[non_exhaustive]`: more variants may be added, so outside the crate a `match` must have a `_` arm.
 ///
-/// ```compile_fail
-/// // Không có nhánh `_` thì không biên dịch được.
+/// ```compile_fail,E0004
+/// // Lists EVERY variant that exists now without a `_` arm: this does not compile.
 /// use pavo_engine::display_list::Primitive;
 ///
 /// fn kind(p: &Primitive) -> &'static str {
@@ -931,6 +950,13 @@ impl ImagePrimitive {
 ///         Primitive::Rect(_) => "rect",
 ///         Primitive::Text(_) => "text",
 ///         Primitive::Viewport(_) => "viewport",
+///         Primitive::Clip(_) => "clip",
+///         Primitive::Segment(_) => "segment",
+///         Primitive::Path(_) => "path",
+///         Primitive::Image(_) => "image",
+///         Primitive::Quads(_) => "quads",
+/// #       Primitive::Layer(_) => "layer",
+///         Primitive::Scene3d(_) => "3D scene",
 ///     }
 /// }
 /// ```
@@ -951,24 +977,24 @@ impl ImagePrimitive {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum Primitive {
-    /// Hình chữ nhật.
+    /// A rectangle.
     Rect(RectPrimitive),
-    /// Đoạn chữ.
+    /// A piece of text.
     Text(TextPrimitive),
-    /// Viewport nhúng.
+    /// An embedded viewport.
     Viewport(ViewportPrimitive),
-    /// Nhóm clip chứa các lệnh khác.
+    /// A clip group that contains other commands.
     Clip(ClipGroup),
-    /// Nhóm lệnh có khoá (xem [`SegmentPrimitive`]). Mã duyệt list mà muốn thấy mọi lệnh như trước khi
-    /// có segment thì dùng [`DisplayList::iter_flat`].
+    /// A group of commands with a key (see [`SegmentPrimitive`]). Code that walks a list and wants to see every command as
+    /// before segments existed uses [`DisplayList::iter_flat`].
     Segment(SegmentPrimitive),
-    /// Path 2D tô hoặc vẽ nét.
+    /// A filled or stroked 2D path.
     Path(PathPrimitive),
-    /// Ảnh: texture của ứng dụng.
+    /// An image: a texture of the application.
     Image(ImagePrimitive),
     /// A retained group of quads seen through a 2D camera (**Experimental**).
     Quads(QuadGroupPrimitive),
-    /// Lớp (chưa công khai: ngoài crate không dựng được; xem `display_list/layer.rs`).
+    /// A layer (not public yet: it cannot be built outside the crate; see `display_list/layer.rs`).
     #[doc(hidden)]
     Layer(LayerPrimitive),
     /// **Experimental.** A 3D scene in one cell of the frame.
@@ -1088,15 +1114,15 @@ impl Primitive {
     }
 }
 
-/// Danh sách lệnh vẽ theo thứ tự từ dưới lên trên.
+/// A list of draw commands, ordered from bottom to top.
 ///
-/// Vượt giới hạn (ngân sách tài nguyên, cache glyph 4096 mục, atlas) thì phần vượt bị bỏ và được đếm
-/// trong [`crate::Diagnostics`], không im lặng; xem [`TextPrimitive`] và [`crate::ResourceBudget`].
-/// Ứng dụng phải tự đọc Diagnostics để biết cảnh có bị cắt hay không.
+/// When a limit is exceeded (the resource budget, the glyph cache of 4096 entries, the atlas), the excess is skipped and
+/// counted in [`crate::Diagnostics`], not silently; see [`TextPrimitive`] and [`crate::ResourceBudget`]. The application
+/// must read Diagnostics itself to know whether the scene was cut.
 ///
-/// Độ sâu lồng (segment, nhóm clip, viewport tính chung) không bao giờ vượt [`MAX_SEGMENT_DEPTH`]: phần
-/// sâu hơn bị kẹp lúc thêm vào list ([`DisplayList::push`]). Vì vậy chép (`Clone`), in (`Debug`), vẽ và
-/// tính damage đệ quy không quá trần đó; huỷ và so sánh (`==`) không đệ quy.
+/// The nesting depth (segments, clip groups and viewports together) never exceeds [`MAX_SEGMENT_DEPTH`]: the deeper part
+/// is clamped when it is added to the list ([`DisplayList::push`]). So copying (`Clone`), printing (`Debug`), drawing and
+/// computing damage recurse no deeper than that limit; drop and comparison (`==`) are not recursive.
 #[derive(Debug, Clone, Default)]
 pub struct DisplayList {
     primitives: Vec<Primitive>,
@@ -1117,9 +1143,10 @@ pub struct DisplayList {
 }
 
 impl Drop for DisplayList {
-    /// Huỷ bằng ngăn xếp tự quản thay vì đệ quy: nội dung lồng mà list này giữ ref cuối (segment hay lớp có
-    /// `Arc` không còn ai giữ, nhóm clip, viewport) được dời lên ngăn xếp rồi huỷ từng lệnh, nên huỷ list lồng
-    /// sâu bất kỳ không tràn stack. List không có nội dung lồng (thường gặp) huỷ như `Vec` thường.
+    /// Drops with its own stack instead of recursion: nested content that this list holds the last reference to (a segment or
+    /// layer whose `Arc` nobody else holds, a clip group, a viewport) is moved onto a stack and then dropped one command at a
+    /// time, so dropping a list nested to any depth does not overflow the stack. A list without nested content (the common
+    /// case) is dropped like a normal `Vec`.
     fn drop(&mut self) {
         if self.primitives.iter().all(|p| p.nested().is_none()) {
             return;
@@ -1147,10 +1174,10 @@ impl Drop for DisplayList {
 }
 
 impl PartialEq for DisplayList {
-    /// So từng lệnh theo thứ tự, như `derive(PartialEq)` (segment: cùng khoá và cùng con trỏ `Arc` hoặc
-    /// nội dung bằng nhau; lớp: cùng tham số và cùng con trỏ `Arc` hoặc nội dung bằng nhau; nhóm clip,
-    /// viewport: so cả nội dung), nhưng đi vào nội dung lồng bằng ngăn xếp
-    /// tự quản thay vì đệ quy, nên so list lồng sâu bất kỳ không tràn stack.
+    /// Compares command by command in order, like `derive(PartialEq)` (segment: same key and same `Arc` pointer or equal
+    /// content; layer: same parameters and same `Arc` pointer or equal content; clip group, viewport: the content is compared
+    /// too), but goes into nested content with its own stack instead of recursion, so comparing lists nested to any depth does
+    /// not overflow the stack.
     fn eq(&self, other: &Self) -> bool {
         let mut pending: Vec<(&[Primitive], &[Primitive])> =
             vec![(&self.primitives, &other.primitives)];
@@ -1211,16 +1238,16 @@ impl PartialEq for DisplayList {
 }
 
 impl DisplayList {
-    /// Danh sách rỗng.
+    /// An empty list.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Thêm một lệnh vẽ lên trên cùng.
+    /// Adds a draw command on top.
     ///
-    /// Đường DUY NHẤT thêm lệnh vào list (mọi `push_*` gọi nó). Nếu lệnh là lệnh lồng làm list sâu hơn
-    /// [`MAX_SEGMENT_DEPTH`] thì các lệnh lồng bên trong nó nằm sâu hơn trần bị bỏ (kẹp, xem hằng đó);
-    /// phần còn lại thêm như thường.
+    /// The ONLY way to add a command to a list (every `push_*` calls it). If the command is a nested command that makes the
+    /// list deeper than [`MAX_SEGMENT_DEPTH`], the nested commands inside it that are deeper than the limit are removed
+    /// (clamped, see that constant); the rest is added as usual.
     pub fn push(&mut self, mut primitive: Primitive) {
         let clamp = primitive.nesting() > MAX_SEGMENT_DEPTH;
         #[cfg(test)]
@@ -1249,22 +1276,22 @@ impl DisplayList {
         self.primitives.push(primitive);
     }
 
-    /// Thêm một hình chữ nhật lên trên cùng.
+    /// Adds a rectangle on top.
     pub fn push_rect(&mut self, rect: RectPrimitive) {
         self.push(Primitive::Rect(rect));
     }
 
-    /// Thêm một đoạn chữ lên trên cùng.
+    /// Adds a piece of text on top.
     pub fn push_text(&mut self, text: TextPrimitive) {
         self.push(Primitive::Text(text));
     }
 
-    /// Thêm một path lên trên cùng.
+    /// Adds a path on top.
     pub fn push_path(&mut self, path: PathPrimitive) {
         self.push(Primitive::Path(path));
     }
 
-    /// Thêm một ảnh lên trên cùng.
+    /// Adds an image on top.
     ///
     /// ```no_run
     /// use pavo_engine::display_list::{DisplayList, ImagePrimitive};
@@ -1294,17 +1321,17 @@ impl DisplayList {
         self.push(Primitive::Quads(quads));
     }
 
-    /// Thêm một viewport lên trên cùng.
+    /// Adds a viewport on top.
     pub fn push_viewport(&mut self, viewport: ViewportPrimitive) {
         self.push(Primitive::Viewport(viewport));
     }
 
-    /// Thêm một nhóm clip lên trên cùng.
+    /// Adds a clip group on top.
     pub fn push_clip(&mut self, clip: ClipGroup) {
         self.push(Primitive::Clip(clip));
     }
 
-    /// Thêm một segment lên trên cùng.
+    /// Adds a segment on top.
     pub fn push_segment(&mut self, segment: SegmentPrimitive) {
         #[cfg(test)]
         if depth_mutated(DepthMutation::SegmentBypassesPush) {
@@ -1314,8 +1341,8 @@ impl DisplayList {
         self.push(Primitive::Segment(segment));
     }
 
-    /// Độ sâu lồng của list: độ sâu lớn nhất của các lệnh lồng (segment, nhóm clip, viewport tính chung)
-    /// trong nó, 0 nếu không có. Luôn `<= MAX_SEGMENT_DEPTH` (xem [`MAX_SEGMENT_DEPTH`]).
+    /// The nesting depth of the list: the largest depth of the nested commands (segments, clip groups and viewports together)
+    /// in it, 0 if there is none. Always `<= MAX_SEGMENT_DEPTH` (see [`MAX_SEGMENT_DEPTH`]).
     pub fn depth(&self) -> usize {
         self.depth
     }
@@ -1421,18 +1448,18 @@ impl DisplayList {
         false
     }
 
-    /// Duyệt các lệnh theo thứ tự vẽ, đúng như đã thêm (segment trả về nguyên khối, không đi vào).
+    /// Walks the commands in drawing order, exactly as they were added (a segment is returned as a whole, not entered).
     pub fn iter(&self) -> impl Iterator<Item = &Primitive> {
         self.primitives.iter()
     }
 
-    /// Duyệt các lệnh theo thứ tự vẽ, đi XUYÊN mọi [`Primitive::Segment`] (kể cả lồng nhau) như thể nội
-    /// dung segment nằm tại chỗ: không bao giờ trả `Segment`.
+    /// Walks the commands in drawing order, going THROUGH every [`Primitive::Segment`] (also nested ones) as if the segment
+    /// content were placed there: it never returns a `Segment`.
     ///
-    /// Giữ ngữ nghĩa clip: [`Primitive::Clip`] và [`Primitive::Viewport`] được trả NGUYÊN KHỐI, không đi
-    /// vào nội dung của chúng, nên lệnh bên trong một nhóm clip vẫn chỉ thấy được qua nhóm đó. Mã duyệt
-    /// sâu (vd. bộ dump golden) gọi `iter_flat` trên `content()` của nhóm clip/viewport. Nội dung của
-    /// chúng có thể chứa segment.
+    /// It keeps the clip semantics: [`Primitive::Clip`] and [`Primitive::Viewport`] are returned as a WHOLE, their content is
+    /// not entered, so a command inside a clip group is still visible only through that group. Code that walks deeper (for
+    /// example the golden dumper) calls `iter_flat` on the `content()` of a clip group/viewport. Their content can contain
+    /// segments.
     ///
     /// ```
     /// use pavo_engine::display_list::{
@@ -1495,17 +1522,17 @@ impl DisplayList {
         skeleton
     }
 
-    /// Số lệnh.
+    /// The number of commands.
     pub fn len(&self) -> usize {
         self.primitives.len()
     }
 
-    /// Không có lệnh nào.
+    /// Whether there is no command.
     pub fn is_empty(&self) -> bool {
         self.primitives.is_empty()
     }
 
-    /// Xoá hết lệnh.
+    /// Removes all commands.
     pub fn clear(&mut self) {
         self.primitives.clear();
         self.depth = 0;

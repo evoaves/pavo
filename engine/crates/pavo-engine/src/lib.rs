@@ -1,43 +1,47 @@
-//! Pavo Engine: nền tảng runtime và đồ họa dùng chung.
+//! Pavo Engine: the shared runtime and graphics foundation.
 //!
-//! Engine không biết gì về widget hay UI; `pavo-ui` phụ thuộc vào crate này, không ngược lại.
-//! Mọi toạ độ ở đây là đơn vị logic (dp); đổi sang pixel vật lý chỉ ở ranh giới platform/renderer.
+//! The engine knows nothing about widgets or UI; `pavo-ui` depends on this crate, not the other way round.
+//! All coordinates here are logical units (dp); they are converted to physical pixels only at the platform/renderer
+//! boundary.
 //!
-//! # Trạng thái
+//! # Status
 //!
-//! Phiên bản 1.1.0. Từ 1.0 API theo Semantic Versioning; chưa phát hành lên crates.io (`publish = false`).
-//! Giới hạn đã biết và mức đã kiểm: `docs/RELEASE_NOTES.md`.
+//! Version 1.1.1. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
+//! Known limits and how far they have been checked: `docs/RELEASE_NOTES.md`.
 //!
-//! # Bản đồ module
+//! # Module map
 //!
-//! - [`platform`]: cửa sổ và vòng lặp sự kiện (`App`, `Context`, `PlatformEvent`, `platform::run`); icon khay ở
-//!   `platform::tray` (cờ `tray`).
-//! - [`headless`]: chạy cùng một `App` không cửa sổ, có thể bằng thời gian ảo.
-//! - [`offscreen`]: vẽ display list ra ảnh RGBA (`OffscreenRenderer`, `Image`).
-//! - [`display_list`]: dữ liệu mô tả những gì cần vẽ (rect, chữ, viewport, clip).
-//! - [`geometry`]: `Point`, `Size`, `Rect`, `Color` theo dp.
-//! - [`text`]: đo và dàn chữ (`TextSystem`, `TextStyle`).
-//! - [`text_index`]: đổi chỉ số giữa byte, ký tự, grapheme và UTF-16.
-//! - [`memory`]: sổ cái bộ nhớ cache dùng chung (`MemoryLedger`, hồ sơ, áp lực, hạn mức theo loại).
-//! - [`profile`]: số đo mỗi lần thử khung (`FrameStats`), mức đo (`ProfileLevel`) và bảng p50/p95/p99
-//!   (`FrameReport`).
-//! - [`graphics`]: phần CPU của đồ họa 2D (giải mã ảnh, path, gradient). Path vẽ qua display list bằng
-//!   `Primitive::Path`, gradient bằng `with_paint` của `RectPrimitive` hay `PathPrimitive`; texture của ứng dụng vẽ
-//!   bằng `Primitive::Image`. Lựa chọn khử răng cưa nhiều mẫu của bộ vẽ: [`graphics::msaa::Msaa`].
-//! - [`scheduler`]: hẹn giờ và `Proxy` để luồng nền đánh thức vòng lặp.
-//! - [`time`]: đồng hồ của vòng lặp và kiểu [`time::Instant`] dùng chung cho mọi host (native là
-//!   `std::time::Instant`, wasm32 là `web_time::Instant`; ADR 0018 QĐ-2).
-//! - [`input`]: kiểu input thô (phím, chuột, cuộn).
-//! - [`accessibility`]: cây trợ năng cho trình đọc màn hình (`AccessTree`, `Context::set_accessibility_tree`; ADR 0021).
-//! - [`clipboard`]: lỗi và giới hạn của clipboard (`Context::set_clipboard_text`, `Context::request_clipboard_text`,
-//!   `Context::request_clipboard_files`, `Context::request_clipboard_image`).
-//! - `file_dialog` (Cargo feature `file-dialog`): hộp thoại chọn tệp của hệ điều hành (`Context::open_file_dialog`).
-//! - [`Error`]: lỗi chung của engine.
+//! - [`platform`]: windows and the event loop (`App`, `Context`, `PlatformEvent`, `platform::run`); the tray icon is in
+//!   `platform::tray` (feature `tray`).
+//! - [`headless`]: runs the same `App` without a window, optionally in virtual time.
+//! - [`offscreen`]: renders a display list to an RGBA image (`OffscreenRenderer`, `Image`).
+//! - [`display_list`]: the data that describes what to draw (rect, text, path, image, clip, segment, viewport...).
+//! - [`geometry`]: `Point`, `Size`, `Rect`, `Color` in dp.
+//! - [`text`]: text measuring and layout (`TextSystem`, `TextStyle`).
+//! - [`text_index`]: converts indices between bytes, characters, graphemes and UTF-16.
+//! - [`memory`]: the shared ledger of cache memory (`MemoryLedger`, profiles, pressure, quotas by kind).
+//! - [`profile`]: numbers of each frame attempt (`FrameStats`), the measuring level (`ProfileLevel`) and the
+//!   p50/p95/p99 table (`FrameReport`).
+//! - [`graphics`]: the CPU part of 2D graphics (image decoding, path, gradient). Paths are drawn through the display
+//!   list with `Primitive::Path`, gradients with `with_paint` of `RectPrimitive` or `PathPrimitive`; textures of the
+//!   application are drawn with `Primitive::Image`. The multisample antialiasing choice of the renderer:
+//!   [`graphics::msaa::Msaa`].
+//! - [`scheduler`]: timers and the `Proxy` that lets a background thread wake the loop.
+//! - [`time`]: the clock of the loop and the [`time::Instant`] type shared by every host (native is
+//!   `std::time::Instant`, wasm32 is `web_time::Instant`; ADR 0018, decision 2).
+//! - [`input`]: raw input types (keys, mouse, scroll).
+//! - [`accessibility`]: the accessibility tree for screen readers (`AccessTree`, `Context::set_accessibility_tree`;
+//!   ADR 0021).
+//! - [`clipboard`]: errors and limits of the clipboard (`Context::set_clipboard_text`,
+//!   `Context::request_clipboard_text`, `Context::request_clipboard_files`, `Context::request_clipboard_image`).
+//! - `file_dialog` (Cargo feature `file-dialog`): the file selection dialogs of the operating system
+//!   (`Context::open_file_dialog`).
+//! - [`Error`]: the common error of the engine.
 //!
-//! # Bắt đầu nhanh
+//! # Quick start
 //!
-//! Ứng dụng cửa sổ: nhận sự kiện trong `App::event`, chỉ vẽ khi có `RedrawRequested`. `PlatformEvent`
-//! là `#[non_exhaustive]` nên `match` phải có nhánh `_`.
+//! A windowed application: receive events in `App::event`, draw only on `RedrawRequested`. `PlatformEvent`
+//! is `#[non_exhaustive]`, so a `match` needs a `_` arm.
 //!
 //! ```no_run
 //! use pavo_engine::display_list::{DisplayList, RectPrimitive};
@@ -75,10 +79,11 @@
 //! }
 //! ```
 //!
-//! Không cửa sổ: [`headless::run`] chạy cùng loại `App` bằng thời gian ảo và đưa mỗi khung cho một
-//! hàm gọi lại. Cần adapter GPU chỉ khi app có vẽ hoặc tạo texture (renderer tạo lười ở khung đầu có vẽ hoặc lần
-//! tạo texture đầu; máy không có adapter thì trả [`Error::NoAdapter`] lúc đó). Font hệ thống thì cần ngay lúc khởi tạo: máy không có
-//! font thì trả [`Error::Font`], kể cả app không vẽ.
+//! Without a window: [`headless::run`] runs the same kind of `App` in virtual time and gives each frame to a callback.
+//! A GPU adapter is only needed when the app draws or creates textures (the renderer is created lazily at the first
+//! frame that draws or at the first texture creation; a machine without an adapter returns [`Error::NoAdapter`] then).
+//! System fonts, however, are needed at start: a machine without fonts returns [`Error::Font`], even for an app that
+//! does not draw.
 //!
 //! ```no_run
 //! use std::time::Duration;
@@ -122,7 +127,7 @@
 //! }
 //! ```
 //!
-//! Dựng display list là dữ liệu thuần, không cần GPU:
+//! Building a display list is pure data, no GPU needed:
 //!
 //! ```
 //! use pavo_engine::display_list::{DisplayList, RectPrimitive};
@@ -139,16 +144,17 @@
 //! assert_eq!(list.len(), 1);
 //! ```
 //!
-//! # Ví dụ
+//! # Examples
 //!
-//! Trong `crates/pavo-engine/examples/`:
+//! In `crates/pavo-engine/examples/`:
 //!
-//! - `runtime_headless.rs`: ô vuông dịch bằng thời gian ảo, ghi PNG, so với ảnh dựng trực tiếp
+//! - `runtime_headless.rs`: a square moves in virtual time, PNGs are written and compared with an image built directly
 //!   (`cargo run -p pavo-engine --example runtime_headless -- --software --check`).
-//! - `runtime_window.rs`: cửa sổ được luồng nền đánh thức và hẹn khung
-//!   (`cargo run -p pavo-engine --example runtime_window`; cần màn hình).
-//! - `runtime_animation.rs`: ô vuông chạy ngang trong 3 giây ở chế độ `OnDemand`, hết thời lượng thì
-//!   dừng hẹn khung (`cargo run -p pavo-engine --example runtime_animation`; cần màn hình).
+//! - `runtime_window.rs`: a window woken by a background thread and scheduling frames
+//!   (`cargo run -p pavo-engine --example runtime_window`; needs a screen).
+//! - `runtime_animation.rs`: a square moves across for 3 seconds in `OnDemand` mode and stops scheduling frames when
+//!   the time is over (`cargo run -p pavo-engine --example runtime_animation`; needs a screen).
+//!
 
 // `unsafe` (ADR 0024 QĐ-3): chỉ bản Windows bật cờ `tray` ở mức `deny` của workspace, để một module được nới; mọi bản khác
 // cấm tuyệt đối. `tools/check_boundaries.py` so nguyên văn dòng này.

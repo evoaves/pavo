@@ -82,10 +82,10 @@ pub(crate) fn app_id_problem(id: &str) -> Option<String> {
     })
 }
 
-/// Cấu hình cửa sổ.
+/// Window configuration.
 ///
-/// `#[non_exhaustive]`: bên ngoài crate không dựng bằng struct literal (kể cả `..mặc định`); dùng
-/// `WindowConfig::new(title, size)`, để thêm trường sau này không làm hỏng mã dùng.
+/// `#[non_exhaustive]`: outside the crate it cannot be built with a struct literal (not even with `..default`); use
+/// `WindowConfig::new(title, size)`, so that adding a field later does not break the code that uses it.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::platform::WindowConfig;
@@ -97,19 +97,21 @@ pub(crate) fn app_id_problem(id: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct WindowConfig {
-    /// Tiêu đề cửa sổ.
+    /// The window title.
     pub title: String,
-    /// Kích thước vùng client ban đầu (dp). Xem [`WindowConfig::with_size`].
+    /// The initial size of the client area (dp). See [`WindowConfig::with_size`].
     pub size: Size,
-    /// Số mẫu mỗi pixel khi vẽ cửa sổ. Mặc định `Msaa::Off`. Xem [`WindowConfig::with_msaa`].
+    /// The number of samples per pixel when the window is drawn. The default is `Msaa::Off`. See
+    /// [`WindowConfig::with_msaa`].
     pub msaa: Msaa,
-    /// Ai vẽ khung cửa sổ. Mặc định `WindowFrame::System`. Xem [`WindowConfig::with_frame`].
+    /// Who draws the window frame. The default is `WindowFrame::System`. See [`WindowConfig::with_frame`].
     pub frame: WindowFrame,
-    /// Cỡ vùng client nhỏ nhất (dp) mà người dùng kéo tới được. Mặc định `None`. Xem [`WindowConfig::with_min_size`].
+    /// The smallest client area size (dp) that the user can resize to. The default is `None`. See
+    /// [`WindowConfig::with_min_size`].
     pub min_size: Option<Size>,
-    /// Người dùng đổi cỡ được cửa sổ. Mặc định `true`. Xem [`WindowConfig::with_resizable`].
+    /// Whether the user can resize the window. The default is `true`. See [`WindowConfig::with_resizable`].
     pub resizable: bool,
-    /// Biểu tượng cửa sổ. Mặc định `None`: hệ điều hành tự chọn. Xem [`WindowConfig::with_icon`].
+    /// The window icon. The default is `None`: the operating system chooses. See [`WindowConfig::with_icon`].
     pub icon: Option<DecodedImage>,
     /// Whether two fingers produce [`PlatformEvent::Pinch`]. Default `false`. See [`WindowConfig::with_pinch`].
     pub pinch: bool,
@@ -122,7 +124,7 @@ pub struct WindowConfig {
 }
 
 impl WindowConfig {
-    /// Cấu hình cửa sổ với tiêu đề và kích thước vùng client ban đầu (dp).
+    /// A window configuration with a title and the initial size of the client area (dp).
     ///
     /// ```
     /// use pavo_engine::geometry::Size;
@@ -150,14 +152,14 @@ impl WindowConfig {
         }
     }
 
-    /// Đổi tiêu đề cửa sổ.
+    /// Changes the window title.
     #[must_use]
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
         self.title = title.into();
         self
     }
 
-    /// Đổi kích thước vùng client ban đầu (dp).
+    /// Changes the initial size of the client area (dp).
     ///
     /// `platform::run` returns [`Error::InvalidSize`] before opening the window if a side is negative or not finite, on every
     /// platform.
@@ -167,10 +169,11 @@ impl WindowConfig {
         self
     }
 
-    /// Đặt số mẫu mỗi pixel (MSAA) cho mọi khung của cửa sổ. [`Msaa::X4`] và [`Msaa::Auto`] cần adapter vẽ được 4 mẫu và
-    /// resolve ở định dạng THẬT của bề mặt cửa sổ (định dạng mà bề mặt chọn, có thể khác định dạng của `OffscreenConfig`):
-    /// không thì `platform::run` trả [`crate::Error::Unsupported`] nêu tên adapter và định dạng, không lùi âm thầm về `Off`.
-    /// Giao diện thường không cần `X4` (xem [`Msaa`]).
+    /// Sets the number of samples per pixel (MSAA) for every frame of the window. [`Msaa::X4`] and [`Msaa::Auto`] need
+    /// an adapter that can draw 4 samples and resolve in the REAL format of the window surface (the format the surface
+    /// picks, which may differ from the format of `OffscreenConfig`): otherwise `platform::run` returns
+    /// [`crate::Error::Unsupported`] naming the adapter and the format; it does not silently fall back to `Off`. An
+    /// ordinary interface does not need `X4` (see [`Msaa`]).
     ///
     /// ```
     /// use pavo_engine::geometry::Size;
@@ -187,7 +190,7 @@ impl WindowConfig {
         self
     }
 
-    /// Chọn ai vẽ khung cửa sổ (xem [`WindowFrame`]). **Experimental.**
+    /// Chooses who draws the window frame (see [`WindowFrame`]). **Experimental.**
     ///
     /// ```
     /// use pavo_engine::geometry::Size;
@@ -203,14 +206,15 @@ impl WindowConfig {
         self
     }
 
-    /// Đặt cỡ vùng client nhỏ nhất (dp) mà người dùng kéo tới được. **Experimental.**
+    /// Sets the smallest client area size (dp) that the user can resize to. **Experimental.**
     ///
-    /// Cạnh 0 là không giới hạn chiều đó. Lớn hơn [`size`](Self::size) thì cửa sổ mở ở cỡ nhỏ nhất (xét từng chiều). Cạnh âm
-    /// hoặc không hữu hạn thì `platform::run` trả [`Error::InvalidSize`] trước khi mở cửa sổ.
+    /// A side of 0 means no limit in that direction. If it is larger than [`size`](Self::size), the window opens at the
+    /// smallest size (each direction on its own). A side that is negative or not finite makes `platform::run` return
+    /// [`Error::InvalidSize`] before the window is opened.
     ///
-    /// Áp cho cả hai kiểu [`WindowFrame`]. Đây là giới hạn cho người dùng, không phải lời hứa: `Resized` vẫn có thể nhỏ hơn (cửa
-    /// sổ thu nhỏ, trình xếp ô của Linux). Chỉ có tác dụng trên desktop: Android và iOS phủ màn hình, trên web trang quyết
-    /// định cỡ canvas.
+    /// It applies to both kinds of [`WindowFrame`]. This is a limit for the user, not a promise: `Resized` may still be
+    /// smaller (a minimized window, a tiling window manager on Linux). It only has an effect on desktop: Android and
+    /// iOS cover the screen, and on the web the page decides the size of the canvas.
     ///
     /// ```
     /// use pavo_engine::geometry::Size;
@@ -227,13 +231,15 @@ impl WindowConfig {
         self
     }
 
-    /// Cho hoặc không cho người dùng đổi cỡ cửa sổ. **Experimental.**
+    /// Allows or forbids the user to resize the window. **Experimental.**
     ///
-    /// `false` thì cũng không phóng to được: nút phóng to bị tắt, `WindowCommand::Maximize` bị bỏ qua và `ToggleMaximize` chỉ
-    /// còn bỏ phóng to. Với [`WindowFrame::Custom`], engine bỏ dải đổi cỡ ở mép, nên chuột ở mép thuộc về ứng dụng. Cỡ vẫn có
-    /// thể đổi khi cửa sổ sang màn hình khác tỷ lệ.
+    /// With `false` it cannot be maximized either: the maximize button is disabled, `WindowCommand::Maximize` is
+    /// ignored and `ToggleMaximize` can only leave the maximized state. With [`WindowFrame::Custom`], the engine drops
+    /// the resize band at the edges, so the mouse at the edges belongs to the application. The size can still change
+    /// when the window moves to a screen with a different scale factor.
     ///
-    /// Chỉ có tác dụng trên desktop. Linux: trình quản lý cửa sổ Xfwm4 vẫn cho đổi cỡ cửa sổ có khung hệ thống.
+    /// It only has an effect on desktop. Linux: the Xfwm4 window manager still lets the user resize a window that has a
+    /// system frame.
     ///
     /// ```
     /// use pavo_engine::geometry::Size;
@@ -249,13 +255,15 @@ impl WindowConfig {
         self
     }
 
-    /// Đặt biểu tượng cửa sổ từ một ảnh đã giải mã. **Experimental.**
+    /// Sets the window icon from a decoded image. **Experimental.**
     ///
-    /// Ảnh phải vuông, cạnh từ 16 đến 256 pixel; sai thì `platform::run` trả [`Error::InvalidSize`] trước khi mở cửa sổ. Hệ
-    /// thống tự thu phóng một ảnh này cho mọi chỗ, nên ảnh lớn (vd. 256) nét hơn ở màn hình tỷ lệ cao.
+    /// The image must be square, with a side from 16 to 256 pixels; otherwise `platform::run` returns
+    /// [`Error::InvalidSize`] before the window is opened. The system scales this one image for every place, so a large
+    /// image (for example 256) is sharper on a screen with a high scale factor.
     ///
-    /// Có tác dụng trên Windows (thanh tiêu đề, thanh tác vụ, Alt+Tab) và Linux X11 (tuỳ trình quản lý cửa sổ). macOS lấy biểu
-    /// tượng từ gói ứng dụng, Wayland từ tệp `.desktop`, web từ favicon của trang: ở đó, và trên di động, ảnh bị bỏ qua.
+    /// It has an effect on Windows (title bar, taskbar, Alt+Tab) and Linux X11 (depending on the window manager). macOS
+    /// takes the icon from the application bundle, Wayland from the `.desktop` file, web from the favicon of the page:
+    /// there, and on mobile, the image is ignored.
     ///
     /// ```
     /// use pavo_engine::geometry::Size;
@@ -401,25 +409,31 @@ impl WindowConfig {
     }
 }
 
-/// Sự kiện nền tảng, theo kiểu của Pavo.
+/// A platform event, in Pavo's own types.
 ///
-/// Enum này sẽ còn được thêm biến thể (đã có `Woken`, `Timer`), nên bên ngoài crate `match` phải có
-/// nhánh `_`; thêm biến thể mới không phải thay đổi phá vỡ.
+/// More variants will be added to this enum, so outside the crate a `match`
+/// needs a `_` arm; adding a variant is not a breaking change.
 ///
-/// ```compile_fail
-/// // Liệt kê MỌI biến thể hiện có mà không có nhánh `_`: phải KHÔNG biên dịch được (enum là
-/// // `#[non_exhaustive]`), nếu không thì thêm biến thể sẽ làm vỡ mã của người dùng crate.
+/// ```compile_fail,E0004
+/// // Lists EVERY variant that exists now without a `_` arm: this must NOT compile (the enum is
+/// // `#[non_exhaustive]`), otherwise adding a variant would break the code of users of the crate.
 /// use pavo_engine::platform::PlatformEvent;
 ///
 /// fn handle(event: PlatformEvent) {
 ///     match event {
 ///         PlatformEvent::CloseRequested => {}
 ///         PlatformEvent::Resized { .. } => {}
+///         PlatformEvent::SafeAreaChanged { .. } => {}
+///         PlatformEvent::SystemThemeChanged { .. } => {}
 ///         PlatformEvent::RedrawRequested => {}
 ///         PlatformEvent::PointerMoved { .. } => {}
 ///         PlatformEvent::PointerLeft => {}
 ///         PlatformEvent::PointerButton { .. } => {}
 ///         PlatformEvent::Scroll { .. } => {}
+///         PlatformEvent::Pinch { .. } => {}
+///         PlatformEvent::FilesHovered { .. } => {}
+///         PlatformEvent::FilesDropped { .. } => {}
+///         PlatformEvent::FilesHoverCancelled => {}
 ///         PlatformEvent::Key { .. } => {}
 ///         PlatformEvent::TextInput(_) => {}
 ///         PlatformEvent::ImeEnabled => {}
@@ -427,11 +441,26 @@ impl WindowConfig {
 ///         PlatformEvent::ImePreedit { .. } => {}
 ///         PlatformEvent::ModifiersChanged(_) => {}
 ///         PlatformEvent::FocusChanged(_) => {}
+///         PlatformEvent::Woken => {}
+///         PlatformEvent::Timer(_) => {}
+///         PlatformEvent::Frame(_) => {}
+///         PlatformEvent::MemoryPressure(_) => {}
+///         PlatformEvent::ClipboardText(_) => {}
+///         PlatformEvent::ClipboardFiles(_) => {}
+///         PlatformEvent::ClipboardImage(_) => {}
+/// #       #[cfg(feature = "file-dialog")]
+///         PlatformEvent::FileDialogClosed(_) => {}
+///         PlatformEvent::MaximizedChanged(_) => {}
+///         PlatformEvent::TextureStatus { .. } => {}
+///         PlatformEvent::GpuRestored => {}
+///         PlatformEvent::GpuUnavailable(_) => {}
+///         PlatformEvent::AccessibilityRequested => {}
+///         PlatformEvent::AccessibilityAction { .. } => {}
 ///     }
 /// }
 /// ```
 ///
-/// Cách viết đúng: luôn có nhánh `_`.
+/// The right way: always have a `_` arm.
 ///
 /// ```
 /// use pavo_engine::platform::PlatformEvent;
@@ -447,9 +476,9 @@ impl WindowConfig {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub enum PlatformEvent {
-    /// Người dùng yêu cầu đóng cửa sổ.
+    /// The user asks to close the window.
     CloseRequested,
-    /// Kích thước (dp) hoặc hệ số DPI đổi.
+    /// The size (dp) or the DPI scale factor changed.
     ///
     /// The variant is `#[non_exhaustive]`: outside the crate, build it with [`PlatformEvent::resized`] and end patterns with
     /// `..`, so that a later field does not break your code.
@@ -462,16 +491,17 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     Resized {
-        /// Kích thước vùng client mới (dp).
+        /// The new size of the client area (dp).
         size: Size,
-        /// Số pixel vật lý trên một dp.
+        /// The number of physical pixels per dp.
         scale_factor: f32,
     },
-    /// **Experimental.** Vùng an toàn đổi, vd. khi xoay máy. Cùng giá trị với [`Context::safe_area_insets`], xem ý nghĩa và giới hạn
-    /// ở đó.
+    /// **Experimental.** The safe area changed, for example when the device is rotated. The same value as
+    /// [`Context::safe_area_insets`], see the meaning and the limits there.
     ///
-    /// Chỉ phát khi giá trị khác lần báo trước (mốc đầu là [`EdgeInsets::ZERO`]), sau `Resized` nếu cả hai cùng đổi. Không tự gây
-    /// khung mới: bố cục lại rồi gọi [`Context::request_redraw`]. Desktop và web không phát; headless phát theo kịch bản.
+    /// Sent only when the value differs from the one reported before (the first baseline is [`EdgeInsets::ZERO`]),
+    /// after `Resized` if both changed. It causes no new frame by itself: lay out again and call
+    /// [`Context::request_redraw`]. Desktop and web do not send it; headless sends it as the script says.
     ///
     /// ```
     /// use pavo_engine::geometry::EdgeInsets;
@@ -501,14 +531,15 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     SafeAreaChanged {
-        /// Lề mới (dp).
+        /// The new insets (dp).
         insets: EdgeInsets,
     },
-    /// **Experimental.** Người dùng đổi chế độ sáng/tối của hệ điều hành. Cùng giá trị với [`Context::system_theme`], xem nền tảng
-    /// nào hỗ trợ ở đó.
+    /// **Experimental.** The user changed the light/dark mode of the operating system. The same value as
+    /// [`Context::system_theme`], see there which platforms support it.
     ///
-    /// Chỉ phát khi giá trị khác giá trị đang có; giá trị lúc mở cửa sổ đọc từ `Context`, không có sự kiện riêng. Engine không tự
-    /// đổi màu và không tự gây khung mới: đổi bảng màu rồi gọi [`Context::request_redraw`]. Headless phát theo kịch bản.
+    /// Sent only when the value differs from the current one; the value when the window opens is read from `Context`,
+    /// there is no separate event. The engine changes no colour and causes no new frame by itself: change the palette
+    /// and then call [`Context::request_redraw`]. Headless sends it as the script says.
     ///
     /// ```
     /// use pavo_engine::platform::{App, Context, PlatformEvent, SystemTheme};
@@ -519,7 +550,7 @@ pub enum PlatformEvent {
     /// impl App for Page {
     ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
     ///         if let PlatformEvent::Resized { .. } | PlatformEvent::SystemThemeChanged { .. } = event {
-    ///             // `None`: hệ thống không cho biết, ứng dụng này chọn nền sáng.
+    ///             // `None`: the system does not say, this application picks a light background.
     ///             self.dark = ctx.system_theme() == Some(SystemTheme::Dark);
     ///             ctx.request_redraw();
     ///         }
@@ -537,12 +568,12 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     SystemThemeChanged {
-        /// Chế độ mới.
+        /// The new mode.
         theme: SystemTheme,
     },
-    /// Cần vẽ khung mới.
+    /// A new frame has to be drawn.
     RedrawRequested,
-    /// Con trỏ chuột di chuyển trong cửa sổ.
+    /// The mouse pointer moved inside the window.
     ///
     /// The variant is `#[non_exhaustive]`: outside the crate, build it with [`PlatformEvent::pointer_moved`] and end patterns with
     /// `..`, so that a later field does not break your code.
@@ -555,12 +586,12 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     PointerMoved {
-        /// Vị trí (dp).
+        /// Position (dp).
         position: Point,
     },
-    /// Con trỏ chuột rời cửa sổ.
+    /// The mouse pointer left the window.
     PointerLeft,
-    /// Nhấn hoặc nhả nút chuột.
+    /// A mouse button was pressed or released.
     ///
     /// The variant is `#[non_exhaustive]`: outside the crate, build it with [`PlatformEvent::pointer_button`] and end patterns with
     /// `..`, so that a later field does not break your code.
@@ -578,14 +609,14 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     PointerButton {
-        /// Nút.
+        /// The button.
         button: PointerButton,
-        /// Nhấn hay nhả.
+        /// Pressed or released.
         state: ButtonState,
-        /// Vị trí con trỏ lúc đó (dp); gốc (0, 0) nếu chưa nhận `PointerMoved` nào.
+        /// The pointer position at that time (dp); the origin (0, 0) if no `PointerMoved` has been received.
         position: Point,
     },
-    /// Cuộn (con lăn, touchpad).
+    /// Scrolling (wheel, touchpad).
     ///
     /// The variant is `#[non_exhaustive]`: outside the crate, build it with [`PlatformEvent::scroll`] and end patterns with
     /// `..`, so that a later field does not break your code.
@@ -602,9 +633,9 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     Scroll {
-        /// Độ cuộn.
+        /// The scroll amount.
         delta: ScrollDelta,
-        /// Vị trí con trỏ lúc đó (dp).
+        /// The pointer position at that time (dp).
         position: Point,
     },
     /// **Experimental.** Two fingers pinch or drag. Only sent after [`WindowConfig::with_pinch`].
@@ -752,21 +783,21 @@ pub enum PlatformEvent {
     },
     /// **Experimental.** The files announced by [`FilesHovered`](Self::FilesHovered) left the window without being dropped.
     FilesHoverCancelled,
-    /// Nhấn hoặc nhả phím.
+    /// A key was pressed or released.
     ///
-    /// Biến thể là `#[non_exhaustive]`: bên ngoài crate dựng bằng [`PlatformEvent::key`] hoặc
-    /// [`PlatformEvent::key_with_physical`] (literal `Key { .. }` là lỗi `E0639`), và pattern phải
-    /// có `..`, để thêm trường sau này không làm hỏng mã dùng.
+    /// The variant is `#[non_exhaustive]`: outside the crate, build it with [`PlatformEvent::key`] or
+    /// [`PlatformEvent::key_with_physical`] (a `Key { .. }` literal is error `E0639`), and a pattern must
+    /// have `..`, so that adding a field later does not break your code.
     ///
-    /// Ghép lần nhấn với lần nhả bằng `physical`, KHÔNG bằng `key`: phím logic của lần nhả có thể
-    /// khác lần nhấn (nhấn Shift+1 ra `"!"`, thả Shift rồi nhả 1 ra `"1"`).
+    /// Match a press with its release by `physical`, NOT by `key`: the logical key of the release can differ
+    /// from the one of the press (pressing Shift+1 gives `"!"`, letting Shift go and then releasing 1 gives `"1"`).
     ///
-    /// App có thể nhận lần NHẢ mà không có lần nhấn trước đó: phím đã được nhấn ở cửa sổ khác và còn giữ lúc
-    /// cửa sổ nhận focus thì lần nhấn và các lần lặp của nó không được phát (trừ lần lặp của vài phím trên
-    /// Windows: Enter bàn số, cụm mũi tên/Home/End/PageUp/PageDown/Insert/Delete), còn lần nhả vẫn được phát.
-    /// Đừng coi lần nhả là dấu hiệu phím vừa được nhấn trong app.
+    /// The application can receive a RELEASE with no press before it: a key that was pressed in another window and is
+    /// still held when the window gets focus does not send its press and its repeats (except the repeats of a few keys
+    /// on Windows: numpad Enter, the arrow/Home/End/PageUp/PageDown/Insert/Delete cluster), but the release is still
+    /// sent. Do not take a release as a sign that the key was just pressed in the application.
     ///
-    /// Nguồn của [`TextInput`](PlatformEvent::TextInput) đọc từ `text` (xem trường đó).
+    /// The source of [`TextInput`](PlatformEvent::TextInput) is read from `text` (see that field).
     ///
     /// ```compile_fail,E0639
     /// use pavo_engine::input::{ButtonState, Key, Modifiers, NamedKey, PhysicalKey};
@@ -783,46 +814,46 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     Key {
-        /// Phím logic (đã tính Shift, bố cục): dùng cho văn bản và phím tắt theo chữ.
+        /// The logical key (Shift and layout applied): use it for text and for shortcuts by letter.
         key: Key,
-        /// Phím vật lý (vị trí trên bàn phím, không đổi theo Shift hay bố cục): dùng để ghép
-        /// nhấn/nhả và phím tắt theo vị trí. Xem [`PhysicalKey`].
+        /// The physical key (the position on the keyboard, unchanged by Shift or layout): use it to match press and
+        /// release and for shortcuts by position. See [`PhysicalKey`].
         physical: PhysicalKey,
-        /// Nhấn hay nhả.
+        /// Pressed or released.
         state: ButtonState,
-        /// Sự kiện do giữ phím lặp lại. Trên đường cửa sổ, lần nhả luôn là `false`; sự kiện
-        /// tổng hợp giữ nguyên giá trị người dựng truyền vào.
+        /// The event comes from a held key repeating. On the window path, a release is always `false`; a synthetic
+        /// event keeps the value its builder passed in.
         repeat: bool,
-        /// Phím bổ trợ đang giữ.
+        /// The modifier keys that are held.
         modifiers: Modifiers,
-        /// Văn bản mà CHÍNH lần nhấn này sinh ra (đã bỏ ký tự điều khiển, phím tắt và chữ trùng
-        /// với commit IME), tức nguồn của [`TextInput`](PlatformEvent::TextInput) kế tiếp:
+        /// The text that THIS press itself produces (control characters, shortcuts and characters that duplicate an IME
+        /// commit already removed), that is, the source of the following [`TextInput`](PlatformEvent::TextInput):
         ///
-        /// - `Some(t)`: engine phát `TextInput(t)` ngay sau sự kiện này. Chỉ phản hồi
-        ///   `ClipboardText` của chính sự kiện này có thể chen giữa; app gọi `exit` khi nhận sự
-        ///   kiện này (hay phản hồi đó) thì `TextInput` không được phát.
-        /// - `None`: không có `TextInput` nào thuộc lần nhấn này. Gồm lần nhả (luôn `None`), phím
-        ///   không sinh chữ (Enter, Tab, mũi tên, `Ctrl+C`, `Alt+F` trừ trên macOS...), phím mà IME đang xử lý (trên
-        ///   Windows là `Key::Unidentified`, `VK_PROCESSKEY`), và phím có chữ trùng một commit
-        ///   IME vừa tới (chữ đó đã tới dưới dạng `TextInput` độc lập, engine không phát lại).
+        /// - `Some(t)`: the engine sends `TextInput(t)` right after this event. Only the `ClipboardText` reply of this
+        ///   same event can come in between; if the application calls `exit` on receiving this event (or that reply),
+        ///   `TextInput` is not sent.
+        /// - `None`: no `TextInput` belongs to this press. This covers releases (always `None`), keys that produce no
+        ///   text (Enter, Tab, arrows, `Ctrl+C`, `Alt+F` except on macOS...), keys that the IME is handling (on Windows
+        ///   this is `Key::Unidentified`, `VK_PROCESSKEY`), and keys whose text equals an IME commit that has just
+        ///   arrived (that text has already arrived as a standalone `TextInput`, and the engine does not send it
+        ///   again).
         ///
-        /// Sự kiện tổng hợp dựng bằng [`PlatformEvent::key`] hay
-        /// [`key_with_physical`](PlatformEvent::key_with_physical) có `None`; đặt bằng
+        /// Synthetic events built with [`PlatformEvent::key`] or
+        /// [`key_with_physical`](PlatformEvent::key_with_physical) have `None`; set it with
         /// [`PlatformEvent::with_text`].
         text: Option<String>,
     },
-    /// Văn bản được gõ: từ phím sinh ký tự hoặc từ IME commit (hay dán, nếu app tự phát). Văn bản
-    /// đang soạn là `ImePreedit`.
+    /// Typed text: from a key that produces characters or from an IME commit (or a paste, if the application sends it
+    /// itself). Text that is still being composed is `ImePreedit`.
     ///
-    /// **Nguồn**: `TextInput(t)` là chữ của phím khi và chỉ khi nó tới ngay sau một
-    /// [`Key`](PlatformEvent::Key) nhấn có `text == Some(t)` (phản hồi `ClipboardText` của `Key`
-    /// đó không tính là chen giữa). Mọi `TextInput` khác là văn bản **độc lập**: commit của IME,
-    /// hay `TextInput` mà kịch bản headless đưa thẳng vào. Mỗi lần gõ chỉ tới một lần: khi cả
-    /// `KeyEvent.text` lẫn commit IME báo cùng một chuỗi liên tiếp, engine chỉ phát chuỗi tới
-    /// trước, với nguồn của nó. Headless phát kịch bản nguyên văn (không khử trùng, không gán
-    /// nguồn) và từ chối bằng lỗi kịch bản mà đường cửa sổ không thể phát, vd. commit
-    /// (`with_ime_commit`) cùng chuỗi ngay sau chữ của phím, chưa qua lần nhả (mục "Văn bản" ở
-    /// `InputScript`).
+    /// **Source**: `TextInput(t)` is the text of a key if and only if it comes right after a
+    /// [`Key`](PlatformEvent::Key) press with `text == Some(t)` (the `ClipboardText` reply of that `Key` does not count
+    /// as coming in between). Every other `TextInput` is **independent** text: an IME commit, or a `TextInput` that a
+    /// headless script feeds in directly. Each typing arrives only once: when both `KeyEvent.text` and an IME commit
+    /// report the same string one after the other, the engine sends only the one that came first, with its source.
+    /// Headless sends the script as written (no de-duplication, no assigning of a source) and refuses, with a script
+    /// error, what the window path cannot send, for example a commit (`with_ime_commit`) of the same string right after
+    /// the text of a key, before the release (the section "Text" at `InputScript`).
     ///
     /// ```
     /// use pavo_engine::input::{ButtonState, Key, Modifiers};
@@ -834,7 +865,7 @@ pub enum PlatformEvent {
     ///     Independent,
     /// }
     ///
-    /// /// Nhớ chữ mà lần nhấn vừa rồi báo trước.
+    /// /// Remembers the text that the last press announced.
     /// #[derive(Default)]
     /// struct TextSource {
     ///     announced: Option<String>,
@@ -848,7 +879,7 @@ pub enum PlatformEvent {
     ///                 let from_key = self.announced.take().as_ref() == Some(text);
     ///                 return Some(if from_key { Source::Key } else { Source::Independent });
     ///             }
-    ///             // Phản hồi clipboard của chính `Key` có thể chen giữa: giữ nguyên.
+    ///             // The clipboard reply of the `Key` itself can come in between: keep the value.
     ///             PlatformEvent::ClipboardText(_) => {}
     ///             _ => self.announced = None,
     ///         }
@@ -859,13 +890,13 @@ pub enum PlatformEvent {
     /// let none = Modifiers::default();
     /// let mut source = TextSource::default();
     ///
-    /// // Phím sinh chữ: `text` báo trước, `TextInput` theo sau là chữ của phím.
+    /// // A key that produces text: `text` announces it, the `TextInput` that follows is the text of the key.
     /// let a = PlatformEvent::key(Key::Character("a".into()), ButtonState::Pressed, false, none)
     ///     .with_text("a");
     /// source.on_event(&a);
     /// assert_eq!(source.on_event(&PlatformEvent::TextInput("a".into())), Some(Source::Key));
     ///
-    /// // Phím mà IME xử lý (không chữ), rồi commit tới NGAY SAU: vẫn là văn bản độc lập.
+    /// // A key that the IME handles (no text), then a commit RIGHT AFTER it: still independent text.
     /// let ime_key = PlatformEvent::key(Key::Unidentified, ButtonState::Pressed, false, none);
     /// source.on_event(&ime_key);
     /// assert_eq!(
@@ -874,16 +905,17 @@ pub enum PlatformEvent {
     /// );
     /// ```
     TextInput(String),
-    /// IME bật cho cửa sổ (vd. bắt đầu một phiên gõ Telex).
+    /// The IME is turned on for the window (for example a Telex typing session starts).
     ImeEnabled,
-    /// IME tắt: ứng dụng phải xoá văn bản đang soạn (preedit) nếu còn.
+    /// The IME is turned off: the application must remove the text being composed (preedit) if any is left.
     ImeDisabled,
-    /// Văn bản IME đang soạn, chưa commit (vd. chữ gạch chân khi gõ Telex). Mỗi sự kiện thay
-    /// toàn bộ preedit trước đó; `text` rỗng nghĩa là hết soạn (thường ngay trước `TextInput`).
+    /// Text that the IME is composing and has not committed (for example the underlined text while typing Telex). Each
+    /// event replaces the whole previous preedit; an empty `text` means composing is over (usually right before
+    /// `TextInput`).
     ///
-    /// `cursor` đã được kiểm: khoảng byte hợp lệ nằm trong `text`, đầu ≤ cuối, cả hai ở ranh giới
-    /// ký tự; khoảng sai bị bỏ (thành `None`), không panic. Báo vị trí ô nhập cho IME bằng
-    /// [`Context::set_ime_cursor_area`] để cửa sổ gợi ý nằm đúng chỗ.
+    /// `cursor` has been checked: a valid byte range lies inside `text`, start ≤ end, both on character boundaries; a
+    /// wrong range is dropped (becomes `None`), with no panic. Report the position of the input field to the IME with
+    /// [`Context::set_ime_cursor_area`] so that the candidate window is in the right place.
     ///
     /// The variant is `#[non_exhaustive]`: outside the crate, build it with [`PlatformEvent::ime_preedit`] and end patterns with
     /// `..`, so that a later field does not break your code.
@@ -895,40 +927,42 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     ImePreedit {
-        /// Văn bản đang soạn.
+        /// The text being composed.
         text: String,
-        /// Khoảng byte (đầu, cuối) trong `text` của con trỏ; `None` là ẩn con trỏ.
+        /// The byte range (start, end) of the cursor in `text`; `None` hides the cursor.
         cursor: Option<(usize, usize)>,
     },
-    /// Phím bổ trợ đổi.
+    /// The modifier keys changed.
     ModifiersChanged(Modifiers),
-    /// Cửa sổ nhận hoặc mất focus.
+    /// The window got or lost focus.
     FocusChanged(bool),
-    /// Một luồng khác gọi `Proxy::wake`. Nhiều lần `wake` trước khi vòng lặp xử lý gộp thành một.
+    /// Another thread called `Proxy::wake`. Several `wake` calls before the loop handles them merge into one.
     Woken,
-    /// Một hẹn giờ đặt bằng `Context::set_timer_after/at` đã đến hạn (chạy một lần).
+    /// A timer set with `Context::set_timer_after/at` is due (runs once).
     Timer(TimerId),
-    /// Kết quả của khung engine vừa thử vẽ, phát SAU khi khung xong và trước sự kiện kế tiếp. Chỉ phát khi
-    /// kết quả khác `Success { presented: true }` (tránh nhiễu mỗi khung). Sự kiện này KHÔNG tự gây khung
-    /// mới: lệnh vẽ trong lúc xử lý nó chỉ hẹn một `RedrawRequested`; đừng vẽ lại vô điều kiện mỗi lần
-    /// nhận `Frame` (sẽ thành vòng lặp của chính ứng dụng).
+    /// The result of the frame the engine has just tried to draw, sent AFTER the frame is done and before the next
+    /// event. Only sent when the result is not `Success { presented: true }` (to avoid noise on every frame). This
+    /// event causes NO new frame by itself: a draw command made while handling it only schedules a `RedrawRequested`;
+    /// do not redraw unconditionally every time you receive `Frame` (that would be a loop made by the application).
     ///
-    /// Khung chỉ chờ GPU trả byte của texture đã huỷ thì engine tự thử lại: `ResourceExhausted` phát một lần, các lần thử lại
-    /// cũng phải chờ như vậy không phát thêm.
+    /// For a frame that only waits for the GPU to give back the bytes of a destroyed texture, the engine retries by
+    /// itself: `ResourceExhausted` is sent once, and retries that have to wait in the same way send nothing more.
     Frame(FrameOutcome),
-    /// Mức áp lực bộ nhớ đổi (ADR 0017 QĐ-12). Engine đã hạ/nâng hạn mức của sổ cái
-    /// (`Context::memory_stats`) và đã cho cache của chính nó (chữ, pool viewport) đuổi về dưới hạn
-    /// mức TRƯỚC khi phát sự kiện này; app cắt cache của mình ngay trong lần xử lý này (chậm nhất ở
-    /// cuối `RedrawRequested` kế tiếp). Engine không bao giờ giải phóng bộ nhớ của app.
+    /// The memory pressure level changed (ADR 0017, decision 12). The engine has lowered/raised the quotas of the
+    /// ledger (`Context::memory_stats`) and has made its own caches (text, viewport pool) evict down to the quota
+    /// BEFORE sending this event; the application cuts its caches during this very handling (at the latest at the end
+    /// of the next `RedrawRequested`). The engine never frees memory of the application.
     ///
-    /// Cửa sổ: phát `Hidden` khi cửa sổ bị che (`Occluded`) hoặc thu nhỏ (kích thước 0) LIÊN TỤC 30
-    /// giây ("ẩn lâu", ADR 0017 Q8; ngưỡng chưa đo, có thể đổi), `Normal` khi hiện lại; hiện lại
-    /// trước ngưỡng thì huỷ đếm và không phát gì. Chỉ phát khi mức thật sự đổi. Headless: không có
-    /// cửa sổ, nên chỉ có khi kịch bản đưa vào; driver áp mức đó vào sổ trước khi phát.
+    /// Window: sends `Hidden` when the window has been covered (`Occluded`) or minimized (size 0) CONTINUOUSLY for 30
+    /// seconds ("hidden for long", ADR 0017 Q8; the threshold has not been measured and may change), `Normal` when it
+    /// shows again; showing again before the threshold cancels the count and sends nothing. Only sent when the level
+    /// really changes. Headless: there is no window, so it only happens when the script feeds it in; the driver applies
+    /// the level to the ledger before sending.
     MemoryPressure(MemoryPressure),
-    /// Kết quả của [`Context::request_clipboard_text`], phát ngay sau sự kiện đã xin (xem hàm đó về cổng cử
-    /// chỉ người dùng + focus). Do engine sở hữu: không đưa được vào kịch bản headless. `Ok` chứa đúng từng
-    /// byte văn bản của clipboard; `Debug` của sự kiện `Ok` có in văn bản, đừng log nó.
+    /// The result of [`Context::request_clipboard_text`], sent right after the event that asked (see that function
+    /// about the gate of user gesture + focus). Owned by the engine: it cannot be put into a headless script. `Ok`
+    /// holds the text of the clipboard byte for byte; the `Debug` output of an `Ok` event does print the text, do not
+    /// log it.
     ClipboardText(Result<String, ClipboardError>),
     /// **Experimental.** Answer to [`Context::request_clipboard_files`]: absolute paths of files and folders, never empty, or why
     /// there are none. A path may no longer exist, and on Linux the list can be incomplete without an error (see the request).
@@ -943,27 +977,30 @@ pub enum PlatformEvent {
     /// never sends it, but a script can contain it. `Debug` prints the paths: do not log the event.
     #[cfg(feature = "file-dialog")]
     FileDialogClosed(Result<Vec<PathBuf>, FileDialogError>),
-    /// Cửa sổ vừa được phóng to (`true`) hoặc thôi phóng to (`false`). **Experimental.**
+    /// The window has just been maximized (`true`) or has left the maximized state (`false`). **Experimental.**
     ///
-    /// Cửa sổ mở ra coi như `false`; sự kiện chỉ phát khi giá trị đổi, ngay trước `Resized` của lần đổi cỡ đó.
-    /// Trên X11 hệ thống có thể cập nhật trễ, khi đó sự kiện đến trước `RedrawRequested` kế tiếp. Thu nhỏ rồi mở
-    /// lại một cửa sổ đang phóng to không phát gì. Headless: chỉ có khi kịch bản đưa vào.
+    /// A window counts as `false` when it opens; the event is only sent when the value changes, right before the
+    /// `Resized` of that size change. On X11 the system may update late, and the event then comes before the next
+    /// `RedrawRequested`. Minimizing and then restoring a maximized window sends nothing. Headless: only when the
+    /// script feeds it in.
     MaximizedChanged(bool),
-    /// Các thao tác GPU đang chờ của một texture đã có kết quả: texture thành `Ready` hoặc `Failed`.
+    /// The pending GPU operations of a texture have a result: the texture becomes `Ready` or `Failed`.
     ///
-    /// Engine phát sau khi `App::event` đã trả về, không cần ứng dụng vẽ khung nào. Mỗi texture có tối đa một sự kiện mỗi
-    /// lượt phát, nên nhiều lần cập nhật liên tiếp gộp thành một. Khung vẽ ngay sau `App::event` có thể dùng trạng thái mới
-    /// trước khi sự kiện tới. Thứ tự giữa các texture không phải là hợp đồng.
+    /// The engine sends it after `App::event` has returned, without the application having to draw a frame. Each
+    /// texture has at most one event per send round, so several updates in a row merge into one. A frame drawn right
+    /// after `App::event` may use the new status before the event arrives. The order between textures is not a
+    /// contract.
     ///
-    /// Không phát cho texture đã huỷ, và không phát gì sau `exit`. Mất device không sinh sự kiện cho texture đã `Ready`: nó
-    /// báo qua [`Frame`](PlatformEvent::Frame) hoặc qua lỗi của lời gọi. Kết quả có từ trước lúc mất device vẫn được phát,
-    /// nên `Ready` có thể tới sau khi khung đã báo mất device. Sự kiện này không tự xin khung: cần hiện kết quả thì gọi
+    /// Not sent for a destroyed texture, and nothing is sent after `exit`. A lost device produces no event for a
+    /// texture that is already `Ready`: it is reported through [`Frame`](PlatformEvent::Frame) or through the error of
+    /// a call. A result that existed before the device was lost is still sent, so `Ready` may arrive after a frame has
+    /// reported the lost device. This event does not ask for a frame by itself: to show the result, call
     /// [`Context::request_redraw`].
     ///
-    /// Trên Windows, trong lúc người dùng giữ thanh tiêu đề, kéo đổi cỡ hay mở menu hệ thống, sự kiện chờ tới khi thao tác
-    /// đó kết thúc.
+    /// On Windows, while the user holds the title bar, resizes by dragging or has the system menu open, the event waits
+    /// until that operation ends.
     ///
-    /// Do engine sở hữu: không đưa được vào kịch bản headless.
+    /// Owned by the engine: it cannot be put into a headless script.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::texture::TextureStatus;
@@ -996,19 +1033,22 @@ pub enum PlatformEvent {
     /// ```
     #[non_exhaustive]
     TextureStatus {
-        /// Texture vừa đổi trạng thái; còn sống lúc phát.
+        /// The texture whose status changed; alive when the event is sent.
         texture: TextureHandle,
-        /// Trạng thái lúc phát, không bao giờ là `Pending`.
+        /// The status when the event is sent, never `Pending`.
         status: TextureStatus,
     },
-    /// Engine đã tạo lại GPU của cửa sổ hoặc lần chạy headless sau khi mất (driver khởi động lại, card bị rút). Tạo lại texture ngay ở đây.
+    /// The engine has created the GPU of the window or of the headless run again after it was lost (the driver
+    /// restarted, the card was removed). Create the textures again right here.
     ///
-    /// Lúc mất đã có [`Frame`](PlatformEvent::Frame) mang [`Error::DeviceLost`]. Từ sự kiện này mọi `TextureHandle` tạo
-    /// trước đó là `Error::InvalidHandle` với mọi lời gọi, kể cả `destroy_texture`: engine không giữ bản sao ảnh để tự nạp
-    /// lại. `MeshHandle` cũng vậy. Font, bố cục chữ, hẹn giờ, ngân sách và số liệu cộng dồn giữ nguyên. GPU mới có thể là card hay backend khác: đọc
-    /// lại `Context::max_texture_dimension`.
+    /// At the loss, a [`Frame`](PlatformEvent::Frame) with [`Error::DeviceLost`] was already sent. From this event on,
+    /// every `TextureHandle` created before gives `Error::InvalidHandle` for every call, `destroy_texture` included:
+    /// the engine keeps no copy of the images to load them again by itself. The same holds for `MeshHandle`. Fonts,
+    /// text layouts, timers, budgets and accumulated numbers are kept. The new GPU may be another card or backend: read
+    /// `Context::max_texture_dimension` again.
     ///
-    /// Engine tự xin một khung ngay sau sự kiện này. Do engine sở hữu: không đưa được vào kịch bản headless.
+    /// The engine asks for a frame by itself right after this event. Owned by the engine: it cannot be put into a
+    /// headless script.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -1030,13 +1070,15 @@ pub enum PlatformEvent {
     /// }
     /// ```
     GpuRestored,
-    /// Engine đã thôi tự thử tạo lại GPU của cửa sổ, kèm lỗi của lần thử cuối (hoặc lý do mất, nếu GPU mất quá dày). Cửa sổ
-    /// còn sống và ứng dụng vẫn nhận sự kiện, nhưng không vẽ được: nên lưu dữ liệu và báo người dùng.
+    /// The engine has stopped trying by itself to create the GPU of the window again, with the error of the last try
+    /// (or the reason of the loss, if the GPU was lost too often). The window is still alive and the application still
+    /// receives events, but nothing can be drawn: save the data and tell the user.
     ///
-    /// Chưa chắc là trạng thái cuối: engine thử thêm đúng một lần mỗi khi cửa sổ nhận focus hoặc hiện lại; được thì phát
-    /// [`GpuRestored`](PlatformEvent::GpuRestored), hỏng thì không phát gì. Ở headless đây là trạng thái cuối: lần chạy kết thúc
-    /// bằng chính lỗi này (xem [`HeadlessRunner`](crate::headless::HeadlessRunner), "Mất GPU"). Do engine sở hữu: không đưa được
-    /// vào kịch bản headless.
+    /// It is not necessarily the final state: the engine tries exactly once more each time the window gets focus or
+    /// shows again; on success it sends [`GpuRestored`](PlatformEvent::GpuRestored), on failure it sends nothing. In
+    /// headless this is the final state: the run ends with this same error (see "Losing the GPU" at
+    /// [`HeadlessRunner`](crate::headless::HeadlessRunner)). Owned by the engine: it cannot be put into a headless
+    /// script.
     GpuUnavailable(Error),
     /// **Experimental.** A screen reader or another assistive program has asked for the content of the window. Answer with
     /// [`Context::set_accessibility_tree`], and from now on send a new tree whenever the content changes.
@@ -1069,13 +1111,13 @@ pub enum PlatformEvent {
 }
 
 impl PlatformEvent {
-    /// Dựng sự kiện [`PlatformEvent::Key`] từ ngoài crate (test, kịch bản headless).
+    /// Builds a [`PlatformEvent::Key`] event from outside the crate (tests, headless scripts).
     ///
-    /// Phím vật lý được ĐOÁN từ `key` theo bố cục US: phím có tên ra phím cùng tên (vd.
-    /// `NamedKey::Enter` là `PhysicalKey::Enter`), ký tự ASCII ra phím gõ ra nó có hoặc không Shift
-    /// (`"a"` và `"A"` là `KeyA`, `"!"` là `Digit1`), còn lại `PhysicalKey::Unidentified(0)`. Cần
-    /// phím vật lý cụ thể (vd. mô phỏng nhả `"1"` sau khi nhấn `"!"`, hay bố cục khác US) thì dùng
-    /// [`key_with_physical`](Self::key_with_physical).
+    /// The physical key is GUESSED from `key` with the US layout: a named key gives the key of the same name (for
+    /// example `NamedKey::Enter` is `PhysicalKey::Enter`), an ASCII character gives the key that types it with or
+    /// without Shift (`"a"` and `"A"` are `KeyA`, `"!"` is `Digit1`), anything else is `PhysicalKey::Unidentified(0)`.
+    /// If a specific physical key is needed (for example to simulate releasing `"1"` after pressing `"!"`, or a layout
+    /// other than US), use [`key_with_physical`](Self::key_with_physical).
     ///
     /// ```
     /// use pavo_engine::input::{ButtonState, Key, Modifiers, PhysicalKey};
@@ -1100,7 +1142,7 @@ impl PlatformEvent {
     ///     false,
     ///     Modifiers::default(),
     /// );
-    /// // Đối chiếu bằng pattern có `..`, không dựng literal đầy đủ (thêm trường sau này vẫn biên dịch).
+    /// // Check with a pattern that has `..`, not a full literal (it still compiles when a field is added later).
     /// assert!(matches!(
     ///     event,
     ///     PlatformEvent::Key {
@@ -1117,13 +1159,13 @@ impl PlatformEvent {
         Self::key_with_physical(key, physical, state, repeat, modifiers)
     }
 
-    /// Như [`key`](Self::key) nhưng đặt phím vật lý tường minh.
+    /// Like [`key`](Self::key) but sets the physical key explicitly.
     ///
     /// ```
     /// use pavo_engine::input::{ButtonState, Key, Modifiers, PhysicalKey};
     /// use pavo_engine::platform::PlatformEvent;
     ///
-    /// // Nhấn Shift+1 ra "!", thả Shift trước, rồi nhả phím 1 ra "1": cùng phím vật lý.
+    /// // Press Shift+1 gives "!", let Shift go first, then releasing key 1 gives "1": the same physical key.
     /// let shift = Modifiers::new().with_shift(true);
     /// let press = PlatformEvent::key_with_physical(
     ///     Key::Character("!".into()),
@@ -1359,16 +1401,15 @@ impl PlatformEvent {
         Self::AccessibilityAction { target, action }
     }
 
-    /// Đặt `text` của sự kiện [`PlatformEvent::Key`] (văn bản mà lần nhấn sinh ra, xem trường đó)
-    /// cho sự kiện tổng hợp (test, kịch bản headless). Sự kiện không phải `Key` được trả nguyên.
+    /// Sets the `text` of a [`PlatformEvent::Key`] event (the text the press produces, see that field) on a synthetic
+    /// event (tests, headless scripts). An event that is not `Key` is returned unchanged.
     ///
-    /// Engine chỉ đặt `text` ở lần nhấn, với chuỗi không rỗng, không có ký tự điều khiển và không
-    /// phải phím tắt (Ctrl không kèm Alt, Alt không kèm Ctrl trừ trên macOS, hoặc Logo; Ctrl+Alt là
-    /// AltGr nên được), và luôn phát
-    /// `TextInput` cùng chuỗi ngay sau. Kịch bản headless từ chối `Key` vi phạm phần đầu ngay ở
-    /// `InputScript::push` (cùng bộ lọc với đường cửa sổ), và khi chạy từ chối lần nhấn có `text`
-    /// mà không có `TextInput(text)` cùng mốc đứng liền sau; người dựng kịch bản bằng tay phải tự
-    /// thêm nó (`InputScript::type_text` làm sẵn việc này).
+    /// The engine only sets `text` on a press, with a string that is not empty, has no control characters and is not a
+    /// shortcut (Ctrl without Alt, Alt without Ctrl except on macOS, or Logo; Ctrl+Alt is AltGr, so it is allowed), and
+    /// it always sends a `TextInput` with the same string right after. A headless script refuses a `Key` that breaks
+    /// the first part already at `InputScript::push` (the same filter as the window path), and while running refuses a
+    /// press with `text` that has no `TextInput(text)` with the same time mark right after it; whoever builds a script
+    /// by hand has to add it (`InputScript::type_text` does this).
     ///
     /// ```
     /// use pavo_engine::input::{ButtonState, Key, Modifiers};
@@ -1378,7 +1419,7 @@ impl PlatformEvent {
     ///     .with_text("a");
     /// assert!(matches!(&press, PlatformEvent::Key { text: Some(t), .. } if t == "a"));
     ///
-    /// // Sự kiện khác giữ nguyên.
+    /// // Other events stay unchanged.
     /// assert_eq!(PlatformEvent::PointerLeft.with_text("a"), PlatformEvent::PointerLeft);
     /// ```
     #[must_use]
@@ -1390,13 +1431,13 @@ impl PlatformEvent {
     }
 }
 
-/// Ứng dụng nhận sự kiện nền tảng.
+/// An application that receives platform events.
 pub trait App {
-    /// Xử lý một sự kiện; dùng `ctx` để yêu cầu vẽ, xoá màu hoặc thoát.
+    /// Handles one event; use `ctx` to ask for drawing, clear to a colour or exit.
     fn event(&mut self, event: PlatformEvent, ctx: &mut Context);
 }
 
-/// Khi nào vẽ khung mới.
+/// When a new frame is drawn.
 ///
 /// More modes may be added, so a `match` outside the crate needs a `_` arm:
 ///
@@ -1413,11 +1454,11 @@ pub trait App {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum RedrawMode {
-    /// Chỉ vẽ khi ứng dụng gọi `request_redraw` hoặc hệ điều hành yêu cầu (mặc định cho UI).
-    /// Không có sự kiện thì không vẽ khung nào.
+    /// Draw only when the application calls `request_redraw` or the operating system asks (the default for a UI).
+    /// Without events, no frame is drawn.
     #[default]
     OnDemand,
-    /// Vẽ lại ngay sau mỗi khung (animation, viewport), nhịp theo vsync. Tạm dừng khi cửa sổ bị
-    /// che hoặc có kích thước 0, tự tiếp tục khi hiện lại.
+    /// Draw again right after each frame (animation, viewport), paced by vsync. Pauses while the window is covered or
+    /// has size 0, and continues by itself when it shows again.
     Continuous,
 }

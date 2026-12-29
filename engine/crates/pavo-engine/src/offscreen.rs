@@ -1,4 +1,4 @@
-//! Vẽ display list ra ảnh RGBA không cần cửa sổ (screenshot, ảnh golden).
+//! Draws a display list into an RGBA image without a window (screenshots, golden images).
 
 use std::collections::VecDeque;
 use std::path::Path;
@@ -138,35 +138,35 @@ impl Serialized {
     }
 }
 
-/// Cấu hình vẽ offscreen.
+/// The configuration of offscreen drawing.
 ///
-/// `#[non_exhaustive]`: bên ngoài crate không dựng bằng struct literal (kể cả `..mặc định`); dùng
-/// `OffscreenConfig::new()`, để thêm trường sau này không làm hỏng mã dùng.
+/// `#[non_exhaustive]`: outside the crate it cannot be built with a struct literal (not even with `..default`); use
+/// `OffscreenConfig::new()`, so that a field added later does not break your code.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::offscreen::OffscreenConfig;
 ///
-/// let _ = OffscreenConfig { prefer_software: true };
+/// let _ = OffscreenConfig { prefer_software: true, ..OffscreenConfig::new() };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct OffscreenConfig {
-    /// Ép dùng adapter phần mềm (WARP/lavapipe) để kết quả ổn định giữa các máy.
+    /// Forces a software adapter (WARP/lavapipe) so that results are stable between machines.
     pub prefer_software: bool,
-    /// Mức đo của profiler cho mọi lần `render` (xem [`OffscreenRenderer::last_frame_stats`]). Mặc định
+    /// The measuring level of the profiler for every `render` (see [`OffscreenRenderer::last_frame_stats`]). Default
     /// `ProfileLevel::Counters`.
     pub profile_level: ProfileLevel,
-    /// Bật render target bền vững `R` (damage rendering, ADR 0017 QĐ-9). Mặc định `false`: mọi khung vẽ
-    /// thẳng lên đích như trước. Xem [`OffscreenConfig::with_retained_target`].
+    /// Turns on the retained render target `R` (damage rendering, ADR 0017, decision 9). Default `false`: every frame
+    /// is drawn directly into the target. See [`OffscreenConfig::with_retained_target`].
     pub retained_target: bool,
-    /// Số mẫu mỗi pixel khi vẽ. Mặc định `Msaa::Off`. Xem [`OffscreenConfig::with_msaa`].
+    /// The number of samples per pixel when drawing. Default `Msaa::Off`. See [`OffscreenConfig::with_msaa`].
     pub msaa: Msaa,
 }
 
 impl OffscreenConfig {
-    /// Cấu hình mặc định: không ép adapter phần mềm, nên dùng chính sách chọn adapter mặc định của hệ thống
-    /// đồ họa (thường là phần cứng, nhưng không bảo đảm nếu máy chỉ có adapter phần mềm). Giống
-    /// `OffscreenConfig::default()`.
+    /// The default configuration: does not force a software adapter, so the default adapter choice of the graphics
+    /// system applies (usually hardware, but this is not guaranteed when the machine only has a software adapter). The
+    /// same as `OffscreenConfig::default()`.
     ///
     /// ```
     /// use pavo_engine::offscreen::OffscreenConfig;
@@ -184,16 +184,16 @@ impl OffscreenConfig {
         }
     }
 
-    /// Đặt có ép dùng adapter phần mềm (WARP/lavapipe) hay không.
+    /// Sets whether to force a software adapter (WARP/lavapipe).
     #[must_use]
     pub const fn with_prefer_software(mut self, prefer_software: bool) -> Self {
         self.prefer_software = prefer_software;
         self
     }
 
-    /// Đặt mức đo của profiler (ADR 0017 QĐ-14). Ở `GpuTimings`, thời gian GPU của một lần `render` có
-    /// ngay trong `FrameStats` của chính lần đó (offscreen vốn chờ GPU lúc đọc ảnh về), nếu adapter có
-    /// `TIMESTAMP_QUERY` và [`OffscreenRenderer::set_gpu_timing`] không bật.
+    /// Sets the measuring level of the profiler (ADR 0017, decision 14). At `GpuTimings`, the GPU time of a `render` is
+    /// already in the `FrameStats` of that same call (offscreen waits for the GPU anyway to read the image back), if
+    /// the adapter has `TIMESTAMP_QUERY` and [`OffscreenRenderer::set_gpu_timing`] is not on.
     ///
     /// ```
     /// use pavo_engine::offscreen::OffscreenConfig;
@@ -209,7 +209,7 @@ impl OffscreenConfig {
         self
     }
 
-    /// Turns the retained target `R` on or off (ADR 0017 QĐ-9). Off by default.
+    /// Turns the retained target `R` on or off (ADR 0017, decision 9). Off by default.
     ///
     /// With `R`, each `render` keeps the previous image and picks the cheapest path that gives the same image
     /// as drawing directly. Tests compare the two byte for byte, so far only on lavapipe (software Vulkan), not
@@ -246,8 +246,9 @@ impl OffscreenConfig {
         self
     }
 
-    /// Đặt số mẫu mỗi pixel (MSAA) cho mọi lần `render`. [`Msaa::X4`] và [`Msaa::Auto`] cần adapter hỗ trợ: không thì
-    /// [`OffscreenRenderer::new`] trả [`Error::Unsupported`]. Xem [`Msaa`] về chi phí và khung thiếu ngân sách.
+    /// Sets the number of samples per pixel (MSAA) for every `render`. [`Msaa::X4`] and [`Msaa::Auto`] need an adapter
+    /// that supports them: otherwise [`OffscreenRenderer::new`] returns [`Error::Unsupported`]. See [`Msaa`] for the
+    /// cost and for frames that lack budget.
     ///
     /// ```
     /// use pavo_engine::graphics::msaa::Msaa;
@@ -264,21 +265,21 @@ impl OffscreenConfig {
     }
 }
 
-/// Ảnh 8 bit sRGB, alpha thẳng (không nhân trước), hàng liên tục không đệm, gốc ở góc trên-trái. Ảnh do
-/// [`OffscreenRenderer`] hay runner headless TRẢ VỀ có RGB 0 ở mọi pixel alpha 0; các trường là công khai
-/// nên ảnh tự dựng hoặc đã sửa không có bảo đảm đó.
+/// An 8 bit sRGB image with straight alpha (not premultiplied), rows without padding, origin at the top-left corner. An
+/// image RETURNED by [`OffscreenRenderer`] or by the headless runner has RGB 0 in every pixel with alpha 0; the fields
+/// are public, so an image that you build or change yourself has no such guarantee.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Image {
-    /// Chiều rộng (pixel).
+    /// The width (pixels).
     pub width: u32,
-    /// Chiều cao (pixel).
+    /// The height (pixels).
     pub height: u32,
-    /// `width * height * 4` byte RGBA.
+    /// `width * height * 4` bytes, RGBA.
     pub rgba: Vec<u8>,
 }
 
 impl Image {
-    /// Pixel RGBA tại `(x, y)`; panic nếu ngoài ảnh.
+    /// The RGBA pixel at `(x, y)`; panics outside the image.
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         assert!(
             x < self.width && y < self.height,
@@ -293,7 +294,7 @@ impl Image {
         ]
     }
 
-    /// Chênh lệch lớn nhất trên một kênh giữa hai ảnh; `None` nếu khác kích thước.
+    /// The largest difference in one channel between two images; `None` if their sizes differ.
     pub fn max_channel_diff(&self, other: &Self) -> Option<u8> {
         if self.width != other.width || self.height != other.height {
             return None;
@@ -331,7 +332,7 @@ impl Image {
         })
     }
 
-    /// Ghi ảnh ra tệp PNG.
+    /// Writes the image to a PNG file.
     pub fn write_png(&self, path: impl AsRef<Path>) -> Result<(), Error> {
         let io = |e: &dyn std::fmt::Display| Error::Image(e.to_string());
         let png = self.png_bytes().map_err(|e| io(&e))?;
@@ -350,7 +351,7 @@ impl Image {
     }
 }
 
-/// Vẽ ra texture riêng rồi đọc về CPU.
+/// Draws into its own texture and reads it back to the CPU.
 pub struct OffscreenRenderer {
     gpu: Serialized,
     card: Card,
@@ -494,26 +495,28 @@ impl OffscreenRenderer {
         self.gpu.release_idle_viewports();
     }
 
-    /// Đổi mức đo của profiler cho các lần `render` sau (như [`OffscreenConfig::with_profile_level`]).
+    /// Changes the measuring level of the profiler for later calls of `render` (like
+    /// [`OffscreenConfig::with_profile_level`]).
     pub fn set_profile_level(&mut self, level: ProfileLevel) {
         self.profiler.set_level(level);
     }
 
-    /// `FrameStats` của lần `render` gần nhất (`FrameStats::default()` nếu chưa gọi). Mỗi lần gọi
-    /// `render` là một lần thử (`frame_attempt_id` tăng một, kể cả khi lỗi); `presented_frame_id` chỉ tăng
-    /// khi `render` trả ảnh `Ok` (`outcome` `Presented`, ngược lại `Failed`).
+    /// The `FrameStats` of the latest `render` (`FrameStats::default()` if it was never called). Each call of `render`
+    /// is one attempt (`frame_attempt_id` grows by one, also on an error); `presented_frame_id` only grows when
+    /// `render` returns an `Ok` image (`outcome` is `Presented`, otherwise `Failed`).
     pub fn last_frame_stats(&self) -> FrameStats {
         self.profiler.last()
     }
 
-    /// Số liệu tài nguyên hiện tại (đo vòng đời cache/pool).
+    /// The current resource numbers (to measure the lifetime of caches and pools).
     pub fn resource_stats(&self) -> crate::resource::ResourceStats {
         self.gpu.stats()
     }
 
-    /// Bật/tắt đo thời gian GPU (chỉ cho benchmark: mỗi `render` chờ GPU xong để đọc số). Mỗi render pass của
-    /// khung có một cặp timestamp riêng trong lần submit duy nhất của khung; tối đa 2.048 pass mỗi khung được đo,
-    /// pass vượt trần không được đo. Trả về `false` nếu adapter không hỗ trợ timestamp query.
+    /// Turns GPU timing on or off (only for benchmarks: each `render` waits for the GPU to finish to read the numbers).
+    /// Each render pass of the frame has its own pair of timestamps in the single submit of the frame; at most 2,048
+    /// passes per frame are measured, and passes above the limit are not. Returns `false` if the adapter does not
+    /// support timestamp queries.
     pub fn set_gpu_timing(&mut self, enabled: bool) -> bool {
         match &mut self.gpu.timer {
             Some(timer) => {
@@ -524,35 +527,38 @@ impl OffscreenRenderer {
         }
     }
 
-    /// Tổng thời gian GPU (ns) của các render pass đã đo từ lần gọi trước; `None` nếu không hỗ trợ.
+    /// The total GPU time (ns) of the render passes measured since the previous call; `None` if this is not supported.
     pub fn take_gpu_time_ns(&mut self) -> Option<f64> {
         self.gpu.timer.as_mut().map(|t| t.take_total_ns())
     }
 
-    /// Tên adapter đang dùng (để ghi vào log đo).
+    /// The name of the adapter in use (for a measurement log).
     pub fn adapter_name(&self) -> &str {
         &self.card.name
     }
 
-    /// Vẽ `list` lên nền `clear`; ảnh có kích thước `ceil(size * scale_factor)` pixel (phần dư tới 1/256 px, do sai
-    /// số `f32`, bị bỏ). `text` có thể là `None` nếu `list` không có chữ; ngược lại trả `Error::Font`.
+    /// Draws `list` over the background `clear`; the image has `ceil(size * scale_factor)` pixels (a remainder of up to
+    /// 1/256 px, caused by `f32` rounding, is dropped). `text` may be `None` if `list` has no text; otherwise the
+    /// result is `Error::Font`.
     ///
-    /// Mất thiết bị GPU (driver reset, device bị huỷ) đã được ghi nhận (callback mất device của wgpu đã chạy) trước
-    /// lần kiểm ở đầu lần gọi ⇒ `Error::DeviceLost`, ở lần gọi này và mọi lần sau, kiểm TRƯỚC
-    /// mọi việc chạm GPU: không vẽ, không panic, lần thử `Failed`, `R` (nếu bật) bị bỏ và trả sổ. Bộ vẽ không tạo lại
-    /// device: tạo `OffscreenRenderer` mới.
+    /// A lost GPU device (driver reset, device removed) that was recorded (the device lost callback of wgpu has run)
+    /// before the check at the start of the call ⇒ `Error::DeviceLost`, in this call and in every later one, checked
+    /// BEFORE anything touches the GPU: it does not draw, does not panic, the attempt is `Failed`, and `R` (if enabled)
+    /// is dropped and given back to the ledger. The renderer does not create the device again: create a new
+    /// `OffscreenRenderer`.
     ///
-    /// Lỗi GPU giữa lần vẽ được kiểm MỘT lần, sau khi vẽ và đọc byte về, trước khi dựng ảnh. Có lỗi thì không trả ảnh, và
-    /// lỗi trả về là lỗi đầu tiên có trong thứ tự:
+    /// GPU errors during the draw are checked ONCE, after drawing and reading the bytes back, before the image is
+    /// built. On an error no image is returned, and the error is the first one that applies in this order:
     ///
-    /// 1. GPU hết bộ nhớ (ngân sách không biết VRAM thật) ⇒ `Error::Budget`, kể cả khi device cũng đã mất: khi đó lần gọi
-    ///    sau trả `Error::DeviceLost`;
-    /// 2. mất device đã được ghi nhận tới lần kiểm này ⇒ `Error::DeviceLost`;
-    /// 3. lỗi validation ⇒ `Error::Device`.
+    /// 1. the GPU is out of memory (the budget does not know the real VRAM) ⇒ `Error::Budget`, even when the device is
+    ///    lost too: then the next call returns `Error::DeviceLost`;
+    /// 2. a lost device recorded up to this check ⇒ `Error::DeviceLost`;
+    /// 3. a validation error ⇒ `Error::Device`.
     ///
-    /// Mất device được ghi nhận SAU lần kiểm này (lúc `render` đang dựng ảnh) không đổi kết quả của lần gọi: ảnh đã đọc
-    /// xong vẫn được trả, lần gọi sau trả `Error::DeviceLost`. Sau lỗi, bộ vẽ không dùng lại các tài nguyên có thể đã hỏng; nếu
-    /// device còn thì lần gọi sau tạo lại chúng.
+    /// A lost device recorded AFTER this check (while `render` builds the image) does not change the result of the
+    /// call: the image that was read is still returned, and the next call returns `Error::DeviceLost`. After an error
+    /// the renderer does not reuse resources that may be damaged; if the device is still there, the next call creates
+    /// them again.
     pub fn render(
         &mut self,
         list: &DisplayList,
@@ -860,32 +866,35 @@ impl OffscreenRenderer {
         )
     }
 
-    /// Đặt ngân sách tài nguyên TỔNG (xem [`ResourceBudget`]) cho các lần `render` sau và các lần tạo,
-    /// cập nhật texture sau. Texture đã tạo không bị thu hồi khi ngân sách giảm.
+    /// Sets the TOTAL resource budget (see [`ResourceBudget`]) for later calls of `render` and for later creates and
+    /// updates of textures. Textures that already exist are not taken back when the budget goes down.
     pub fn set_budget(&mut self, budget: ResourceBudget) {
         self.gpu.acct.budget = budget;
     }
 
-    /// Tạo texture từ `image` (RGBA8 sRGB, alpha thẳng; lưu đã nhân alpha tuyến tính).
+    /// Creates a texture from `image` (RGBA8 sRGB, straight alpha; stored with alpha premultiplied in linear space).
     ///
-    /// Lỗi CPU trả `Err`: cạnh 0 hoặc vượt [`max_texture_dimension`] ⇒ `Error::InvalidSize`; không
-    /// vừa [`ResourceBudget`] (cùng ngân sách với `render`) ⇒ `Error::Budget`; mất device ⇒
-    /// `Error::DeviceLost`. Lời gọi làm việc GPU đồng bộ (tạo texture, ghi dữ liệu, lấy kết quả error
-    /// scope của chính nó) nhưng không chờ GPU chép xong. Được nhận ⇒ texture là `Pending`; trạng thái công khai
-    /// ([`TextureStatus`]) đổi ở lần [`render`](Self::render) hoặc [`flush_resources`](Self::flush_resources) kế tiếp,
-    /// tuỳ lần nào tới trước. Vẽ texture bằng [`DisplayList::push_image`], kể cả khi còn `Pending`. Byte của texture tính vào
-    /// `ResourceStats::gpu_bytes_held` tới khi huỷ.
+    /// Errors found on the CPU return `Err`: a side of 0 or above [`max_texture_dimension`] ⇒ `Error::InvalidSize`;
+    /// does not fit [`ResourceBudget`] (the same budget as `render`) ⇒ `Error::Budget`; lost device ⇒
+    /// `Error::DeviceLost`. The call does GPU work synchronously (creates the texture, writes the data, takes the
+    /// result of its own error scope) but does not wait for the GPU to finish copying. When accepted ⇒ the texture is
+    /// `Pending`; the public status ([`TextureStatus`]) changes at the next [`render`](Self::render) or
+    /// [`flush_resources`](Self::flush_resources), whichever comes first. Draw the texture with
+    /// [`DisplayList::push_image`], even while it is `Pending`. The bytes of the texture count in
+    /// `ResourceStats::gpu_bytes_held` until it is destroyed.
     ///
-    /// Lỗi trả về không đổi gì, trừ một tác dụng phụ có chủ đích: khi **chỉ** thiếu ngân sách GPU và
-    /// byte của texture đã huỷ (đang chờ GPU) đủ bù, còn CPU tạm vừa, lời gọi chờ GPU xong việc đã
-    /// gửi, lấy lại các byte đó rồi thử lại một lần; nếu lần thử lại vẫn lỗi (vd. không cấp được bộ
-    /// đệm nhân alpha), byte đã lấy lại không quay về: `gpu_bytes_held` có thể đã giảm. Thiếu vì lý do
-    /// khác (CPU tạm, ảnh lớn hơn cả phần sẽ lấy lại) thì không chờ. Mỗi lần chờ GPU có hạn 10 s; hết
-    /// hạn ⇒ `Error::Budget`, không đổi gì. Dữ liệu tải lên chờ GPU chép (staging) không tính vào
-    /// ngân sách. Khi còn dữ liệu chờ và lần ghi này sẽ đưa tổng vượt 64 MiB, lời gọi submit và chờ
-    /// GPU trước khi ghi. Một lần ghi lớn hơn 64 MiB (vd. ảnh 8192² RGBA = 256 MiB) vẫn được nhận
-    /// khi không còn gì chờ, nên trần thực tế là `max(64 MiB, cỡ một lần ghi)`: trần chặn tổng byte
-    /// chờ tích lại qua nhiều lần ghi, không chặn cỡ của một lần ghi.
+    /// An error changes nothing, except for one intended side effect: when **only** the GPU budget is short, the bytes
+    /// of destroyed textures (still waiting for the GPU) are enough to make up for it, and the temporary CPU memory
+    /// fits, the call waits for the GPU to finish the submitted work, takes those bytes back and tries once more; if
+    /// the second try still fails (for example the buffer to premultiply alpha cannot be allocated), the bytes taken
+    /// back do not return: `gpu_bytes_held` may have gone down. When something else is short (temporary CPU memory, an
+    /// image larger than all that could be taken back), it does not wait. Each wait for the GPU is limited to 10 s;
+    /// when the time is up ⇒ `Error::Budget`, and nothing changes. Upload data that waits for the GPU to copy it
+    /// (staging) does not count towards the budget. When there is waiting data and this write would bring the total
+    /// above 64 MiB, the call submits and waits for the GPU before it writes. A single write larger than 64 MiB (for
+    /// example an 8192² RGBA image = 256 MiB) is still accepted when nothing is waiting, so the real limit is `max(64
+    /// MiB, size of one write)`: it limits the waiting bytes that pile up over several writes, not the size of one
+    /// write.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -942,18 +951,19 @@ impl OffscreenRenderer {
         self.gpu.mesh_status(mesh)
     }
 
-    /// Thay vùng kích thước `image` tại `origin` (pixel, góc trên-trái) của `texture`.
+    /// Replaces the area of the size of `image` at `origin` (pixels, top-left corner) of `texture`.
     ///
-    /// Vùng phải nằm trọn trong texture ⇒ ngược lại `Error::InvalidSize`. Tay cầm đã huỷ, giả hay
-    /// của bộ vẽ khác, hoặc texture `Failed` (nội dung không còn bảo đảm: huỷ rồi tạo lại) ⇒
-    /// `Error::InvalidHandle`. `Error::Budget` khi: thiếu `max_cpu_bytes` cho bộ đệm nhân alpha;
-    /// texture đã có 1.024 thao tác chờ kết quả GPU (1.024 lần tạo/cập nhật mà chưa phân giải: gọi
-    /// [`flush_resources`](Self::flush_resources) hoặc [`render`](Self::render) rồi thử lại); hoặc GPU không xong việc đã gửi trong 10 s khi lời
-    /// gọi phải đẩy dữ liệu tải lên chờ GPU chép (còn dữ liệu chờ và lần ghi này đưa tổng vượt
-    /// 64 MiB; trần như ở [`create_texture`](Self::create_texture)): thử lại sau. Lỗi trả về không
-    /// đổi gì. Được nhận ⇒ texture về `Pending` tới lần [`render`](Self::render) hoặc
-    /// [`flush_resources`](Self::flush_resources) kế tiếp; `Pending` vẫn vẽ được, và lần
-    /// `render` kế tiếp đã vẽ nội dung mới, kể cả khi danh sách không đổi.
+    /// The area must lie entirely inside the texture ⇒ otherwise `Error::InvalidSize`. A handle that is destroyed, fake
+    /// or of another renderer, or a `Failed` texture (its content is no longer guaranteed: destroy it and create it
+    /// again) ⇒ `Error::InvalidHandle`. `Error::Budget` when: `max_cpu_bytes` has not enough room for the buffer that
+    /// premultiplies alpha; the texture already has 1,024 operations that wait for a GPU result (1,024 creates/updates
+    /// that are not resolved yet: call [`flush_resources`](Self::flush_resources) or [`render`](Self::render) and try
+    /// again); or the GPU does not finish the submitted work within 10 s when the call has to push out upload data that
+    /// waits for the GPU (there is waiting data and this write brings the total above 64 MiB; the limit is that of
+    /// [`create_texture`](Self::create_texture)): try again later. An error changes nothing. When accepted ⇒ the
+    /// texture goes back to `Pending` until the next [`render`](Self::render) or
+    /// [`flush_resources`](Self::flush_resources); a `Pending` texture can still be drawn, and the next `render`
+    /// already draws the new content, even when the list does not change.
     pub fn update_texture(
         &mut self,
         texture: TextureHandle,
@@ -964,8 +974,8 @@ impl OffscreenRenderer {
         self.gpu.update_texture(texture, origin, image)
     }
 
-    /// Huỷ `texture` ở mọi trạng thái, kể cả sau khi mất device. Tay cầm chết ngay; byte rời
-    /// `ResourceStats::gpu_bytes_held` khi GPU xong với texture (sau lần `render` kế tiếp). Lần hai ⇒
+    /// Destroys `texture` in any state, also after the device was lost. The handle is dead at once; the bytes leave
+    /// `ResourceStats::gpu_bytes_held` when the GPU is done with the texture (after the next `render`). A second call ⇒
     /// `Error::InvalidHandle`.
     pub fn destroy_texture(&mut self, texture: TextureHandle) -> Result<(), Error> {
         let _gpu = lock_gpu();
@@ -1048,17 +1058,18 @@ impl OffscreenRenderer {
         self.gpu.quad_group_status(group)
     }
 
-    /// Kích thước, byte và trạng thái của `texture`. Tay cầm không hợp lệ ⇒ `Error::InvalidHandle`;
-    /// mất device ⇒ `Error::DeviceLost`.
+    /// The size, bytes and status of `texture`. An invalid handle ⇒ `Error::InvalidHandle`; lost device ⇒
+    /// `Error::DeviceLost`.
     pub fn texture_info(&self, texture: TextureHandle) -> Result<TextureInfo, Error> {
         self.gpu.texture_info(texture)
     }
 
-    /// Trạng thái kết quả GPU của `texture`. Chỉ đọc: không phân giải thao tác nào, nên texture vừa tạo hay cập nhật là
-    /// `Pending` tới lần [`render`](Self::render) hoặc [`flush_resources`](Self::flush_resources) kế tiếp.
+    /// The status of the GPU result of `texture`. Read only: it resolves no operation, so a texture that was just
+    /// created or updated is `Pending` until the next [`render`](Self::render) or
+    /// [`flush_resources`](Self::flush_resources).
     ///
-    /// Tay cầm đã huỷ, giả hay của bộ vẽ khác ⇒ `Error::InvalidHandle`; mất device ⇒ `Error::DeviceLost`, với mọi tay
-    /// cầm.
+    /// A handle that is destroyed, fake or of another renderer ⇒ `Error::InvalidHandle`; lost device ⇒
+    /// `Error::DeviceLost`, for every handle.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -1085,12 +1096,14 @@ impl OffscreenRenderer {
         self.gpu.textures.observe(texture)
     }
 
-    /// Phân giải mọi thao tác texture đang chờ mà không cần vẽ, rồi trả mọi chuyển trạng thái **chưa báo**, gồm cả những
-    /// cái mà [`render`](Self::render) hay bản `*_blocking` đã phân giải trước đó. Mỗi texture có tối đa một mục, mang
-    /// trạng thái lúc gọi (`Ready` hoặc `Failed`); texture đã huỷ không có mục nào. Thứ tự giữa các texture không phải là
-    /// hợp đồng. Không submit và không chờ GPU chép xong.
+    /// Resolves every pending texture operation without drawing, and returns all status changes that were **not
+    /// reported** yet, including those that [`render`](Self::render) or a `*_blocking` function resolved before. Each
+    /// texture has at most one entry, with its status at the time of the call (`Ready` or `Failed`); a destroyed
+    /// texture has none. The order between textures is not a contract. It does not submit and does not wait for the GPU
+    /// to finish copying.
     ///
-    /// Sau khi mất device: còn chuyển trạng thái chưa báo ⇒ `Ok` với danh sách đó; không còn ⇒ `Error::DeviceLost`.
+    /// After the device was lost: if there are unreported status changes ⇒ `Ok` with that list; if not ⇒
+    /// `Error::DeviceLost`.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -1115,13 +1128,15 @@ impl OffscreenRenderer {
         self.gpu.textures.flush()
     }
 
-    /// Native-only, blocking: [`create_texture`](Self::create_texture) rồi phân giải ngay riêng texture đó. `Ok` ⇒ texture
-    /// đã `Ready`. Không chờ GPU chép xong, và không phân giải thao tác của texture khác.
+    /// Native-only, blocking: [`create_texture`](Self::create_texture) and then resolves at once that texture only.
+    /// `Ok` ⇒ the texture is `Ready`. It does not wait for the GPU to finish copying, and does not resolve operations
+    /// of other textures.
     ///
-    /// Lỗi như `create_texture`, cộng lỗi mà GPU báo cho chính lần tạo: hết bộ nhớ ⇒ `Error::Budget`, lỗi validation ⇒
-    /// `Error::Device`, mất device ⇒ `Error::DeviceLost`. Khi đó texture đã được huỷ, không để lại tay cầm; byte của nó
-    /// còn trong `ResourceStats::gpu_bytes_held` tới khi GPU xong (sau lần `render` kế tiếp), nên một lần tạo ngay sau đó
-    /// có thể phải chờ GPU. Lần tạo thành công vẫn có một mục ở [`flush_resources`](Self::flush_resources) kế tiếp.
+    /// Errors as with `create_texture`, plus the errors that the GPU reports for this very creation: out of memory ⇒
+    /// `Error::Budget`, a validation error ⇒ `Error::Device`, lost device ⇒ `Error::DeviceLost`. The texture is then
+    /// already destroyed and leaves no handle; its bytes stay in `ResourceStats::gpu_bytes_held` until the GPU is done
+    /// (after the next `render`), so a create right after it may have to wait for the GPU. A successful create still
+    /// has an entry in the next [`flush_resources`](Self::flush_resources).
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -1143,18 +1158,20 @@ impl OffscreenRenderer {
         self.gpu.create_texture_blocking(image)
     }
 
-    /// Native-only, blocking: [`update_texture`](Self::update_texture) rồi phân giải ngay mọi thao tác còn chờ của riêng
-    /// `texture`. `Ok` ⇒ texture đã `Ready`. Không chờ GPU chép xong.
+    /// Native-only, blocking: [`update_texture`](Self::update_texture) and then resolves at once every pending
+    /// operation of `texture` only. `Ok` ⇒ the texture is `Ready`. It does not wait for the GPU to finish copying.
     ///
-    /// Lỗi có hai loại, và loại lỗi **không** phân biệt được chúng (vd. `Error::Budget` có thể là quá 1.024 thao tác chờ
-    /// hoặc GPU hết bộ nhớ):
+    /// There are two kinds of errors, and the error type does **not** tell them apart (for example `Error::Budget` can
+    /// mean more than 1,024 pending operations or the GPU out of memory):
     ///
-    /// - lời gọi bị từ chối, như ở `update_texture`: texture không đổi;
-    /// - GPU báo lỗi sau khi lời gọi đã được nhận (hết bộ nhớ ⇒ `Error::Budget`, lỗi validation ⇒ `Error::Device`, mất
-    ///   device ⇒ `Error::DeviceLost`): không hoàn tác được, texture thành `Failed`. Lỗi là của thao tác hỏng **đầu tiên**
-    ///   còn chờ của texture, nên có thể thuộc một `update_texture` trước đó dù lần ghi này thành công.
+    /// - the call is refused, as with `update_texture`: the texture does not change;
+    /// - the GPU reports an error after the call was accepted (out of memory ⇒ `Error::Budget`, a validation error ⇒
+    ///   `Error::Device`, lost device ⇒ `Error::DeviceLost`): it cannot be undone, the texture becomes `Failed`. The
+    ///   error is that of the **first** failed operation still pending, so it may belong to an earlier `update_texture`
+    ///   although this write succeeded.
     ///
-    /// Sau `Err`, gọi [`texture_status`](Self::texture_status): `Failed` thì huỷ texture rồi tạo lại.
+    /// After an `Err`, call [`texture_status`](Self::texture_status): if it is `Failed`, destroy the texture and create
+    /// it again.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodedImage;
@@ -1183,7 +1200,7 @@ impl OffscreenRenderer {
         self.gpu.update_texture_blocking(texture, origin, image)
     }
 
-    /// Cạnh tối đa (pixel) của texture trên device này; có thể nhỏ hơn giới hạn của bộ giải mã ảnh.
+    /// The largest side (pixels) of a texture on this device; it may be smaller than the limit of the image decoder.
     pub fn max_texture_dimension(&self) -> u32 {
         self.gpu.textures.max_dimension()
     }

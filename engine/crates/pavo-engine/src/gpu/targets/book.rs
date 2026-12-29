@@ -453,29 +453,62 @@ fn owner_pinned(owner: TargetOwner, pins: &FramePins) -> bool {
     }
 }
 
-/// Tổng cộng bão hoà (byte của sổ; cùng cách với phép tính hạn mức, không tràn).
-fn saturating_sum(bytes: impl Iterator<Item = u64>) -> u64 {
-    bytes.fold(0, u64::saturating_add)
-}
-
-/// Tổng byte danh nghĩa của các ô trong sổ, theo vòng đời, giữ sẵn để phép nhận chỗ của mỗi hình đọc O(1). `u128`: tổng
+/// Tổng byte danh nghĩa của các ô trong sổ, theo trạng thái, giữ sẵn để mọi phép đọc byte là O(1). `u128`: tổng
 /// chính xác, trừ được sau khi vượt `u64` (tổng đã bão hoà thì không); chỉ bão hoà lúc đọc ([`LiveBytes::read`]).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, PartialEq, Eq)]
 struct LiveBytes {
-    transient: u128,
+    /// Ô `InUse`, đã đặt trước hay chưa.
+    in_use: u128,
+    /// Ô `Idle`, đã đặt trước hay chưa.
+    idle: u128,
     scene: u128,
+    /// Phần đã đặt trước của `in_use`.
+    in_use_reserved: u128,
+    /// Phần đã đặt trước của `idle`.
+    idle_reserved: u128,
 }
 
 impl LiveBytes {
-    /// Tổng mà ô có vòng đời `lifetime` góp vào.
-    fn of_mut(&mut self, lifetime: TargetLifetime) -> &mut u128 {
-        match lifetime {
-            TargetLifetime::Transient => &mut self.transient,
-            TargetLifetime::Persistent(TargetOwner::Scene) => &mut self.scene,
+    /// Cộng lại từ đầu trên mọi ô: chỉ để đối chiếu ở bản debug.
+    fn of_slots(slots: &[Option<Slot>]) -> Self {
+        let mut out = Self::default();
+        for slot in slots.iter().flatten() {
+            out.add(slot);
+        }
+        out
+    }
+
+    fn add(&mut self, slot: &Slot) {
+        self.each(slot, |total, bytes| *total += bytes);
+    }
+
+    /// `slot` phải có đúng mô tả và trạng thái của lần [`Self::add`].
+    fn remove(&mut self, slot: &Slot) {
+        self.each(slot, |total, bytes| *total -= bytes);
+    }
+
+    /// Gọi `change` với từng tổng mà `slot` góp vào và phần góp của nó.
+    fn each(&mut self, slot: &Slot, change: impl Fn(&mut u128, u128)) {
+        let bytes = u128::from(slot.desc.bytes());
+        let reserved = u128::from(slot.reserved_bytes());
+        match slot.state {
+            SlotState::InUse { .. } => {
+                change(&mut self.in_use, bytes);
+                change(&mut self.in_use_reserved, reserved);
+            }
+            SlotState::Idle { .. } => {
+                change(&mut self.idle, bytes);
+                change(&mut self.idle_reserved, reserved);
+            }
+            SlotState::Persistent(TargetOwner::Scene) => change(&mut self.scene, bytes),
         }
     }
 
-    /// Bằng `saturating_sum` của cùng các ô.
+    fn transient(&self) -> u128 {
+        self.in_use + self.idle
+    }
+
+    /// Bằng tổng cộng bão hoà của cùng các ô.
     fn read(total: u128) -> u64 {
         u64::try_from(total).unwrap_or(u64::MAX)
     }
@@ -489,8 +522,28 @@ impl LiveBytes {
 struct DepthHolds {
     /// Chỉ số các ô `Idle` đứng thay, mỗi ô cho một phần giữ cùng cỡ.
     backed: Vec<usize>,
+    /// Byte của các phần giữ trong `backed`, giữ sẵn: phần của ô rảnh mà thả ô không trả lại.
+    backed_bytes: u128,
     /// Byte của các phần giữ không có ô nào đứng thay: tính vào phần đang giữ của pool.
     owed: u64,
+}
+
+impl DepthHolds {
+    /// Ô `i` cỡ `size` đứng thay cho một phần giữ.
+    fn back(&mut self, i: usize, size: (u32, u32)) {
+        self.backed.push(i);
+        self.backed_bytes += Self::bytes(size);
+    }
+
+    /// Bỏ phần giữ thứ `at` của `backed`, có ô đứng thay cỡ `size`.
+    fn unback(&mut self, at: usize, size: (u32, u32)) {
+        self.backed.swap_remove(at);
+        self.backed_bytes -= Self::bytes(size);
+    }
+
+    fn bytes(size: (u32, u32)) -> u128 {
+        u128::from(TargetDesc::depth(size, 1).bytes())
+    }
 }
 
 /// Sổ của pool target. Xem tài liệu module và bảng.
@@ -514,8 +567,8 @@ pub(crate) struct PoolBook<Q> {
     /// Số ô `Idle`, tức mọi ô mà `release_idle` thả được: `retire_where` cộng, `acquire` (dùng lại) và `free` trừ. 0 thì các
     /// lần thả không duyệt ô nào, nên khung vẫn thiếu chỗ sau khi thả hết không duyệt pool cho mỗi hình bị bỏ.
     idle_slots: usize,
-    /// Tổng byte giữ sẵn. Như `msaa_slots`: chỉ `create` cộng và chỉ `free` trừ; đổi trạng thái tại chỗ (`InUse`, `Idle`)
-    /// không đổi vòng đời hay mô tả của ô.
+    /// Tổng byte giữ sẵn: `create` cộng, `free` trừ, và `set_state` chuyển byte khi ô đổi trạng thái tại chỗ. Nơi duy nhất mà
+    /// các phép đọc byte lấy số; bản debug đối chiếu với mảng ô (`check_totals`).
     live_bytes: LiveBytes,
     holds: DepthHolds,
     /// Số ô mà `release_idle_where` đã duyệt, cộng dồn (chỉ test).
@@ -627,10 +680,11 @@ impl<Q: Quota> PoolBook<Q> {
                 SlotState::Idle { reserved, .. } => reserved,
                 _ => false,
             };
-            slot.state = SlotState::InUse { reserved };
             slot.kind = kind;
+            self.set_state(i, SlotState::InUse { reserved });
             self.idle_slots -= 1;
             self.move_hold(i, desc.size);
+            self.check_totals();
             let slot = PoolSlot::at(i);
             pins.insert(slot);
             return Ok(Acquired {
@@ -663,7 +717,7 @@ impl<Q: Quota> PoolBook<Q> {
         let slots = self.slots.iter().enumerate().filter(free);
         let best = slots.min_by_key(|(_, slot)| slot.map(|slot| slot.desc.samples));
         match best.map(|(i, _)| i) {
-            Some(i) => self.holds.backed.push(i),
+            Some(i) => self.holds.back(i, size),
             None => {
                 let bytes = TargetDesc::depth(size, 1).bytes();
                 self.holds.owed = self.holds.owed.saturating_add(bytes);
@@ -680,7 +734,7 @@ impl<Q: Quota> PoolBook<Q> {
         let same = backed.filter(|&(_, &i)| desc(i).is_some_and(|desc| desc.size == size));
         let best = same.max_by_key(|&(_, &i)| desc(i).map(|desc| desc.samples));
         if let Some((at, _)) = best {
-            self.holds.backed.swap_remove(at);
+            self.holds.unback(at, size);
             return;
         }
         let bytes = TargetDesc::depth(size, 1).bytes();
@@ -698,7 +752,7 @@ impl<Q: Quota> PoolBook<Q> {
         let Some(at) = self.holds.backed.iter().position(|&held| held == i) else {
             return;
         };
-        self.holds.backed.swap_remove(at);
+        self.holds.unback(at, size);
         self.hold_depth(size);
     }
 
@@ -789,10 +843,12 @@ impl<Q: Quota> PoolBook<Q> {
         if self.msaa_slots == 0 {
             return;
         }
-        for (i, slot) in self.slots.iter_mut().enumerate() {
-            let Some(slot) = slot else { continue };
-            if slot.desc.samples > 1 && slot.state == (SlotState::InUse { reserved: true }) {
-                slot.state = SlotState::InUse { reserved: false };
+        for i in 0..self.slots.len() {
+            let reserved = self.slots[i].is_some_and(|slot| {
+                slot.desc.samples > 1 && slot.state == (SlotState::InUse { reserved: true })
+            });
+            if reserved {
+                self.set_state(i, SlotState::InUse { reserved: false });
                 self.shadow.unretain(i);
             }
         }
@@ -819,23 +875,63 @@ impl<Q: Quota> PoolBook<Q> {
         self.shadow.ledger_mut()
     }
 
-    /// I-L1, I-L2 (chỉ bản debug).
+    /// I-L1, I-L2 và các tổng giữ sẵn (chỉ bản debug).
     fn check_ledger(&self) {
         self.shadow
             .assert_matches(&self.slots, self.memory.as_ref().map(Quota::cache));
+        self.check_totals();
+    }
+
+    /// Các tổng giữ sẵn bằng tổng cộng lại từ mảng ô (chỉ bản debug: bản phát hành không duyệt gì).
+    fn check_totals(&self) {
+        if !cfg!(debug_assertions) {
+            return;
+        }
+        debug_assert_eq!(
+            self.live_bytes,
+            LiveBytes::of_slots(&self.slots),
+            "tổng byte giữ sẵn lệch mảng ô"
+        );
+        let backed = (0..self.slots.len()).map(|i| u128::from(self.held_in(i)));
+        debug_assert_eq!(
+            self.holds.backed_bytes,
+            backed.sum::<u128>(),
+            "tổng byte của các phần giữ có ô đứng thay lệch"
+        );
+    }
+
+    /// `true` nếu các ô tạm không bị pin đúng là các ô `Idle`, tức `pins` là pin của khung đang mở (hoặc rỗng ngoài khung).
+    /// Duyệt mọi ô: chỉ cho `debug_assert`.
+    fn idle_is_unpinned(&self, pins: &FramePins) -> bool {
+        self.slots.iter().enumerate().all(|(i, slot)| {
+            slot.is_none_or(|slot| match slot.state {
+                SlotState::InUse { .. } => pins.contains(PoolSlot::at(i)),
+                SlotState::Idle { .. } => !pins.contains(PoolSlot::at(i)),
+                SlotState::Persistent(_) => true,
+            })
+        })
+    }
+
+    /// Đổi trạng thái của ô `i` tại chỗ, chuyển byte của nó giữa các tổng giữ sẵn.
+    fn set_state(&mut self, i: usize, state: SlotState) {
+        if let Some(slot) = self.slots[i].as_mut() {
+            self.live_bytes.remove(slot);
+            slot.state = state;
+            self.live_bytes.add(slot);
+        }
+    }
+
+    /// Byte mà thả mọi ô `Idle` trả lại: trừ phần giữ cho depth mà các ô đó đứng thay. Mỗi ô đứng thay có cùng cỡ và ít nhất
+    /// 1 mẫu nên không nhỏ hơn phần giữ của nó: phép trừ không âm.
+    fn idle_free(&self) -> u128 {
+        self.live_bytes.idle - self.holds.backed_bytes
     }
 
     /// Tổng byte mà các lần `TargetPool::release_next_idle(pins)` liên tiếp sẽ thả, KHÔNG thả gì (phép kiểm chỉ đọc):
-    /// mọi ô tạm không bị pin. Bão hoà.
+    /// mọi ô tạm không bị pin, tức mọi ô `Idle`. Bão hoà. O(1).
     pub(crate) fn idle_reclaimable(&self, pins: &FramePins) -> u64 {
-        if self.idle_slots == 0 {
-            return 0;
-        }
-        saturating_sum(self.slots.iter().enumerate().filter_map(|(i, slot)| {
-            let slot = slot.as_ref()?;
-            (slot.lifetime() == TargetLifetime::Transient && !pins.contains(PoolSlot::at(i)))
-                .then(|| slot.desc.bytes().saturating_sub(self.held_in(i)))
-        }))
+        debug_assert!(self.idle_is_unpinned(pins), "pin không phải của khung này");
+        LiveBytes::read(self.idle_free())
     }
 
     /// Thả mọi ô tạm không bị pin mà `pick` nhận; trả đúng phần mà `bytes_transient` giảm: byte các ô đã thả, trừ phần giữ cho
@@ -956,19 +1052,20 @@ impl<Q: Quota> PoolBook<Q> {
         self.memory.as_ref().map(Quota::quota)
     }
 
-    /// Byte đang đặt trước ở cache của pool (ô `reserved`); byte danh nghĩa, không phải bộ nhớ GPU thật (`bytes`).
+    /// Byte đang đặt trước ở cache của pool (ô `reserved`), cộng bão hoà; byte danh nghĩa, không phải bộ nhớ GPU thật
+    /// (`bytes`). O(1).
     pub(crate) fn held(&self) -> u64 {
-        saturating_sum(self.slots.iter().flatten().map(Slot::reserved_bytes))
+        LiveBytes::read(self.live_bytes.in_use_reserved + self.live_bytes.idle_reserved)
     }
 
-    /// Byte mọi ô (tạm, rảnh, bền), cộng bão hoà.
+    /// Byte mọi ô (tạm, rảnh, bền), cộng bão hoà. O(1).
     ///
     /// Byte của sổ (hàm này, `bytes_of`, `bytes_transient`, `held`) là byte danh nghĩa (`TargetDesc::bytes`) của
     /// target mà pool đang **sở hữu**, KHÔNG phải bộ nhớ GPU thật. Sổ trừ byte ngay lúc thả ô,
     /// còn wgpu giữ texture tới khi submit cuối dùng nó xong: tài nguyên đã thả mà GPU chưa dùng xong nằm ngoài sổ,
     /// ở cửa sổ tới 3 bản (`FRAME_LATENCY` + 1 khung đang bay) khi attachment phải tạo lại mỗi khung.
     pub(crate) fn bytes(&self) -> u64 {
-        saturating_sum(self.slots.iter().flatten().map(|slot| slot.desc.bytes()))
+        LiveBytes::read(self.live_bytes.transient() + self.live_bytes.scene)
     }
 
     /// Byte ô bền của `owner`, cộng bão hoà; byte danh nghĩa (`bytes`). O(1): `Admit::new` đọc nó cho mỗi hình.
@@ -981,28 +1078,18 @@ impl<Q: Quota> PoolBook<Q> {
     /// Byte mọi ô tạm (`InUse` và `Idle`), cộng bão hoà; byte danh nghĩa (`bytes`). O(1): `Gpu::held_without_scene` đọc
     /// nó cho mỗi hình.
     pub(crate) fn bytes_transient(&self) -> u64 {
-        LiveBytes::read(self.live_bytes.transient).saturating_add(self.owed())
+        LiveBytes::read(self.live_bytes.transient()).saturating_add(self.owed())
     }
 
-    /// Byte ô tạm và phần không bị pin của nó, từ một lần duyệt sổ, để `rảnh ≤ giữ` đúng theo cấu trúc;
-    /// `None`: tổng tràn `u64`.
+    /// Byte ô tạm và phần không bị pin của nó (mọi ô `Idle`), từ cùng một bộ tổng giữ sẵn, để `rảnh ≤ giữ` đúng theo cấu
+    /// trúc; `None`: tổng tràn `u64`. O(1).
     pub(crate) fn transient_bytes(&self, pins: &FramePins) -> Option<TransientBytes> {
-        let mut out = TransientBytes {
-            total: self.owed(),
-            idle: 0,
-        };
-        for (i, slot) in self.slots.iter().enumerate() {
-            let Some(slot) = slot else { continue };
-            if slot.lifetime() != TargetLifetime::Transient {
-                continue;
-            }
-            let bytes = slot.desc.checked_bytes()?;
-            out.total = out.total.checked_add(bytes)?;
-            if !pins.contains(PoolSlot::at(i)) {
-                out.idle = out.idle.checked_add(bytes.checked_sub(self.held_in(i))?)?;
-            }
-        }
-        Some(out)
+        debug_assert!(self.idle_is_unpinned(pins), "pin không phải của khung này");
+        let total = self.live_bytes.transient() + u128::from(self.owed());
+        Some(TransientBytes {
+            total: u64::try_from(total).ok()?,
+            idle: u64::try_from(self.idle_free()).ok()?,
+        })
     }
 
     /// Có ô rảnh đúng khoá `desc` không: `acquire(desc)` sẽ dùng lại nó thay vì tạo texture.
@@ -1091,7 +1178,7 @@ impl<Q: Quota> PoolBook<Q> {
         slot.serial = self.next_serial;
         self.next_serial += 1;
         self.msaa_slots += usize::from(slot.desc.samples > 1);
-        *self.live_bytes.of_mut(slot.lifetime()) += u128::from(slot.desc.bytes());
+        self.live_bytes.add(&slot);
         let i = match self.slots.iter().position(Option::is_none) {
             Some(free) => {
                 self.slots[free] = Some(slot);
@@ -1118,7 +1205,7 @@ impl<Q: Quota> PoolBook<Q> {
             self.move_hold(i, slot.desc.size);
             self.msaa_slots -= usize::from(slot.desc.samples > 1);
             self.idle_slots -= usize::from(matches!(slot.state, SlotState::Idle { .. }));
-            *self.live_bytes.of_mut(slot.lifetime()) -= u128::from(slot.desc.bytes());
+            self.live_bytes.remove(&slot);
             self.shadow.release(i);
             self.check_ledger();
         }
@@ -1130,14 +1217,7 @@ impl<Q: Quota> PoolBook<Q> {
         let Some(quota) = self.memory.as_ref().map(Quota::quota) else {
             return 0;
         };
-        let pinned = saturating_sum(
-            self.slots
-                .iter()
-                .flatten()
-                .filter(|slot| slot.state == SlotState::InUse { reserved: true })
-                .map(|slot| slot.desc.bytes()),
-        );
-        pinned.saturating_sub(quota)
+        LiveBytes::read(self.live_bytes.in_use_reserved).saturating_sub(quota)
     }
 
     /// Bước 1: ô đã `Idle` từ trước lần gọi này: `idle += 1`; thả khi `idle > n_idle` hoặc tuổi `≥ t_idle`.
@@ -1197,14 +1277,12 @@ impl<Q: Quota> PoolBook<Q> {
             match kept {
                 Some(reserved) => {
                     self.idle_slots += 1;
-                    self.slots[i] = Some(Slot {
-                        state: SlotState::Idle {
-                            idle: 0,
-                            since: t,
-                            reserved,
-                        },
-                        ..slot
-                    });
+                    let idle = SlotState::Idle {
+                        idle: 0,
+                        since: t,
+                        reserved,
+                    };
+                    self.set_state(i, idle);
                 }
                 // Chưa đặt trước: không có gì để trả.
                 None => self.free(i),
@@ -1219,7 +1297,7 @@ impl<Q: Quota> PoolBook<Q> {
         let Some(quota) = self.memory.as_ref().map(Quota::quota) else {
             return;
         };
-        // Tính lại sau mỗi lần thả: `held` cộng bão hoà, trừ dần từ một tổng đã bão hoà thì sai.
+        // Đọc lại sau mỗi lần thả: `free` trừ byte của ô khỏi tổng giữ sẵn.
         while self.held() > quota {
             let victim = self
                 .slots

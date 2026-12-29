@@ -1,4 +1,5 @@
-//! Khử răng cưa nhiều mẫu (MSAA) của bộ vẽ: lựa chọn công khai [`Msaa`]. Chỉ là dữ liệu; cấp attachment và vẽ ở `gpu/`.
+//! Multisample anti-aliasing (MSAA) of the renderer: the public choice [`Msaa`]. It is only data; the attachments are
+//! allocated and drawn in `gpu/`.
 
 /// Samples per pixel when geometry is drawn. The default is [`Msaa::Off`]; the engine never turns it on by itself.
 ///

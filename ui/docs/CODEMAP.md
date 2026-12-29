@@ -6,7 +6,7 @@ Pavo UI: public API and component library. Applications only need `cargo add pav
 
 ## Số liệu và giới hạn
 
-Số liệu: 29 module cấp cao, 119 tệp nguồn, 25 widget, 9 seam (trait), 581 `#[test]` trong `src/`, 96 tệp test tích hợp (1821 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
+Số liệu: 29 module cấp cao, 119 tệp nguồn, 25 widget, 9 seam (trait), 582 `#[test]` trong `src/`, 97 tệp test tích hợp (1823 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
 
 Giới hạn đã biết của bản đồ (đọc trước khi dựa vào nó):
 
@@ -374,6 +374,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 5 test)
   - `app_headless.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 2 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_rebuild.rs` (theo import; 2 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
@@ -545,6 +546,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 5 test)
   - `app_headless.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 2 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_rebuild.rs` (theo import; 2 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
@@ -692,6 +694,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `accessibility.rs` (theo import; 20 test)
   - `accessibility_data.rs` (theo import; 6 test)
   - `app.rs` (theo import; 32 test)
+  - `bench_dock.rs` (theo import; 2 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
   - `bench_text_area.rs` (theo import; 2 test)
   - `bench_text_input.rs` (theo import; 7 test)
@@ -1070,6 +1073,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 5 test)
   - `app_headless.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 2 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_rebuild.rs` (theo import; 2 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
@@ -1258,6 +1262,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `accessibility_text.rs` (theo import; 20 test)
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 5 test)
+  - `bench_dock.rs` (theo import; 2 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_rebuild.rs` (theo import; 2 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
@@ -1506,7 +1511,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/widgets/split.rs`: `SplitPane` (experimental): several columns or rows, with a draggable divider between adjacent panes to resize them.
   - `src/widgets/switch.rs`: `Switch` (experimental): an on/off switch with a label.
   - `src/widgets/table.rs`: `Table` (experimental): a multi-column table, with header dividers dragged to resize columns, and virtualized rows.
-  - `src/widgets/tabs.rs` [4 test]: Tab bar ([`TabBar`]): description, geometry, painting and pure event logic.
+  - `src/widgets/tabs.rs` [5 test]: Tab bar ([`TabBar`]): description, geometry, painting and pure event logic.
   - `src/widgets/tabs/frame_tests.rs` (test-only) [2 test]: Test thuộc tính ngẫu nhiên của các vùng bấm trong `TabFrame`.
   - `src/widgets/tabs/model_tests.rs` (test-only) [1 test]: Test mô hình tham chiếu ngẫu nhiên của thanh tab.
   - `src/widgets/text_area.rs`: `TextArea`: a controlled **multi-line** text editor, built on the editing core [`TextEditState`] in multi-line mode ([`TextEditState::multiline`]) and on the same foundation as [`TextInput`](crate::widgets::text_input::TextInput).
@@ -1559,11 +1564,12 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `RowSource<Msg> for VirtualRows` (`src/widgets/virtual_list.rs:838`): `len`, `key`, `facts`, `position`, `first_selected`
 - Phụ thuộc: `components`, `dock_model`, `engine`, `host`, `icons`, `id`, `layout_types`, `layouts`, `painter`, `retained`, `runtime`, `text_edit`, `themes`, `widget_state`
 - Được dùng bởi: `accessibility`, `app`, `dispatch`, `paint`, `testing`
-- Test đơn vị trong module (`#[test]`): 112
+- Test đơn vị trong module (`#[test]`): 113
 - Test tích hợp (`tests/`):
   - `accessibility.rs` (theo import; 20 test)
   - `accessibility_data.rs` (theo import; 6 test)
   - `accessibility_text.rs` (theo import; 20 test)
+  - `bench_dock.rs` (theo import; 2 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
   - `bench_text_area.rs` (theo import; 2 test)
@@ -1708,6 +1714,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `dock.rs` (theo tên; 31 test)
   - `dock_drag.rs` (theo tên; 31 test)
   - `accessibility_data.rs` (theo import; 6 test)
+  - `bench_dock.rs` (theo import; 2 test)
 
 ## widgets::image
 
@@ -2011,7 +2018,7 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Hiển thị: `pub mod`
 - Trách nhiệm: Tab bar ([`TabBar`]): description, geometry, painting and pure event logic.
 - Tệp:
-  - `src/widgets/tabs.rs` [4 test]: (gốc module, mô tả ở trên)
+  - `src/widgets/tabs.rs` [5 test]: (gốc module, mô tả ở trên)
   - `src/widgets/tabs/frame_tests.rs` (test-only) [2 test]: Test thuộc tính ngẫu nhiên của các vùng bấm trong `TabFrame`.
   - `src/widgets/tabs/model_tests.rs` (test-only) [1 test]: Test mô hình tham chiếu ngẫu nhiên của thanh tab.
 - API (mục `pub` cấp tệp gốc `src/widgets/tabs.rs`):
@@ -2023,7 +2030,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Element` (`src/widgets/tabs.rs:126`): `tab_bar` L129
   - `TabBar` (`src/widgets/tabs.rs:188`): `hit_test` L193, `click` L212, `key` L236, `wheel` L262
   - `TabStrip` (`src/widgets/tabs.rs:407`): `compute` L415, `bar` L478, `strip_rect` L483, `tab_width` L488, `scroll` L493, `max_scroll` L498, `overflow` L503, `has_scroll_buttons` L509, `count` L514, `clamp_scroll` L520, `can_scroll_prev` L529, `can_scroll_next` L534, `prev_button` L540, `next_button` L551, `tab_rect` L580, `tab_at` L598, `close_rect` L631, `visible_range` L648, `reveal` L671
-- Test đơn vị trong module (`#[test]`): 7
+- Test đơn vị trong module (`#[test]`): 8
 - Test tích hợp (`tests/`):
   - `tabs.rs` (theo tên; 58 test)
   - `accessibility.rs` (theo import; 20 test)

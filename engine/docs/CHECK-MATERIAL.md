@@ -1,8 +1,10 @@
 # Check by hand: Mica and Acrylic behind a window
 
-Status: **no step here has been done**. The automatic tests open real windows in each of the three ways that the graphics driver
-allows, but none of them can see the material: Windows adds it after the engine has drawn. Only a person at the screen can check it. The
-numbers M1 to M14 are those of [ADR 0025](adr/0025-window-material.md), section 4.2.
+Status: **partly done**. On 2026-12-29 some steps were **run by a script**, with screenshots, on Windows 11 (build 26300)
+and an NVIDIA RTX 5060, in light mode at a display scale of 100 %. They are listed under "Result"; the others have not
+been done. The automatic tests open real windows in each of the three ways that the graphics driver allows, but none of
+them can see the material: Windows adds it after the engine has drawn. It has to be checked on the screen. The numbers M1
+to M14 are those of [ADR 0025](adr/0025-window-material.md), section 4.2.
 
 You need Windows 11 22H2 (build 22621) or later; run `winver` to see the build. Write down the graphics card, its driver
 version, the Windows build, and the result of each step.
@@ -123,3 +125,16 @@ These need another computer or screen. Say in the result which ones you did.
 ## Result
 
 M1 to M7, M9 and M14 must pass before a release. M8 must pass on one Intel or AMD card before the feature is announced.
+
+Run by a script on 2026-12-29:
+
+| Section | Numbers | Result |
+|---|---|---|
+| 1. Dark mode | M4 | Not done |
+| 2. Material, focus, colours | M1, M2, M3 | Passed in light mode: no option, `--acrylic`, `--custom`. With `--acrylic --custom` only step 9. Dark mode not done |
+| 3. Effect turned off | M5 | Not done |
+| 4. Moving and resizing | M6 | Steps 1 and 2 passed. Step 3, a screen with another scale, not done |
+| 5. Three ways to open | M9 | Steps 1 to 4 passed |
+| 6. Losing the graphics card | M10 | Steps 1 and 2 passed. For step 1 a person pressed the keys and saw the screen go black |
+| 7. Files and typing | M14 | Step 2 passed with Telex. Step 1, dropping files, not done |
+| 8. Other computers | M7, M8, M11, M12, M13 | Not done |

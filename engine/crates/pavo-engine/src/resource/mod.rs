@@ -18,35 +18,35 @@ pub(crate) const FLOATS_PER_QUAD: usize = 16;
 /// Số byte mỗi instance.
 pub(crate) const BYTES_PER_QUAD: usize = FLOATS_PER_QUAD * 4;
 
-/// Ngân sách TỔNG cho tài nguyên của một bộ vẽ: GPU (buffer instance + texture đích + texture
-/// viewport + attachment nhiều mẫu + atlas glyph + buffer đọc về) và CPU (bản sao instance + ảnh trả
-/// về). Vượt ngân sách thì bộ vẽ offscreen trả `Error::Budget`; đường cửa sổ không có kênh lỗi nên bỏ
-/// phần vượt và đếm trong `Diagnostics`.
+/// The TOTAL budget for the resources of one renderer: GPU (instance buffers + target textures + viewport textures +
+/// multisampled attachments + glyph atlas + readback buffer) and CPU (copies of instances + the returned image). Above
+/// the budget the offscreen renderer returns `Error::Budget`; the window path has no error channel, so it drops what
+/// does not fit and counts it in `Diagnostics`.
 ///
-/// Mặc định 1 GiB mỗi loại: dưới nửa dung lượng bộ nhớ GPU dùng chung của máy tối thiểu mục tiêu
-/// (2 GiB) và đủ cho cảnh 4,2 triệu hình (268 MB) hay ảnh 8000x8000; không phải số đã đo trên máy
-/// tham chiếu.
+/// The default is 1 GiB of each kind: less than half of the shared GPU memory of the smallest target machine (2 GiB),
+/// and enough for a scene of 4.2 million shapes (268 MB) or an 8000x8000 image; it is not a number measured on a
+/// reference machine.
 ///
-/// GIỚI HẠN (đọc kỹ): đây là ƯỚC TÍNH tài nguyên mà Engine tự quản lý (đích + buffer đọc về + ảnh trả
-/// về + atlas + texture viewport + instance), KHÔNG phải giới hạn tuyệt đối RAM/VRAM của cả tiến trình
-/// (driver, font, ứng dụng, hệ điều hành nằm ngoài). Ở ĐƯỜNG CỬA SỔ ngân sách tính texture của surface
-/// (swapchain) theo ƯỚC TÍNH `rộng × cao × byte/pixel × (độ trễ khung + 1)` và đặt bằng
-/// `Context::set_budget`; đường offscreen đặt bằng `OffscreenRenderer::set_budget`. Bề mặt chỉ hỗ trợ
-/// alpha mode `PostMultiplied` tính thêm byte THỰC của một ảnh trung gian cỡ bề mặt khi đang giữ nó; ảnh
-/// đó được kiểm với ngân sách TRƯỚC khi tạo, không vừa thì khung không vẽ và báo
-/// `FrameOutcome::ResourceExhausted`.
+/// LIMITS (read carefully): this is an ESTIMATE of the resources that the engine manages itself (target + readback
+/// buffer + returned image + atlas + viewport textures + instances), NOT an absolute limit on the RAM/VRAM of the whole
+/// process (the driver, fonts, the application and the operating system are outside it). On the WINDOW PATH the budget
+/// counts the textures of the surface (swapchain) with the ESTIMATE `width × height × bytes/pixel × (frame latency +
+/// 1)` and is set with `Context::set_budget`; the offscreen path sets it with `OffscreenRenderer::set_budget`. A
+/// surface that only supports the alpha mode `PostMultiplied` also counts the REAL bytes of one intermediate image of
+/// the size of the surface while it is held; that image is checked against the budget BEFORE it is created, and when it
+/// does not fit, the frame is not drawn and `FrameOutcome::ResourceExhausted` is reported.
 ///
-/// Attachment nhiều mẫu (`Msaa::X4`, `Msaa::Auto`) tính theo byte DANH NGHĨA `rộng × cao × byte/pixel × 4`, kể cả trên GPU giữ chúng
-/// trong bộ nhớ tile mà không tốn VRAM thật. Chúng không bao giờ làm khung lỗi hay mất primitive: không vừa thì khung vẽ
-/// ở 1 mẫu và đếm ở [`Diagnostics::effects_degraded`].
+/// Multisampled attachments (`Msaa::X4`, `Msaa::Auto`) count with their NOMINAL bytes `width × height × bytes/pixel ×
+/// 4`, also on a GPU that keeps them in tile memory without using real VRAM. They never make a frame fail or lose a
+/// primitive: when they do not fit, the frame is drawn with 1 sample and counted in [`Diagnostics::effects_degraded`].
 ///
-/// LƯU Ý: ngân sách KHÔNG biết VRAM thật; GPU nhỏ hơn ngân sách vẫn có thể hết bộ nhớ trước. Bộ vẽ
-/// offscreen bắt lỗi hết bộ nhớ của wgpu (error scope) và trả `Error::Budget`; đường cửa sổ bắt bằng
-/// scope đồng bộ quanh cấp phát/vẽ và báo `FrameOutcome::ResourceExhausted` (chưa kiểm với cửa sổ present
-/// thật).
+/// NOTE: the budget does NOT know the real VRAM; a GPU with less than the budget can still run out of memory first. The
+/// offscreen renderer catches the out of memory error of wgpu (an error scope) and returns `Error::Budget`; the window
+/// path catches it with a synchronous scope around allocating and drawing and reports `FrameOutcome::ResourceExhausted`
+/// (not checked yet with a real presenting window).
 ///
-/// `#[non_exhaustive]`: bên ngoài crate không dựng bằng struct literal (kể cả `..mặc định`); dùng
-/// `ResourceBudget::new(..)`, để thêm trường sau này không làm hỏng mã dùng.
+/// `#[non_exhaustive]`: outside the crate it cannot be built with a struct literal (not even with `..default`); use
+/// `ResourceBudget::new(..)`, so that a field added later does not break your code.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::ResourceBudget;
@@ -56,14 +56,14 @@ pub(crate) const BYTES_PER_QUAD: usize = FLOATS_PER_QUAD * 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct ResourceBudget {
-    /// Tổng byte GPU tối đa.
+    /// The largest total of GPU bytes.
     pub max_gpu_bytes: u64,
-    /// Tổng byte CPU tối đa cho dữ liệu của bộ vẽ.
+    /// The largest total of CPU bytes for the data of the renderer.
     pub max_cpu_bytes: u64,
 }
 
 impl ResourceBudget {
-    /// Ngân sách với `max_gpu_bytes` byte GPU và `max_cpu_bytes` byte CPU.
+    /// A budget of `max_gpu_bytes` GPU bytes and `max_cpu_bytes` CPU bytes.
     ///
     /// ```
     /// use pavo_engine::ResourceBudget;
@@ -79,14 +79,14 @@ impl ResourceBudget {
         }
     }
 
-    /// Đổi tổng byte GPU tối đa.
+    /// Changes the largest total of GPU bytes.
     #[must_use]
     pub const fn with_max_gpu_bytes(mut self, max_gpu_bytes: u64) -> Self {
         self.max_gpu_bytes = max_gpu_bytes;
         self
     }
 
-    /// Đổi tổng byte CPU tối đa.
+    /// Changes the largest total of CPU bytes.
     #[must_use]
     pub const fn with_max_cpu_bytes(mut self, max_cpu_bytes: u64) -> Self {
         self.max_cpu_bytes = max_cpu_bytes;
@@ -100,11 +100,11 @@ impl Default for ResourceBudget {
     }
 }
 
-/// Bộ đếm những thứ đã bị BỎ (không vẽ), vẽ bằng phương án lùi (`effects_skipped`) hoặc vẽ ở chất lượng thấp hơn
-/// (`effects_degraded`) vì giới hạn, để không mất âm thầm. Cộng dồn từ khi tạo.
+/// Counters of what was DROPPED (not drawn), drawn with a fallback (`effects_skipped`) or drawn with lower quality
+/// (`effects_degraded`) because of a limit, so that nothing is lost silently. Accumulated since creation.
 ///
-/// `#[non_exhaustive]`: bên ngoài crate không dựng bằng struct literal (kể cả `..mặc định`); dùng
-/// `Diagnostics::default()`, để thêm trường sau này không làm hỏng mã dùng.
+/// `#[non_exhaustive]`: outside the crate it cannot be built with a struct literal (not even with `..default`); use
+/// `Diagnostics::default()`, so that a field added later does not break your code.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::Diagnostics;
@@ -114,12 +114,14 @@ impl Default for ResourceBudget {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct Diagnostics {
-    /// Glyph không vẽ được: atlas đầy / cache đầy / vượt ngân sách (kể cả atlas màu RGBA 4 MiB không vừa
-    /// ngân sách khi gặp glyph màu đầu tiên). Glyph của chữ có mức phóng ([`crate::geometry::Zoom`]) đếm ở đây khi thiếu ảnh
-    /// nét vì atlas hay cache đầy, dù khung đó có thể vẫn hiện nó bằng ảnh cỡ khác kéo giãn.
+    /// Glyphs that could not be drawn: atlas full, cache full or above the budget (also when the 4 MiB RGBA colour
+    /// atlas does not fit the budget at the first colour glyph). A glyph of text with a zoom
+    /// ([`crate::geometry::Zoom`]) counts here when it lacks a sharp image because the atlas or the cache is full,
+    /// although that frame may still show it with a stretched image of another size.
     pub glyphs_dropped: u64,
-    /// Primitive chữ bỏ nguyên khối vì cache glyph đã đầy giữa khung (không dàn chữ, nên không biết
-    /// số glyph); khung kế tiếp xoá cache và được báo vẽ lại.
+    /// Text primitives dropped as a whole because the glyph cache was already full in the middle of the frame (the text
+    /// is not laid out, so the number of glyphs is not known); the next frame clears the cache, and a redraw is
+    /// requested.
     pub texts_skipped: u64,
     /// Glyphs left blank because they cannot be drawn, counted at every appearance: colour glyphs in an
     /// unsupported format, COLR v1 and SVG glyphs that are broken or too complex, SVG glyphs that use a feature the
@@ -128,23 +130,24 @@ pub struct Diagnostics {
     /// exceed the fixed work limit (a broken or hostile font). Bitmap emoji (CBDT, sbix), COLR (v0, v1)
     /// and other SVG glyphs are drawn and NOT counted here.
     pub glyphs_unsupported: u64,
-    /// Viewport bị bỏ: rỗng, quá lớn so với giới hạn texture, hoặc vượt ngân sách.
+    /// Viewports that were skipped: empty, too large for the texture limit, or above the budget.
     pub viewports_skipped: u64,
-    /// Hình (rect) bị bỏ vì vượt ngân sách instance.
+    /// Shapes (rectangles) dropped because the instance budget was exceeded.
     pub rects_dropped: u64,
-    /// Trong các mục bị bỏ ở trên, số bị bỏ RIÊNG vì vượt `ResourceBudget`.
+    /// Among the dropped items above, the number dropped SPECIFICALLY because `ResourceBudget` was exceeded.
     pub over_budget: u64,
-    /// Lệnh lồng (segment, nhóm clip, viewport) đã bị kẹp khỏi list lúc dựng vì sâu hơn
-    /// [`crate::display_list::MAX_SEGMENT_DEPTH`] (cả nội dung của nó), trong phần list được vẽ: mỗi lệnh
-    /// ngoài cùng vượt trần đếm một, mỗi lần vẽ. Tất định theo list (như viewport lồng), không làm khung
-    /// thành "có primitive bị bỏ" của damage.
+    /// Nested commands (segments, clip groups, viewports) that were cut from the list at build time because they are
+    /// deeper than [`crate::display_list::MAX_SEGMENT_DEPTH`] (with all their content), in the part of the list that is
+    /// drawn: each outermost command above the limit counts one, at each draw. Deterministic for a list (like nested
+    /// viewports), and it does not mark the frame as "a primitive was dropped" for the damage.
     pub nested_too_deep: u64,
-    /// Hiệu ứng không vẽ được nên đi phương án lùi, mỗi lần vẽ đếm một. Hiện chỉ có gradient của hình
-    /// chữ nhật (`RectPrimitive::paint`): hình vẫn được vẽ, tô bằng `fill` (cùng hình, cùng viền), khi
-    /// tổng stop gradient của khung vượt trần, khi ngân sách không đủ chỗ cho dữ liệu gradient (nhưng đủ
-    /// cho hình), hoặc khi device không có storage buffer ở fragment shader. Khác các bộ đếm trên: không
-    /// có gì bị bỏ, nên KHÔNG cộng vào `over_budget` và bộ vẽ offscreen không trả lỗi vì nó. Hình không đủ
-    /// chỗ cho chính nó thì bị bỏ như hình tô đặc (`rects_dropped`), không đếm ở đây.
+    /// Effects that could not be drawn and took their fallback, one per draw. Today this is only the gradient of a
+    /// rectangle (`RectPrimitive::paint`): the rectangle is still drawn, filled with `fill` (same shape, same border),
+    /// when the total of gradient stops of the frame is above the limit, when the budget has no room for the gradient
+    /// data (but has room for the rectangle), or when the device has no storage buffer in the fragment shader. Unlike
+    /// the counters above, nothing is dropped, so it does NOT add to `over_budget` and the offscreen renderer returns
+    /// no error for it. A rectangle without room for itself is dropped like a solid one (`rects_dropped`) and does not
+    /// count here.
     pub effects_skipped: u64,
     /// Draws that asked for several samples (`Msaa::X4`, or `Msaa::Auto` in a frame with a path) but had to draw the **whole**
     /// 2D part with 1 sample, one per draw: the multisampled attachments do not fit `ResourceBudget`, the GPU has just refused
@@ -157,21 +160,23 @@ pub struct Diagnostics {
     /// for several samples (`Msaa::X4` or `Msaa::Auto`) but is drawn with 1 adds one here at every draw. Cells left out are
     /// counted in `scenes_skipped`, not here.
     pub effects_degraded: u64,
-    /// Path (`Primitive::Path`) không vẽ, mỗi lần vẽ đếm một: toạ độ tràn sau scale hay trường
-    /// `StrokeStyle` gán thẳng không hợp lệ (tất định theo list: không cộng `over_budget`, offscreen vẫn
-    /// `Ok`), lưới quá lớn hay thiếu ngân sách (cộng `over_budget`, offscreen trả lỗi), vượt cỡ buffer
-    /// của device hay buffer dữ liệu tô của lớp đã đầy, hoặc device không có storage buffer ở fragment
-    /// shader. Path nằm ngoài clip thì không vẽ và KHÔNG đếm.
+    /// Paths (`Primitive::Path`) that were not drawn, one per draw: coordinates that overflow after scaling, or a
+    /// `StrokeStyle` field that was assigned directly and is invalid (deterministic for a list: does not add to
+    /// `over_budget`, offscreen is still `Ok`); a mesh that is too large or lacks budget (adds to `over_budget`,
+    /// offscreen returns an error); above the buffer size of the device or a full paint buffer of the layer; or a
+    /// device without a storage buffer in the fragment shader. A path outside the clip is not drawn and does NOT count.
     pub paths_dropped: u64,
-    /// Path chưa có lưới đúng cỡ ở khung này vì công tessellation của khung đã hết, mỗi lần vẽ đếm một. Còn lưới cũ của cùng
-    /// path và kiểu (mức phóng hay scale trước) thì khung này vẽ lưới đó, kéo giãn; không còn thì path vắng mặt. Bộ vẽ tự xin
-    /// khung tiếp (có giới hạn) để vẽ bản đúng; không phải lỗi, không cộng `over_budget`. Chỉ cửa sổ và headless
-    /// đặt công tối đa mỗi khung; `OffscreenRenderer::render` không hoãn path nên luôn 0 ở đó.
+    /// Paths without a mesh of the right size in this frame because the tessellation work of the frame is used up, one
+    /// per draw. If an older mesh of the same path and style is still there (from an earlier zoom or scale), this frame
+    /// draws that mesh, stretched; if not, the path is absent. The renderer asks for the next frame by itself (a
+    /// limited number of times) to draw the right one; it is not an error and does not add to `over_budget`. Only the
+    /// window and headless paths set a work limit per frame; `OffscreenRenderer::render` does not defer paths, so this
+    /// is always 0 there.
     pub paths_deferred: u64,
-    /// Ảnh (`Primitive::Image`) nhìn thấy được mà không vẽ, mỗi lần vẽ đếm một: texture đã huỷ, của bộ vẽ khác hay
-    /// `Failed`, vùng nguồn rỗng sau khi kẹp vào texture (ba ca này không phải lỗi, offscreen vẫn `Ok`), hoặc thiếu
-    /// ngân sách (cộng `over_budget`, offscreen trả lỗi). Ảnh không nhìn thấy (đích rỗng, opacity 0, ngoài clip hay
-    /// ngoài đích) thì KHÔNG đếm.
+    /// Visible images (`Primitive::Image`) that were not drawn, one per draw: the texture is destroyed, of another
+    /// renderer or `Failed`, or the source area is empty after clamping to the texture (these three cases are not
+    /// errors, offscreen is still `Ok`), or the budget is short (adds to `over_budget`, offscreen returns an error). An
+    /// image that is not visible (an empty target, opacity 0, outside the clip or the target) does NOT count.
     pub images_skipped: u64,
     /// Visible quad groups (`Primitive::Quads`) that were not drawn, counted once per draw: the group was destroyed or
     /// belongs to another renderer, the camera, `min_size` or `outline_width` is not usable (none of these is an error, the
@@ -192,10 +197,10 @@ pub struct Diagnostics {
     pub scenes_skipped: u64,
 }
 
-/// Số liệu tài nguyên GPU/cache đang giữ và đã cấp phát; để đo vòng đời, không phải API vẽ.
+/// The GPU resources and caches that are held and were allocated; to measure lifetimes, not a drawing API.
 ///
-/// `#[non_exhaustive]`: bên ngoài crate không dựng bằng struct literal (kể cả `..mặc định`); dùng
-/// `ResourceStats::default()`, để thêm trường sau này không làm hỏng mã dùng.
+/// `#[non_exhaustive]`: outside the crate it cannot be built with a struct literal (not even with `..default`); use
+/// `ResourceStats::default()`, so that a field added later does not break your code.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::ResourceStats;
@@ -205,42 +210,48 @@ pub struct Diagnostics {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub struct ResourceStats {
-    /// Số mục trong cache glyph (kể cả glyph rỗng như khoảng trắng).
+    /// The number of entries in the glyph cache (also empty glyphs such as a space).
     pub glyph_cache_entries: usize,
-    /// Số texture viewport đang giữ trong pool.
+    /// The number of viewport textures held in the pool.
     pub viewport_textures: usize,
-    /// Tổng số texture viewport đã tạo từ đầu.
+    /// The total number of viewport textures created since the start.
     pub viewport_textures_created: u64,
-    /// Tổng số buffer instance, buffer paint (dữ liệu gradient hay bản ghi màu path: mỗi khung, mỗi lớp có gradient
-    /// hay path một buffer) và buffer đỉnh, chỉ số của path (mỗi khung, mỗi lớp có path hai buffer) đã tạo từ đầu. Mỗi ô 3D
-    /// có vật thêm một buffer mỗi khung; buffer của lưới 3D KHÔNG tính.
+    /// The total number of instance buffers, paint buffers (gradient data or path colour records: one buffer per frame
+    /// for each layer that has a gradient or a path) and path vertex and index buffers (two buffers per frame for each
+    /// layer that has a path) created since the start. Each 3D cell with objects adds one buffer per frame; the buffers
+    /// of 3D meshes do NOT count.
     pub buffers_created: u64,
-    /// Những gì đã bị bỏ vì giới hạn.
+    /// What was dropped because of limits.
     pub diagnostics: Diagnostics,
-    /// Byte GPU cố định/đang giữ do bộ vẽ ước tính (atlas mặt nạ + atlas màu RGBA 4 MiB, tạo lười khi
-    /// có glyph màu đầu tiên + texture viewport + attachment nhiều mẫu ở `Msaa::X4`/`Msaa::Auto` + render target bền vững `R` nếu
-    /// đang giữ + texture, nhóm tứ giác và lưới 3D của ứng dụng, kể cả thứ đã huỷ mà GPU chưa xong). Gồm cả `texture_bytes` và
-    /// `pending_release_bytes`; nhóm tứ giác và lưới 3D chưa có số riêng.
+    /// The GPU bytes that the renderer holds, by its own estimate (the mask atlas + the 4 MiB RGBA colour atlas,
+    /// created lazily at the first colour glyph + viewport textures + multisampled attachments with
+    /// `Msaa::X4`/`Msaa::Auto` + the retained render target `R` if held + the textures, quad groups and 3D meshes of
+    /// the application, also those that are destroyed but not finished on the GPU). It includes `texture_bytes` and
+    /// `pending_release_bytes`; quad groups and 3D meshes have no number of their own yet.
     pub gpu_bytes_held: u64,
-    /// **Experimental.** Số texture của ứng dụng chưa huỷ, kể cả texture `Pending` và `Failed`.
+    /// **Experimental.** The number of textures of the application that are not destroyed, including `Pending` and
+    /// `Failed` ones.
     pub textures: u64,
-    /// **Experimental.** Byte GPU của các texture đếm ở `textures`. Không gồm texture đã huỷ (xem
-    /// `pending_release_bytes`). Đã gồm trong `gpu_bytes_held`.
+    /// **Experimental.** The GPU bytes of the textures counted in `textures`. Without destroyed textures (see
+    /// `pending_release_bytes`). Already included in `gpu_bytes_held`.
     pub texture_bytes: u64,
-    /// **Experimental.** Byte của tài nguyên đã huỷ mà engine chưa trả về ngân sách: GPU chưa xong, hoặc đã xong nhưng engine
-    /// chưa xử lý (việc đó xảy ra ở một lần vẽ sau; đọc số liệu không làm số này đổi). Hiện chỉ gồm texture của ứng
-    /// dụng. Không chồng với `texture_bytes`; đã gồm trong `gpu_bytes_held`.
+    /// **Experimental.** The bytes of destroyed resources that the engine has not given back to the budget yet: the GPU
+    /// is not done, or it is done but the engine has not processed that yet (this happens at a later draw; reading the
+    /// numbers does not change this one). Today it only covers textures of the application. It does not overlap with
+    /// `texture_bytes`; already included in `gpu_bytes_held`.
     pub pending_release_bytes: u64,
-    /// Byte của render target bền vững `R` đang giữ (`rộng × cao × 4`; 0 khi không có). Đã gồm trong
-    /// `gpu_bytes_held`. `R` chỉ có khi bật `OffscreenConfig::with_retained_target` (ADR 0017 QĐ-9).
+    /// The bytes of the retained render target `R` that is held (`width × height × 4`; 0 without one). Already included
+    /// in `gpu_bytes_held`. `R` only exists with `OffscreenConfig::with_retained_target` (ADR 0017, decision 9).
     pub scene_target_bytes: u64,
-    /// Tổng số lần cấp `R` (texture mới) từ đầu.
+    /// The total number of times `R` was allocated (a new texture) since the start.
     pub scene_targets_created: u64,
-    /// Tổng số lần vẽ toàn khung lên `R` (đường `RenderPath::RetainedFull`, "gieo lại" `R`) từ đầu.
+    /// The total number of full draws into `R` (the path `RenderPath::RetainedFull`, which "seeds" `R` again) since the
+    /// start.
     pub scene_seeds: u64,
-    /// Tổng số lần chép `R` sang đích từ đầu.
+    /// The total number of copies from `R` to the target since the start.
     pub scene_copies: u64,
-    /// Tổng số lần vẽ đi đường thẳng vì không cấp được `R` (`DirectReason::NoBudget`) từ đầu.
+    /// The total number of draws that went directly to the target because `R` could not be allocated
+    /// (`DirectReason::NoBudget`) since the start.
     pub direct_no_budget_frames: u64,
 }
 

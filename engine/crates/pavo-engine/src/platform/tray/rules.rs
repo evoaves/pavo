@@ -2,7 +2,7 @@
 
 #[cfg(any(target_os = "linux", test))]
 use std::collections::VecDeque;
-#[cfg(any(target_os = "linux", test))]
+#[cfg(any(windows, target_os = "linux", test))]
 use std::time::Duration;
 
 #[cfg(any(windows, test))]
@@ -103,38 +103,84 @@ pub(super) fn chosen(menu: &TrayMenu, command: u32) -> Option<&str> {
 pub(super) trait Shell {
     /// Những gì icon hiện.
     type Look;
-    /// `false` là không thêm được: thường là Explorer chưa chạy.
+    /// `false` là không thêm được: Explorer chưa chạy, đang bận, hoặc đã có icon.
     fn add(&mut self, look: &Self::Look) -> bool;
     fn modify(&mut self, look: &Self::Look) -> bool;
     /// Gỡ icon. Không có icon thì không sao.
     fn delete(&mut self);
 }
 
-/// Icon ở khay Windows. Không thêm được không phải lỗi: nó chờ Explorer (ADR 0024 QĐ-1). Thả ra là gỡ.
+/// Lần thử lại đầu tiên chờ chừng này; mỗi lần hỏng nữa thì chờ gấp đôi, tới [`RETRY_MAX`].
+#[cfg(any(windows, test))]
+const RETRY_FIRST: Duration = Duration::from_secs(1);
+
+#[cfg(any(windows, test))]
+const RETRY_MAX: Duration = Duration::from_secs(30);
+
+/// Icon ở khay Windows. Explorer không nhận thì không phải lỗi: thử lại sau [`Presence::delay`] (ADR 0024 QĐ-1). Thả ra là gỡ.
 #[cfg(any(windows, test))]
 pub(super) struct Presence<S: Shell> {
     shell: S,
+    /// Explorer đã nhận icon, dù có thể chưa nhận lần đổi mới nhất.
     shown: bool,
+    /// Chờ chừng này rồi thử lại. `None` là Explorer đã nhận trạng thái mới nhất.
+    delay: Option<Duration>,
 }
 
 #[cfg(any(windows, test))]
 impl<S: Shell> Presence<S> {
     pub(super) fn new(mut shell: S, look: &S::Look) -> Self {
         let shown = shell.add(look);
-        Self { shell, shown }
+        Self {
+            shell,
+            shown,
+            delay: (!shown).then_some(RETRY_FIRST),
+        }
     }
 
-    /// Hiện `look` mới. Không sửa được, hay icon chưa có, thì thử thêm lại một lần.
+    /// Hiện `look` mới. Đang chờ thử lại mà vẫn hỏng thì không chờ lâu thêm.
     pub(super) fn update(&mut self, look: &S::Look) {
-        if !(self.shown && self.shell.modify(look)) {
-            self.restart(look);
+        let delay = self.delay.unwrap_or(RETRY_FIRST);
+        self.place(look, delay);
+    }
+
+    /// Thử ngay nếu Explorer chưa nhận trạng thái mới nhất.
+    pub(super) fn ensure(&mut self, look: &S::Look) {
+        if self.delay.is_some() {
+            self.update(look);
+        }
+    }
+
+    /// Đã chờ hết [`Self::delay`]: thử lại, hỏng nữa thì lần sau chờ gấp đôi.
+    pub(super) fn retry(&mut self, look: &S::Look) {
+        if let Some(delay) = self.delay {
+            self.place(look, (delay * 2).min(RETRY_MAX));
         }
     }
 
     /// Explorer vừa khởi động. Icon cũ có thể vẫn còn, nên gỡ rồi mới thêm.
     pub(super) fn restart(&mut self, look: &S::Look) {
-        self.shell.delete();
-        self.shown = self.shell.add(look);
+        self.shown = false;
+        self.place(look, RETRY_FIRST);
+    }
+
+    pub(super) fn delay(&self) -> Option<Duration> {
+        self.delay
+    }
+
+    /// Đưa `look` tới Explorer; hỏng thì `delay` là khoảng chờ trước lần sau.
+    fn place(&mut self, look: &S::Look, delay: Duration) {
+        let placed = if self.shown {
+            // Không gỡ: Explorer đang bận thì lần thêm lại cũng hỏng, và icon đang hiện sẽ mất. Icon còn đó thì Windows từ chối lần thêm,
+            // nên không bao giờ thành hai icon.
+            self.shell.modify(look) || self.shell.add(look)
+        } else {
+            // Explorer chậm trả lời thì lần thêm trước báo hỏng mà icon vẫn hiện.
+            self.shell.delete();
+            self.shell.add(look)
+        };
+        self.shown |= placed;
+        self.delay = (!placed).then_some(delay);
     }
 }
 
@@ -588,22 +634,28 @@ mod tests {
     #[derive(Default)]
     struct FakeShell {
         calls: Vec<String>,
+        /// Vắng mặt hay bận: không nhận icon nào, nhưng việc gỡ vẫn tới.
         absent: bool,
         refuse_modify: bool,
+        /// Có icon ở khay. Có rồi thì Windows không nhận thêm lần nữa.
+        present: bool,
     }
 
     impl Shell for &mut FakeShell {
         type Look = &'static str;
         fn add(&mut self, look: &&'static str) -> bool {
             self.calls.push(format!("add {look}"));
-            !self.absent
+            let added = !self.absent && !self.present;
+            self.present |= added;
+            added
         }
         fn modify(&mut self, look: &&'static str) -> bool {
             self.calls.push(format!("modify {look}"));
-            !self.absent && !self.refuse_modify
+            !self.absent && !self.refuse_modify && self.present
         }
         fn delete(&mut self) {
             self.calls.push("delete".into());
+            self.present = false;
         }
     }
 
@@ -636,20 +688,86 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_change_adds_the_icon_again_once() {
+    fn a_refused_change_keeps_the_icon_and_is_sent_again() {
+        let mut shell = FakeShell::default();
+        let mut icon = Presence::new(&mut shell, &"a");
+        assert_eq!(icon.delay(), None);
+        icon.shell.absent = true;
+        icon.update(&"b");
+        assert!(icon.shell.present, "{:?}", icon.shell.calls);
+        assert_eq!(icon.delay(), Some(Duration::from_secs(1)));
+        icon.shell.absent = false;
+        icon.retry(&"b");
+        assert_eq!(icon.delay(), None);
+        std::mem::forget(icon);
+        assert_eq!(shell.calls, ["add a", "modify b", "add b", "modify b"]);
+    }
+
+    /// Icon đã mất mà chưa ai báo: không sửa được thì thêm lại ngay.
+    #[test]
+    fn a_change_to_a_lost_icon_adds_it_again() {
+        let mut shell = FakeShell::default();
+        let mut icon = Presence::new(&mut shell, &"a");
+        icon.shell.present = false;
+        icon.update(&"b");
+        assert_eq!(icon.delay(), None);
+        std::mem::forget(icon);
+        assert_eq!(shell.calls, ["add a", "modify b", "add b"]);
+    }
+
+    #[test]
+    fn a_missing_icon_is_tried_again_less_and_less_often() {
         let mut shell = FakeShell {
-            refuse_modify: true,
+            absent: true,
             ..FakeShell::default()
         };
         let mut icon = Presence::new(&mut shell, &"a");
+        let mut delays = Vec::new();
+        for _ in 0..8 {
+            delays.push(icon.delay().map_or(0, |delay| delay.as_secs()));
+            icon.retry(&"a");
+        }
+        assert_eq!(delays, [1, 2, 4, 8, 16, 30, 30, 30]);
+        icon.shell.absent = false;
+        icon.retry(&"a");
+        assert!(icon.shell.present);
+        assert_eq!(icon.delay(), None);
+        // Lần hỏng sau lại bắt đầu từ 1 giây.
+        icon.shell.absent = true;
         icon.update(&"b");
-        icon.shell.refuse_modify = false;
-        icon.update(&"c");
+        assert_eq!(icon.delay(), Some(Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn a_change_does_not_move_the_next_try_but_a_new_explorer_does() {
+        let mut shell = FakeShell {
+            absent: true,
+            ..FakeShell::default()
+        };
+        let mut icon = Presence::new(&mut shell, &"a");
+        icon.retry(&"a");
+        icon.retry(&"a");
+        icon.update(&"b");
+        icon.ensure(&"b");
+        assert_eq!(icon.delay(), Some(Duration::from_secs(4)));
+        icon.restart(&"b");
+        assert_eq!(icon.delay(), Some(Duration::from_secs(1)));
+    }
+
+    /// Menu mới không đi qua Explorer, nhưng là dịp để thử đặt icon còn thiếu.
+    #[test]
+    fn a_new_menu_tries_a_missing_icon_and_leaves_a_shown_one_alone() {
+        let mut shell = FakeShell {
+            absent: true,
+            ..FakeShell::default()
+        };
+        let mut icon = Presence::new(&mut shell, &"a");
+        icon.shell.absent = false;
+        icon.ensure(&"a");
+        assert!(icon.shell.present);
+        icon.ensure(&"a");
         std::mem::forget(icon);
-        assert_eq!(
-            shell.calls,
-            ["add a", "modify b", "delete", "add b", "modify c"]
-        );
+        assert_eq!(shell.calls, ["add a", "delete", "add a"]);
     }
 
     #[test]

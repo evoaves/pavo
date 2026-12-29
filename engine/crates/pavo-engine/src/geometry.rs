@@ -1,66 +1,66 @@
-//! Kiểu hình học theo đơn vị logic (dp).
+//! Geometry types in logical units (dp).
 
-/// Điểm trong không gian logic (dp).
+/// A point in logical space (dp).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Point {
-    /// Hoành độ (dp).
+    /// The x coordinate (dp).
     pub x: f32,
-    /// Tung độ (dp).
+    /// The y coordinate (dp).
     pub y: f32,
 }
 
-/// Kích thước trong không gian logic (dp).
+/// A size in logical space (dp).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Size {
-    /// Chiều rộng (dp).
+    /// The width (dp).
     pub width: f32,
-    /// Chiều cao (dp).
+    /// The height (dp).
     pub height: f32,
 }
 
-/// Hình chữ nhật theo góc trên-trái và kích thước (dp).
+/// A rectangle given by its top-left corner and its size (dp).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
-    /// Góc trên-trái.
+    /// The top-left corner.
     pub origin: Point,
-    /// Kích thước.
+    /// The size.
     pub size: Size,
 }
 
-/// Lề ở bốn cạnh (dp).
+/// Insets on the four sides (dp).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct EdgeInsets {
-    /// Lề trái (dp).
+    /// The left inset (dp).
     pub left: f32,
-    /// Lề trên (dp).
+    /// The top inset (dp).
     pub top: f32,
-    /// Lề phải (dp).
+    /// The right inset (dp).
     pub right: f32,
-    /// Lề dưới (dp).
+    /// The bottom inset (dp).
     pub bottom: f32,
 }
 
 impl Point {
-    /// Tạo điểm.
+    /// Creates a point.
     pub const fn new(x: f32, y: f32) -> Self {
         Self { x, y }
     }
 }
 
 impl Size {
-    /// Tạo kích thước.
+    /// Creates a size.
     pub const fn new(width: f32, height: f32) -> Self {
         Self { width, height }
     }
 }
 
 impl Rect {
-    /// Tạo hình chữ nhật.
+    /// Creates a rectangle.
     pub const fn new(origin: Point, size: Size) -> Self {
         Self { origin, size }
     }
 
-    /// Điểm có nằm trong hình chữ nhật không (cạnh trên/trái tính, cạnh dưới/phải không).
+    /// Whether the point is inside the rectangle (the top and left edges count, the bottom and right edges do not).
     pub fn contains(&self, p: Point) -> bool {
         p.x >= self.origin.x
             && p.y >= self.origin.y
@@ -70,10 +70,10 @@ impl Rect {
 }
 
 impl EdgeInsets {
-    /// Không có lề nào.
+    /// No insets.
     pub const ZERO: Self = Self::new(0.0, 0.0, 0.0, 0.0);
 
-    /// Tạo lề theo thứ tự trái, trên, phải, dưới.
+    /// Creates insets in the order left, top, right, bottom.
     pub const fn new(left: f32, top: f32, right: f32, bottom: f32) -> Self {
         Self {
             left,
@@ -157,31 +157,31 @@ impl Default for Zoom {
     }
 }
 
-/// Màu RGBA, mỗi kênh trong [0, 1], không gian sRGB (renderer tự chuyển sang tuyến tính).
+/// An RGBA colour, each channel in [0, 1], in the sRGB space (the renderer converts to linear by itself).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Color {
-    /// Đỏ.
+    /// Red.
     pub r: f32,
-    /// Lục.
+    /// Green.
     pub g: f32,
-    /// Lam.
+    /// Blue.
     pub b: f32,
-    /// Độ đục (1 = đục hoàn toàn).
+    /// Opacity (1 = fully opaque).
     pub a: f32,
 }
 
 impl Color {
-    /// Đen đục.
+    /// Opaque black.
     pub const BLACK: Self = Self::rgb(0.0, 0.0, 0.0);
-    /// Trắng đục.
+    /// Opaque white.
     pub const WHITE: Self = Self::rgb(1.0, 1.0, 1.0);
 
-    /// Tạo màu với alpha.
+    /// Creates a colour with alpha.
     pub const fn new(r: f32, g: f32, b: f32, a: f32) -> Self {
         Self { r, g, b, a }
     }
 
-    /// Tạo màu đục (alpha = 1).
+    /// Creates an opaque colour (alpha = 1).
     pub const fn rgb(r: f32, g: f32, b: f32) -> Self {
         Self { r, g, b, a: 1.0 }
     }

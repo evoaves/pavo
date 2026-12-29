@@ -1,13 +1,14 @@
 //! Khay với phần nối giả: không cần khay thật, chạy ở mọi máy.
 
 use std::pin::pin;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
-use super::worker::{Backend, Changes, Desired, Refused, Shared, Sink, drive};
+use super::rules::{Presence, Shell};
+use super::worker::{Alarm, Backend, CLOSE_LIMIT, Changes, Desired, Refused, Shared, Sink, drive};
 use super::*;
 
 #[cfg(windows)]
@@ -761,6 +762,122 @@ fn nul_never_reaches_the_system() {
     let calls = world.wait("cập nhật", |calls| calls.len() > 1);
     assert_eq!(calls[0], Call::Create("ab".into(), menu()));
     assert_eq!(calls[1], Call::Apply("cd".into(), menu(), TOOLTIP));
+}
+
+/// Khay Windows không có Windows: luật và hẹn giờ thật, Explorer giả.
+#[derive(Default)]
+struct Taskbar {
+    busy: AtomicBool,
+    calls: Mutex<Vec<String>>,
+}
+
+impl Taskbar {
+    fn call(&self, call: String) -> bool {
+        self.calls.lock().unwrap().push(call);
+        !self.busy.load(Ordering::SeqCst)
+    }
+
+    fn wait(&self, wanted: &[&str]) {
+        let start = Instant::now();
+        while *self.calls.lock().unwrap() != wanted {
+            assert!(start.elapsed() < LIMIT, "{:?}", self.calls);
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
+    fn tray(self: &Arc<Self>, on_event: impl FnMut(TrayEvent) + Send + 'static) -> Tray {
+        let taskbar = self.clone();
+        Tray::with_backend(config(), on_event, move |desired, _| {
+            Ok(TaskbarIcon {
+                presence: Presence::new(TaskbarShell(taskbar.clone()), &desired.tooltip),
+                look: desired.tooltip.clone(),
+                alarm: Alarm::default(),
+            })
+        })
+        .unwrap()
+    }
+}
+
+struct TaskbarShell(Arc<Taskbar>);
+
+impl Shell for TaskbarShell {
+    type Look = String;
+
+    fn add(&mut self, look: &String) -> bool {
+        self.0.call(format!("add {look}"))
+    }
+
+    fn modify(&mut self, look: &String) -> bool {
+        self.0.call(format!("modify {look}"))
+    }
+
+    fn delete(&mut self) {
+        self.0.call("delete".into());
+    }
+}
+
+struct TaskbarIcon {
+    presence: Presence<TaskbarShell>,
+    look: String,
+    alarm: Alarm,
+}
+
+impl Backend for TaskbarIcon {
+    fn block_on(future: impl Future<Output = ()>) {
+        pollster::block_on(future);
+    }
+
+    fn apply(&mut self, desired: &Desired, _: Changes) -> Result<(), Refused> {
+        self.look.clone_from(&desired.tooltip);
+        self.presence.update(&self.look);
+        Ok(())
+    }
+
+    fn poll_broken(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        self.alarm
+            .tend(&mut self.presence, &self.look, false, cx.waker());
+        Poll::Pending
+    }
+}
+
+#[test]
+fn an_icon_that_was_refused_at_first_appears_by_itself() {
+    let taskbar = Arc::new(Taskbar::default());
+    taskbar.busy.store(true, Ordering::SeqCst);
+    let (on_event, events) = recorder();
+    let tray = taskbar.tray(on_event);
+    taskbar.wait(&["add first"]);
+    taskbar.busy.store(false, Ordering::SeqCst);
+    taskbar.wait(&["add first", "delete", "add first"]);
+    // Được rồi thì thôi thử, và ứng dụng không nhận sự kiện nào.
+    std::thread::sleep(Duration::from_millis(1500));
+    drop(tray);
+    taskbar.wait(&["add first", "delete", "add first", "delete"]);
+    assert!(events.recv_timeout(LIMIT).is_err());
+}
+
+#[test]
+fn a_tooltip_that_was_refused_arrives_by_itself() {
+    let taskbar = Arc::new(Taskbar::default());
+    let tray = taskbar.tray(|_| {});
+    taskbar.busy.store(true, Ordering::SeqCst);
+    tray.set_tooltip("second").unwrap();
+    taskbar.wait(&["add first", "modify second", "add second"]);
+    taskbar.busy.store(false, Ordering::SeqCst);
+    taskbar.wait(&["add first", "modify second", "add second", "modify second"]);
+}
+
+#[test]
+fn a_tray_that_waits_to_try_again_closes_at_once() {
+    let taskbar = Arc::new(Taskbar::default());
+    taskbar.busy.store(true, Ordering::SeqCst);
+    let tray = taskbar.tray(|_| {});
+    // Qua lần thử thứ hai: đang chờ 2 giây.
+    taskbar.wait(&["add first", "delete", "add first"]);
+    let start = Instant::now();
+    drop(tray);
+    assert!(start.elapsed() < CLOSE_LIMIT / 2);
+    taskbar.wait(&["add first", "delete", "add first", "delete"]);
 }
 
 #[test]

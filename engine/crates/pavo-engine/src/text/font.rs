@@ -10,15 +10,15 @@ use super::fallback::{AppFallback, intern};
 use super::{FontStyle, FontWeight, LOCALE, TextSystem};
 use crate::error::Error;
 
-/// Ngân sách mặc định (byte) cho font app nạp bằng `load_font`: 256 MiB.
+/// Default budget (bytes) for the fonts the application loads with `load_font`: 256 MiB.
 pub const DEFAULT_MAX_FONT_BYTES: u64 = 256 * 1024 * 1024;
 
-/// Số font tối đa nạp vào một [`TextSystem`]; vượt thì `load_font` trả `Error::Budget`.
+/// The maximum number of fonts loaded into one [`TextSystem`]; beyond it, `load_font` returns `Error::Budget`.
 pub const MAX_FONTS: usize = 1024;
 
-/// Định danh một font đã nạp vào một [`TextSystem`] (`Copy`, nhỏ). Mang theo hệ thống đã cấp nó:
-/// id của hệ thống khác bị coi là "không có font" (xem [`FontMode`]), không bao giờ dùng nhầm sang
-/// font cùng chỉ số của hệ thống này.
+/// Identifies a font loaded into one [`TextSystem`] (`Copy`, small). It carries the system that issued it:
+/// an id from another system counts as "no such font" (see [`FontMode`]) and is never mistaken for the font
+/// with the same index in this system.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct FontId {
     pub(super) owner: u64,
@@ -28,19 +28,19 @@ pub struct FontId {
 /// Mã hệ thống chữ kế tiếp (không bao giờ tái sử dụng trong một tiến trình).
 pub(super) static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 
-/// Họ font: họ generic hoặc một font cụ thể đã nạp bằng [`TextSystem::load_font`] hoặc đã tìm theo
-/// tên bằng [`TextSystem::system_font`].
+/// Font family: a generic family, or one specific font loaded with [`TextSystem::load_font`] or looked up by
+/// name with [`TextSystem::system_font`].
 ///
-/// Chỉ font có [`FontId`] mới chọn được theo tên (font dự phòng có thể trộn glyph biểu tượng vào
-/// chữ thường, vd. Wingdings, nên không nhận tên tuỳ ý trong `TextStyle`): muốn dùng font hệ thống cụ
-/// thể thì xin id bằng `system_font`, hoặc nạp font từ bộ nhớ bằng `load_font`.
+/// Only a font with a [`FontId`] can be chosen by name (a fallback font can mix symbol glyphs into
+/// normal text, for example Wingdings, so `TextStyle` does not take arbitrary names): to use a specific system
+/// font, get its id with `system_font`, or load a font from memory with `load_font`.
 ///
-/// `Font(id)` chọn font theo danh tính face của `id` khi face đó phân biệt được với các face cùng họ
-/// bằng weight, kiểu hoặc độ giãn. GIỚI HẠN: cosmic-text chọn face theo họ và các thuộc tính đó,
-/// không theo id; hai face trùng cả họ lẫn ba thuộc tính thì engine không phân biệt được, và chữ
-/// được dàn bằng face nào trong hai do cơ sở font quyết định. [`TextSystem::validate`] và bộ đếm
-/// glyph dự phòng theo đúng face được dùng để dàn, nên không đếm nhầm glyph vẽ bằng face kia là dự
-/// phòng.
+/// `Font(id)` chooses the font by the identity of the face of `id` when weight, style or stretch tells that face
+/// apart from the other faces of the same family. LIMIT: cosmic-text chooses a face by family and those
+/// attributes, not by id; the engine cannot tell apart two faces with the same family and all three attributes,
+/// and the font database decides which of the two lays out the text. [`TextSystem::validate`] and the fallback
+/// glyph counter follow the face actually used for layout, so glyphs drawn with the other face are not
+/// miscounted as fallback.
 ///
 /// More families may be added, so a `match` outside the crate needs a `_` arm:
 ///
@@ -57,40 +57,46 @@ pub(super) static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum FontFamily {
-    /// Sans-serif (mặc định; hệ thống hoặc font đã gán bằng [`TextSystem::set_generic`]).
+    /// Sans-serif (the default; the system one, or the font assigned with [`TextSystem::set_generic`]).
     #[default]
     SansSerif,
-    /// Chữ có chân.
+    /// Serif text.
     Serif,
-    /// Chữ đơn cách.
+    /// Monospace text.
     Monospace,
-    /// Một font đã nạp hoặc đã xin id (xem giới hạn chọn face ở [`FontFamily`]).
+    /// A font that was loaded or given an id (see [`FontFamily`] for the limit on face choice).
     Font(FontId),
 }
 
-/// Cách xử lý khi font yêu cầu không có hoặc thiếu glyph (dùng bởi [`TextSystem::validate`]).
+/// What to do when the requested font is missing or lacks glyphs (used by [`TextSystem::validate`]).
 ///
-/// Hợp đồng ([`TextSystem::validate`]; `measure`/vẽ không có kênh lỗi nên luôn theo cột `Fallback`):
+/// Contract ([`TextSystem::validate`]; `measure` and drawing have no error channel, so they always follow the
+/// `Fallback` column):
 ///
-/// | Tình huống | `Fallback` | `Strict` |
+/// | Case | `Fallback` | `Strict` |
 /// |---|---|---|
-/// | Mọi glyph có trong font yêu cầu | `Ok`, `missing = 0`, `fallback = 0` | `Ok`, như bên trái |
-/// | Glyph chỉ có ở font dự phòng (app, rồi font nạp khác, rồi hệ thống) | `Ok`, `fallback += 1` | `Err(Font)` |
-/// | Glyph không có ở font nào | `Ok`, `missing += 1`, vẽ `.notdef` của font yêu cầu | `Err(Font)` |
-/// | `FontId` lạ (của hệ thống khác) | `Ok`: dùng họ sans-serif | `Err(Font)` |
-/// | Họ generic chưa gán và không có font hệ thống | `Ok`, báo cáo như glyph dự phòng/thiếu | `Err(Font)` |
-/// | Hệ thống không có font nào (`deterministic()` chưa nạp) | `Err(Font)` | `Err(Font)` |
-/// | Cỡ chữ không hợp lệ | `Ok(GlyphReport::default())` | `Ok(GlyphReport::default())` |
+/// | Every glyph is in the requested font | `Ok`, `missing = 0`, `fallback = 0` | `Ok`, as on the left |
+/// | A glyph is only in a fallback font (the application's, then other loaded fonts, then the system) | `Ok`, `fallback += 1` | `Err(Font)` |
+/// | A glyph is in no font | `Ok`, `missing += 1`, draws `.notdef` of the requested font | `Err(Font)` |
+/// | Unknown `FontId` (from another system) | `Ok`: uses the sans-serif family | `Err(Font)` |
+/// | A generic family is not assigned and there are no system fonts | `Ok`, reported as fallback or missing glyphs | `Err(Font)` |
+/// | The system has no font at all (`deterministic()` with nothing loaded) | `Err(Font)` | `Err(Font)` |
+/// | Invalid font size, and none of the errors above for a font that is not available | `Ok(GlyphReport::default())` | `Ok(GlyphReport::default())` |
 ///
-/// `measure`/vẽ trên hệ thống không có font trả kích thước 0 / không vẽ gì, không panic.
+/// The fonts are checked before the size: with an invalid size, a system with no font is still `Err(Font)` in both
+/// modes, and a requested font that is not available is still `Err(Font)` in `Strict`.
+///
+/// On a system with no font, or with an invalid font size, `measure` returns size 0 and drawing draws nothing; neither
+/// panics.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum FontMode {
-    /// Dùng chuỗi dự phòng (font yêu cầu, rồi danh sách của app, rồi hệ thống nếu có) và ĐẾM mọi
-    /// glyph không đến từ font yêu cầu hoặc bị thiếu. Glyph thiếu hẳn vẽ bằng `.notdef` của font
-    /// yêu cầu (ô vuông/placeholder của font), không thay bằng U+FFFD.
+    /// Uses the fallback chain (the requested font, then the application's list, then the system if present) and
+    /// COUNTS every glyph that does not come from the requested font or is missing. A glyph that no font has is drawn
+    /// with `.notdef` of the requested font (the box or placeholder of the font), not replaced by U+FFFD.
     #[default]
     Fallback,
-    /// Không chấp nhận dự phòng: glyph thiếu hoặc lấy từ font khác là lỗi ở nơi có kênh lỗi.
+    /// No fallback is accepted: a missing glyph, or one taken from another font, is an error where there is an error
+    /// channel.
     Strict,
 }
 
@@ -111,28 +117,28 @@ pub enum TextContrast {
     Linear,
 }
 
-/// Cấu hình font. Thứ tự ưu tiên: font yêu cầu, rồi `fallback` theo thứ tự, rồi font hệ thống (chỉ
-/// khi hệ thống tạo bằng [`TextSystem::new`]), rồi placeholder (`.notdef`).
+/// Font configuration. Order of priority: the requested font, then `fallback` in order, then the system fonts
+/// (only when the system was created with [`TextSystem::new`]), then the placeholder (`.notdef`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct FontConfig {
-    /// Font dự phòng của ứng dụng, theo thứ tự ưu tiên.
+    /// Fallback fonts of the application, in order of priority.
     pub fallback: Vec<FontId>,
-    /// Chế độ khi thiếu font/glyph.
+    /// What to do when a font or glyph is missing.
     pub mode: FontMode,
     /// Experimental: contrast of the glyph edges.
     pub contrast: TextContrast,
 }
 
 impl FontConfig {
-    /// Đặt danh sách dự phòng.
+    /// Sets the fallback list.
     #[must_use]
     pub fn with_fallback(mut self, fallback: Vec<FontId>) -> Self {
         self.fallback = fallback;
         self
     }
 
-    /// Đặt chế độ.
+    /// Sets the mode.
     #[must_use]
     pub fn with_mode(mut self, mode: FontMode) -> Self {
         self.mode = mode;
@@ -279,15 +285,18 @@ pub(super) fn system_font_bytes(db: &fontdb::Database) -> u64 {
 }
 
 impl TextSystem {
-    /// Nạp một font từ bộ nhớ (TTF/OTF/TTC); với TTC chỉ face đầu tiên được cấp [`FontId`].
+    /// Loads a font from memory (TTF/OTF/TTC); for a TTC only the first face gets a [`FontId`].
     ///
-    /// Font đầu tiên của hệ thống KHÔNG có font hệ thống ([`TextSystem::deterministic`],
-    /// [`TextSystem::with_font_data`]) thành sans/serif/mono mặc định; gán lại bằng
-    /// [`TextSystem::set_generic`]. Với hệ thống có font hệ thống ([`TextSystem::new`]) việc nạp font
-    /// KHÔNG đổi họ generic nào: muốn dùng font vừa nạp làm sans/serif/mono thì gọi `set_generic`.
-    /// (Trước đây font nạp đầu tiên luôn chiếm cả ba họ generic; xem "Thay đổi hành vi" trong
-    /// `docs/RELEASE_NOTES.md`.) Lỗi `Error::Font` nếu dữ liệu không chứa face dùng được (font rác
-    /// bị từ chối, hệ thống không đổi).
+    /// The first font of a system WITHOUT system fonts ([`TextSystem::deterministic`],
+    /// [`TextSystem::with_font_data`]) becomes the default sans, serif and mono font; reassign them with
+    /// [`TextSystem::set_generic`]. On a system with system fonts ([`TextSystem::new`]), loading a font
+    /// does NOT change any generic family: to use the new font as sans, serif or mono, call `set_generic`.
+    ///
+    /// Errors, in which case the system does not change:
+    ///
+    /// - `Error::Budget`: [`MAX_FONTS`] fonts already have an id, or the data would exceed the font byte budget
+    ///   ([`TextSystem::font_byte_budget`]). This is checked first, before the data is read;
+    /// - `Error::Font`: the data contains no usable face (a junk font).
     pub fn load_font(&mut self, font_data: Vec<u8>) -> Result<FontId, Error> {
         if self.loaded.len() >= MAX_FONTS {
             return Err(Error::Budget(format!("more than {MAX_FONTS} loaded fonts")));
@@ -341,21 +350,23 @@ impl TextSystem {
         Ok(font_id)
     }
 
-    /// Tìm trong font hệ điều hành face có tên họ `family_name` (so khớp chính xác, phân biệt hoa
-    /// thường, vd. `"Consolas"`) và cấp [`FontId`] cho nó, để dùng với [`FontFamily::Font`] hoặc
-    /// [`TextSystem::set_generic`]. Chọn face thường (weight 400, kiểu thường) của họ đó.
+    /// Finds, among the fonts of the operating system, a face whose family name is `family_name` (exact match, case
+    /// sensitive, for example `"Consolas"`) and gives it a [`FontId`], to use with [`FontFamily::Font`] or
+    /// [`TextSystem::set_generic`]. It picks the regular face (weight 400, normal style) of that family.
     ///
-    /// Chỉ xét font của hệ điều hành: font app nạp bằng [`TextSystem::load_font`] bị bỏ qua dù trùng
-    /// tên họ (họ chỉ có ở font app thì kết quả là `None`).
+    /// Only fonts of the operating system are considered: fonts the application loaded with
+    /// [`TextSystem::load_font`] are ignored even if they have the same family name (a family that only the
+    /// application's fonts have gives `None`).
     ///
-    /// Font do hệ điều hành sở hữu nên không tính vào ngân sách byte font (xem
-    /// [`TextSystem::set_font_byte_budget`]); vẫn tính vào [`MAX_FONTS`]. Gọi lại với cùng tên trả
-    /// cùng `FontId`. Hàm này KHÔNG bao giờ đổi họ generic: muốn dùng làm `Monospace` thì gọi thêm
-    /// `set_generic(FontFamily::Monospace, id)`.
+    /// These fonts are owned by the operating system, so they do not count towards the font byte budget (see
+    /// [`TextSystem::set_font_byte_budget`]); they still count towards [`MAX_FONTS`]. Calling again with the same name
+    /// returns the same `FontId`. This method NEVER changes a generic family: to use the font as `Monospace`, also
+    /// call `set_generic(FontFamily::Monospace, id)`.
     ///
-    /// `None` nếu không có font nào mang tên đó, đã đủ `MAX_FONTS` mà face chưa có id, hoặc hệ thống
-    /// không có font hệ thống (tạo bằng [`TextSystem::deterministic`]/[`TextSystem::with_font_data`]).
-    /// Khi đã đủ `MAX_FONTS`, vẫn tra lại được face đã có id, kể cả qua một tên họ khác của face đó.
+    /// `None` if no font has that name, if `MAX_FONTS` is reached and the face has no id yet, or if the system
+    /// has no system fonts (created with [`TextSystem::deterministic`] or [`TextSystem::with_font_data`]).
+    /// When `MAX_FONTS` is reached, a face that already has an id is still found, even through another family name of
+    /// that face.
     pub fn system_font(&mut self, family_name: &str) -> Option<FontId> {
         if !self.has_system_fonts {
             return None;
@@ -437,21 +448,21 @@ impl TextSystem {
         }
     }
 
-    /// `Some(true)` nếu face của `id` tự khai báo là đơn cách (bảng `post` của font); `Some(false)`
-    /// nếu không; `None` nếu `id` lạ (của hệ thống khác). Font hỏng có thể khai báo sai: đây là
-    /// thông tin do font cung cấp, không phải kiểm tra bề rộng glyph.
+    /// `Some(true)` if the face of `id` declares itself monospace (the `post` table of the font); `Some(false)`
+    /// if it does not; `None` if `id` is unknown (from another system). A broken font can declare it wrongly: this is
+    /// information supplied by the font, not a check of glyph widths.
     pub fn is_monospace(&self, id: FontId) -> Option<bool> {
         let face = self.font(id)?.id;
         self.fonts.db().face(face).map(|info| info.monospaced)
     }
 
-    /// `FontId` của font đã nạp (hoặc đã xin bằng [`TextSystem::system_font`]) có tên họ `name` (so
-    /// khớp chính xác; với font hệ thống, mọi tên họ đã tra thành công bằng `system_font` đều khớp).
-    /// Không tự tìm trong font hệ thống chưa được xin id: dùng `system_font`.
+    /// The `FontId` of a loaded font (or one obtained with [`TextSystem::system_font`]) whose family name is `name`
+    /// (exact match; for a system font, every family name already looked up successfully with `system_font` matches).
+    /// It does not search the system fonts that have no id yet: use `system_font`.
     ///
-    /// Trùng tên giữa hai nguồn thì font ỨNG DỤNG nạp bằng [`TextSystem::load_font`] thắng, bất kể
-    /// nạp trước hay sau khi xin font hệ thống; `system_font(name)` vẫn trả id hệ thống riêng. Cùng
-    /// nguồn thì font có id đến trước thắng.
+    /// When both sources have the name, the font the APPLICATION loaded with [`TextSystem::load_font`] wins, whether
+    /// it was loaded before or after the system font was obtained; `system_font(name)` still returns the separate
+    /// system id. Within one source, the font that got its id first wins.
     pub fn font_by_name(&self, name: &str) -> Option<FontId> {
         let find = |from_app: bool| {
             self.loaded.iter().position(|f| {
@@ -478,14 +489,14 @@ impl TextSystem {
         self.loaded.get(id.index as usize)
     }
 
-    /// Gán họ generic (`SansSerif`, `Serif`, `Monospace`) cho một font đã nạp. Lỗi nếu `family` không
-    /// phải generic hoặc `font` lạ.
+    /// Assigns a generic family (`SansSerif`, `Serif`, `Monospace`) to a loaded font. It is an error if `family` is not
+    /// generic or `font` is unknown.
     ///
-    /// Chữ được dàn bằng đúng face của `font` khi face đó phân biệt được với các face cùng họ bằng
-    /// weight, kiểu hoặc độ giãn (vd. font app cùng họ với font hệ thống nhưng đậm hơn). Hai face
-    /// trùng cả họ lẫn ba thuộc tính đó thì engine không phân biệt được (cosmic-text chọn face theo
-    /// họ và thuộc tính, không theo id): lấy face nào trong hai do cơ sở font quyết định. Giới hạn này
-    /// cũng áp dụng cho [`FontFamily::Font`].
+    /// Text is laid out with exactly the face of `font` when weight, style or stretch tells that face apart from the
+    /// other faces of the same family (for example an application font of the same family as a system font, but
+    /// bolder). The engine cannot tell apart two faces with the same family and all three of those attributes
+    /// (cosmic-text chooses a face by family and attributes, not by id): the font database decides which of the two
+    /// is used. This limit also applies to [`FontFamily::Font`].
     pub fn set_generic(&mut self, family: FontFamily, font: FontId) -> Result<(), Error> {
         if self.font(font).is_none() {
             return Err(Error::Font("unknown font id".into()));
@@ -520,8 +531,8 @@ impl TextSystem {
         self.bump_generation();
     }
 
-    /// Đặt cấu hình font (danh sách dự phòng + chế độ). Lỗi nếu có `FontId` lạ (cấu hình cũ giữ
-    /// nguyên). Dựng lại bộ dàn chữ nội bộ nên cache dàn chữ/glyph bị xoá.
+    /// Sets the font configuration (fallback list and mode). It is an error if there is an unknown `FontId` (the old
+    /// configuration is kept). It rebuilds the internal layout engine, so the layout and glyph caches are cleared.
     pub fn set_font_config(&mut self, config: FontConfig) -> Result<(), Error> {
         let mut common = Vec::new();
         for id in &config.fallback {
@@ -555,13 +566,13 @@ impl TextSystem {
         Ok(())
     }
 
-    /// Cấu hình font hiện tại.
+    /// The current font configuration.
     pub fn font_config(&self) -> &FontConfig {
         &self.config
     }
 
-    /// Đặt ngân sách byte cho font nạp bằng `load_font` (mặc định [`DEFAULT_MAX_FONT_BYTES`]).
-    /// `Error::Budget` nếu font đã nạp vượt mức mới (ngân sách giữ nguyên).
+    /// Sets the byte budget for fonts loaded with `load_font` (default [`DEFAULT_MAX_FONT_BYTES`]).
+    /// `Error::Budget` if the fonts already loaded exceed the new limit (the budget is kept).
     pub fn set_font_byte_budget(&mut self, max_bytes: u64) -> Result<(), Error> {
         if self.font_bytes > max_bytes {
             return Err(Error::Budget(format!(
@@ -573,7 +584,7 @@ impl TextSystem {
         Ok(())
     }
 
-    /// Ngân sách byte font hiện tại.
+    /// The current font byte budget.
     pub fn font_byte_budget(&self) -> u64 {
         self.max_font_bytes
     }

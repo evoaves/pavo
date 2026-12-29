@@ -1025,6 +1025,7 @@ Tỉ lệ luôn dưới 100 % vì `B̂` không đổi. Dưới cùng ngân sách
 - **Cổng khoảng, trần 24 mã:** ở opacity 1, kiểm khoảng của từng pass (`Down`, `H`, `V`, ghép) cho cả sáu cảnh, mỗi khoảng tính từ đầu vào đọc lại từ GPU. Khoảng cộng dồn cả chuỗi chỉ là cổng ở opacity 0,75. Khoảng cần cặp sai số đọc và ghi của chính card đó, nên phải đo cặp này trước.
 - **Thời gian cả hiệu ứng:** đo N-K1 trên RTX 5060, gồm chép nền, đoạn cắt pass và pass ghép: ≤ 1,5 ms ở 1080p, ≤ 2,5 ms ở 1440p.
 - **Không đạt một trong các điều kiện đo trên:** không merge, mở lại ADR này. Không nới trần, không nới ngân sách.
+- **Cách đo:** hai test `#[ignore]` và lệnh chạy ở [`docs/research/glass-error-measure.md`](../research/glass-error-measure.md). Chưa có số từ card thật.
 
 ---
 

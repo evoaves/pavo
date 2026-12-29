@@ -82,7 +82,9 @@ Bóng là hình nhà chiếu xuống nền theo tia đèn, vẽ bằng một lư
 - **Ngân sách lưới.** Mỗi nhà tốn khoảng 4,2 KB GPU, quá nửa là cửa sổ: 60 lô là 0,25 MB, 2.000 lô là 8,4 MB, so với ngân sách mặc định 1 GiB.
   Trần 4.194.304 đỉnh mỗi lưới chạm trước ở lưới cửa sổ (96 đỉnh mỗi nhà hai tầng), khoảng 43.000 lô. Quá trần hay hết ngân
   sách thì lưới đó không hiện và lý do được ghi ra Console.
-- **Trên web không biết lưới có hỏng không.** `mesh_status` luôn là `Pending`.
+- **Trên web ví dụ không báo lưới bị GPU từ chối.** Lúc vừa tạo, `mesh_status` là `Pending` tới khi trình duyệt trả lời, rồi thành `Ready`
+  hoặc `Failed` mà không có sự kiện. Ví dụ chỉ đọc nó ngay sau khi tạo, nên không thấy `Failed`; lưới bị từ chối chỉ không được vẽ.
+  Phần này của engine mới kiểm bằng giả lập, chưa chạy trong trình duyệt thật.
 - **Không có bóng đổ, texture hay vật trong suốt.** Nhà đang chọn vì vậy đổi hẳn màu chứ không có viền sáng. Bóng là hình giả: một màu trên
   cả sân lẫn đường, không leo lên tường nhà bên, và giữ nguyên màu khi nhà được chọn.
 - **Không có hàm chiếu hay tia công khai.** Ví dụ tự tính lại phép chiếu của `Camera3d` để đặt nhãn và để biết nhà nào bị bấm.

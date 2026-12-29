@@ -1,50 +1,53 @@
-//! Kết quả của MỘT khung vẽ (kiểu dữ liệu thuần, không biết wgpu): runtime báo cho ứng dụng bằng
-//! `PlatformEvent::Frame`; phép ánh xạ từ kết quả GPU nằm ở `gpu/frame.rs`.
+//! The result of ONE frame (a pure data type that knows nothing about wgpu): the runtime reports it to the application
+//! with `PlatformEvent::Frame`; the mapping from the GPU result is in `gpu/frame.rs`.
 
 use crate::error::Error;
 
-/// Vì sao khung cần được vẽ lại.
+/// Why the frame has to be drawn again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum RetryReason {
-    /// Atlas glyph vừa đầy và bị xoá: vẽ lại để nạp lại glyph còn thiếu.
+    /// The glyph atlas was full and has just been cleared: draw again to load the missing glyphs.
     AtlasReset,
-    /// Bề mặt mất hoặc lỗi thời và đã được cấu hình lại.
+    /// The surface was lost or outdated and has been configured again.
     SurfaceReconfigured,
-    /// Hết thời gian chờ khung từ bề mặt.
+    /// The wait for a frame from the surface timed out.
     SurfaceTimeout,
 }
 
-/// Kết quả MỘT khung vẽ ở đường cửa sổ, báo cho ứng dụng bằng `PlatformEvent::Frame`.
+/// The result of ONE frame on the window path, reported to the application with `PlatformEvent::Frame`.
 ///
-/// Sự kiện `Frame` không tự gây khung mới: ứng dụng KHÔNG được vẽ lại vô điều kiện mỗi lần nhận nó
-/// (sẽ thành vòng lặp vô tận do chính ứng dụng tạo ra).
+/// A `Frame` event does not cause a new frame by itself: the application must NOT redraw unconditionally every time
+/// it receives one (that would be an endless loop made by the application).
 ///
-/// Giới hạn đã biết của hợp đồng:
-/// - Lỗi validation/hết bộ nhớ được bắt bằng error scope đồng bộ quanh cấu hình lại, lấy texture và vẽ,
-///   nhưng `present` vẫn được gọi trước khi xét lỗi (có chủ đích: không bỏ rơi texture đã lấy). Khung có
-///   lỗi vì vậy có thể đã hiện ra màn hình dù kết quả là `GpuError`/`ResourceExhausted`.
-/// - Device lost được phát hiện qua callback của wgpu (`GpuHealth`), không qua error scope (tạo tài
-///   nguyên trên device đã bị destroy không sinh lỗi). Nếu callback chưa kịp chạy, một khung có thể vẫn
-///   báo `Success`; khung kế tiếp sẽ báo lỗi.
-/// - Mất device mà chưa khung nào báo: vòng lặp tự thức và phát đúng một `Frame(GpuError(Error::DeviceLost))`, không cần
-///   `RedrawRequested`. wgpu chỉ phát hiện mất device khi engine gọi nó, nên app đứng yên hoàn toàn vẫn chỉ biết ở lần
-///   engine dùng GPU kế tiếp.
+/// Known limits of the contract:
+/// - Validation and out-of-memory errors are caught with synchronous error scopes around reconfiguring, getting the
+///   texture and drawing, but `present` is still called before the errors are looked at (on purpose: a texture that
+///   was taken is not abandoned). So a frame with an error may already be on the screen although the result is
+///   `GpuError`/`ResourceExhausted`.
+/// - A lost device is detected through the callback of wgpu (`GpuHealth`), not through error scopes (creating
+///   resources on a destroyed device gives no error). If the callback has not run yet, a frame may still report
+///   `Success`; the next frame reports the error.
+/// - A device that is lost before any frame reports it: the loop wakes by itself and sends exactly one
+///   `Frame(GpuError(Error::DeviceLost))`, without the need for `RedrawRequested`. wgpu only detects a lost device when
+///   the engine calls it, so a completely idle app still learns of it only the next time the engine uses the GPU.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum FrameOutcome {
-    /// Khung xong. `presented = false` khi cửa sổ bị che hoặc có kích thước 0 (không phải lỗi).
+    /// The frame is done. `presented = false` when the window is covered or has size 0 (not an error).
     Success {
-        /// Khung có được đưa ra màn hình không.
+        /// Whether the frame was put on the screen.
         presented: bool,
     },
-    /// Cần vẽ lại (có giới hạn thử lại: `MAX_FRAME_RETRIES`, atlas một lần).
+    /// It has to be drawn again (retries are limited: `MAX_FRAME_RETRIES`, once for the atlas).
     NeedsRetry(RetryReason),
-    /// Bỏ phần vượt ngân sách, atlas không đủ chỗ hoặc GPU hết bộ nhớ; số bị bỏ nằm ở `Diagnostics`.
+    /// The part over the budget was dropped, the atlas was out of room or the GPU was out of memory; the number dropped
+    /// is in `Diagnostics`.
     ResourceExhausted,
-    /// Lỗi validation/thiết bị hoặc bề mặt hỏng liên tục tới hết giới hạn thử lại. Mất device (`Error::DeviceLost`): engine
-    /// tự tạo lại GPU, rồi phát [`PlatformEvent::GpuRestored`](crate::platform::PlatformEvent::GpuRestored), hoặc
-    /// [`GpuUnavailable`](crate::platform::PlatformEvent::GpuUnavailable) nếu không được.
+    /// A validation or device error, or a surface that kept failing until the retry limit. Lost device
+    /// (`Error::DeviceLost`): the engine creates the GPU again by itself, then sends
+    /// [`PlatformEvent::GpuRestored`](crate::platform::PlatformEvent::GpuRestored), or
+    /// [`GpuUnavailable`](crate::platform::PlatformEvent::GpuUnavailable) if it cannot.
     GpuError(Error),
 }
 

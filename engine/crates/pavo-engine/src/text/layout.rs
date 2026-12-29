@@ -114,29 +114,29 @@ impl Span {
     }
 }
 
-/// Dữ liệu dựng `TextLayout` không hợp lệ.
+/// The data for building a `TextLayout` is not valid.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextLayoutError {
-    /// Cỡ chữ của kiểu hoặc của một span không hợp lệ (NaN, vô cực, ≤ 0).
+    /// The font size of the style or of a span is not valid (NaN, infinite, ≤ 0).
     InvalidSize,
-    /// Span vượt quá độ dài chuỗi hoặc `start > end`.
+    /// A span goes past the length of the string, or `start > end`.
     SpanOutOfRange,
-    /// Đầu hoặc cuối span không ở ranh giới ký tự UTF-8.
+    /// The start or end of a span is not on a UTF-8 character boundary.
     SpanNotOnCharBoundary,
-    /// Span rỗng (phủ 0 byte).
+    /// A span is empty (it covers 0 bytes).
     SpanEmpty,
-    /// Hai span chồng lên nhau.
+    /// Two spans overlap.
     SpanOverlap,
-    /// Hệ thống chữ không có font nào (`deterministic()` chưa nạp font).
+    /// The text system has no font (`deterministic()` with no font loaded).
     NoFonts,
-    /// Chế độ `Strict`: font yêu cầu không có (id lạ hoặc họ generic chưa gán).
+    /// `Strict` mode: the requested font is not available (unknown id, or a generic family that is not assigned).
     FontUnavailable,
-    /// Chế độ `Strict`: có glyph thiếu hoặc glyph lấy từ font khác font yêu cầu.
+    /// `Strict` mode: there are missing glyphs, or glyphs taken from a font other than the requested one.
     StrictGlyphs {
-        /// Số glyph thiếu hẳn.
+        /// Number of glyphs that no font has.
         missing: usize,
-        /// Số glyph lấy từ font dự phòng.
+        /// Number of glyphs taken from a fallback font.
         fallback: usize,
     },
 }
@@ -158,11 +158,11 @@ impl fmt::Display for TextLayoutError {
 
 impl std::error::Error for TextLayoutError {}
 
-/// Bố cục chữ đã dựng MỘT lần: nguồn duy nhất cho số đo và cho glyph được vẽ (cùng một lần
-/// shaping), nên kích thước đo và hình vẽ không thể lệch nhau.
+/// A text layout built ONCE: the single source for both the measurements and the drawn glyphs (the same
+/// shaping), so the measured size and the drawing cannot differ.
 ///
-/// `Clone` rẻ (chia sẻ bố cục đã shape): bộ nhớ đệm của [`TextSystem`] trả lại cùng một bố cục cho
-/// mọi lần `measure`/`layout_text` với cùng văn bản, kiểu và span.
+/// `Clone` is cheap (the shaped layout is shared): the cache of [`TextSystem`] returns the same layout for
+/// every `measure` or `layout_text` with the same text, style and spans.
 #[derive(Clone)]
 pub struct TextLayout {
     pub(super) buffer: Arc<Buffer>,
@@ -195,7 +195,7 @@ pub struct TextLayout {
 }
 
 impl TextLayout {
-    /// Số glyph thiếu/dự phòng của bố cục này so với font yêu cầu.
+    /// The number of missing and fallback glyphs of this layout, relative to the requested font.
     pub fn glyph_report(&self) -> GlyphReport {
         self.report
     }
@@ -207,7 +207,7 @@ impl TextLayout {
         self.size
     }
 
-    /// Số dòng đã dàn (tối thiểu 1).
+    /// Number of laid out lines (at least 1).
     pub fn line_count(&self) -> usize {
         self.lines
     }
@@ -393,7 +393,8 @@ impl TextSystem {
         self.layout_cache_hits
     }
 
-    /// Kích thước (dp) của `text` khi dàn theo `style`. Chữ rỗng cao đúng một dòng.
+    /// The size (dp) of `text` laid out with `style`. Empty text is exactly one line tall. With an invalid font size (0,
+    /// negative, NaN, infinite) or without any font, the size is 0 in both directions, also for empty text.
     pub fn measure(&mut self, text: &str, style: &TextStyle) -> Size {
         self.build_layout(text, style, &[], 1.0)
             .map_or(Size::new(0.0, 0.0), |layout| layout.size())
@@ -585,13 +586,13 @@ impl TextSystem {
         run.line_top + (run.line_height + below_middle * px) / 2.0
     }
 
-    /// Dựng bố cục của `text` với `spans` (cỡ, màu, độ đậm, kiểu nghiêng, họ font theo khoảng) MỘT lần; số đo và glyph vẽ lấy từ
-    /// chính bố cục này. Dữ liệu sai bị từ chối ngay.
+    /// Builds the layout of `text` with `spans` (size, color, weight, italic style, font family by range) ONCE; the
+    /// measurements and the drawn glyphs come from this same layout. Bad data is rejected at once.
     ///
-    /// Ngắt dòng cứng (chung cho `measure`, `layout_text` và vẽ, có span hay không): `\r\n` là một
-    /// ngắt; `\n`, `\r`, U+001C, U+001D, U+001E, U+0085 và U+2029 mỗi ký tự là một ngắt. Chuỗi kết
-    /// thúc bằng dấu ngắt có thêm một dòng trống cuối. Dòng trống cao theo span có cỡ cuối cùng chạm
-    /// cuối dòng trước hoặc dấu ngắt của nó, không có thì theo cỡ của `style`.
+    /// Hard line breaks (the same for `measure`, `layout_text` and drawing, with or without spans): `\r\n` is one
+    /// break; `\n`, `\r`, U+001C, U+001D, U+001E, U+0085 and U+2029 are each one break. A string that ends with a
+    /// break has one more empty line at the end. An empty line takes its height from the last span with a size that
+    /// touches the end of the previous line or its break, and otherwise from the size of `style`.
     pub fn layout_text(
         &mut self,
         text: &str,

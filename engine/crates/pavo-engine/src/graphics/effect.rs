@@ -1,18 +1,19 @@
-//! Tham số hiệu ứng vẽ (ADR 0019 mục 4): hiện có bóng giải tích của hình chữ nhật ([`BoxShadow`]), gắn vào
-//! hình bằng `RectPrimitive::with_shadow` (bóng ngoài, CSS `box-shadow`) và
-//! `RectPrimitive::with_inner_shadow` (bóng trong, CSS `inset`). Bộ lọc nội dung của lớp (`Effect`: `Blur`,
-//! `DropShadow`) chưa công khai: mới có kiểu dữ liệu và luật danh sách.
+//! Parameters of drawing effects (ADR 0019 section 4): for now there is the analytic shadow of a rectangle
+//! ([`BoxShadow`]), attached to a shape with `RectPrimitive::with_shadow` (outer shadow, CSS `box-shadow`) and
+//! `RectPrimitive::with_inner_shadow` (inner shadow, CSS `inset`). The content filters of a layer (`Effect`: `Blur`,
+//! `DropShadow`) are not public yet: there are only the data type and the rules of the list.
 //!
-//! # Đơn vị và kẹp
-//! Mọi độ dài tính bằng dp; bộ vẽ nhân `scale` ra pixel vật lý, không làm tròn (σ ở pixel = σ dp × scale,
-//! nên bóng to dần theo DPI như CSS). Giá trị được kẹp ở hàm dựng **và** lại lúc vẽ (trường công khai gán
-//! thẳng được): σ vào `[0, MAX_EFFECT_SIGMA_DP]` (NaN ⇒ 0), `offset`/`spread` không hữu hạn ⇒ 0. Lúc vẽ, sau khi
-//! nhân `scale`, `offset`, `spread`, σ còn bị kẹp vào `±2^14` px vật lý (miền số, xem [`BoxShadow`]). Kẹp không
-//! phải lỗi và không được đếm.
+//! # Units and clamping
+//! All lengths are in dp; the renderer multiplies by `scale` to get physical pixels, without rounding (σ in pixels = σ in
+//! dp × scale, so a shadow grows with DPI as in CSS). Values are clamped in the constructors **and** again at draw time
+//! (public fields can be assigned directly): σ to `[0, MAX_EFFECT_SIGMA_DP]` (NaN ⇒ 0), a non-finite `offset`/`spread`
+//! ⇒ 0. At draw time, after multiplying by `scale`, `offset`, `spread` and σ are also clamped to `±2^14` physical px (the
+//! numeric domain, see [`BoxShadow`]). Clamping is not an error and is not counted.
 
 use crate::geometry::{Color, Point};
 
-/// σ tối đa (dp) của mọi hiệu ứng làm mờ. Đề xuất ban đầu, chốt bằng số đo; σ lớn hơn bị kẹp về số này.
+/// The maximum σ (dp) of every blurring effect. An initial proposal, to be settled by measurement; a larger σ is clamped
+/// to this value.
 pub const MAX_EFFECT_SIGMA_DP: f32 = 64.0;
 
 /// Ngưỡng σ (pixel vật lý) dưới đó bước làm mờ là phép đồng nhất: bóng vẽ như bóng **sắc** (mặt nạ SDF khử
@@ -26,49 +27,54 @@ pub const MAX_EFFECT_SIGMA_DP: f32 = 64.0;
 /// pixel mép có đổi; chưa đo độ lớn bước nhảy trên GPU.
 pub(crate) const SIGMA_IDENTITY_PX: f32 = 0.25;
 
-/// Bóng giải tích của hình chữ nhật (bo góc) theo ngữ nghĩa CSS `box-shadow`: tính trong shader, không
-/// texture, không target trung gian. Cùng kiểu cho bóng ngoài (`RectPrimitive::with_shadow`) và bóng trong
-/// (`RectPrimitive::with_inner_shadow`).
+/// The analytic shadow of a rectangle (with rounded corners) with the semantics of CSS `box-shadow`: computed in the
+/// shader, without a texture and without an intermediate target. The same type serves the outer shadow
+/// (`RectPrimitive::with_shadow`) and the inner shadow (`RectPrimitive::with_inner_shadow`).
 ///
-/// # Ngữ nghĩa (pixel vật lý, sau khi kẹp)
-/// - **Bóng ngoài:** hình bóng là hình dịch `offset`, nới `spread` mỗi cạnh (âm thì co), bán kính góc
-///   `max(0, r + spread)` với `r` là bán kính đã kẹp của hình. Bóng là Gaussian σ của hình bóng, nhân màu,
-///   rồi **bị cắt trong vùng của chính hình** (nhân `1 − độ phủ của hình`): hình trong suốt chỉ mang bóng
-///   không để lộ bóng bên dưới nó.
-/// - **Bóng trong:** "lỗ" là hình co `spread` mỗi cạnh, bán kính `max(0, r − spread)`, dịch `offset`; bóng là
-///   `màu × (1 − Gaussian của lỗ)` trong vùng bên trong **viền** của hình (không viền: cả hình). Lỗ rỗng ⇒
-///   cả vùng đó tô màu bóng.
-/// - Khác CSS: bán kính bóng luôn là `r ± spread` (CSS dùng công thức khác khi `r < |spread|`, vd. hình
-///   sắc có `spread > 0` thì ở đây góc bóng bo bán kính `spread`, CSS giữ góc sắc).
-/// - σ dưới 0,25 px vật lý: bóng sắc (cạnh khử răng cưa 1 px như hình). Ảnh nhảy một bậc nhỏ ở pixel mép
-///   khi σ đi qua ngưỡng này.
+/// # Semantics (physical pixels, after clamping)
+/// - **Outer shadow:** the shadow shape is the shape moved by `offset`, grown by `spread` on each side (shrunk if
+///   negative), with corner radius `max(0, r + spread)`, where `r` is the clamped radius of the shape. The shadow is the σ
+///   Gaussian of the shadow shape, multiplied by the colour, and then **cut inside the area of the shape itself**
+///   (multiplied by `1 − coverage of the shape`): a transparent shape that only carries a shadow does not show the shadow
+///   under itself.
+/// - **Inner shadow:** the "hole" is the shape shrunk by `spread` on each side, with radius `max(0, r − spread)`, moved by
+///   `offset`; the shadow is `colour × (1 − Gaussian of the hole)` in the area inside the **border** of the shape (without
+///   a border: the whole shape). An empty hole ⇒ that whole area is filled with the shadow colour.
+/// - Unlike CSS: the shadow radius is always `r ± spread` (CSS uses another formula when `r < |spread|`; for example, for
+///   a sharp shape with `spread > 0` the shadow corner here is rounded with radius `spread`, while CSS keeps a sharp
+///   corner).
+/// - σ below 0.25 physical px: a sharp shadow (the edge is anti-aliased over 1 px like a shape). The image jumps by one
+///   small step at edge pixels when σ crosses this threshold.
 ///
-/// # Miền số (pixel vật lý, sau khi nhân `scale`)
-/// - `offset` (từng thành phần), `spread` và σ được **kẹp** vào `[−2^14, 2^14]` px (σ vào `[0, 2^14]`) trước mọi
-///   phép hình học; bóng vẽ ra là bóng đúng của tham số đã kẹp. Ví dụ `spread` `10^6` px quanh hình 20 px vẽ như
-///   `spread` 16.384 px; `offset` `f32::MAX` dời bóng 16.384 px.
-/// - Hình (`x`, `y`, `x + rộng`, `y + cao` của hình nhân `scale`) phải nằm trong `[−2^15, 2^15]` px (32.768 px,
-///   khoảng 8 màn hình 4K), rộng và cao không quá `2^15` px, và hữu hạn (kể cả bán kính, viền). Hình ngoài miền
-///   thì **bóng bị bỏ và đếm** `Diagnostics::effects_skipped` (hình vẫn đi đường thường).
-/// - Trong miền, đầu vào hình học được lượng tử về lưới `2^-32` px (lệch tối đa `2^-33` px), rồi hình bóng tính
-///   chính xác trên số nguyên và mới làm tròn về `f32` cho GPU; quad bóng ngoài còn bị giới hạn theo `⌈3σ⌉` (đuôi
-///   Gaussian ngoài đó không được vẽ); mọi
-///   số của hình bóng có độ lớn `<= 2^16` px nên lệch giá trị chính xác `<= 2^-9` px (độ phủ lệch `<= 0,8/255` mỗi
-///   số). Ngoài lượng tử đầu vào và giới hạn `⌈3σ⌉` không có phép cắt hay xấp xỉ nào khác.
+/// # Numeric domain (physical pixels, after multiplying by `scale`)
+/// - `offset` (each component), `spread` and σ are **clamped** to `[−2^14, 2^14]` px (σ to `[0, 2^14]`) before any
+///   geometry; the shadow that is drawn is the correct shadow of the clamped parameters. For example, a `spread` of `10^6`
+///   px around a 20 px shape draws like a `spread` of 16,384 px; an `offset` of `f32::MAX` moves the shadow 16,384 px.
+/// - The shape (`x`, `y`, `x + width`, `y + height` of the shape times `scale`) must lie in `[−2^15, 2^15]` px (32,768 px,
+///   about 8 4K screens), the width and height must be at most `2^15` px, and all must be finite (also radius and border).
+///   For a shape outside the domain **the shadow is skipped and counted** in `Diagnostics::effects_skipped` (the shape
+///   still goes its normal way).
+/// - Inside the domain, the geometric input is quantised to a grid of `2^-32` px (at most `2^-33` px off), then the shadow
+///   shape is computed exactly on integers and only then rounded to `f32` for the GPU; the quad of an outer shadow is also
+///   limited by `⌈3σ⌉` (the Gaussian tail outside it is not drawn); every number of the shadow shape has magnitude
+///   `<= 2^16` px, so it differs from the exact value by `<= 2^-9` px (coverage differs by `<= 0.8/255` per number). Apart
+///   from the input quantisation and the `⌈3σ⌉` limit, there is no other cut or approximation.
 ///
-/// # Khi nào bóng không được vẽ
-/// Bộ vẽ **bỏ** bóng (không vẽ, không đếm `FrameStats::shadows`, không đếm `effects_skipped`) khi: alpha
-/// của màu bằng 0 (NaN coi như 0); bóng ngoài có hình bóng rỗng (rộng hoặc cao `<= 0` sau `spread` đã kẹp);
-/// bóng sắc (σ dưới ngưỡng) có `offset` bằng 0 và `spread <= 0`; hoặc quad của bóng nằm ngoài clip (như mọi
-/// primitive, ví dụ hình bóng dời ra ngoài đích). Hình ngoài miền số (mục trên) thì bóng bị bỏ và **được đếm**
-/// `effects_skipped` (bóng có thể thấy mà không vẽ). Còn lại bóng được vẽ và đếm `shadows`, kể cả lỗ bóng trong
-/// rỗng hay dời ra xa (tô kín vùng trong viền) và lỗ phủ kín (không để lại gì).
+/// # When a shadow is not drawn
+/// The renderer **skips** a shadow (does not draw it, does not count it in `FrameStats::shadows`, does not count it in
+/// `effects_skipped`) when: the alpha of the colour is 0 (NaN counts as 0); an outer shadow has an empty shadow shape
+/// (width or height `<= 0` after the clamped `spread`); a sharp shadow (σ below the threshold) has `offset` 0 and
+/// `spread <= 0`; or the quad of the shadow lies outside the clip (as for every primitive, for example a shadow shape
+/// moved outside the target). For a shape outside the numeric domain (section above), the shadow is skipped and **is
+/// counted** in `effects_skipped` (the shadow could be visible but is not drawn). Otherwise the shadow is drawn and counted
+/// in `shadows`, also when the hole of an inner shadow is empty or moved far away (it fills the whole area inside the
+/// border) and when the hole covers everything (it leaves nothing).
 ///
-/// Ngân sách instance không đủ cho hình cùng các bóng của nó thì MỌI bóng của hình bị bỏ, mỗi bóng cộng
-/// `Diagnostics::effects_skipped`; sau đó hình đi đúng đường của hình không bóng: hình chỉ được vẽ khi ngân sách
-/// còn đủ cho quad của nó (gradient có thể lùi tiếp về `fill`). Không đủ cả quad thì hình cũng bị bỏ
-/// (`rects_dropped`, `over_budget`; `OffscreenRenderer::render` trả `Error::Budget`), và các bóng đã cộng vào
-/// `effects_skipped` vẫn được tính.
+/// When the instance budget is not enough for a shape together with its shadows, ALL shadows of the shape are skipped, and
+/// each adds to `Diagnostics::effects_skipped`; after that the shape goes exactly the way of a shape without shadows: the
+/// shape is drawn only if the budget still has room for its quad (a gradient can fall back further to `fill`). If there is
+/// not even room for the quad, the shape is dropped too (`rects_dropped`, `over_budget`; `OffscreenRenderer::render`
+/// returns `Error::Budget`), and the shadows already added to `effects_skipped` still count.
 ///
 /// ```
 /// use pavo_engine::geometry::{Color, Point};
@@ -79,25 +85,26 @@ pub(crate) const SIGMA_IDENTITY_PX: f32 = 0.25;
 /// assert_eq!(soft, BoxShadow::new(Point::new(0.0, 8.0), 12.0, soft.color));
 /// let wide = soft.with_spread(4.0);
 /// assert_eq!(wide.spread, 4.0);
-/// // Kẹp ở hàm dựng: σ vào [0, MAX_EFFECT_SIGMA_DP], NaN ⇒ 0.
+/// // Clamped in the constructor: σ to [0, MAX_EFFECT_SIGMA_DP], NaN ⇒ 0.
 /// assert_eq!(BoxShadow::new(Point::new(0.0, 0.0), f32::NAN, Color::BLACK).sigma, 0.0);
 /// assert_eq!(BoxShadow::new(Point::new(0.0, 0.0), 1e9, Color::BLACK).sigma, 64.0);
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct BoxShadow {
-    /// Vectơ dịch `(dx, dy)` (dp). Không hữu hạn ⇒ 0; lúc vẽ kẹp `±2^14` px vật lý.
+    /// The offset vector `(dx, dy)` (dp). Not finite ⇒ 0; clamped to `±2^14` physical px at draw time.
     pub offset: Point,
-    /// Độ lệch chuẩn Gaussian (dp), kẹp vào `[0, MAX_EFFECT_SIGMA_DP]`, NaN ⇒ 0; lúc vẽ kẹp `2^14` px vật lý.
+    /// The standard deviation of the Gaussian (dp), clamped to `[0, MAX_EFFECT_SIGMA_DP]`, NaN ⇒ 0; clamped to `2^14`
+    /// physical px at draw time.
     pub sigma: f32,
-    /// Nới (dương) hoặc co (âm) mỗi cạnh (dp). Không hữu hạn ⇒ 0; lúc vẽ kẹp `±2^14` px vật lý.
+    /// Grows (positive) or shrinks (negative) each side (dp). Not finite ⇒ 0; clamped to `±2^14` physical px at draw time.
     pub spread: f32,
-    /// Màu (sRGB, alpha thẳng). Alpha 0 (hoặc NaN) ⇒ bóng không được vẽ.
+    /// The colour (sRGB, straight alpha). Alpha 0 (or NaN) ⇒ the shadow is not drawn.
     pub color: Color,
 }
 
 impl BoxShadow {
-    /// Bóng dịch `offset`, độ mờ `sigma` (dp), `spread` 0, màu `color`.
+    /// A shadow moved by `offset`, with blur `sigma` (dp), `spread` 0 and colour `color`.
     pub fn new(offset: Point, sigma: f32, color: Color) -> Self {
         Self {
             offset,
@@ -108,7 +115,7 @@ impl BoxShadow {
         .effective()
     }
 
-    /// Tham số như CSS `box-shadow`: `blur` là "blur radius", σ = `blur / 2`.
+    /// Parameters as in CSS `box-shadow`: `blur` is the "blur radius", σ = `blur / 2`.
     pub fn css(offset_x: f32, offset_y: f32, blur: f32, spread: f32, color: Color) -> Self {
         Self {
             offset: Point::new(offset_x, offset_y),
@@ -119,7 +126,7 @@ impl BoxShadow {
         .effective()
     }
 
-    /// Đặt `spread` (dp, âm được; không hữu hạn ⇒ 0).
+    /// Sets `spread` (dp, can be negative; not finite ⇒ 0).
     #[must_use]
     pub fn with_spread(mut self, spread: f32) -> Self {
         self.spread = spread;

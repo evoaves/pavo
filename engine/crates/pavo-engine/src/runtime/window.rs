@@ -1,29 +1,33 @@
-//! Khung cửa sổ, lệnh cửa sổ do ứng dụng gửi (thanh tiêu đề tự vẽ) và theme của hệ thống. Không biết `winit`.
+//! The window frame, the window commands sent by the application (self-drawn title bar) and the system theme. Knows
+//! nothing about `winit`.
 
 use crate::geometry::Point;
 
-/// Ai vẽ khung (thanh tiêu đề, viền) của cửa sổ. **Experimental.**
+/// Who draws the frame (title bar, border) of the window. **Experimental.**
 ///
-/// `#[non_exhaustive]`: bên ngoài crate `match` phải có nhánh `_`.
+/// `#[non_exhaustive]`: outside the crate, a `match` needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum WindowFrame {
-    /// Hệ điều hành vẽ thanh tiêu đề và viền.
+    /// The operating system draws the title bar and the border.
     #[default]
     System,
-    /// Ứng dụng vẽ thanh tiêu đề trong vùng client và điều khiển cửa sổ bằng
+    /// The application draws the title bar in the client area and controls the window with
     /// [`Context::window_command`](crate::platform::Context::window_command).
     ///
-    /// - Windows: không thanh tiêu đề, vẫn có bóng và góc bo; hệ điều hành vẽ một vạch 1 px ở mép trên.
-    /// - Linux: không thanh tiêu đề, không bóng, không góc bo.
-    /// - macOS: hệ điều hành vẫn vẽ ba nút đóng, thu nhỏ, phóng to ở góc trên trái, đè lên nội dung; ứng dụng không vẽ
-    ///   nút của mình và chừa chỗ cho chúng. Chưa kiểm trên máy thật.
-    /// - Web: không có tác dụng.
+    /// - Windows: no title bar, the shadow and rounded corners stay; the operating system draws a 1 px line at the top
+    ///   edge.
+    /// - Linux: no title bar, no shadow, no rounded corners.
+    /// - macOS: the operating system still draws the close, minimize and maximize buttons at the top left, over the
+    ///   content; the application does not draw its own buttons and leaves room for these. Not checked on a real
+    ///   machine.
+    /// - Web: no effect.
     ///
-    /// Trên Windows và Linux, engine lo việc đổi cỡ: dải 4 dp sát mép (trừ khi đang phóng to hoặc ứng dụng đang giữ một
-    /// nút chuột) không giao chuột cho ứng dụng. Con trỏ vào dải thì ứng dụng nhận `PointerLeft`. Đừng đặt thứ cần bấm
-    /// trong dải; thanh cuộn sát mép phải chừa lề 4 dp. Cửa sổ không đổi cỡ được
-    /// ([`WindowConfig::with_resizable`](crate::platform::WindowConfig::with_resizable)) thì không có dải này.
+    /// On Windows and Linux, the engine handles resizing: a 4 dp band along the edges (except while maximized or while
+    /// the application holds a mouse button) does not give the mouse to the application. When the pointer enters the
+    /// band, the application gets `PointerLeft`. Do not put things to click in the band; a scrollbar at the edge has to
+    /// leave a 4 dp margin. A window that cannot be resized
+    /// ([`WindowConfig::with_resizable`](crate::platform::WindowConfig::with_resizable)) has no such band.
     Custom,
 }
 
@@ -41,46 +45,50 @@ pub enum WindowMaterial {
     Acrylic,
 }
 
-/// Chế độ sáng hay tối mà người dùng đặt cho hệ điều hành, đọc bằng
+/// The light or dark mode the user set for the operating system, read with
 /// [`Context::system_theme`](crate::platform::Context::system_theme). **Experimental.**
 ///
-/// `#[non_exhaustive]`: bên ngoài crate `match` phải có nhánh `_`.
+/// `#[non_exhaustive]`: outside the crate, a `match` needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SystemTheme {
-    /// Nền sáng, chữ tối.
+    /// Light background, dark text.
     Light,
-    /// Nền tối, chữ sáng.
+    /// Dark background, light text.
     Dark,
 }
 
-/// Lệnh cho cửa sổ, gửi bằng [`Context::window_command`](crate::platform::Context::window_command).
+/// A command for the window, sent with [`Context::window_command`](crate::platform::Context::window_command).
 /// **Experimental.**
 ///
-/// Chỉ gồm hành động làm một lần; thuộc tính giữ lâu của cửa sổ không nằm ở đây. Khi cửa sổ đang thu nhỏ, mọi
-/// lệnh trừ [`Minimize`](WindowCommand::Minimize) và [`Raise`](WindowCommand::Raise) bị bỏ qua. Lệnh mà nền
-/// tảng không hỗ trợ thì không làm gì.
+/// It only holds actions that happen once; lasting properties of the window are not here. While the window is
+/// minimized, every command except [`Minimize`](WindowCommand::Minimize) and [`Raise`](WindowCommand::Raise) is
+/// ignored. A command that the platform does not support does nothing.
 ///
-/// `#[non_exhaustive]`: bên ngoài crate `match` phải có nhánh `_`.
+/// `#[non_exhaustive]`: outside the crate, a `match` needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum WindowCommand {
-    /// Bắt đầu kéo cửa sổ theo chuột. Bị bỏ qua nếu nút chính (trái) không đang giữ.
+    /// Starts dragging the window with the mouse. Ignored if the primary (left) button is not held.
     ///
-    /// Gửi khi con trỏ đã rê một quãng ngắn (vd. 4 dp) kể từ lần nhấn, không gửi ngay lúc nhấn: gửi ngay sẽ làm
-    /// hỏng nhấp đúp. Kéo bắt đầu được thì engine phát ngay `PointerButton` nhả nút chính cho ứng dụng (hệ điều
-    /// hành giữ chuột trong lúc kéo), và bỏ lần nhả thật sau đó: mỗi lần nhấn có đúng một lần nhả.
+    /// Send it when the pointer has moved a short distance (for example 4 dp) since the press, not at the press itself:
+    /// sending it at once would break double clicks. When the drag starts, the engine immediately sends the application
+    /// a `PointerButton` release of the primary button (the operating system holds the mouse during the drag), and
+    /// drops the real release that follows: each press has exactly one release.
     ///
-    /// Chỉ kéo được bằng chuột: lệnh gửi trong lúc ngón tay hay bút đang chạm bị bỏ qua, và lần chạm tiếp tục như thường.
+    /// Only the mouse can drag: a command sent while a finger or a pen is touching is ignored, and the touch goes on as
+    /// usual.
     Drag,
-    /// Thu nhỏ cửa sổ.
+    /// Minimizes the window.
     Minimize,
-    /// Phóng to cửa sổ. Bị bỏ qua nếu cửa sổ không đổi cỡ được
+    /// Maximizes the window. Ignored if the window cannot be resized
     /// ([`WindowConfig::with_resizable`](crate::platform::WindowConfig::with_resizable)).
     Maximize,
-    /// Bỏ phóng to. Không mở lại cửa sổ đã thu nhỏ; việc đó là của [`Raise`](WindowCommand::Raise).
+    /// Leaves the maximized state. It does not bring back a minimized window; that is the job of
+    /// [`Raise`](WindowCommand::Raise).
     Restore,
-    /// Phóng to nếu đang không phóng to (bị bỏ qua như [`Maximize`](WindowCommand::Maximize)), ngược lại bỏ phóng to.
+    /// Maximizes if not maximized (ignored in the same cases as [`Maximize`](WindowCommand::Maximize)), otherwise
+    /// leaves the maximized state.
     ToggleMaximize,
     /// Opens a minimized window again and brings it to the front. A window that is not minimized comes to the front and gets
     /// the focus.
@@ -95,11 +103,11 @@ pub enum WindowCommand {
     /// instead (no flashing task bar button). On Windows, bringing a window that is not minimized to the front simulates a
     /// press of Alt.
     Raise,
-    /// Mở menu hệ thống của cửa sổ (Windows, Wayland; nơi khác không làm gì). Dựng bằng
-    /// [`WindowCommand::show_menu`]. Bị bỏ qua nếu toạ độ không hữu hạn.
+    /// Opens the system menu of the window (Windows, Wayland; elsewhere nothing happens). Build it with
+    /// [`WindowCommand::show_menu`]. Ignored if the coordinates are not finite.
     ///
-    /// Gửi ở lần NHẢ nút phụ (phải), không ở lần nhấn: menu giữ chuột nên ứng dụng sẽ mất lần nhả. Trên Windows
-    /// ứng dụng không nhận sự kiện nào cho tới khi menu đóng.
+    /// Send it on the RELEASE of the secondary (right) button, not on the press: the menu holds the mouse, so the
+    /// application would lose the release. On Windows the application receives no events until the menu closes.
     ///
     /// ```compile_fail,E0639
     /// use pavo_engine::geometry::Point;
@@ -109,13 +117,13 @@ pub enum WindowCommand {
     /// ```
     #[non_exhaustive]
     ShowMenu {
-        /// Góc của menu (dp, gốc ở góc trên-trái vùng client).
+        /// The corner of the menu (dp, origin at the top left corner of the client area).
         position: Point,
     },
 }
 
 impl WindowCommand {
-    /// Lệnh mở menu hệ thống tại `position` (dp, gốc ở góc trên-trái vùng client).
+    /// A command that opens the system menu at `position` (dp, origin at the top left corner of the client area).
     ///
     /// ```
     /// use pavo_engine::geometry::Point;

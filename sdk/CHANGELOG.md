@@ -2,6 +2,19 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.1.1 (2026-12-29)
+
+Bug fixes, documentation and tests only. Nothing in the API of the SDK is new or changed.
+
+- The documentation of `Application::size` said that a negative or infinite size is not checked. It is: such a size is an
+  error of `Application::run`, before the window opens. A test now covers this.
+- The documentation now says that `SystemTheme` is always `Light` with a high contrast theme on Windows, that
+  `WindowCommand::ToggleMaximize` can still restore a window that cannot be resized, and that a checked `Checkbox` costs the
+  memory of `Msaa::Auto`.
+- The documentation of pavo-engine that the SDK shows for its re-exported types is now in English.
+- The messages of the test harness when a test goes wrong are now in English.
+- The fix of the tray icon is in pavo-engine only; the SDK does not offer the tray icon yet.
+
 ## 1.1.0
 
 - **Screen readers on Windows**, experimental. They find the controls of a window with their names, states, texts and the

@@ -1,77 +1,77 @@
-//! Ảnh làm nguồn vẽ, phần thuần CPU: giải mã PNG có giới hạn và tay cầm có generation.
+//! Images as a drawing source, the CPU-only part: limited PNG decoding and handles with a generation.
 //!
-//! Giải mã tách khỏi upload GPU: [`decode_png`] chỉ tạo [`DecodedImage`] (dữ liệu CPU), việc đưa lên
-//! GPU làm ở bước sau. PNG là bề mặt tấn công (bom giải nén, kích thước khổng lồ trong header nhỏ,
-//! chunk lỗi), nên mọi kích thước được kiểm theo [`DecodeLimits`] **trước** khi cấp phát bộ đệm và
-//! mọi lỗi trả [`Error`], không panic.
+//! Decoding is separate from the GPU upload: [`decode_png`] only creates a [`DecodedImage`] (CPU data); putting it on the
+//! GPU is a later step. PNG is an attack surface (decompression bombs, a huge size in the header of a small file, broken
+//! chunks), so every size is checked against [`DecodeLimits`] **before** a buffer is allocated, and every failure returns
+//! an [`Error`], without panic.
 //!
-//! # Chuyển đổi màu
-//! Mọi kiểu PNG (xám, xám+alpha, bảng màu, RGB, RGBA; 1/2/4/8/16 bit) được chuyển sang RGBA8 alpha
-//! thẳng. 16 bit lấy byte cao. Gamma, ICC và các chunk phụ khác bị **bỏ qua**: dữ liệu coi là sRGB.
-//! Ảnh động (APNG) chỉ lấy khung đầu của luồng dữ liệu ảnh chính; ảnh xen kẽ (Adam7) được giải mã.
+//! # Colour conversion
+//! Every PNG kind (grey, grey+alpha, palette, RGB, RGBA; 1/2/4/8/16 bit) is converted to RGBA8 with straight alpha. 16 bit
+//! takes the high byte. Gamma, ICC and other ancillary chunks are **ignored**: the data is treated as sRGB. For an animated
+//! image (APNG) only the first frame of the main image data stream is taken; interlaced (Adam7) images are decoded.
 //!
-//! # Ngân sách bộ nhớ khi giải mã (ước lượng có kiểm soát, KHÔNG phải cam kết bộ nhớ đỉnh)
-//! Giải mã dùng bộ nhớ cho **đầu ra** và cho **vùng làm việc của bộ giải mã**; [`DecodeLimits`] đặt
-//! hai ngân sách riêng, đều được kiểm TRƯỚC khi cấp phát:
-//! - Đầu ra (`max_decoded_bytes`): bộ đệm RGBA8 (`width * height * 4`) cấp **một lần** (bằng
-//!   `try_reserve_exact`, hết bộ nhớ là [`Error::Budget`], không panic/abort); bộ giải mã ghi vào phần
-//!   đầu của nó rồi mở rộng tại chỗ (từ cuối về đầu) lên 4 kênh, và chính `Vec` đó được chuyển vào
-//!   [`DecodedImage`] (không sao chép). Đây là con số chính xác, vì chính ta cấp phát nó.
-//! - Vùng làm việc (`max_workspace_bytes`): bộ nhớ của `png`. Ta dùng một **ước lượng**
-//!   [`estimated_decoder_workspace_bytes`]`(width)` = `16 * width + 64 KiB` (hai hàng thô, mỗi hàng
-//!   tối đa 8 byte/pixel, cộng 64 KiB dự phòng cho trạng thái zlib và chunk nhỏ), tỉ lệ với một hàng
-//!   chứ không với cả ảnh. Ảnh có ước lượng vượt `max_workspace_bytes` bị từ chối trước khi cấp
-//!   phát; cùng con số được đặt làm `Limits::bytes` của `png` (cơ chế giới hạn của chính `png`).
+//! # Memory budget while decoding (a controlled estimate, NOT a promise of peak memory)
+//! Decoding uses memory for the **output** and for the **workspace of the decoder**; [`DecodeLimits`] sets two separate
+//! budgets, and both are checked BEFORE allocation:
+//! - Output (`max_decoded_bytes`): the RGBA8 buffer (`width * height * 4`) is allocated **once** (with
+//!   `try_reserve_exact`; out of memory is [`Error::Budget`], no panic/abort); the decoder writes into the start of it and
+//!   it is then expanded in place (from the end to the start) to 4 channels, and that same `Vec` is moved into the
+//!   [`DecodedImage`] (no copy). This is an exact number, because we allocate it ourselves.
+//! - Workspace (`max_workspace_bytes`): the memory of `png`. We use an **estimate**
+//!   [`estimated_decoder_workspace_bytes`]`(width)` = `16 * width + 64 KiB` (two raw rows, each at most 8 bytes/pixel,
+//!   plus 64 KiB in reserve for the zlib state and small chunks), proportional to one row and not to the whole image. An
+//!   image whose estimate exceeds `max_workspace_bytes` is rejected before allocation; the same number is set as
+//!   `Limits::bytes` of `png` (the limit mechanism of `png` itself).
 //!
-//! Đã đo (`tests/image_decode.rs`, tìm nhị phân `Limits::bytes` nhỏ nhất mà `png` còn giải mã được, theo
-//! từng kiểu màu và độ sâu, bề rộng 1/100/4096): `png` cần khoảng `width * số kênh` byte, thấp hơn
-//! ước lượng nhiều lần. Chưa chứng minh: rằng ước lượng là cận trên tuyệt đối của MỌI cấp phát bên
-//! trong `png`/zlib (bộ đếm `Limits` của `png` không tính mọi cấp phát tạm, và ta không đo được
-//! allocator trong mã không `unsafe`). Vì vậy [`DecodeLimits::total_budget_bytes`] là tổng hai
-//! ngân sách, để ứng dụng tính dự phòng, không phải bộ nhớ đỉnh được cam kết.
+//! Measured (`tests/image_decode.rs`, a binary search for the smallest `Limits::bytes` with which `png` can still decode,
+//! for each colour type and bit depth, widths 1/100/4096): `png` needs about `width * number of channels` bytes, much less
+//! than the estimate. Not proven: that the estimate is an absolute upper bound of EVERY allocation inside `png`/zlib (the
+//! `Limits` counter of `png` does not count every temporary allocation, and we cannot measure the allocator in code without
+//! `unsafe`). So [`DecodeLimits::total_budget_bytes`] is the sum of the two budgets, for the application to plan its
+//! reserve, not a promised peak memory.
 //!
-//! # Khuyến nghị giới hạn theo lớp thiết bị (ĐỀ XUẤT, chờ duyệt; mặc định KHÔNG đổi)
-//! Mặc định 256 MiB / 16384 px phù hợp máy để bàn. Thiết bị thấp (di động, ít RAM) nên đặt riêng
-//! bằng [`DecodeLimits::new`]:
+//! # Suggested limits by device class (a PROPOSAL, waiting for approval; the default does NOT change)
+//! The default of 256 MiB / 16384 px suits desktop machines. Low-end devices (mobile, little RAM) should set their own
+//! with [`DecodeLimits::new`]:
 //!
-//! | Lớp thiết bị | `max_decoded_bytes` | `max_dimension` | Ghi chú |
+//! | Device class | `max_decoded_bytes` | `max_dimension` | Note |
 //! |---|---|---|---|
-//! | Thấp (<= 2 GiB RAM) | 32 MiB | 4096 | ảnh RGBA8 tối đa khoảng 2896 x 2896 |
-//! | Trung bình (3-6 GiB) | 64 MiB | 8192 | |
-//! | Máy để bàn (mặc định) | 256 MiB | 16384 | |
+//! | Low (<= 2 GiB RAM) | 32 MiB | 4096 | an RGBA8 image of at most about 2896 x 2896 |
+//! | Medium (3-6 GiB) | 64 MiB | 8192 | |
+//! | Desktop (default) | 256 MiB | 16384 | |
 //!
-//! Các số này là đề xuất, chưa đo trên thiết bị thật.
+//! These numbers are a proposal, not measured on real devices.
 
 use std::io::Cursor;
 use std::sync::Arc;
 
 use crate::error::Error;
 
-/// Giới hạn khi giải mã một ảnh.
+/// The limits for decoding one image.
 ///
-/// `#[non_exhaustive]`: dựng bằng [`DecodeLimits::new`] hoặc `default()` rồi đổi trường.
+/// `#[non_exhaustive]`: build it with [`DecodeLimits::new`] or `default()` and then change fields.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct DecodeLimits {
-    /// Byte tối đa của ảnh RGBA8 kết quả (`width * height * 4`); bộ đệm này là phần bộ nhớ đỉnh lớn
-    /// nhất (xem tài liệu mô-đun).
+    /// The maximum bytes of the resulting RGBA8 image (`width * height * 4`); this buffer is the largest part of the peak
+    /// memory (see the module documentation).
     pub max_decoded_bytes: u64,
-    /// Cạnh tối đa (pixel). Texture GPU còn giới hạn riêng của device (`max_texture_dimension_2d`,
-    /// 8192 với giới hạn mặc định), kiểm lại lúc tạo texture (ADR 0013 QĐ-8): ảnh lớn hơn giải mã
-    /// được nhưng không tải lên GPU được.
+    /// The maximum side (pixels). A GPU texture also has the limit of the device (`max_texture_dimension_2d`, 8192 with the
+    /// default limits), checked again when the texture is created (ADR 0013, decision 8): a larger image can be decoded but
+    /// cannot be uploaded to the GPU.
     pub max_dimension: u32,
-    /// Ngân sách (byte) cho vùng làm việc bộ giải mã, so với ƯỚC LƯỢNG
-    /// [`estimated_decoder_workspace_bytes`] (không phải số đo cấp phát thật); RIÊNG với
-    /// `max_decoded_bytes`. Ảnh có ước lượng lớn hơn bị từ chối (`Error::Budget`) trước khi cấp phát.
+    /// The budget (bytes) for the workspace of the decoder, compared with the ESTIMATE
+    /// [`estimated_decoder_workspace_bytes`] (not a measurement of real allocation); SEPARATE from `max_decoded_bytes`. An
+    /// image with a larger estimate is rejected (`Error::Budget`) before allocation.
     pub max_workspace_bytes: u64,
 }
 
-/// Vùng làm việc tối đa mặc định (2 MiB): đủ cho ảnh rộng tới khoảng 120 nghìn pixel.
+/// The default maximum workspace (2 MiB): enough for images up to about 120 thousand pixels wide.
 pub const DEFAULT_MAX_WORKSPACE_BYTES: u64 = 2 << 20;
 
 impl DecodeLimits {
-    /// Giới hạn với `max_decoded_bytes` byte đầu ra và cạnh tối đa `max_dimension` pixel; vùng làm
-    /// việc là [`DEFAULT_MAX_WORKSPACE_BYTES`] (đổi bằng [`DecodeLimits::with_max_workspace_bytes`]).
+    /// Limits of `max_decoded_bytes` output bytes and a maximum side of `max_dimension` pixels; the workspace is
+    /// [`DEFAULT_MAX_WORKSPACE_BYTES`] (change it with [`DecodeLimits::with_max_workspace_bytes`]).
     pub const fn new(max_decoded_bytes: u64, max_dimension: u32) -> Self {
         Self {
             max_decoded_bytes,
@@ -80,15 +80,15 @@ impl DecodeLimits {
         }
     }
 
-    /// Đổi ngân sách vùng làm việc của bộ giải mã.
+    /// Changes the workspace budget of the decoder.
     #[must_use]
     pub const fn with_max_workspace_bytes(mut self, max_workspace_bytes: u64) -> Self {
         self.max_workspace_bytes = max_workspace_bytes;
         self
     }
 
-    /// Tổng hai ngân sách: đầu ra + vùng làm việc ước lượng (bão hoà, không tràn). Là con số để ứng
-    /// dụng dự phòng bộ nhớ, **không** phải cam kết bộ nhớ đỉnh của bộ giải mã (xem tài liệu mô-đun).
+    /// The sum of the two budgets: output + estimated workspace (saturating, no overflow). It is a number for the application
+    /// to reserve memory, **not** a promise of the peak memory of the decoder (see the module documentation).
     pub const fn total_budget_bytes(&self) -> u64 {
         self.max_decoded_bytes
             .saturating_add(self.max_workspace_bytes)
@@ -96,15 +96,15 @@ impl DecodeLimits {
 }
 
 impl Default for DecodeLimits {
-    /// 256 MiB và 16384 pixel mỗi cạnh: giá trị TẠM (provisional), chưa đo; ứng dụng
-    /// đặt giới hạn riêng bằng [`DecodeLimits::new`].
+    /// 256 MiB and 16384 pixels per side: PROVISIONAL values, not measured; the application sets its own limits with
+    /// [`DecodeLimits::new`].
     fn default() -> Self {
         Self::new(256 << 20, 16384)
     }
 }
 
-/// Ảnh RGBA8 (alpha thẳng) trong bộ nhớ CPU, rẻ để sao chép (dữ liệu chia sẻ bằng `Arc`; dựng từ
-/// `Vec` không sao chép dữ liệu).
+/// An RGBA8 image (straight alpha) in CPU memory, cheap to copy (the data is shared with an `Arc`; building from a `Vec`
+/// does not copy the data).
 #[derive(Clone, PartialEq, Eq)]
 pub struct DecodedImage {
     width: u32,
@@ -112,7 +112,7 @@ pub struct DecodedImage {
     rgba: Arc<Vec<u8>>,
 }
 
-/// Chỉ in cỡ ảnh, không in điểm ảnh.
+/// Prints only the size of the image, not the pixels.
 impl std::fmt::Debug for DecodedImage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DecodedImage")
@@ -123,8 +123,8 @@ impl std::fmt::Debug for DecodedImage {
 }
 
 impl DecodedImage {
-    /// Dựng từ RGBA8 `width x height`, lấy quyền sở hữu `rgba` (không sao chép). Lỗi nếu kích thước là
-    /// 0 hoặc `rgba.len() != width*height*4` (tính có kiểm tràn).
+    /// Builds from RGBA8 `width x height`, taking ownership of `rgba` (no copy). It returns an error if a size is 0 or
+    /// `rgba.len() != width*height*4` (computed with overflow checks).
     pub fn from_rgba8(width: u32, height: u32, rgba: Vec<u8>) -> Result<Self, Error> {
         let expected = rgba8_len(width, height)?;
         if u64::try_from(rgba.len()).ok() != Some(expected) {
@@ -140,17 +140,17 @@ impl DecodedImage {
         })
     }
 
-    /// Chiều rộng (pixel).
+    /// Width (pixels).
     pub fn width(&self) -> u32 {
         self.width
     }
 
-    /// Chiều cao (pixel).
+    /// Height (pixels).
     pub fn height(&self) -> u32 {
         self.height
     }
 
-    /// Dữ liệu RGBA8 alpha thẳng, hàng liên tục, `width * height * 4` byte.
+    /// RGBA8 data with straight alpha, rows one after another, `width * height * 4` bytes.
     pub fn rgba(&self) -> &[u8] {
         &self.rgba
     }
@@ -173,18 +173,18 @@ fn to_usize(value: u64, what: &str) -> Result<usize, Error> {
         .map_err(|_| Error::Budget(format!("{what} ({value} bytes) does not fit in memory")))
 }
 
-/// ƯỚC LƯỢNG vùng làm việc (byte) của bộ giải mã `png` với ảnh rộng `width` pixel: tỉ lệ với một hàng
-/// (tối đa 8 byte/pixel cho RGBA 16 bit, nhân đôi cho hàng hiện tại và hàng trước) cộng 64 KiB cố
-/// định; không phụ thuộc số hàng. Dùng để so với `max_workspace_bytes` và đặt làm `Limits::bytes` của
-/// `png`. Không phải cận trên được chứng minh của mọi cấp phát trong `png` (xem tài liệu mô-đun).
+/// The ESTIMATE of the workspace (bytes) of the `png` decoder for an image `width` pixels wide: proportional to one row (at
+/// most 8 bytes/pixel for 16-bit RGBA, doubled for the current row and the previous row) plus a fixed 64 KiB; it does not
+/// depend on the number of rows. It is compared with `max_workspace_bytes` and set as `Limits::bytes` of `png`. It is not a
+/// proven upper bound of every allocation in `png` (see the module documentation).
 pub fn estimated_decoder_workspace_bytes(width: u32) -> u64 {
     u64::from(width).saturating_mul(16).saturating_add(64 << 10)
 }
 
-/// Giải mã PNG trong `data` thành RGBA8 theo `limits`.
+/// Decodes the PNG in `data` into RGBA8 within `limits`.
 ///
-/// Header được đọc và kiểm kích thước/byte **trước** khi cấp phát bộ đệm giải mã. Lỗi: dữ liệu không
-/// phải PNG, cụt, sai CRC → [`Error::Image`]; vượt `limits` (cạnh hoặc byte) → [`Error::Budget`].
+/// The header is read and the size/bytes are checked **before** the decode buffer is allocated. Errors: data that is not
+/// PNG, is truncated or has a wrong CRC → [`Error::Image`]; over `limits` (side or bytes) → [`Error::Budget`].
 pub fn decode_png(data: &[u8], limits: &DecodeLimits) -> Result<DecodedImage, Error> {
     let mut decoder = png::Decoder::new(Cursor::new(data));
     // EXPAND: bảng màu, xám < 8 bit và tRNS thành 8 bit/kênh; STRIP_16: 16 bit thành 8 bit.

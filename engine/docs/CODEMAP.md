@@ -2,7 +2,7 @@
 
 <!-- Sinh tự động bởi `tools/generate_codemap.py` cùng `docs/CODEMAP.json`: KHÔNG sửa tay. Sinh lại: `python tools/generate_codemap.py`; CI chạy `--check` và đỏ nếu một trong hai tệp lệch mã. -->
 
-Pavo Engine: nền tảng runtime và đồ họa dùng chung.
+Pavo Engine: the shared runtime and graphics foundation.
 
 Tổng quan kiến trúc (viết tay: các tầng, hành trình một khung, vòng đời tài nguyên, ranh giới, trạng thái tính năng): [`docs/ARCHITECTURE.md`](../docs/ARCHITECTURE.md). Tệp này là bảng tra cứu sinh từ mã.
 
@@ -136,32 +136,32 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## display_list
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Display list: dữ liệu thuần mô tả những gì cần vẽ, theo đơn vị logic (dp).
+- Trách nhiệm: Display list: plain data that describes what to draw, in logical units (dp).
 - Tệp:
   - `src/display_list.rs`: (gốc module, mô tả ở trên)
   - `src/display_list/layer.rs`: Lớp (`Primitive::Layer`, ADR 0019 QĐ-3): một nhóm lệnh vẽ vào target tạm rồi ghép một lần với opacity nhóm và hình tuỳ chọn. Tệp này chỉ có mô hình dữ liệu: độ sâu lớp (`MAX_LAYER_DEPTH`, `DisplayList::layer_depth`), số lớp (`DisplayList::layer_count`) và các nhánh `Layer` của display list. Bộ vẽ vẽ lớp một tầng (`gpu/draw/layer.rs`, bảng D-L): target tạm và ghép không hình, làm phẳng, cull, phương án lùi; lớp lồng, viewport trong lớp và hình (mặt nạ) chưa vẽ được.
   - `src/display_list/layer/effect_tests.rs` (test-only): Test danh sách hiệu ứng của lớp (`LayerPrimitive::with_effects`, `effects()`, `==`): thuần dữ liệu, không GPU. Luật cấu trúc theo thẻ (`check_chain`) có test ở `graphics/effect.rs`.
   - `src/display_list/layer_tests.rs` (test-only): Test của lớp: mô hình dữ liệu của lớp trong display list. ADR 0019 X1 phần opacity; X2 trừ các ca lỗi của `with_effects` (hoãn sang blur): độ sâu lớp xuyên `Clip`, `Segment`, `Viewport` (gồm `ViewportPrimitive::content` gán thẳng), độ sâu clip xuyên `Layer`, trần lồng chung có định danh hai đầu, ca stack 10 000 tầng trên luồng 1 MiB, ca vượt trần lớp, mô hình tham chiếu không kẹp mở rộng thêm nút lớp, và các đột biến `DEPTH_MUTATION` của X2; cộng `layer_count`. Phần "vẽ" của X2 (ca stack vẽ, `nested_too_deep` khi vẽ) chờ bộ vẽ có lớp: ở đây chỉ kiểm dữ liệu.
 - API (mục `pub` cấp tệp gốc `src/display_list.rs`):
-  - struct: `Border` [L95](../crates/pavo-engine/src/display_list.rs#L95), `ClipGroup` [L648](../crates/pavo-engine/src/display_list.rs#L648), `DisplayList` [L1101](../crates/pavo-engine/src/display_list.rs#L1101), `ImagePrimitive` [L866](../crates/pavo-engine/src/display_list.rs#L866), `PathPrimitive` [L361](../crates/pavo-engine/src/display_list.rs#L361), `RectPrimitive` [L155](../crates/pavo-engine/src/display_list.rs#L155), `SegmentKey` [L727](../crates/pavo-engine/src/display_list.rs#L727), `SegmentPrimitive` [L782](../crates/pavo-engine/src/display_list.rs#L782), `TextPrimitive` [L452](../crates/pavo-engine/src/display_list.rs#L452), `ViewportPrimitive` [L519](../crates/pavo-engine/src/display_list.rs#L519)
-  - enum: `ClipShape` [L565](../crates/pavo-engine/src/display_list.rs#L565), `ImageSampling` [L830](../crates/pavo-engine/src/display_list.rs#L830), `Primitive` [L953](../crates/pavo-engine/src/display_list.rs#L953)
-  - const: `MAX_CLIP_DEPTH` [L44](../crates/pavo-engine/src/display_list.rs#L44), `MAX_ROUNDED_CLIP_DEPTH` [L51](../crates/pavo-engine/src/display_list.rs#L51), `MAX_SEGMENT_DEPTH` [L90](../crates/pavo-engine/src/display_list.rs#L90)
+  - struct: `Border` [L101](../crates/pavo-engine/src/display_list.rs#L101), `ClipGroup` [L663](../crates/pavo-engine/src/display_list.rs#L663), `DisplayList` [L1127](../crates/pavo-engine/src/display_list.rs#L1127), `ImagePrimitive` [L885](../crates/pavo-engine/src/display_list.rs#L885), `PathPrimitive` [L375](../crates/pavo-engine/src/display_list.rs#L375), `RectPrimitive` [L158](../crates/pavo-engine/src/display_list.rs#L158), `SegmentKey` [L742](../crates/pavo-engine/src/display_list.rs#L742), `SegmentPrimitive` [L798](../crates/pavo-engine/src/display_list.rs#L798), `TextPrimitive` [L466](../crates/pavo-engine/src/display_list.rs#L466), `ViewportPrimitive` [L533](../crates/pavo-engine/src/display_list.rs#L533)
+  - enum: `ClipShape` [L578](../crates/pavo-engine/src/display_list.rs#L578), `ImageSampling` [L846](../crates/pavo-engine/src/display_list.rs#L846), `Primitive` [L979](../crates/pavo-engine/src/display_list.rs#L979)
+  - const: `MAX_CLIP_DEPTH` [L47](../crates/pavo-engine/src/display_list.rs#L47), `MAX_ROUNDED_CLIP_DEPTH` [L56](../crates/pavo-engine/src/display_list.rs#L56), `MAX_SEGMENT_DEPTH` [L96](../crates/pavo-engine/src/display_list.rs#L96)
 - Phương thức (`impl Type`):
-  - `RectPrimitive` (`src/display_list.rs:180`): `new` L182, `with_paint` L220, `with_shadow` L249, `with_inner_shadow` L257, `rounded` L264, `bordered` L271, `effective_corner_radius` L282, `effective_border_width` L287
-  - `PathPrimitive` (`src/display_list.rs:378`): `fill` L380, `stroke` L385, `with_paint` L403, `with_offset` L416, `with_zoom` L431
-  - `TextPrimitive` (`src/display_list.rs:469`): `new` L471, `with_zoom` L491, `with_spans` L498
-  - `ViewportPrimitive` (`src/display_list.rs:528`): `new` L530
-  - `ClipShape` (`src/display_list.rs:579`): `rounded_rect` L618
-  - `ClipGroup` (`src/display_list.rs:657`): `new` L662, `shape` L713, `content` L718
-  - `SegmentPrimitive` (`src/display_list.rs:790`): `new` L793, `key` L804, `content` L809
-  - `ImagePrimitive` (`src/display_list.rs:879`): `new` L881, `with_source` L892, `with_sampling` L898, `with_opacity` L904
-  - `DisplayList` (`src/display_list.rs:1213`): `new` L1215, `push` L1224, `push_rect` L1253, `push_text` L1258, `push_path` L1263, `push_image` L1288, `push_quads` L1293, `push_viewport` L1298, `push_clip` L1303, `push_segment` L1308, `depth` L1319, `iter` L1425, `iter_flat` L1471, `len` L1499, `is_empty` L1504, `clear` L1509
+  - `RectPrimitive` (`src/display_list.rs:186`): `new` L188, `with_paint` L226, `with_shadow` L255, `with_inner_shadow` L263, `rounded` L270, `bordered` L277, `effective_corner_radius` L288, `effective_border_width` L293
+  - `PathPrimitive` (`src/display_list.rs:392`): `fill` L394, `stroke` L399, `with_paint` L417, `with_offset` L430, `with_zoom` L445
+  - `TextPrimitive` (`src/display_list.rs:483`): `new` L485, `with_zoom` L505, `with_spans` L512
+  - `ViewportPrimitive` (`src/display_list.rs:542`): `new` L544
+  - `ClipShape` (`src/display_list.rs:592`): `rounded_rect` L633
+  - `ClipGroup` (`src/display_list.rs:672`): `new` L677, `shape` L728, `content` L733
+  - `SegmentPrimitive` (`src/display_list.rs:806`): `new` L809, `key` L820, `content` L825
+  - `ImagePrimitive` (`src/display_list.rs:899`): `new` L901, `with_source` L912, `with_sampling` L918, `with_opacity` L924
+  - `DisplayList` (`src/display_list.rs:1240`): `new` L1242, `push` L1251, `push_rect` L1280, `push_text` L1285, `push_path` L1290, `push_image` L1315, `push_quads` L1320, `push_viewport` L1325, `push_clip` L1330, `push_segment` L1335, `depth` L1346, `iter` L1452, `iter_flat` L1498, `len` L1526, `is_empty` L1531, `clear` L1536
 - `impl Trait for Type`:
-  - `PartialEq for SegmentPrimitive` (`src/display_list.rs:814`): `eq`
-  - `Drop for DisplayList` (`src/display_list.rs:1119`): `drop`
-  - `PartialEq for DisplayList` (`src/display_list.rs:1149`): `eq`
-  - `Iterator for FlatIter` (`src/display_list.rs:1564`): `next`
-  - `PartialEq for LayerPrimitive` (`src/display_list/layer.rs:241`): `eq`
+  - `PartialEq for SegmentPrimitive` (`src/display_list.rs:830`): `eq`
+  - `Drop for DisplayList` (`src/display_list.rs:1145`): `drop`
+  - `PartialEq for DisplayList` (`src/display_list.rs:1176`): `eq`
+  - `Iterator for FlatIter` (`src/display_list.rs:1591`): `next`
+  - `PartialEq for LayerPrimitive` (`src/display_list/layer.rs:243`): `eq`
 - Phụ thuộc: `error`, `geometry`, `graphics`, `text`
 - Được dùng bởi: `damage`, `gpu`, `headless`, `offscreen`, `runtime`
 - Test đơn vị trong module (`#[test]`): 58
@@ -193,14 +193,14 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## error
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Lỗi của engine. Không để lộ kiểu của `winit` hay `wgpu`.
+- Trách nhiệm: The errors of the engine. They do not expose any type of `winit` or `wgpu`.
 - Tệp: `src/error.rs`
 - API (mục `pub` cấp tệp gốc `src/error.rs`):
   - enum: `Error` [L43](../crates/pavo-engine/src/error.rs#L43)
 - Re-export ở lib.rs: `Error`
 - `impl Trait for Type`:
-  - `fmt::Display for Error` (`src/error.rs:91`): `fmt`
-  - `std::error::Error for Error` (`src/error.rs:118`): (không có `fn`)
+  - `fmt::Display for Error` (`src/error.rs:94`): `fmt`
+  - `std::error::Error for Error` (`src/error.rs:121`): (không có `fn`)
 - Phụ thuộc: (không module nào trong crate)
 - Được dùng bởi: `accessibility`, `display_list`, `gpu`, `graphics`, `headless`, `offscreen`, `platform`, `resource`, `runtime`, `text`
 - Test đơn vị trong module (`#[test]`): 3
@@ -229,7 +229,7 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## geometry
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Kiểu hình học theo đơn vị logic (dp).
+- Trách nhiệm: Geometry types in logical units (dp).
 - Tệp: `src/geometry.rs`
 - API (mục `pub` cấp tệp gốc `src/geometry.rs`):
   - struct: `Color` [L162](../crates/pavo-engine/src/geometry.rs#L162), `EdgeInsets` [L32](../crates/pavo-engine/src/geometry.rs#L32), `Point` [L5](../crates/pavo-engine/src/geometry.rs#L5), `Rect` [L23](../crates/pavo-engine/src/geometry.rs#L23), `Size` [L14](../crates/pavo-engine/src/geometry.rs#L14), `Zoom` [L111](../crates/pavo-engine/src/geometry.rs#L111)
@@ -458,6 +458,7 @@ Không thiếu `//!` trong các tệp được kiểm.
     - `src/gpu/effect_bounds/tests.rs` (test-only): (test đơn vị)
     - `src/gpu/effect_draw.rs`: Vẽ pass hiệu ứng của kế hoạch khung: tham số mỗi pass, bố trí ô uniform, pipeline tạo lười, và encode một `PassWork::Effect`. Danh sách pass: `gpu/effect_passes.rs`; shader: `gpu/effect.wgsl`.
     - `src/gpu/effect_draw/backdrop_tests.rs` (test-only): Chuỗi nền mờ thật trên GPU với texture dựng sẵn: `Down`, `H`, `V` của `effect.wgsl` rồi `fs_backdrop`, sáu cảnh của 6.1. Chưa nối vào bộ vẽ: gốc là texture cỡ `T_P` đưa lên từ CPU; pass đầu đọc nó trong shader theo `ReadRule`.
+    - `src/gpu/effect_draw/backdrop_tests/hardware.rs` (test-only): Phép đo của tấm kính trên card thật, theo ADR 0019 mục 12.6: cặp sai số đọc và ghi của chính card, độ lệch ảnh với hai định dạng target mờ, khoảng của từng pass, và thời gian cả hiệu ứng (N-K1). Mọi test đo là `#[ignore]`: không thuộc cổng CI.
     - `src/gpu/effect_draw/tests.rs` (test-only): (test đơn vị)
     - `src/gpu/effect_passes.rs`: Pass hiệu ứng của một lớp trong kế hoạch khung (bảng P-B): từ các bước đã chọn bậc (`effect_plan`) và target đã khai tới danh sách `PassWork::Effect`. Thuần dữ liệu; `FramePlan::validate` kiểm như pass vẽ.
     - `src/gpu/effect_passes/tests.rs` (test-only): (test đơn vị)
@@ -602,7 +603,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `TargetOwner` (`src/gpu/targets/book.rs:199`): `kind` L201
   - `FramePins` (`src/gpu/targets/book.rs:254`): `insert` L262, `contains` L271, `pin_scene` L276, `scene` L281
   - `Slot` (`src/gpu/targets/book.rs:345`): `serial` L356, `lifetime` L361, `reserved_bytes` L369
-  - `PoolBook` (`src/gpu/targets/book.rs:533`): `new` L535, `detach` L558, `attach` L574, `begin_frame` L590, `acquire` L598, `hold_depth` L654, `unhold_depth` L676, `holds_depth` L692, `ensure_persistent` L721, `drop_persistent` L752, `persistent` L764, `release_idle` L770, `release_idle_msaa` L779, `unreserve_msaa` L788, `note_submit` L804, `ledger` L813, `ledger_mut` L818, `idle_reclaimable` L830, `end_frame` L872, `fit_to_quota` L914, `idle_deadline` L942, `over_quota` L947, `quota` L955 (test-only), `held` L960, `bytes` L970, `bytes_of` L975, `bytes_transient` L983, `transient_bytes` L989, `has_idle` L1009, `transient_count` L1017, `created` L1026, `viewport_created` L1031, `slot` L1036, `slot_count` L1041, `msaa_slots` L1047 (test-only), `slots_scanned` L1053 (test-only)
+  - `PoolBook` (`src/gpu/targets/book.rs:586`): `new` L588, `detach` L611, `attach` L627, `begin_frame` L643, `acquire` L651, `hold_depth` L708, `unhold_depth` L730, `holds_depth` L746, `ensure_persistent` L775, `drop_persistent` L806, `persistent` L818, `release_idle` L824, `release_idle_msaa` L833, `unreserve_msaa` L842, `note_submit` L860, `ledger` L869, `ledger_mut` L874, `idle_reclaimable` L932, `end_frame` L968, `fit_to_quota` L1010, `idle_deadline` L1038, `over_quota` L1043, `quota` L1051 (test-only), `held` L1057, `bytes` L1067, `bytes_of` L1072, `bytes_transient` L1080, `transient_bytes` L1086, `has_idle` L1096, `transient_count` L1104, `created` L1113, `viewport_created` L1118, `slot` L1123, `slot_count` L1128, `msaa_slots` L1134 (test-only), `slots_scanned` L1140 (test-only)
   - `Progress` (`src/gpu/targets/progress.rs:42`): `new` L43, `set_hook` L60, `cell` L66 (test-only), `issue` L71, `note_device_lost` L77, `watch` L96, `drain` L113, `gpu_idle` L125, `deadline` L133, `maintain_idle` L155
   - `PoolLedger` (`src/gpu/targets/shadow.rs:55`): `new` L56, `create` L65, `commit_created` L89, `retain` L106, `unretain` L112, `release` L125, `note_submit` L147, `compact` L159, `ledger` L163, `ledger_mut` L167, `assert_matches` L172
   - `ShelfPacker` (`src/gpu/text_render.rs:79`): `new` L80, `allocate` L90 (test-only), `reset` L125
@@ -635,17 +636,17 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `From<Error> for CreateError` (`src/gpu/surface.rs:75`): `from`
   - `Drop for GpuTarget` (`src/gpu/targets.rs:117`): `drop`
   - `Quota for EngineCache` (`src/gpu/targets/book.rs:297`): `quota`, `cache`, `report`
-  - `PoolState for PoolBook` (`src/gpu/targets/book.rs:1268`): `lent`, `persistent_desc`
+  - `PoolState for PoolBook` (`src/gpu/targets/book.rs:1346`): `lent`, `persistent_desc`
   - `Drop for Emulated` (`src/gpu/web.rs:86`): `drop`
 - Phụ thuộc: `damage`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: `offscreen`, `platform`
-- Test đơn vị trong module (`#[test]`): 836
+- Test đơn vị trong module (`#[test]`): 842
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
 
 ## graphics
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Graphics 2D: logic vẽ riêng từng tính năng, tách khỏi `gpu/`.
+- Trách nhiệm: 2D graphics: the drawing logic of each feature, separate from `gpu/`.
 - Tệp:
   - `src/graphics/backdrop_ref.rs` (test-only): Tham chiếu CPU của `Backdrop` (chỉ test, không thuộc API, không gọi mã nào của `gpu/`). Viết từ **văn bản** kế hoạch (3.3–3.8) và ADR 0019. Phần mờ và target nội dung dùng lại `blur_ref`.
   - `src/graphics/backdrop_ref/scenes.rs` (test-only): Sáu cảnh, bốn lọc màu và chấm nội dung của cổng G-K2, dùng chung cho test của tham chiếu và test GPU.
@@ -654,19 +655,19 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/graphics/blur_ref/tests.rs` (test-only): (test đơn vị)
   - `src/graphics/clip_ref.rs` (test-only): Tham chiếu CPU của clip bo góc (chỉ test, không thuộc API, không gọi mã vẽ của engine).
   - `src/graphics/clip_ref/tests.rs` (test-only): (test đơn vị)
-  - `src/graphics/effect.rs`: Tham số hiệu ứng vẽ (ADR 0019 mục 4): hiện có bóng giải tích của hình chữ nhật ([`BoxShadow`]), gắn vào hình bằng `RectPrimitive::with_shadow` (bóng ngoài, CSS `box-shadow`) và `RectPrimitive::with_inner_shadow` (bóng trong, CSS `inset`). Bộ lọc nội dung của lớp (`Effect`: `Blur`, `DropShadow`) chưa công khai: mới có kiểu dữ liệu và luật danh sách.
+  - `src/graphics/effect.rs`: Parameters of drawing effects (ADR 0019 section 4): for now there is the analytic shadow of a rectangle ([`BoxShadow`]), attached to a shape with `RectPrimitive::with_shadow` (outer shadow, CSS `box-shadow`) and `RectPrimitive::with_inner_shadow` (inner shadow, CSS `inset`). The content filters of a layer (`Effect`: `Blur`, `DropShadow`) are not public yet: there are only the data type and the rules of the list.
   - `src/graphics/effect/color_matrix.rs`: [`ColorMatrix`]: ma trận màu 4×5 trên nội dung của lớp (ADR 0019 QĐ-6), chưa công khai.
   - `src/graphics/effect/entry.rs`: Danh sách hiệu ứng NỘI BỘ của lớp: [`EffectEntry`] gồm mọi [`Effect`] cộng các hiệu ứng chưa công khai: [`BackdropFilter`], [`ColorMatrix`] và [`Noise`]. Rust không cho một biến thể của enum công khai visibility riêng, nên hiệu ứng chưa vẽ được nằm ở đây tới bước công khai của nó, không nằm trong [`Effect`].
   - `src/graphics/glass_ref.rs` (test-only): Tham chiếu CPU của vật liệu kính (chỉ test, không thuộc API, không gọi mã nào của `gpu/`). Viết từ **văn bản** của ADR 0019 (QĐ-3, QĐ-5, QĐ-6).
   - `src/graphics/glass_ref/tests.rs` (test-only): (test đơn vị)
   - `src/graphics/golden_cpu.rs` (test-only): Ảnh tham chiếu sinh bằng CPU cho gradient và path (chỉ test). Tất định, không cần GPU, chạy ở mọi job CI. Ảnh nằm trong `tests/golden/cpu/` và là đích so sánh (dung sai 3/255 mỗi kênh, như golden hiện có) cho bộ vẽ GPU. Ảnh gradient đã là đích của bộ vẽ GPU (`tests/offscreen/paint.rs` dựng lại tám ô bằng `RectPrimitive::with_paint`); ảnh path chưa là đích của bộ vẽ GPU. Test này khoá bộ nội suy gradient và bộ tessellation path khỏi thay đổi ngoài ý muốn (dung sai CPU với CPU là 1/255 cho khác biệt `powf` giữa nền tảng).
-  - `src/graphics/gradient.rs`: Gradient: kiểu, kiểm tra dữ liệu và bộ nội suy chuẩn trên CPU. Vẽ qua display list bằng `RectPrimitive::with_paint` (bộ vẽ GPU, xem tài liệu của `RectPrimitive`).
-  - `src/graphics/image.rs`: Ảnh làm nguồn vẽ, phần thuần CPU: giải mã PNG có giới hạn và tay cầm có generation.
+  - `src/graphics/gradient.rs`: Gradients: types, data checks and the reference interpolator on the CPU. Draw them through a display list with `RectPrimitive::with_paint` (the GPU renderer, see the documentation of `RectPrimitive`).
+  - `src/graphics/image.rs`: Images as a drawing source, the CPU-only part: limited PNG decoding and handles with a generation.
   - `src/graphics/layer_ref.rs` (test-only): Tham chiếu CPU của lớp (`Primitive::Layer`): ghép nhóm có opacity, lồng, lùi, mặt nạ SDF của hình (chỉ test, không thuộc API, không gọi mã vẽ của engine).
   - `src/graphics/layer_ref/tests.rs` (test-only): (test đơn vị)
   - `src/graphics/mod.rs`: (gốc module, mô tả ở trên)
-  - `src/graphics/msaa.rs`: Khử răng cưa nhiều mẫu (MSAA) của bộ vẽ: lựa chọn công khai [`Msaa`]. Chỉ là dữ liệu; cấp attachment và vẽ ở `gpu/`.
-  - `src/graphics/path.rs`: Path 2D, phần thuần CPU: dựng path có kiểm tra và tessellation bằng `lyon_tessellation`. Bộ vẽ (`gpu/path.rs`) giữ lưới qua khung và vẽ path của `Primitive::Path`.
+  - `src/graphics/msaa.rs`: Multisample anti-aliasing (MSAA) of the renderer: the public choice [`Msaa`]. It is only data; the attachments are allocated and drawn in `gpu/`.
+  - `src/graphics/path.rs`: 2D paths, the CPU-only part: building paths with checks, and tessellation with `lyon_tessellation`. The renderer (`gpu/path.rs`) keeps the meshes across frames and draws the path of `Primitive::Path`.
   - `src/graphics/path/builder.rs`: Dựng [`Path`] có kiểm tra, và dữ liệu bất biến của nó: số nhận dạng, hộp bao, các đoạn.
   - `src/graphics/path/dash.rs`: Nét đứt: mẫu nét/khoảng của [`StrokeStyle`](super::StrokeStyle) và phép cắt path thành từng nét ở pixel vật lý, trước khi lyon dựng lưới.
   - `src/graphics/path/dash_tests.rs` (test-only): Test nét đứt. Đối chiếu: path tự cắt bằng tay từng nét rồi vẽ nét liền (so lưới bằng nhau từng số), và với đường cong là phép đi dọc đường bằng dây cung rất mịn, không dùng chung mã với phép cắt.
@@ -687,24 +688,24 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/graphics/scene3d_ref/tests.rs` (test-only): (test đơn vị)
   - `src/graphics/shadow_ref.rs` (test-only): Tham chiếu CPU cho bóng đổ của hình chữ nhật bo góc (chỉ test, không thuộc API công khai, không đổi hành vi sản phẩm). Tất định, tính bằng `f64`, không cần GPU, không thêm phụ thuộc. Là đích so sánh cho bóng giải tích của bộ vẽ GPU (bóng ngoài/bóng trong của hình chữ nhật bo góc) và cho các test biên của chuỗi hiệu ứng.
   - `src/graphics/shadow_ref/tests.rs` (test-only): (test đơn vị)
-  - `src/graphics/texture.rs`: Texture của ứng dụng (ADR 0013): các kiểu công khai ([`TextureHandle`], [`TextureStatus`], [`TextureFailure`], [`TextureInfo`]; dùng qua `OffscreenRenderer::create_texture` và các hàm cùng nhóm), và phần thuần CPU của kho: kiểm kích thước, nhân alpha CPU, vòng đời tạo/cập nhật/huỷ với trạng thái và `content_revision` của ADR 0013 QĐ-5 trên `ResourceTable` và `ResourceLedger` (ADR 0015 QĐ-2, QĐ-4, QĐ-13).
+  - `src/graphics/texture.rs`: Textures of the application (ADR 0013): the public types ([`TextureHandle`], [`TextureStatus`], [`TextureFailure`], [`TextureInfo`]; used through `OffscreenRenderer::create_texture` and the functions of the same group), and the CPU-only part of the store: size checks, alpha multiplication on the CPU, and the create/update/destroy lifecycle with the states and `content_revision` of ADR 0013, decision 5, on `ResourceTable` and `ResourceLedger` (ADR 0015, decisions 2, 4 and 13).
   - `src/graphics/texture/ownership_model.rs` (test-only): Mô hình sở hữu ngẫu nhiên (kiểm chứng độc lập): viết từ các bất biến của ADR 0015 (QĐ-4, QĐ-5) và ADR 0013 (QĐ-5), **không** từ cấu trúc của `ResourceLedger` hay `Textures`.
   - `src/graphics/texture/tests.rs` (test-only): (test đơn vị)
 - API (mục `pub` cấp tệp gốc `src/graphics/mod.rs`):
   - mod: `effect` [L3](../crates/pavo-engine/src/graphics/mod.rs#L3), `gradient` [L4](../crates/pavo-engine/src/graphics/mod.rs#L4), `image` [L5](../crates/pavo-engine/src/graphics/mod.rs#L5), `msaa` [L6](../crates/pavo-engine/src/graphics/mod.rs#L6), `path` [L7](../crates/pavo-engine/src/graphics/mod.rs#L7), `quads` [L8](../crates/pavo-engine/src/graphics/mod.rs#L8), `texture` [L12](../crates/pavo-engine/src/graphics/mod.rs#L12)
   - `pub use`: `Camera3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Light3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshData` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshFailure` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshHandle` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshStatus` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Object3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Scene3dPrimitive` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17)
 - Phương thức (`impl Type`):
-  - `BoxShadow` (`src/graphics/effect.rs:99`): `new` L101, `css` L112, `with_spread` L124
+  - `BoxShadow` (`src/graphics/effect.rs:106`): `new` L108, `css` L119, `with_spread` L131
   - `ColorMatrix` (`src/graphics/effect/color_matrix.rs:35`): `new` L47, `saturate` L52, `brightness` L63, `contrast` L72, `grayscale` L82, `then` L89
   - `BackdropFilter` (`src/graphics/effect/entry.rs:64`): `new` L66, `css` L80, `glass` L85, `with_noise` L95, `with_highlight` L102, `with_saturation` L109, `with_brightness` L116, `with_tint` L123, `with_fallback` L130, `effective_fallback` L136
   - `Noise` (`src/graphics/effect/entry.rs:165`): `new` L167, `with_seed` L173
-  - `GradientStop` (`src/graphics/gradient.rs:45`): `new` L47
-  - `LinearGradient` (`src/graphics/gradient.rs:193`): `new` L196, `start` L222, `end` L227, `stops` L232, `spread` L237, `interpolation` L242, `sample` L261
-  - `RadialGradient` (`src/graphics/gradient.rs:281`): `new` L284, `center` L310, `radius` L315, `stops` L320, `spread` L325, `interpolation` L330, `sample` L349
+  - `GradientStop` (`src/graphics/gradient.rs:47`): `new` L49
+  - `LinearGradient` (`src/graphics/gradient.rs:195`): `new` L198, `start` L224, `end` L229, `stops` L234, `spread` L239, `interpolation` L244, `sample` L264
+  - `RadialGradient` (`src/graphics/gradient.rs:284`): `new` L287, `center` L313, `radius` L318, `stops` L323, `spread` L328, `interpolation` L333, `sample` L352
   - `DecodeLimits` (`src/graphics/image.rs:72`): `new` L75, `with_max_workspace_bytes` L85, `total_budget_bytes` L92
   - `DecodedImage` (`src/graphics/image.rs:125`): `from_rgba8` L128, `width` L144, `height` L149, `rgba` L154
   - `PathBuilder` (`src/graphics/path/builder.rs:34`): `new` L36, `move_to` L82, `line_to` L108, `quad_to` L116, `cubic_to` L127, `close` L138, `finish` L148
-  - `Path` (`src/graphics/path/builder.rs:267`): `segment_count` L269
+  - `Path` (`src/graphics/path/builder.rs:268`): `segment_count` L270
   - `Dash` (`src/graphics/path/dash.rs:52`): `new` L57, `with_offset` L79
   - `StrokeStyle` (`src/graphics/path/style.rs:57`): `new` L61, `with_dash` L78, `with_join` L85, `with_cap` L92, `with_miter_limit` L98
   - `Quad` (`src/graphics/quads.rs:30`): `new` L32, `with_rotation` L43
@@ -717,18 +718,18 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Object3d` (`src/graphics/scene3d.rs:717`): `new` L719, `with_transform` L729
   - `Scene3dPrimitive` (`src/graphics/scene3d.rs:794`): `new` L796, `with_background` L813
 - `impl Trait for Type`:
-  - `From<Blur> for Effect` (`src/graphics/effect.rs:217`): `from`
-  - `From<DropShadow> for Effect` (`src/graphics/effect.rs:223`): `from`
+  - `From<Blur> for Effect` (`src/graphics/effect.rs:224`): `from`
+  - `From<DropShadow> for Effect` (`src/graphics/effect.rs:230`): `from`
   - `From<Effect> for EffectEntry` (`src/graphics/effect/entry.rs:234`): `from`
   - `From<BackdropFilter> for EffectEntry` (`src/graphics/effect/entry.rs:240`): `from`
   - `From<ColorMatrix> for EffectEntry` (`src/graphics/effect/entry.rs:246`): `from`
   - `From<Noise> for EffectEntry` (`src/graphics/effect/entry.rs:252`): `from`
-  - `From<Color> for Paint` (`src/graphics/gradient.rs:369`): `from`
-  - `From<LinearGradient> for Paint` (`src/graphics/gradient.rs:375`): `from`
-  - `From<RadialGradient> for Paint` (`src/graphics/gradient.rs:381`): `from`
+  - `From<Color> for Paint` (`src/graphics/gradient.rs:372`): `from`
+  - `From<LinearGradient> for Paint` (`src/graphics/gradient.rs:378`): `from`
+  - `From<RadialGradient> for Paint` (`src/graphics/gradient.rs:384`): `from`
   - `Default for DecodeLimits` (`src/graphics/image.rs:98`): `default`
   - `std::fmt::Debug for DecodedImage` (`src/graphics/image.rs:116`): `fmt`
-  - `PartialEq for Path` (`src/graphics/path/builder.rs:254`): `eq`
+  - `PartialEq for Path` (`src/graphics/path/builder.rs:255`): `eq`
   - `GeometryBuilder for Collector` (`src/graphics/path/mesh.rs:99`): `add_triangle`
   - `FillGeometryBuilder for Collector` (`src/graphics/path/mesh.rs:112`): `add_fill_vertex`
   - `StrokeGeometryBuilder for Collector` (`src/graphics/path/mesh.rs:121`): `add_stroke_vertex`
@@ -740,8 +741,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `fmt::Display for MeshError` (`src/graphics/scene3d.rs:60`): `fmt`
   - `From<CameraError> for Error` (`src/graphics/scene3d.rs:328`): `from`
   - `fmt::Display for CameraError` (`src/graphics/scene3d.rs:334`): `fmt`
-  - `Default for ByTexture` (`src/graphics/texture.rs:228`): `default`
-  - `Drop for AbandonOnUnwind` (`src/graphics/texture.rs:756`): `drop`
+  - `Default for ByTexture` (`src/graphics/texture.rs:229`): `default`
+  - `Drop for AbandonOnUnwind` (`src/graphics/texture.rs:757`): `drop`
 - Phụ thuộc: `error`, `geometry`, `resource`
 - Được dùng bởi: `damage`, `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `runtime`
 - Test đơn vị trong module (`#[test]`): 420
@@ -761,26 +762,26 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## headless
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Chạy một `App` không cửa sổ: cùng trait `App`, cùng `Context`, cùng `LoopState`/hẹn giờ/`Proxy` với đường cửa sổ. Dùng cho test animation, screenshot và CI không có màn hình.
+- Trách nhiệm: Runs an `App` without a window: the same `App` trait, the same `Context`, the same `LoopState`, timers and `Proxy` as the window path. Use it for animation tests, screenshots and CI without a screen.
 - Tệp:
   - `src/headless.rs`: (gốc module, mô tả ở trên)
   - `src/headless/accessibility_tests.rs` (test-only): Trợ năng ở headless (ADR 0021 QĐ-12): khi nào ứng dụng được hỏi, cây nào được giữ, hành động nào vào được kịch bản.
   - `src/headless/resource_tests.rs`: T31–T49: bộ vẽ tạo lười của headless, thứ tự ngân sách so với lời gọi texture, và lượt phát `PlatformEvent::TextureStatus`; T56, số đo qua API công khai.
   - `src/headless/resources.rs`: Bộ vẽ của một lần chạy headless, tạo lười: ở khung đầu, hoặc ở lời gọi tạo texture hay lưới 3D đầu tiên của ứng dụng (H1 và H2). GPU mất thì bộ vẽ được thay theo quy tắc của cửa sổ (`platform/gpu_slot.rs`; ADR 0014 xem [`GpuRecovery`]): thả cái cũ TRƯỚC, tạo cái mới SAU, lúc nào thử là việc của [`GpuRecovery`].
 - API (mục `pub` cấp tệp gốc `src/headless.rs`):
-  - struct: `HeadlessConfig` [L75](../crates/pavo-engine/src/headless.rs#L75), `HeadlessRunner` [L1134](../crates/pavo-engine/src/headless.rs#L1134), `InputScript` [L393](../crates/pavo-engine/src/headless.rs#L393)
+  - struct: `HeadlessConfig` [L75](../crates/pavo-engine/src/headless.rs#L75), `HeadlessRunner` [L1158](../crates/pavo-engine/src/headless.rs#L1158), `InputScript` [L395](../crates/pavo-engine/src/headless.rs#L395)
   - enum: `TimeMode` [L53](../crates/pavo-engine/src/headless.rs#L53)
-  - fn: `run` [L1287](../crates/pavo-engine/src/headless.rs#L1287)
-  - const: `DEFAULT_MAX_EVENTS` [L98](../crates/pavo-engine/src/headless.rs#L98), `MAX_SCRIPT_EVENTS` [L105](../crates/pavo-engine/src/headless.rs#L105)
+  - fn: `run` [L1316](../crates/pavo-engine/src/headless.rs#L1316)
+  - const: `DEFAULT_MAX_EVENTS` [L100](../crates/pavo-engine/src/headless.rs#L100), `MAX_SCRIPT_EVENTS` [L107](../crates/pavo-engine/src/headless.rs#L107)
 - Phương thức (`impl Type`):
-  - `HeadlessConfig` (`src/headless.rs:107`): `new` L133, `with_scale_factor` L148, `with_time` L155, `with_duration` L162, `with_prefer_software` L169, `with_max_events` L176, `with_msaa` L184, `with_accessibility` L193
-  - `InputScript` (`src/headless.rs:514`): `new` L516, `push` L559, `with` L638, `type_text` L663, `with_key` L739, `with_ime_commit` L787, `with_gpu_loss` L835, `with_texture_failure` L874, `len` L1021, `is_empty` L1026
-  - `HeadlessRunner` (`src/headless.rs:1139`): `new` L1141, `with_script` L1149, `run` L1165, `run_with_accessibility` L1222
+  - `HeadlessConfig` (`src/headless.rs:109`): `new` L135, `with_scale_factor` L150, `with_time` L157, `with_duration` L164, `with_prefer_software` L171, `with_max_events` L178, `with_msaa` L187, `with_accessibility` L196
+  - `InputScript` (`src/headless.rs:516`): `new` L518, `push` L569, `with` L648, `type_text` L673, `with_key` L749, `with_ime_commit` L797, `with_gpu_loss` L848, `with_texture_failure` L892, `len` L1039, `is_empty` L1044
+  - `HeadlessRunner` (`src/headless.rs:1163`): `new` L1165, `with_script` L1173, `run` L1192, `run_with_accessibility` L1249
 - `impl Trait for Type`:
-  - `Waker for HeadlessWaker` (`src/headless.rs:208`): `wake`
-  - `Pacer for RealPacer` (`src/headless.rs:229`): `now`, `wait`
-  - `Pacer for VirtualPacer` (`src/headless.rs:264`): `now`, `wait`
-  - `Output for (F, T)` (`src/headless.rs:1266`): `frame`, `tree`
+  - `Waker for HeadlessWaker` (`src/headless.rs:211`): `wake`
+  - `Pacer for RealPacer` (`src/headless.rs:232`): `now`, `wait`
+  - `Pacer for VirtualPacer` (`src/headless.rs:267`): `now`, `wait`
+  - `Output for (F, T)` (`src/headless.rs:1293`): `frame`, `tree`
   - `App for Steps` (`src/headless/resource_tests.rs:52`): `event`
   - `ResourceService for HeadlessResources` (`src/headless/resources.rs:321`): `create_texture`, `update_texture`, `destroy_texture`, `texture_info`, `texture_status`, `create_texture_blocking`, `update_texture_blocking`, `max_texture_dimension`, `create_mesh`, `destroy_mesh`, `mesh_status`, `create_quads`, `update_quads`, `set_quad_colors`, `set_quad_edges`, `destroy_quads`, `quad_group_status`
   - `TextureTurns for HeadlessResources` (`src/headless/resources.rs:447`): `open_turn`, `next_event`, `has_work`
@@ -800,26 +801,26 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## memory
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Sổ cái bộ nhớ cache dùng chung (ADR 0017 QĐ-12, QĐ-12.1–12.4): đăng ký cache, đặt trước byte trước khi cấp phát, chia hạn mức theo loại, hồ sơ bộ nhớ và mức áp lực. Dữ liệu thuần, không gọi `wgpu`/`winit`.
+- Trách nhiệm: The shared ledger of cache memory (ADR 0017, decisions 12 and 12.1 to 12.4): registers caches, reserves bytes before allocating, splits the quota by kind, and holds the memory profile and the pressure level. Plain data; it calls neither `wgpu` nor `winit`.
 - Tệp:
   - `src/memory/mod.rs`: (gốc module, mô tả ở trên)
   - `src/memory/tests.rs` (test-only): (test đơn vị)
 - API (mục `pub` cấp tệp gốc `src/memory/mod.rs`):
-  - struct: `CacheDesc` [L198](../crates/pavo-engine/src/memory/mod.rs#L198), `CacheHandle` [L264](../crates/pavo-engine/src/memory/mod.rs#L264), `CacheStats` [L339](../crates/pavo-engine/src/memory/mod.rs#L339), `KindStats` [L365](../crates/pavo-engine/src/memory/mod.rs#L365), `MemoryLedger` [L780](../crates/pavo-engine/src/memory/mod.rs#L780), `MemoryStats` [L382](../crates/pavo-engine/src/memory/mod.rs#L382)
-  - enum: `CacheError` [L279](../crates/pavo-engine/src/memory/mod.rs#L279), `CacheKind` [L61](../crates/pavo-engine/src/memory/mod.rs#L61), `MemoryPressure` [L102](../crates/pavo-engine/src/memory/mod.rs#L102), `MemoryProfile` [L48](../crates/pavo-engine/src/memory/mod.rs#L48), `Reservation` [L318](../crates/pavo-engine/src/memory/mod.rs#L318)
-  - fn: `limit_for` [L158](../crates/pavo-engine/src/memory/mod.rs#L158)
-  - const: `TEXT_LAYOUT_INTERIM_LIMIT` [L39](../crates/pavo-engine/src/memory/mod.rs#L39)
+  - struct: `CacheDesc` [L202](../crates/pavo-engine/src/memory/mod.rs#L202), `CacheHandle` [L269](../crates/pavo-engine/src/memory/mod.rs#L269), `CacheStats` [L344](../crates/pavo-engine/src/memory/mod.rs#L344), `KindStats` [L370](../crates/pavo-engine/src/memory/mod.rs#L370), `MemoryLedger` [L786](../crates/pavo-engine/src/memory/mod.rs#L786), `MemoryStats` [L387](../crates/pavo-engine/src/memory/mod.rs#L387)
+  - enum: `CacheError` [L284](../crates/pavo-engine/src/memory/mod.rs#L284), `CacheKind` [L62](../crates/pavo-engine/src/memory/mod.rs#L62), `MemoryPressure` [L104](../crates/pavo-engine/src/memory/mod.rs#L104), `MemoryProfile` [L49](../crates/pavo-engine/src/memory/mod.rs#L49), `Reservation` [L323](../crates/pavo-engine/src/memory/mod.rs#L323)
+  - fn: `limit_for` [L162](../crates/pavo-engine/src/memory/mod.rs#L162)
+  - const: `TEXT_LAYOUT_INTERIM_LIMIT` [L40](../crates/pavo-engine/src/memory/mod.rs#L40)
 - Phương thức (`impl Type`):
-  - `CacheDesc` (`src/memory/mod.rs:211`): `new` L213, `with_instance` L225, `with_weight` L232, `with_min_bytes` L239
-  - `Reservation` (`src/memory/mod.rs:329`): `is_granted` L331
-  - `MemoryStats` (`src/memory/mod.rs:401`): `cache` L403, `kind` L410
-  - `MemoryLedger` (`src/memory/mod.rs:804`): `new` L806, `with_profile` L811, `register_cache` L855, `unregister_cache` L880, `set_cache_weight` L892, `try_reserve` L902, `release` L907, `report_cache` L913, `cache_quota` L918, `memory_profile` L923, `set_memory_profile` L930, `memory_pressure` L939, `set_memory_pressure` L945, `kind_limit` L954, `sweep_orphans` L960, `memory_stats` L965
+  - `CacheDesc` (`src/memory/mod.rs:215`): `new` L217, `with_instance` L229, `with_weight` L236, `with_min_bytes` L243
+  - `Reservation` (`src/memory/mod.rs:334`): `is_granted` L336
+  - `MemoryStats` (`src/memory/mod.rs:407`): `cache` L409, `kind` L416
+  - `MemoryLedger` (`src/memory/mod.rs:810`): `new` L812, `with_profile` L817, `register_cache` L861, `unregister_cache` L887, `set_cache_weight` L899, `try_reserve` L910, `release` L915, `report_cache` L922, `cache_quota` L927, `memory_profile` L932, `set_memory_profile` L939, `memory_pressure` L948, `set_memory_pressure` L954, `kind_limit` L963, `sweep_orphans` L969, `memory_stats` L974
 - `impl Trait for Type`:
-  - `fmt::Display for CacheError` (`src/memory/mod.rs:294`): `fmt`
-  - `std::error::Error for CacheError` (`src/memory/mod.rs:313`): (không có `fn`)
-  - `fmt::Debug for MemoryLedger` (`src/memory/mod.rs:784`): `fmt`
-  - `Default for MemoryLedger` (`src/memory/mod.rs:798`): `default`
-  - `Drop for CacheLink` (`src/memory/mod.rs:1062`): `drop`
+  - `fmt::Display for CacheError` (`src/memory/mod.rs:299`): `fmt`
+  - `std::error::Error for CacheError` (`src/memory/mod.rs:318`): (không có `fn`)
+  - `fmt::Debug for MemoryLedger` (`src/memory/mod.rs:790`): `fmt`
+  - `Default for MemoryLedger` (`src/memory/mod.rs:804`): `default`
+  - `Drop for CacheLink` (`src/memory/mod.rs:1071`): `drop`
 - Phụ thuộc: (không module nào trong crate)
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `resource`, `runtime`, `text`
 - Test đơn vị trong module (`#[test]`): 22
@@ -828,7 +829,7 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## offscreen
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Vẽ display list ra ảnh RGBA không cần cửa sổ (screenshot, ảnh golden).
+- Trách nhiệm: Draws a display list into an RGBA image without a window (screenshots, golden images).
 - Tệp:
   - `src/offscreen.rs`: (gốc module, mô tả ở trên)
   - `src/offscreen/clip_tests.rs` (test-only): Clip bo góc (`ClipShape::RoundedRect`) trên adapter thật: mọi loại lệnh, mép so với hình bo góc, hình trên lưới, damage khi đổi bán kính, thiếu ngân sách và vòng đời buffer. Golden ở `tests/clip.rs`.
@@ -881,11 +882,11 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/offscreen/texture_tests.rs` (test-only): Texture của ứng dụng trên adapter thật (lavapipe/WARP; `PAVO_REQUIRE_GPU=1` ở CI): V4, V5, V6 của ADR 0013, ngân sách, kết quả GPU thật gắn với từng thao tác (lỗi validation thật tiêm trong scope của thao tác), hợp đồng của `make` thật, 1.000 vòng tạo/huỷ, 100.000 vòng tạo/huỷ không vẽ.
   - `src/offscreen/zoom_tests.rs` (test-only): Hệ số phóng của chữ và path (`geometry::Zoom`) trên bộ vẽ offscreen: cỡ hình, không dựng lại khi chỉ đổi mức phóng, giữ bản cũ khi lưới nét chưa xong, và các đường vẽ khác (clip bo góc, lớp, damage) với hình đã phóng.
 - API (mục `pub` cấp tệp gốc `src/offscreen.rs`):
-  - struct: `Image` [L271](../crates/pavo-engine/src/offscreen.rs#L271), `OffscreenConfig` [L153](../crates/pavo-engine/src/offscreen.rs#L153), `OffscreenRenderer` [L354](../crates/pavo-engine/src/offscreen.rs#L354)
+  - struct: `Image` [L272](../crates/pavo-engine/src/offscreen.rs#L272), `OffscreenConfig` [L153](../crates/pavo-engine/src/offscreen.rs#L153), `OffscreenRenderer` [L355](../crates/pavo-engine/src/offscreen.rs#L355)
 - Phương thức (`impl Type`):
-  - `OffscreenConfig` (`src/offscreen.rs:166`): `new` L178, `with_prefer_software` L189, `with_profile_level` L207, `with_retained_target` L244, `with_msaa` L261
-  - `Image` (`src/offscreen.rs:280`): `pixel` L282, `max_channel_diff` L297, `encode_png` L323, `write_png` L335
-  - `OffscreenRenderer` (`src/offscreen.rs:365`): `new` L379, `set_profile_level` L498, `last_frame_stats` L505, `resource_stats` L510, `set_gpu_timing` L517, `take_gpu_time_ns` L528, `adapter_name` L533, `render` L556, `set_budget` L865, `create_texture` L903, `create_mesh` L921, `destroy_mesh` L931, `mesh_status` L941, `update_texture` L957, `destroy_texture` L970, `create_quads` L983, `update_quads` L993, `set_quad_colors` L1005, `set_quad_edges` L1024, `destroy_quads` L1036, `quad_group_status` L1047, `texture_info` L1053, `texture_status` L1078, `flush_resources` L1113, `create_texture_blocking` L1138, `update_texture_blocking` L1176, `max_texture_dimension` L1187
+  - `OffscreenConfig` (`src/offscreen.rs:166`): `new` L178, `with_prefer_software` L189, `with_profile_level` L207, `with_retained_target` L244, `with_msaa` L262
+  - `Image` (`src/offscreen.rs:281`): `pixel` L283, `max_channel_diff` L298, `encode_png` L324, `write_png` L336
+  - `OffscreenRenderer` (`src/offscreen.rs:366`): `new` L380, `set_profile_level` L500, `last_frame_stats` L507, `resource_stats` L512, `set_gpu_timing` L520, `take_gpu_time_ns` L531, `adapter_name` L536, `render` L562, `set_budget` L871, `create_texture` L912, `create_mesh` L930, `destroy_mesh` L940, `mesh_status` L950, `update_texture` L967, `destroy_texture` L980, `create_quads` L993, `update_quads` L1003, `set_quad_colors` L1015, `set_quad_edges` L1034, `destroy_quads` L1046, `quad_group_status` L1057, `texture_info` L1063, `texture_status` L1089, `flush_resources` L1126, `create_texture_blocking` L1153, `update_texture_blocking` L1193, `max_texture_dimension` L1204
 - `impl Trait for Type`:
   - `std::ops::Deref for Serialized` (`src/offscreen.rs:100`): `deref`
   - `std::ops::DerefMut for Serialized` (`src/offscreen.rs:107`): `deref_mut`
@@ -915,7 +916,7 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## platform
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Cửa sổ và vòng lặp sự kiện. Event-driven: chỉ vẽ khi có `RedrawRequested`.
+- Trách nhiệm: The window and the event loop. Event-driven: it draws only when there is a `RedrawRequested`.
 - Tệp:
   - `src/platform/accessibility.rs`: Nối cây trợ năng của ứng dụng với trình đọc màn hình của hệ điều hành (ADR 0021 QĐ-5, QĐ-9). Phần chung cho mọi nền nằm ở đây; bộ nối thật chỉ có trên Windows, nơi khác không bao giờ có ai hỏi.
   - `src/platform/accessibility/translate.rs`: Đổi giữa kiểu trợ năng của engine và của AccessKit. Hàm thuần, không chạm cửa sổ.
@@ -923,7 +924,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/accessibility/unsupported.rs`: Nền chưa có bộ nối trợ năng: không ai hỏi cây, không lỗi.
   - `src/platform/accessibility/windows.rs`: Bộ nối với UI Automation của Windows, qua AccessKit (ADR 0021 QĐ-1, QĐ-2).
   - `src/platform/alarm.rs`: Chuông báo hẹn giờ cho lúc vòng lặp của winit không quay.
-  - `src/platform/android.rs`: Điểm vào trên Android: winit đòi `AndroidApp` để tạo vòng lặp sự kiện. Chỉ biên dịch cho Android. CI chỉ kiểm biên dịch.
+  - `src/platform/android.rs`: The entry point on Android: winit needs an `AndroidApp` to create the event loop. Compiled only for Android. CI only checks that it compiles.
   - `src/platform/background.rs`: Việc chạy ở luồng khác mà kết quả là một sự kiện cho ứng dụng: giải mã ảnh dán, hộp thoại chọn tệp. Kết quả chờ ở đây tới khi vòng lặp được `Proxy` đánh thức và lấy ra.
   - `src/platform/clipboard.rs`: Clipboard văn bản, danh sách tệp (qua `arboard`) và ảnh (Windows, qua `clipboard-win`; ADR 0026) của hệ điều hành (ADR 0016 QĐ-9, phương án A). Chỉ đường cửa sổ dùng; quy tắc (cử chỉ, focus, giới hạn byte, chuẩn hoá kết quả) nằm ở `runtime::clipboard`, ở đây chỉ gọi OS và đổi lỗi.
   - `src/platform/clipboard_image.rs`: Chọn và chép ảnh trên clipboard của Windows: "PNG" trước, rồi `CF_DIBV5`. Phần gọi hệ điều hành nằm sau [`Formats`], nên thứ tự, giới hạn và lỗi được test trên mọi nền.
@@ -973,13 +974,13 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/window_options.rs`: Thuộc tính cửa sổ lúc mở, lấy từ `WindowConfig`: cỡ, cỡ nhỏ nhất, đổi cỡ được hay không, biểu tượng, mã ứng dụng, kiểu khung. Chỉ dựng giá trị, không chạm cửa sổ thật.
   - `src/platform/window_redraw_tests.rs` (test-only): Cửa sổ thật chỉ vẽ lại vùng đổi (cờ nội bộ `WindowConfig::damage_rendering`): đường mà từng khung đi, vùng đổi báo khi trình, và phép đo thời gian so với vẽ đủ khung. Ảnh so từng byte với khung vẽ đủ nằm ở `gpu/window_scene_tests.rs`: bề mặt thật không đọc ảnh về được.
 - API (mục `pub` cấp tệp gốc `src/platform/mod.rs`):
-  - fn: `run` [L122](../crates/pavo-engine/src/platform/mod.rs#L122)
+  - fn: `run` [L123](../crates/pavo-engine/src/platform/mod.rs#L123)
   - mod: `android` [L6](../crates/pavo-engine/src/platform/mod.rs#L6), `tray` [L36](../crates/pavo-engine/src/platform/mod.rs#L36)
   - `pub use`: `App` [L65](../crates/pavo-engine/src/platform/mod.rs#L65), `Context` [L64](../crates/pavo-engine/src/platform/mod.rs#L64), `PlatformEvent` [L65](../crates/pavo-engine/src/platform/mod.rs#L65), `RedrawMode` [L65](../crates/pavo-engine/src/platform/mod.rs#L65), `SystemTheme` [L66](../crates/pavo-engine/src/platform/mod.rs#L66), `WindowCommand` [L66](../crates/pavo-engine/src/platform/mod.rs#L66), `WindowConfig` [L65](../crates/pavo-engine/src/platform/mod.rs#L65), `WindowFrame` [L66](../crates/pavo-engine/src/platform/mod.rs#L66), `WindowMaterial` [L66](../crates/pavo-engine/src/platform/mod.rs#L66), `run_on_canvas` [L63](../crates/pavo-engine/src/platform/mod.rs#L63), `stop_on_canvas` [L63](../crates/pavo-engine/src/platform/mod.rs#L63)
 - Phương thức (`impl Type`):
-  - `TrayConfig` (`src/platform/tray.rs:105`): `new` L107, `with_tooltip` L118, `with_menu` L125
-  - `TrayMenu` (`src/platform/tray.rs:172`): `new` L174, `item` L180, `check_item` L191, `disabled_item` L207, `separator` L216
-  - `Tray` (`src/platform/tray.rs:330`): `new` L341, `set_tooltip` L372, `set_icon` L385, `set_menu` L398
+  - `TrayConfig` (`src/platform/tray.rs:107`): `new` L109, `with_tooltip` L120, `with_menu` L127
+  - `TrayMenu` (`src/platform/tray.rs:174`): `new` L176, `item` L182, `check_item` L193, `disabled_item` L209, `separator` L218
+  - `Tray` (`src/platform/tray.rs:332`): `new` L344, `set_tooltip` L375, `set_icon` L388, `set_menu` L401
 - `impl Trait for Type`:
   - `ActivationHandler for Activation` (`src/platform/accessibility/windows.rs:14`): `request_initial_tree`
   - `ActionHandler for Actions` (`src/platform/accessibility/windows.rs:24`): `do_action`
@@ -997,30 +998,30 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Clone for MenuQueue` (`src/platform/menu.rs:33`): `clone`
   - `Default for MenuQueue` (`src/platform/menu.rs:41`): `default`
   - `FrameWindow for MenuWindow` (`src/platform/menu.rs:136`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
-  - `Waker for WinitWaker` (`src/platform/mod.rs:164`): `wake`
-  - `std::task::Wake for WinitWaker` (`src/platform/mod.rs:174`): `wake`
+  - `Waker for WinitWaker` (`src/platform/mod.rs:165`): `wake`
+  - `std::task::Wake for WinitWaker` (`src/platform/mod.rs:175`): `wake`
   - `Drop for Gfx` (`src/platform/runner.rs:85`): `drop`
-  - `fmt::Display for TrayError` (`src/platform/tray.rs:308`): `fmt`
-  - `std::error::Error for TrayError` (`src/platform/tray.rs:319`): (không có `fn`)
-  - `Drop for Tray` (`src/platform/tray.rs:407`): `drop`
+  - `fmt::Display for TrayError` (`src/platform/tray.rs:310`): `fmt`
+  - `std::error::Error for TrayError` (`src/platform/tray.rs:321`): (không có `fn`)
+  - `Drop for Tray` (`src/platform/tray.rs:410`): `drop`
   - `Backend for SystemBackend` (`src/platform/tray/linux.rs:609`): `block_on`, `apply`, `poll_broken`, `loss_limit`
   - `Drop for SystemBackend` (`src/platform/tray/linux.rs:634`): `drop`
-  - `Drop for Presence` (`src/platform/tray/rules.rs:142`): `drop`
-  - `Default for ClickQueue` (`src/platform/tray/rules.rs:241`): `default`
+  - `Drop for Presence` (`src/platform/tray/rules.rs:188`): `drop`
+  - `Default for ClickQueue` (`src/platform/tray/rules.rs:287`): `default`
   - `Backend for SystemBackend` (`src/platform/tray/unsupported.rs:14`): `block_on`, `apply`
   - `Shell for Explorer` (`src/platform/tray/windows.rs:27`): `add`, `modify`, `delete`
-  - `Backend for IconBackend` (`src/platform/tray/windows.rs:87`): `block_on`, `apply`, `poll_broken`, `show_menu`
+  - `Backend for IconBackend` (`src/platform/tray/windows.rs:89`): `block_on`, `apply`, `poll_broken`, `show_menu`
   - `std::task::Wake for Wake` (`src/platform/tray/windows/win32.rs:84`): `wake`, `wake_by_ref`
   - `Drop for MessageWindow` (`src/platform/tray/windows/win32.rs:309`): `drop`
   - `Drop for Icon` (`src/platform/tray/windows/win32.rs:438`): `drop`
   - `Drop for Menu` (`src/platform/tray/windows/win32.rs:483`): `drop`
-  - `Drop for Finish` (`src/platform/tray/worker.rs:334`): `drop`
+  - `Drop for Finish` (`src/platform/tray/worker.rs:387`): `drop`
   - `Drop for Ended` (`src/platform/web.rs:148`): `drop`
   - `Drop for WheelPosition` (`src/platform/web.rs:212`): `drop`
   - `FrameWindow for Window` (`src/platform/window_frame.rs:40`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
 - Phụ thuộc: `accessibility`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: (không module nào trong crate)
-- Test đơn vị trong module (`#[test]`): 449
+- Test đơn vị trong module (`#[test]`): 460
 - Test tích hợp (`tests/`):
   - `alpha_pixels.rs` (theo import; 11 test)
   - `api_hygiene.rs` (theo import; 18 test)
@@ -1036,17 +1037,17 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## profile
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Profiler khung (ADR 0017 QĐ-14, QĐ-14.1, QĐ-15): số đo của MỘT lần thử khung ([`FrameStats`]), mức đo ([`ProfileLevel`]) và bảng p50/p95/p99 dựng từ một chuỗi `FrameStats` ([`FrameReport`]).
+- Trách nhiệm: The frame profiler (ADR 0017, decisions 14, 14.1 and 15): the measurements of ONE frame attempt ([`FrameStats`]), the measuring level ([`ProfileLevel`]) and a p50/p95/p99 table built from a series of `FrameStats` ([`FrameReport`]).
 - Tệp: `src/profile.rs`
 - API (mục `pub` cấp tệp gốc `src/profile.rs`):
-  - struct: `FrameReport` [L799](../crates/pavo-engine/src/profile.rs#L799), `FrameStats` [L240](../crates/pavo-engine/src/profile.rs#L240), `GpuSample` [L221](../crates/pavo-engine/src/profile.rs#L221), `Percentiles` [L734](../crates/pavo-engine/src/profile.rs#L734)
-  - enum: `DirectReason` [L175](../crates/pavo-engine/src/profile.rs#L175), `FrameAttemptOutcome` [L73](../crates/pavo-engine/src/profile.rs#L73), `ProfileLevel` [L35](../crates/pavo-engine/src/profile.rs#L35), `RenderPath` [L160](../crates/pavo-engine/src/profile.rs#L160), `SceneTargetState` [L205](../crates/pavo-engine/src/profile.rs#L205)
+  - struct: `FrameReport` [L827](../crates/pavo-engine/src/profile.rs#L827), `FrameStats` [L246](../crates/pavo-engine/src/profile.rs#L246), `GpuSample` [L227](../crates/pavo-engine/src/profile.rs#L227), `Percentiles` [L760](../crates/pavo-engine/src/profile.rs#L760)
+  - enum: `DirectReason` [L177](../crates/pavo-engine/src/profile.rs#L177), `FrameAttemptOutcome` [L74](../crates/pavo-engine/src/profile.rs#L74), `ProfileLevel` [L36](../crates/pavo-engine/src/profile.rs#L36), `RenderPath` [L162](../crates/pavo-engine/src/profile.rs#L162), `SceneTargetState` [L211](../crates/pavo-engine/src/profile.rs#L211)
 - Phương thức (`impl Type`):
-  - `FrameAttemptOutcome` (`src/profile.rs:101`): `presented` L124, `as_str` L132
-  - `Percentiles` (`src/profile.rs:747`): `of` L757
-  - `FrameReport` (`src/profile.rs:842`): `from_stats` L844
+  - `FrameAttemptOutcome` (`src/profile.rs:103`): `presented` L126, `as_str` L134
+  - `Percentiles` (`src/profile.rs:773`): `of` L783
+  - `FrameReport` (`src/profile.rs:871`): `from_stats` L873
 - `impl Trait for Type`:
-  - `fmt::Display for FrameReport` (`src/profile.rs:923`): `fmt`
+  - `fmt::Display for FrameReport` (`src/profile.rs:952`): `fmt`
 - Phụ thuộc: `damage`, `text`, `time`
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `runtime`
 - Test đơn vị trong module (`#[test]`): 12
@@ -1068,9 +1069,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/resource/table.rs`: Bảng tay cầm có thế hệ dùng chung cho tài nguyên của một bộ vẽ (ADR 0015 QĐ-2).
   - `src/resource/table/tests.rs` (test-only): (test đơn vị)
 - API (mục `pub` cấp tệp gốc `src/resource/mod.rs`):
-  - struct: `Accounting` [L429](../crates/pavo-engine/src/resource/mod.rs#L429), `AccountingMark` [L449](../crates/pavo-engine/src/resource/mod.rs#L449), `Demand` [L485](../crates/pavo-engine/src/resource/mod.rs#L485), `Diagnostics` [L116](../crates/pavo-engine/src/resource/mod.rs#L116), `GpuHealth` [L361](../crates/pavo-engine/src/resource/mod.rs#L361), `Handover` [L323](../crates/pavo-engine/src/resource/mod.rs#L323), `ResourceBudget` [L58](../crates/pavo-engine/src/resource/mod.rs#L58), `ResourceStats` [L207](../crates/pavo-engine/src/resource/mod.rs#L207)
-  - enum: `Admission` [L504](../crates/pavo-engine/src/resource/mod.rs#L504)
-  - fn: `admission_calls` [L639](../crates/pavo-engine/src/resource/mod.rs#L639) (test-only), `surface_bytes_estimate` [L332](../crates/pavo-engine/src/resource/mod.rs#L332)
+  - struct: `Accounting` [L440](../crates/pavo-engine/src/resource/mod.rs#L440), `AccountingMark` [L460](../crates/pavo-engine/src/resource/mod.rs#L460), `Demand` [L496](../crates/pavo-engine/src/resource/mod.rs#L496), `Diagnostics` [L116](../crates/pavo-engine/src/resource/mod.rs#L116), `GpuHealth` [L372](../crates/pavo-engine/src/resource/mod.rs#L372), `Handover` [L334](../crates/pavo-engine/src/resource/mod.rs#L334), `ResourceBudget` [L58](../crates/pavo-engine/src/resource/mod.rs#L58), `ResourceStats` [L212](../crates/pavo-engine/src/resource/mod.rs#L212)
+  - enum: `Admission` [L515](../crates/pavo-engine/src/resource/mod.rs#L515)
+  - fn: `admission_calls` [L650](../crates/pavo-engine/src/resource/mod.rs#L650) (test-only), `surface_bytes_estimate` [L343](../crates/pavo-engine/src/resource/mod.rs#L343)
   - const: `BYTES_PER_QUAD` [L19](../crates/pavo-engine/src/resource/mod.rs#L19), `FLOATS_PER_QUAD` [L17](../crates/pavo-engine/src/resource/mod.rs#L17)
   - mod: `ledger` [L11](../crates/pavo-engine/src/resource/mod.rs#L11), `table` [L13](../crates/pavo-engine/src/resource/mod.rs#L13)
 - Re-export ở lib.rs: `Diagnostics`, `ResourceBudget`, `ResourceStats`
@@ -1086,11 +1087,11 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `ResourceGrant` (`src/resource/ledger.rs:1386`): `gpu_bytes` L1402, `cpu_scratch_bytes` L1407, `soft_quota_bytes` L1412, `release_scratch` L1417, `object_created` L1429, `abort_before_object` L1437
   - `HeldGrant` (`src/resource/ledger.rs:1468`): `gpu_bytes` L1470, `cpu_scratch_bytes` L1475, `soft_quota_bytes` L1480, `release_scratch` L1485, `commit` L1492, `begin_release` L1499
   - `ResourceBudget` (`src/resource/mod.rs:65`): `new` L75, `with_max_gpu_bytes` L84, `with_max_cpu_bytes` L91
-  - `ResourceStats` (`src/resource/mod.rs:247`): `continuing` L250
-  - `GpuHealth` (`src/resource/mod.rs:367`): `record_lost` L375, `on_lost` L390, `is_lost` L401, `lost_message` L406, `record_uncaptured` L414, `uncaptured_count` L421
-  - `Accounting` (`src/resource/mod.rs:453`): `replay_mark` L456, `begin_replay` L477
-  - `Demand` (`src/resource/mod.rs:492`): `instance` L494
-  - `Accounting` (`src/resource/mod.rs:517`): `admission` L527, `checked_admission` L548, `gpu_short` L569, `fits` L576, `headroom` L600, `headroom_split` L608, `gpu_over_budget` L620, `clear_reservations` L625
+  - `ResourceStats` (`src/resource/mod.rs:258`): `continuing` L261
+  - `GpuHealth` (`src/resource/mod.rs:378`): `record_lost` L386, `on_lost` L401, `is_lost` L412, `lost_message` L417, `record_uncaptured` L425, `uncaptured_count` L432
+  - `Accounting` (`src/resource/mod.rs:464`): `replay_mark` L467, `begin_replay` L488
+  - `Demand` (`src/resource/mod.rs:503`): `instance` L505
+  - `Accounting` (`src/resource/mod.rs:528`): `admission` L538, `checked_admission` L559, `gpu_short` L580, `fits` L587, `headroom` L611, `headroom_split` L619, `gpu_over_budget` L631, `clear_reservations` L636
   - `ResourceTable` (`src/resource/table.rs:115`): `new` L117, `set_max_occupied` L132 (test-only), `context` L137, `len` L142, `is_empty` L147, `slot_count` L152, `last_revision` L157, `reserve_revision` L171, `set_last_revision` L182 (test-only), `is_full` L188, `reserve_slot` L194, `reserve_guarded` L220, `insert_reserved` L245, `cancel_reservation` L265, `retire_reserved` L281, `insert` L300, `get` L332, `get_mut` L337, `revision` L342, `bump_revision` L348, `remove` L360, `iter` L379
   - `ReservedSlot` (`src/resource/table.rs:405`): `insert` L407
 - `impl Trait for Type`:
@@ -1126,48 +1127,48 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Trách nhiệm: Runtime dùng chung cho mọi backend (cửa sổ winit, headless): hẹn giờ, vòng lặp, input. Không biết `winit`/`wgpu`. Đồng hồ và `Instant` nằm ở module lá `crate::time` (ADR 0018 QĐ-2) để `profile`, mà runtime dùng, cũng lấy được mà không tạo vòng phụ thuộc.
 - Tệp:
   - `src/runtime/accessibility.rs`: Cây trợ năng mà vòng lặp đang giữ (ADR 0021 QĐ-6): cửa sổ và headless dùng chung.
-  - `src/runtime/clipboard.rs`: Clipboard: văn bản (ADR 0016 QĐ-8) và đọc danh sách tệp. Kiểu lỗi, giới hạn byte, cổng cử chỉ người dùng + focus và logic áp lệnh sau `App::event`. Hàm thuần, không biết `winit` hay clipboard của hệ điều hành: phần gọi OS nằm ở `platform`, headless dùng clipboard trong bộ nhớ, nên mọi quy tắc test được trên mọi nền.
+  - `src/runtime/clipboard.rs`: Clipboard: text (ADR 0016, decision 8) and reading a list of files. The error types, the byte limit, the gate (user gesture and focus) and the logic that applies commands after `App::event`. These are pure functions that know nothing about `winit` or the clipboard of the operating system: the OS calls are in `platform`, and headless uses a clipboard in memory, so every rule can be tested on every platform.
   - `src/runtime/conformance.rs` (test-only): App và chuỗi sự kiện chuẩn dùng chung cho test "đường cửa sổ mô phỏng" và "headless" nhận cùng một chuỗi sự kiện.
-  - `src/runtime/context.rs`: `Context`: công cụ ứng dụng dùng trong `App::event`. Không biết `winit`.
+  - `src/runtime/context.rs`: `Context`: the tool the application uses in `App::event`. Knows nothing about `winit`.
   - `src/runtime/event.rs`: Sự kiện nền tảng theo kiểu của Pavo, `App` và cấu hình cửa sổ. Không biết `winit`.
   - `src/runtime/file_dialog.rs`: The file dialogs of the operating system: what to ask for. Open one with [`Context::open_file_dialog`](crate::platform::Context::open_file_dialog). Needs the Cargo feature `file-dialog`. **Experimental.**
-  - `src/runtime/frame.rs`: Kết quả của MỘT khung vẽ (kiểu dữ liệu thuần, không biết wgpu): runtime báo cho ứng dụng bằng `PlatformEvent::Frame`; phép ánh xạ từ kết quả GPU nằm ở `gpu/frame.rs`.
+  - `src/runtime/frame.rs`: The result of ONE frame (a pure data type that knows nothing about wgpu): the runtime reports it to the application with `PlatformEvent::Frame`; the mapping from the GPU result is in `gpu/frame.rs`.
   - `src/runtime/gpu_recovery.rs`: Máy trạng thái tự phục hồi GPU: lúc nào thử tạo lại bộ vẽ, lúc nào thôi. Thuần tính toán, không biết `wgpu` hay cửa sổ; thời gian do người gọi đưa vào.
-  - `src/runtime/input.rs`: Input thô theo kiểu của Pavo (không lộ `winit`). Vị trí và delta cuộn tính bằng dp.
+  - `src/runtime/input.rs`: Raw input in Pavo's own types (`winit` is not exposed). Positions and scroll deltas are in dp.
   - `src/runtime/loop_state.rs`: Trạng thái vòng lặp (khi nào xin khung mới), lệnh của ứng dụng và hẹn giờ đến hạn. Không biết `winit`: test bằng bộ đếm khung mà không cần cửa sổ.
   - `src/runtime/mod.rs`: (gốc module, mô tả ở trên)
   - `src/runtime/resources.rs`: `ResourceService`: seam giữa `Context` và bộ vẽ giữ texture của ứng dụng. Chỉ kiểu dữ liệu thuần, không biết GPU: `gpu` (đường cửa sổ) và `headless` cài trait này. Lưới 3D (ADR 0020 QĐ-4) đi cùng đường.
   - `src/runtime/resources/tests.rs` (test-only): (test đơn vị)
-  - `src/runtime/scheduler.rs`: Hẹn giờ một lần theo deadline. Thuần `std`, không biết winit; chỉ dùng trong luồng vòng lặp.
+  - `src/runtime/scheduler.rs`: One-shot timers by deadline. Pure `std`, knows nothing about winit; used only on the loop thread.
   - `src/runtime/title.rs`: Tiêu đề cửa sổ: lọc chuỗi không tin cậy và quyết định "đổi thì áp". Hàm thuần, không biết `winit`, nên test không cần cửa sổ.
-  - `src/runtime/window.rs`: Khung cửa sổ, lệnh cửa sổ do ứng dụng gửi (thanh tiêu đề tự vẽ) và theme của hệ thống. Không biết `winit`.
+  - `src/runtime/window.rs`: The window frame, the window commands sent by the application (self-drawn title bar) and the system theme. Knows nothing about `winit`.
 - API (mục `pub` cấp tệp gốc `src/runtime/mod.rs`):
   - mod: `accessibility` [L5](../crates/pavo-engine/src/runtime/mod.rs#L5), `clipboard` [L6](../crates/pavo-engine/src/runtime/mod.rs#L6), `conformance` [L8](../crates/pavo-engine/src/runtime/mod.rs#L8) (test-only), `context` [L9](../crates/pavo-engine/src/runtime/mod.rs#L9), `event` [L10](../crates/pavo-engine/src/runtime/mod.rs#L10), `file_dialog` [L12](../crates/pavo-engine/src/runtime/mod.rs#L12), `frame` [L13](../crates/pavo-engine/src/runtime/mod.rs#L13), `gpu_recovery` [L14](../crates/pavo-engine/src/runtime/mod.rs#L14), `input` [L15](../crates/pavo-engine/src/runtime/mod.rs#L15), `loop_state` [L16](../crates/pavo-engine/src/runtime/mod.rs#L16), `resources` [L17](../crates/pavo-engine/src/runtime/mod.rs#L17), `scheduler` [L18](../crates/pavo-engine/src/runtime/mod.rs#L18), `title` [L19](../crates/pavo-engine/src/runtime/mod.rs#L19), `window` [L20](../crates/pavo-engine/src/runtime/mod.rs#L20)
 - Re-export ở lib.rs: `FrameOutcome`, `RetryReason`, `clipboard`, `file_dialog`, `input`, `scheduler`
 - Phương thức (`impl Type`):
   - `HeldTree` (`src/runtime/accessibility.rs:16`): `replace` L18, `tree` L35
-  - `EventOrigin` (`src/runtime/clipboard.rs:191`): `of` L193
-  - `Context` (`src/runtime/context.rs:68`): `new` L70, `service` L99, `into_commands` L109
-  - `Context` (`src/runtime/context.rs:118`): `request_redraw` L120, `proxy` L125, `request_redraw_after` L131, `request_redraw_at` L136, `set_timer_after` L141, `set_timer_at` L146, `cancel_timer` L151, `set_redraw_mode` L156, `safe_area_insets` L169, `system_theme` L182, `window_material` L196, `accessibility_active` L208, `set_accessibility_tree` L256, `resource_stats` L267, `set_budget` L274, `create_texture` L313, `update_texture` L339, `destroy_texture` L368, `create_quads` L392, `update_quads` L404, `set_quad_colors` L415, `set_quad_edges` L433, `destroy_quads` L444, `quad_group_status` L472, `texture_info` L489, `texture_status` L507, `create_mesh` L554, `destroy_mesh` L567, `mesh_status` L578, `max_texture_dimension` L594, `create_texture_blocking` L617, `update_texture_blocking` L652, `frame_stats` L668, `frame_attempt_id` L676, `set_profile_level` L682, `exit` L687, `draw` L695, `clear` L700, `set_cursor` L705, `set_title` L721, `window_command` L730, `set_ime_cursor_area` L740, `set_ime_allowed` L770, `set_clipboard_text` L790, `request_clipboard_text` L856, `request_clipboard_files` L900, `request_clipboard_image` L953, `open_file_dialog` L1003, `measure_text` L1012, `layout_text` L1031, `load_font` L1050, `font_by_name` L1057, `system_font` L1092, `is_monospace` L1098, `set_generic` L1104, `set_font_config` L1110, `text_generation` L1139, `register_cache` L1238, `unregister_cache` L1244, `set_cache_weight` L1250, `try_reserve` L1255, `release` L1260, `report_cache` L1265, `cache_quota` L1270, `memory_profile` L1275, `set_memory_profile` L1283, `memory_pressure` L1288, `memory_stats` L1293
-  - `WindowConfig` (`src/runtime/event.rs:124`): `new` L137, `with_title` L155, `with_size` L165, `with_msaa` L185, `with_frame` L201, `with_min_size` L225, `with_resizable` L247, `with_icon` L273, `with_pinch` L296, `with_app_id` L321, `with_material` L373, `check` L379
-  - `PlatformEvent` (`src/runtime/event.rs:1071`): `key` L1115, `key_with_physical` L1149, `resized` L1178, `safe_area_changed` L1192, `system_theme_changed` L1205, `pointer_moved` L1221, `pointer_button` L1239, `scroll` L1264, `ime_preedit` L1279, `texture_status` L1296, `pinch` L1314, `files_hovered` L1331, `files_dropped` L1344, `accessibility_action` L1358, `with_text` L1385
+  - `EventOrigin` (`src/runtime/clipboard.rs:197`): `of` L199
+  - `Context` (`src/runtime/context.rs:70`): `new` L72, `service` L101, `into_commands` L111
+  - `Context` (`src/runtime/context.rs:120`): `request_redraw` L122, `proxy` L128, `request_redraw_after` L134, `request_redraw_at` L139, `set_timer_after` L144, `set_timer_at` L149, `cancel_timer` L155, `set_redraw_mode` L160, `safe_area_insets` L176, `system_theme` L190, `window_material` L204, `accessibility_active` L216, `set_accessibility_tree` L264, `resource_stats` L275, `set_budget` L282, `create_texture` L323, `update_texture` L352, `destroy_texture` L382, `create_quads` L406, `update_quads` L418, `set_quad_colors` L429, `set_quad_edges` L447, `destroy_quads` L458, `quad_group_status` L486, `texture_info` L503, `texture_status` L521, `create_mesh` L568, `destroy_mesh` L581, `mesh_status` L592, `max_texture_dimension` L609, `create_texture_blocking` L633, `update_texture_blocking` L670, `frame_stats` L687, `frame_attempt_id` L695, `set_profile_level` L701, `exit` L706, `draw` L714, `clear` L719, `set_cursor` L724, `set_title` L742, `window_command` L752, `set_ime_cursor_area` L762, `set_ime_allowed` L794, `set_clipboard_text` L814, `request_clipboard_text` L881, `request_clipboard_files` L925, `request_clipboard_image` L978, `open_file_dialog` L1028, `measure_text` L1038, `layout_text` L1057, `load_font` L1076, `font_by_name` L1083, `system_font` L1118, `is_monospace` L1124, `set_generic` L1130, `set_font_config` L1136, `text_generation` L1167, `register_cache` L1267, `unregister_cache` L1273, `set_cache_weight` L1279, `try_reserve` L1284, `release` L1289, `report_cache` L1294, `cache_quota` L1299, `memory_profile` L1304, `set_memory_profile` L1312, `memory_pressure` L1317, `memory_stats` L1322
+  - `WindowConfig` (`src/runtime/event.rs:126`): `new` L139, `with_title` L157, `with_size` L167, `with_msaa` L188, `with_frame` L204, `with_min_size` L229, `with_resizable` L253, `with_icon` L281, `with_pinch` L304, `with_app_id` L329, `with_material` L381, `check` L387
+  - `PlatformEvent` (`src/runtime/event.rs:1113`): `key` L1157, `key_with_physical` L1191, `resized` L1220, `safe_area_changed` L1234, `system_theme_changed` L1247, `pointer_moved` L1263, `pointer_button` L1281, `scroll` L1306, `ime_preedit` L1321, `texture_status` L1338, `pinch` L1356, `files_hovered` L1373, `files_dropped` L1386, `accessibility_action` L1400, `with_text` L1426
   - `FileDialog` (`src/runtime/file_dialog.rs:45`): `open_file` L57, `open_files` L62, `open_folder` L67, `save_file` L73, `with_title` L78, `with_directory` L84, `with_file_name` L90, `with_filter` L98
-  - `FrameOutcome` (`src/runtime/frame.rs:51`): `wants_redraw` L53, `into_failure` L58, `should_report` L63
+  - `FrameOutcome` (`src/runtime/frame.rs:54`): `wants_redraw` L56, `into_failure` L61, `should_report` L66
   - `GpuRecovery` (`src/runtime/gpu_recovery.rs:63`): `lost` L65, `next_attempt` L83, `due` L95, `restored` L110, `failed` L123, `abandon` L143, `nudge` L155, `suspend` L162, `is_suspended` L167, `resume` L173
   - `ScrollDelta` (`src/runtime/input.rs:62`): `lines` L71, `points` L83
   - `Modifiers` (`src/runtime/input.rs:122`): `new` L133, `with_shift` L144, `with_ctrl` L151, `with_alt` L158, `with_logo` L165
   - `PhysicalKey` (`src/runtime/input.rs:625`): `us_layout_for_char` L629, `for_named` L690, `guess_from_logical` L745
-  - `TextDedup` (`src/runtime/input.rs:854`): `accept_key` L855, `accept_ime` L859, `key_released` L864, `may_drop_key_text` L871
+  - `TextDedup` (`src/runtime/input.rs:857`): `accept_key` L858, `accept_ime` L862, `key_released` L867, `may_drop_key_text` L874
   - `LoopState` (`src/runtime/loop_state.rs:100`): `apply` L103, `admit_redraw` L125, `frame_attempted` L141, `frame_refused` L159, `app_released` L206, `set_window_size` L215, `surface_renewed` L243, `held_until` L250, `take_held_redraw` L255, `leave` L262, `is_leaving` L267, `has_exited` L272, `is_continuous` L276, `wants_continuous_frame` L280, `set_surface_stalled` L288, `is_hidden` L293, `set_occluded` L299, `set_minimized` L312, `set_suspended` L319, `is_suspended` L329, `memory_pressure` L344, `hidden_wakeup` L357, `alarm_deadline` L367, `sync_hidden` L411
   - `Scheduler` (`src/runtime/scheduler.rs:30`): `new` L32, `after` L37, `at` L45, `cancel` L59, `next_deadline` L78, `peek` L84, `pop_next` L95, `issued` L103, `take_due` L108, `len` L125, `is_empty` L130
   - `Timers` (`src/runtime/scheduler.rs:151`): `after` L152, `at` L163, `cancel` L169, `next_deadline` L174, `peek` L179, `pop_next` L184, `issued` L190, `take_due` L196, `fire` L201
-  - `Proxy` (`src/runtime/scheduler.rs:257`): `new` L258, `wake` L338, `request_redraw` L343, `device_lost` L348, `gpu_done` L354, `accessibility` L360, `answered` L365, `stop` L372, `stop_requested` L386, `take` L391, `close` L404
-  - `WindowCommand` (`src/runtime/window.rs:117`): `show_menu` L128
+  - `Proxy` (`src/runtime/scheduler.rs:257`): `new` L258, `wake` L339, `request_redraw` L344, `device_lost` L349, `gpu_done` L355, `accessibility` L361, `answered` L366, `stop` L373, `stop_requested` L387, `take` L392, `close` L405
+  - `WindowCommand` (`src/runtime/window.rs:125`): `show_menu` L136
 - `impl Trait for Type`:
-  - `fmt::Display for ClipboardError` (`src/runtime/clipboard.rs:98`): `fmt`
-  - `std::error::Error for ClipboardError` (`src/runtime/clipboard.rs:119`): (không có `fn`)
-  - `ClipboardBackend for MemoryClipboard` (`src/runtime/clipboard.rs:156`): `get_text`, `set_text`
-  - `fmt::Debug for PendingWrite` (`src/runtime/clipboard.rs:171`): `fmt`
+  - `fmt::Display for ClipboardError` (`src/runtime/clipboard.rs:104`): `fmt`
+  - `std::error::Error for ClipboardError` (`src/runtime/clipboard.rs:125`): (không có `fn`)
+  - `ClipboardBackend for MemoryClipboard` (`src/runtime/clipboard.rs:162`): `get_text`, `set_text`
+  - `fmt::Debug for PendingWrite` (`src/runtime/clipboard.rs:177`): `fmt`
   - `fmt::Display for FileDialogError` (`src/runtime/file_dialog.rs:140`): `fmt`
   - `std::error::Error for FileDialogError` (`src/runtime/file_dialog.rs:149`): (không có `fn`)
   - `Shareable for T` (`src/runtime/resources.rs:17`): (không có `fn`)
@@ -1188,7 +1189,7 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## text
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Đo và dàn chữ bằng cosmic-text. Kiểu của cosmic-text không lộ ra ngoài module này và `render`.
+- Trách nhiệm: Text measuring and layout with cosmic-text. The types of cosmic-text do not leak outside this module and `render`.
 - Tệp:
   - `examples/term_grid_bench/workload.rs` (test-only): Tải giả lập lưới terminal cho `term_grid_bench`: chỉ dùng `std`, tất định (không ngẫu nhiên thật).
   - `src/text/bench_draw.rs` (test-only): Bench CPU của đường VẼ chữ (`spans_for_draw` + `layout_spans`, đúng như bộ vẽ GPU gọi) trên tải lưới terminal của ví dụ `term_grid_bench`, ở scale tuỳ ý (API công khai chỉ dàn ở scale 1).
@@ -1237,14 +1238,14 @@ Không thiếu `//!` trong các tệp được kiểm.
   - struct: `TextSystem` [L56](../crates/pavo-engine/src/text/mod.rs#L56)
   - `pub use`: `Affinity` [L29](../crates/pavo-engine/src/text/mod.rs#L29), `CaretPosition` [L29](../crates/pavo-engine/src/text/mod.rs#L29), `DEFAULT_MAX_FONT_BYTES` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontConfig` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontFamily` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontId` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontMode` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontStyle` [L47](../crates/pavo-engine/src/text/mod.rs#L47), `FontWeight` [L47](../crates/pavo-engine/src/text/mod.rs#L47), `GlyphReport` [L46](../crates/pavo-engine/src/text/mod.rs#L46), `MAX_FONTS` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `MAX_FONT_DP` [L47](../crates/pavo-engine/src/text/mod.rs#L47), `Span` [L43](../crates/pavo-engine/src/text/mod.rs#L43), `TextAlign` [L47](../crates/pavo-engine/src/text/mod.rs#L47), `TextContrast` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `TextLayout` [L43](../crates/pavo-engine/src/text/mod.rs#L43), `TextLayoutError` [L43](../crates/pavo-engine/src/text/mod.rs#L43), `TextStats` [L46](../crates/pavo-engine/src/text/mod.rs#L46), `TextStyle` [L47](../crates/pavo-engine/src/text/mod.rs#L47)
 - Phương thức (`impl Type`):
-  - `TextLayout` (`src/text/caret.rs:232`): `caret_rect` L318, `hit_test` L352, `selection_rects` L413
-  - `FontConfig` (`src/text/font.rs:127`): `with_fallback` L130, `with_mode` L137, `with_contrast` L144
-  - `TextSystem` (`src/text/font.rs:281`): `load_font` L291, `system_font` L359, `is_monospace` L443, `font_by_name` L455, `set_generic` L489, `set_font_config` L525, `font_config` L559, `set_font_byte_budget` L565, `font_byte_budget` L577
+  - `TextLayout` (`src/text/caret.rs:232`): `caret_rect` L319, `hit_test` L354, `selection_rects` L415
+  - `FontConfig` (`src/text/font.rs:133`): `with_fallback` L136, `with_mode` L143, `with_contrast` L150
+  - `TextSystem` (`src/text/font.rs:287`): `load_font` L300, `system_font` L370, `is_monospace` L454, `font_by_name` L466, `set_generic` L500, `set_font_config` L536, `font_config` L570, `set_font_byte_budget` L576, `font_byte_budget` L588
   - `Span` (`src/text/layout.rs:52`): `new` L54, `with_size` L67, `with_color` L74, `with_weight` L81, `with_style` L88, `with_family` L111
   - `TextLayout` (`src/text/layout.rs:197`): `glyph_report` L199, `size` L206, `line_count` L211, `line_baselines` L231
-  - `TextSystem` (`src/text/layout.rs:390`): `measure` L397, `layout_text` L595
+  - `TextSystem` (`src/text/layout.rs:390`): `measure` L398, `layout_text` L596
   - `TextSystem` (`src/text/mod.rs:98`): `new` L133, `deterministic` L163, `with_font_data` L179
-  - `TextSystem` (`src/text/report.rs:82`): `stats` L84, `validate` L94
+  - `TextSystem` (`src/text/report.rs:83`): `stats` L85, `validate` L96
   - `TextStyle` (`src/text/style.rs:50`): `new` L52, `with_max_width` L65, `with_family` L72, `with_weight` L79, `with_style` L86, `with_align` L93, `wrapped` L101, `family` L108
   - `FontWeight` (`src/text/style.rs:131`): `new` L157, `value` L168
 - `impl Trait for Type`:
@@ -1294,14 +1295,14 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## text_index
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Chỉ số trong chuỗi: UTF-8 byte offset là chỉ số chuẩn (chuỗi do UI giữ); các hàm ở đây kiểm ranh giới ký tự/grapheme (UAX #29) và đổi qua lại giữa byte, char, grapheme và UTF-16.
+- Trách nhiệm: Indices into a string: the UTF-8 byte offset is the standard index (the UI keeps the string); the functions here check character and grapheme boundaries (UAX #29) and convert between bytes, chars, graphemes and UTF-16.
 - Tệp: `src/text_index.rs`
 - API (mục `pub` cấp tệp gốc `src/text_index.rs`):
-  - enum: `Direction` [L40](../crates/pavo-engine/src/text_index.rs#L40), `TextIndexError` [L14](../crates/pavo-engine/src/text_index.rs#L14)
-  - fn: `byte_to_char` [L160](../crates/pavo-engine/src/text_index.rs#L160), `byte_to_grapheme` [L178](../crates/pavo-engine/src/text_index.rs#L178), `byte_to_utf16` [L196](../crates/pavo-engine/src/text_index.rs#L196), `char_to_byte` [L166](../crates/pavo-engine/src/text_index.rs#L166), `check_char_boundary` [L48](../crates/pavo-engine/src/text_index.rs#L48), `check_grapheme_boundary` [L59](../crates/pavo-engine/src/text_index.rs#L59), `grapheme_count` [L155](../crates/pavo-engine/src/text_index.rs#L155), `grapheme_to_byte` [L184](../crates/pavo-engine/src/text_index.rs#L184), `is_grapheme_boundary` [L78](../crates/pavo-engine/src/text_index.rs#L78), `next_grapheme` [L88](../crates/pavo-engine/src/text_index.rs#L88), `prev_grapheme` [L99](../crates/pavo-engine/src/text_index.rs#L99), `utf16_to_byte` [L202](../crates/pavo-engine/src/text_index.rs#L202), `word_boundary` [L113](../crates/pavo-engine/src/text_index.rs#L113), `words` [L133](../crates/pavo-engine/src/text_index.rs#L133)
+  - enum: `Direction` [L41](../crates/pavo-engine/src/text_index.rs#L41), `TextIndexError` [L14](../crates/pavo-engine/src/text_index.rs#L14)
+  - fn: `byte_to_char` [L158](../crates/pavo-engine/src/text_index.rs#L158), `byte_to_grapheme` [L176](../crates/pavo-engine/src/text_index.rs#L176), `byte_to_utf16` [L194](../crates/pavo-engine/src/text_index.rs#L194), `char_to_byte` [L164](../crates/pavo-engine/src/text_index.rs#L164), `check_char_boundary` [L49](../crates/pavo-engine/src/text_index.rs#L49), `check_grapheme_boundary` [L60](../crates/pavo-engine/src/text_index.rs#L60), `grapheme_count` [L153](../crates/pavo-engine/src/text_index.rs#L153), `grapheme_to_byte` [L182](../crates/pavo-engine/src/text_index.rs#L182), `is_grapheme_boundary` [L78](../crates/pavo-engine/src/text_index.rs#L78), `next_grapheme` [L87](../crates/pavo-engine/src/text_index.rs#L87), `prev_grapheme` [L97](../crates/pavo-engine/src/text_index.rs#L97), `utf16_to_byte` [L200](../crates/pavo-engine/src/text_index.rs#L200), `word_boundary` [L111](../crates/pavo-engine/src/text_index.rs#L111), `words` [L131](../crates/pavo-engine/src/text_index.rs#L131)
 - `impl Trait for Type`:
-  - `fmt::Display for TextIndexError` (`src/text_index.rs:25`): `fmt`
-  - `std::error::Error for TextIndexError` (`src/text_index.rs:36`): (không có `fn`)
+  - `fmt::Display for TextIndexError` (`src/text_index.rs:26`): `fmt`
+  - `std::error::Error for TextIndexError` (`src/text_index.rs:37`): (không có `fn`)
 - Phụ thuộc: (không module nào trong crate)
 - Được dùng bởi: `text`
 - Test đơn vị trong module (`#[test]`): 3
@@ -1317,18 +1318,18 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## time
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Đồng hồ cho vòng lặp và scheduler. Thuần `std` (cộng `web-time` trên `wasm32`), không biết winit.
+- Trách nhiệm: Clocks for the loop and the scheduler. Only `std` (plus `web-time` on `wasm32`); it does not know winit.
 - Tệp: `src/time.rs`
 - API (mục `pub` cấp tệp gốc `src/time.rs`):
-  - struct: `ManualClock` [L40](../crates/pavo-engine/src/time.rs#L40), `SystemClock` [L30](../crates/pavo-engine/src/time.rs#L30)
-  - trait: `Clock` [L23](../crates/pavo-engine/src/time.rs#L23)
-  - `pub use`: `Instant` [L16](../crates/pavo-engine/src/time.rs#L16), `Instant` [L20](../crates/pavo-engine/src/time.rs#L20)
+  - struct: `ManualClock` [L41](../crates/pavo-engine/src/time.rs#L41), `SystemClock` [L31](../crates/pavo-engine/src/time.rs#L31)
+  - trait: `Clock` [L24](../crates/pavo-engine/src/time.rs#L24)
+  - `pub use`: `Instant` [L17](../crates/pavo-engine/src/time.rs#L17), `Instant` [L21](../crates/pavo-engine/src/time.rs#L21)
 - Phương thức (`impl Type`):
-  - `ManualClock` (`src/time.rs:45`): `new` L47, `advance` L55
+  - `ManualClock` (`src/time.rs:46`): `new` L48, `advance` L56
 - `impl Trait for Type`:
-  - `Clock for SystemClock` (`src/time.rs:32`): `now`
-  - `Default for ManualClock` (`src/time.rs:60`): `default`
-  - `Clock for ManualClock` (`src/time.rs:66`): `now`
+  - `Clock for SystemClock` (`src/time.rs:33`): `now`
+  - `Default for ManualClock` (`src/time.rs:61`): `default`
+  - `Clock for ManualClock` (`src/time.rs:67`): `now`
 - Phụ thuộc: (không module nào trong crate)
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
 - Test đơn vị trong module (`#[test]`): 4

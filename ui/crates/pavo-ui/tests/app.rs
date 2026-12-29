@@ -817,7 +817,7 @@ fn cx_invalidate_rebuilds_the_view_but_never_requests_a_frame() {
 }
 
 #[test]
-#[should_panic(expected = "không tiến thời gian")]
+#[should_panic(expected = "without time moving forward")]
 fn advance_panics_when_the_app_re_arms_a_zero_delay_timer_forever() {
     struct Storm;
     impl Ui for Storm {
@@ -839,7 +839,7 @@ fn advance_panics_when_the_app_re_arms_a_zero_delay_timer_forever() {
 }
 
 #[test]
-#[should_panic(expected = "làm tràn Instant")]
+#[should_panic(expected = "overflows Instant")]
 fn advance_panics_instead_of_silently_stalling_when_the_duration_overflows() {
     let mut h = Harness::new(Counter::default(), VIEWPORT);
     h.advance(Duration::MAX);

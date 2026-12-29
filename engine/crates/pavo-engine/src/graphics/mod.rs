@@ -1,4 +1,4 @@
-//! Graphics 2D: logic vẽ riêng từng tính năng, tách khỏi `gpu/`.
+//! 2D graphics: the drawing logic of each feature, separate from `gpu/`.
 
 pub mod effect;
 pub mod gradient;

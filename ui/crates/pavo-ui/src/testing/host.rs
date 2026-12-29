@@ -490,7 +490,7 @@ impl UiHost for FakeHost {
     /// If the tree breaks a rule of [`AccessTree`]: the engine would refuse it.
     fn set_accessibility_tree(&mut self, tree: AccessTree) -> Result<(), Error> {
         if let Err(error) = tree.check() {
-            panic!("UI gửi cây trợ năng không hợp lệ: {error}");
+            panic!("the UI sent an invalid accessibility tree: {error}");
         }
         self.accessibility.tree = Some(tree);
         self.accessibility.sent += 1;

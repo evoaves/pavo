@@ -1458,8 +1458,8 @@ mod tests {
     /// S-1: mã không test chỉ gửi lệnh lên queue ở ba chỗ: `Gpu::submit_frame` (lệnh vẽ của
     /// khung, đếm `FrameWork::submits`), `wait_idle` của các kho (`queue.submit([])` của thang thu hồi) và
     /// `submit_release` (submit rỗng của khung bị từ chối).
-    /// Quét MỌI tệp `.rs` dưới `src/` (tệp mới cũng bị quét), bỏ tệp chỉ có test (`tests.rs`, `*_tests.rs`) và
-    /// module test cuối tệp.
+    /// Quét MỌI tệp `.rs` dưới `src/` (tệp mới cũng bị quét), bỏ tệp và thư mục chỉ có test (`tests.rs`, `*_tests.rs`,
+    /// `tests/`, `*_tests/`) và module test cuối tệp.
     #[test]
     fn queue_submit_lives_only_in_submit_frame_and_wait_idle() {
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
@@ -1468,14 +1468,17 @@ mod tests {
         while let Some(dir) = dirs.pop() {
             for entry in std::fs::read_dir(&dir).expect("đọc thư mục src") {
                 let path = entry.expect("mục thư mục").path();
-                if path.is_dir() {
-                    dirs.push(path);
-                    continue;
-                }
                 let name = path
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or_default();
+                if path.is_dir() {
+                    // Thư mục của module test (`tests/`, `*_tests/`) chỉ có test, như tệp `*_tests.rs`.
+                    if name != "tests" && !name.ends_with("_tests") {
+                        dirs.push(path);
+                    }
+                    continue;
+                }
                 if !name.ends_with(".rs") || name == "tests.rs" || name.ends_with("_tests.rs") {
                     continue;
                 }

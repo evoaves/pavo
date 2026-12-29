@@ -993,7 +993,7 @@ pub(crate) fn paint_icon(painter: &mut Painter<'_>, icon: Icon, rect: Rect, colo
 fn paint_glyph(painter: &mut Painter<'_>, glyph: &str, bounds: Rect, side: f32, color: Color) {
     let theme = painter.theme;
     let size = side * GLYPH_RATIO;
-    let style = TextStyle::new(size).family(theme.typography.family);
+    let style = TextStyle::new(size).with_family(theme.typography.family);
     let measured = nominal(glyph, &style);
     let cx = bounds.origin.x + bounds.size.width / 2.0;
     let cy = bounds.origin.y + bounds.size.height / 2.0;
@@ -1146,6 +1146,7 @@ mod model_tests;
 mod tests {
     use super::*;
     use crate::components::{Element, ElementKind};
+    use crate::engine::text::FontFamily;
     use crate::layouts::{LayoutInput, layout};
     use crate::paint::PaintInput;
     use crate::runtime::UiRuntime;
@@ -1170,6 +1171,29 @@ mod tests {
 
     fn rect(w: f32) -> Rect {
         Rect::new(Point::new(0.0, 0.0), Size::new(w, 36.0))
+    }
+
+    /// Glyph của nút cuộn dùng họ chữ của theme, cỡ theo `side`, canh giữa hình vuông. Họ chữ khác mặc định để
+    /// việc bỏ sót họ chữ lộ ra.
+    #[test]
+    fn scroll_button_glyph_uses_the_theme_family_and_is_centred() {
+        let mut theme = Theme::light();
+        theme.typography.family = FontFamily::Monospace;
+        let mut painter = Painter::new(&theme, 1.0);
+        let bounds = Rect::new(Point::new(10.0, 20.0), Size::new(28.0, 36.0));
+        let color = theme.colors.text_secondary;
+        paint_glyph(&mut painter, PREV_GLYPH, bounds, 16.0, color);
+        let list = painter.finish().expect("danh sách");
+
+        let mut style = TextStyle::new(16.0 * GLYPH_RATIO);
+        style.family = FontFamily::Monospace;
+        let measured = nominal(PREV_GLYPH, &style);
+        let origin = Point::new(
+            (24.0 - measured.width / 2.0).round(),
+            (38.0 - measured.height / 2.0).round(),
+        );
+        let want = TextPrimitive::new(origin, PREV_GLYPH, color, style);
+        assert_eq!(list.iter().collect::<Vec<_>>(), [&Primitive::Text(want)]);
     }
 
     /// Số primitive (đi vào cả nhóm clip).

@@ -6,9 +6,9 @@ use crate::geometry::Point;
 use super::prepare::{Prepared, flatten_steps};
 use super::style::{LineCap, LineJoin, StrokeStyle};
 
-/// Số đoạn tối đa của một path (đề xuất ban đầu, chưa đo).
+/// The maximum number of segments of a path (an initial proposal, not measured).
 pub const MAX_PATH_SEGMENTS: usize = 100_000;
-/// Độ lớn tối đa của một toạ độ (dp); lớn hơn bị từ chối để tessellation không bùng nổ.
+/// The maximum magnitude of a coordinate (dp); a larger one is rejected so that tessellation does not blow up.
 pub const MAX_PATH_COORD: f32 = 1.0e6;
 /// Độ lớn tối đa của một toạ độ SAU khi nhân `scale` (pixel vật lý), và của độ rộng nét sau `scale`.
 /// Chặn tràn `f32`/vô cực do `scale` lớn mà kiểm tra ở dp không bắt được (`1e6 dp * 1e30`).

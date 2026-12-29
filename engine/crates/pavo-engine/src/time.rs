@@ -1,31 +1,32 @@
-//! Đồng hồ cho vòng lặp và scheduler. Thuần `std` (cộng `web-time` trên `wasm32`), không biết winit.
+//! Clocks for the loop and the scheduler. Only `std` (plus `web-time` on `wasm32`); it does not know winit.
 //!
-//! Cũng là seam thời gian duy nhất của engine (ADR 0018 QĐ-2): mọi mã ngoài test lấy [`Instant`] từ đây, không
-//! dùng `std::time::Instant` trực tiếp (`tools/check_boundaries.py` kiểm). Module lá (không import module nào
-//! của crate) để mọi module, kể cả `profile` mà `runtime` dùng, lấy thời gian từ đây không tạo vòng phụ thuộc;
-//! trước khi có bản web tệp này là `runtime/time.rs`, đường dẫn công khai `pavo_engine::time` không đổi.
+//! It is also the only place where the engine takes the time (ADR 0018, decision 2): all code outside tests takes
+//! [`Instant`] from here and does not use `std::time::Instant` directly (`tools/check_boundaries.py` checks this). It
+//! is a leaf module (it imports no module of the crate), so that every module, also `profile`, which `runtime` uses,
+//! can take the time from here without a dependency cycle; before the web version this file was `runtime/time.rs`, and
+//! the public path `pavo_engine::time` has not changed.
 
 use std::cell::Cell;
 use std::time::Duration;
 
-/// Thời điểm đơn điệu dùng trong toàn engine (ADR 0018 QĐ-2). Trên native là chính `std::time::Instant`
-/// (cùng kiểu, không có lớp bọc, nên không tốn thêm gì); trên `wasm32` là `web_time::Instant`, vì
-/// `std::time::Instant::now()` panic trên `wasm32-unknown-unknown` và `winit` nền web nhận kiểu này. Mọi host
-/// (cửa sổ, headless, `pavo-ui`) nhận cùng một kiểu qua `pavo_engine::time::Instant`.
+/// The monotonic point in time used in the whole engine (ADR 0018, decision 2). On native it is `std::time::Instant`
+/// itself (the same type, with no wrapper, so it costs nothing extra); on `wasm32` it is `web_time::Instant`, because
+/// `std::time::Instant::now()` panics on `wasm32-unknown-unknown` and the web backend of `winit` takes this type. Every
+/// host (window, headless, `pavo-ui`) gets the same type through `pavo_engine::time::Instant`.
 #[cfg(not(target_arch = "wasm32"))]
 pub use std::time::Instant;
-/// Thời điểm đơn điệu dùng trong toàn engine (ADR 0018 QĐ-2); bản `wasm32` (`web_time::Instant`, đọc
-/// `performance.now()` của trình duyệt). Xem bản native.
+/// The monotonic point in time used in the whole engine (ADR 0018, decision 2); the `wasm32` version
+/// (`web_time::Instant`, which reads `performance.now()` of the browser). See the native version.
 #[cfg(target_arch = "wasm32")]
 pub use web_time::Instant;
 
-/// Nguồn thời gian. Tách khỏi `Instant::now()` để test không phải ngủ.
+/// A source of time. Separate from `Instant::now()` so that tests do not have to sleep.
 pub trait Clock {
-    /// Thời điểm hiện tại theo đồng hồ này; không bao giờ lùi.
+    /// The current time on this clock; it never goes back.
     fn now(&self) -> Instant;
 }
 
-/// Đồng hồ hệ thống (`Instant::now`).
+/// The system clock (`Instant::now`).
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemClock;
 
@@ -35,7 +36,7 @@ impl Clock for SystemClock {
     }
 }
 
-/// Đồng hồ ảo: chỉ tiến khi test gọi [`ManualClock::advance`]; không bao giờ ngủ.
+/// A virtual clock: it only moves when a test calls [`ManualClock::advance`]; it never sleeps.
 #[derive(Debug)]
 pub struct ManualClock {
     base: Instant,
@@ -43,7 +44,7 @@ pub struct ManualClock {
 }
 
 impl ManualClock {
-    /// Đồng hồ ảo bắt đầu tại thời điểm thật lúc tạo.
+    /// A virtual clock that starts at the real time of its creation.
     pub fn new() -> Self {
         Self {
             base: Instant::now(),
@@ -51,7 +52,7 @@ impl ManualClock {
         }
     }
 
-    /// Tiến thời gian ảo thêm `by` (cộng dồn, bão hoà thay vì tràn).
+    /// Moves the virtual time forward by `by` (accumulates, and saturates instead of overflowing).
     pub fn advance(&self, by: Duration) {
         self.elapsed.set(self.elapsed.get().saturating_add(by));
     }

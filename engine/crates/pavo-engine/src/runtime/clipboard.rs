@@ -1,21 +1,23 @@
-//! Clipboard: văn bản (ADR 0016 QĐ-8) và đọc danh sách tệp. Kiểu lỗi, giới hạn byte, cổng cử chỉ người dùng + focus và logic
-//! áp lệnh sau `App::event`. Hàm thuần, không biết `winit` hay clipboard của hệ điều hành: phần gọi OS nằm
-//! ở `platform`, headless dùng clipboard trong bộ nhớ, nên mọi quy tắc test được trên mọi nền.
+//! Clipboard: text (ADR 0016, decision 8) and reading a list of files. The error types, the byte limit, the gate
+//! (user gesture and focus) and the logic that applies commands after `App::event`. These are pure functions that
+//! know nothing about `winit` or the clipboard of the operating system: the OS calls are in `platform`, and headless
+//! uses a clipboard in memory, so every rule can be tested on every platform.
 //!
-//! Hợp đồng:
-//! - Ghi là lệnh hoãn (`Context::set_clipboard_text`), áp sau `event`, lần gọi cuối thắng, chỉ áp khi cửa
-//!   sổ đang focus. Lỗi ghi của hệ điều hành không được báo (ADR 0016 mục 9.1, Q5).
-//! - Đọc là yêu cầu (`Context::request_clipboard_text`); kết quả đến bằng `PlatformEvent::ClipboardText`
-//!   ngay sau sự kiện hiện tại. Chỉ phục vụ khi yêu cầu được gửi trong lúc xử lý `Key` hoặc `PointerButton`
-//!   (nhấn hoặc nhả) VÀ cửa sổ đang focus; ngược lại `Err(ClipboardError::NotAllowed)` mà không chạm
-//!   clipboard.
-//! - Phản hồi đọc đến theo thứ tự yêu cầu (xem `platform::dispatch::dispatch_follow_ups`): sau sự kiện đã xin và trước
-//!   `Frame` của khung đó.
-//! - Danh sách tệp (`Context::request_clipboard_files`, `PlatformEvent::ClipboardFiles`) chỉ đọc, theo cùng cổng; xin cả hai trong một
-//!   sự kiện thì văn bản tới trước.
-//! - Ảnh (`Context::request_clipboard_image`, `PlatformEvent::ClipboardImage`) cũng theo cổng đó. Lời từ chối tới ngay như trên; ảnh
-//!   thì được chép tại chỗ, giải mã ở luồng khác (`ImageJob`) và tới sau.
-//! - Không log nội dung; `Debug` của lỗi và của lệnh đang chờ không chứa nội dung.
+//! Contract:
+//! - Writing is a deferred command (`Context::set_clipboard_text`), applied after `event`. The last call wins, and it
+//!   is applied only when the window has focus. Write errors of the operating system are not reported (ADR 0016
+//!   section 9.1, Q5).
+//! - Reading is a request (`Context::request_clipboard_text`); the result comes as `PlatformEvent::ClipboardText`
+//!   right after the current event. The request is served only when it is sent while a `Key` or `PointerButton` event
+//!   (press or release) is handled AND the window has focus; otherwise the result is `Err(ClipboardError::NotAllowed)`
+//!   and the clipboard is not touched.
+//! - Read replies come in the order of the requests (see `platform::dispatch::dispatch_follow_ups`): after the event
+//!   that asked and before the `Frame` of that frame.
+//! - The list of files (`Context::request_clipboard_files`, `PlatformEvent::ClipboardFiles`) can only be read, through
+//!   the same gate; if one event asks for both, the text comes first.
+//! - Images (`Context::request_clipboard_image`, `PlatformEvent::ClipboardImage`) go through that gate too. A refusal
+//!   comes at once, as above; an image is copied right away, decoded on another thread (`ImageJob`) and comes later.
+//! - The content is not logged; the `Debug` output of errors and of pending commands does not contain the content.
 
 use std::fmt;
 use std::path::PathBuf;
@@ -24,22 +26,24 @@ use crate::error::Error;
 use crate::graphics::image::{DecodeLimits, DecodedImage};
 use crate::runtime::event::PlatformEvent;
 
-/// Số byte UTF-8 tối đa của văn bản clipboard, áp cho cả ghi lẫn đọc: 16 MiB (ADR 0016 QĐ-8).
+/// The largest size of clipboard text in UTF-8 bytes, for both writing and reading: 16 MiB (ADR 0016, decision 8).
 ///
-/// Phạm vi khi đọc: giới hạn dữ liệu trả cho ứng dụng, không phải lượng backend hệ điều hành đọc hay cấp
-/// phát. Engine nhận trọn chuỗi từ backend rồi mới so độ dài (`TooLarge`, bỏ nội dung); chi phí đọc của
-/// backend với clipboard lớn hơn giới hạn chưa đo.
+/// What it covers when reading: it limits the data handed to the application, not how much the backend of the
+/// operating system reads or allocates. The engine receives the whole string from the backend and only then compares
+/// the length (`TooLarge`, the content is dropped); the cost for the backend of reading a clipboard above the limit has
+/// not been measured.
 pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
-/// Lỗi clipboard, nhận trong `PlatformEvent::ClipboardText` hoặc từ `Context::set_clipboard_text`.
+/// A clipboard error, received in `PlatformEvent::ClipboardText` or from `Context::set_clipboard_text`.
 ///
-/// Không biến thể nào chứa nội dung clipboard (kể cả `Debug`); `Os` chỉ mang thông điệp lỗi của hệ điều
-/// hành.
+/// No variant contains the content of the clipboard (not even in `Debug`); `Os` only carries the error message of the
+/// operating system.
 ///
-/// `#[non_exhaustive]`: bên ngoài crate `match` phải có nhánh `_`, để thêm biến thể sau này không phá mã dùng.
+/// `#[non_exhaustive]`: outside the crate, a `match` needs a `_` arm, so that adding a variant later does not break
+/// code.
 ///
-/// ```compile_fail
-/// // Liệt kê MỌI biến thể mà không có nhánh `_`: phải KHÔNG biên dịch được (enum là `#[non_exhaustive]`).
+/// ```compile_fail,E0004
+/// // Lists EVERY variant without a `_` arm: this must NOT compile (the enum is `#[non_exhaustive]`).
 /// use pavo_engine::clipboard::ClipboardError;
 ///
 /// fn describe(error: ClipboardError) -> &'static str {
@@ -56,7 +60,7 @@ pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 16 * 1024 * 1024;
 /// }
 /// ```
 ///
-/// Cách viết đúng: luôn có nhánh `_`.
+/// The right way: always have a `_` arm.
 ///
 /// ```
 /// use pavo_engine::clipboard::ClipboardError;
@@ -72,11 +76,11 @@ pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ClipboardError {
-    /// Không mở được clipboard của hệ thống (vd. Linux không có display X11).
+    /// The system clipboard cannot be opened (for example Linux without an X11 display).
     Unavailable,
-    /// Đọc ngoài cử chỉ người dùng (`Key`/`PointerButton`) hoặc khi cửa sổ không focus.
+    /// A read outside a user gesture (`Key`/`PointerButton`), or while the window does not have focus.
     NotAllowed,
-    /// Clipboard không có văn bản (kể cả văn bản rỗng).
+    /// The clipboard has no text (empty text included).
     NotText,
     /// **Experimental.** The clipboard holds no files. Only for [`PlatformEvent::ClipboardFiles`].
     NoFiles,
@@ -85,13 +89,15 @@ pub enum ClipboardError {
     /// **Experimental.** The clipboard holds an image that cannot be used: [`Error::Budget`] if it is over the limits of the
     /// request, [`Error::Image`] if it is damaged or of an unknown kind. Only for [`PlatformEvent::ClipboardImage`].
     Image(Error),
-    /// Văn bản dài hơn [`MAX_CLIPBOARD_TEXT_BYTES`]. Khi đọc, nội dung đã được backend trả về trọn vẹn rồi mới
-    /// bị bỏ: trần giới hạn dữ liệu trả cho ứng dụng, không giới hạn lượng backend đọc.
+    /// The text is longer than [`MAX_CLIPBOARD_TEXT_BYTES`]. When reading, the backend has already returned the whole
+    /// content before it is dropped: the limit is on the data handed to the application, not on how much the backend
+    /// reads.
     TooLarge {
-        /// Độ dài thật (byte UTF-8).
+        /// The actual length (UTF-8 bytes).
         len: usize,
     },
-    /// Lỗi khác của hệ điều hành; chuỗi là thông điệp lỗi, KHÔNG chứa nội dung clipboard.
+    /// Another error of the operating system; the string is the error message and does NOT contain the clipboard
+    /// content.
     Os(String),
 }
 

@@ -1,4 +1,4 @@
-//! Đo và dàn chữ bằng cosmic-text. Kiểu của cosmic-text không lộ ra ngoài module này và `render`.
+//! Text measuring and layout with cosmic-text. The types of cosmic-text do not leak outside this module and `render`.
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
@@ -121,15 +121,15 @@ impl TextSystem {
         }
     }
 
-    /// Nạp font hệ thống. Lỗi nếu hệ thống không có font nào. Trên Windows, họ generic được đặt theo
-    /// font có thật: `SansSerif` = Segoe UI, `Serif` = Times New Roman, `Monospace` = Cascadia Mono
-    /// (không có thì Consolas); họ nào không có font thì giữ mặc định của cosmic-text. Trên Android,
-    /// font lấy từ `/system/fonts`: `SansSerif` = Roboto, `Serif` = Noto Serif, `Monospace` = Droid
-    /// Sans Mono, thiếu thì chọn font gần nhất có trên máy. Trên iOS (CHƯA CHẠY trên máy iOS),
-    /// font lấy từ `/System/Library/Fonts`: `SansSerif` = Helvetica Neue, `Serif` = Times New Roman,
-    /// `Monospace` = Menlo, thiếu thì chọn như Android. Nền tảng khác giữ mặc định của
-    /// cosmic-text. Kết quả dàn chữ phụ thuộc máy; dùng [`TextSystem::deterministic`] cho
-    /// golden/headless.
+    /// Loads the system fonts. It is an error if the system has no font. On Windows, the generic families are set to
+    /// fonts that exist: `SansSerif` = Segoe UI, `Serif` = Times New Roman, `Monospace` = Cascadia Mono
+    /// (Consolas if it is missing); a family with no font keeps the default of cosmic-text. On Android,
+    /// the fonts come from `/system/fonts`: `SansSerif` = Roboto, `Serif` = Noto Serif, `Monospace` = Droid
+    /// Sans Mono, and a missing one is replaced by the closest font on the device. On iOS (NOT YET RUN on an iOS
+    /// device), the fonts come from `/System/Library/Fonts`: `SansSerif` = Helvetica Neue, `Serif` = Times New Roman,
+    /// `Monospace` = Menlo, and a missing one is chosen as on Android. Other platforms keep the defaults of
+    /// cosmic-text. The layout result depends on the machine; use [`TextSystem::deterministic`] for
+    /// golden and headless tests.
     pub fn new() -> Result<Self, Error> {
         let mut fonts = FontSystem::new();
         if cfg!(target_os = "android") {
@@ -157,9 +157,9 @@ impl TextSystem {
         Ok(system)
     }
 
-    /// Hệ thống chữ KHÔNG có font nào và không đọc font hệ thống: chỉ dùng font app nạp bằng
-    /// [`TextSystem::load_font`], locale cố định, nên kết quả không phụ thuộc máy (golden/headless).
-    /// Phải nạp ít nhất một font trước khi dàn chữ.
+    /// A text system with NO font that does not read the system fonts: it uses only the fonts the application loads
+    /// with [`TextSystem::load_font`], and a fixed locale, so the result does not depend on the machine (golden and
+    /// headless tests). At least one font must be loaded before text is laid out.
     pub fn deterministic() -> Self {
         let fallback = AppFallback {
             common: Vec::new(),
@@ -173,9 +173,9 @@ impl TextSystem {
         ))
     }
 
-    /// Chỉ dùng font trong `font_data` (TTF/OTF/TTC), bỏ qua font hệ thống: kết quả dàn chữ và
-    /// rasterize không còn phụ thuộc máy, dùng cho golden test. Cả họ `SansSerif`, `Serif` lẫn
-    /// `Monospace` đều trỏ về font này. Lỗi nếu dữ liệu không chứa face nào.
+    /// Uses only the font in `font_data` (TTF/OTF/TTC) and ignores the system fonts: layout and
+    /// rasterization no longer depend on the machine, for golden tests. All of `SansSerif`, `Serif` and
+    /// `Monospace` point to this font. It is an error if the data contains no face.
     pub fn with_font_data(font_data: Vec<u8>) -> Result<Self, Error> {
         let mut system = Self::deterministic();
         system.load_font(font_data)?;

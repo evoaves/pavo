@@ -17,10 +17,10 @@ pub(super) enum Segment {
     Close,
 }
 
-/// Dựng [`Path`] từng đoạn. Lỗi (toạ độ sai, vẽ trước `move_to`, quá nhiều đoạn) được ghi nhận và
-/// trả ở [`PathBuilder::finish`], nên chuỗi lệnh không cần kiểm từng bước.
+/// Builds a [`Path`] piece by piece. Errors (wrong coordinates, drawing before `move_to`, too many segments) are recorded
+/// and returned by [`PathBuilder::finish`], so a chain of calls does not need a check at each step.
 ///
-/// Sau `close`, một đoạn vẽ mà không `move_to` bắt đầu lại từ điểm đầu của đường con vừa đóng.
+/// After `close`, a drawing segment without `move_to` starts again from the start point of the subpath that was just closed.
 #[derive(Debug, Clone, Default)]
 pub struct PathBuilder {
     pub(super) segments: Vec<Segment>,
@@ -32,7 +32,7 @@ pub struct PathBuilder {
 }
 
 impl PathBuilder {
-    /// Path rỗng.
+    /// An empty path.
     pub fn new() -> Self {
         Self::default()
     }
@@ -78,7 +78,7 @@ impl PathBuilder {
         true
     }
 
-    /// Bắt đầu đường con mới tại `to`.
+    /// Starts a new subpath at `to`.
     pub fn move_to(&mut self, to: Point) -> &mut Self {
         if self.has_room(1) && self.check_points(&[to]) {
             self.segments.push(Segment::MoveTo(to));
@@ -104,7 +104,7 @@ impl PathBuilder {
         }
     }
 
-    /// Đoạn thẳng tới `to`.
+    /// A straight line to `to`.
     pub fn line_to(&mut self, to: Point) -> &mut Self {
         if self.has_room(self.drawing_cost()) && self.check_points(&[to]) && self.begin_drawing() {
             self.segments.push(Segment::LineTo(to));
@@ -112,7 +112,7 @@ impl PathBuilder {
         self
     }
 
-    /// Bézier bậc 2 với điểm điều khiển `control`, tới `to`.
+    /// A quadratic Bézier with the control point `control`, to `to`.
     pub fn quad_to(&mut self, control: Point, to: Point) -> &mut Self {
         if self.has_room(self.drawing_cost())
             && self.check_points(&[control, to])
@@ -123,7 +123,7 @@ impl PathBuilder {
         self
     }
 
-    /// Bézier bậc 3 với hai điểm điều khiển, tới `to`.
+    /// A cubic Bézier with two control points, to `to`.
     pub fn cubic_to(&mut self, control1: Point, control2: Point, to: Point) -> &mut Self {
         if self.has_room(self.drawing_cost())
             && self.check_points(&[control1, control2, to])
@@ -134,7 +134,7 @@ impl PathBuilder {
         self
     }
 
-    /// Đóng đường con hiện tại bằng đoạn thẳng về điểm đầu. Không có đường con mở thì bỏ qua.
+    /// Closes the current subpath with a straight line back to its start point. It does nothing if there is no open subpath.
     pub fn close(&mut self) -> &mut Self {
         if self.open && self.has_room(1) {
             self.segments.push(Segment::Close);
@@ -143,8 +143,8 @@ impl PathBuilder {
         self
     }
 
-    /// Hoàn tất. Lỗi ([`Error::InvalidPath`]): có lỗi ghi nhận ở trên, path không có đoạn vẽ nào, hoặc
-    /// mọi điểm trùng nhau (suy biến thành một điểm).
+    /// Finishes. Error ([`Error::InvalidPath`]): there is a recorded error from above, the path has no drawing segment, or all
+    /// points are the same (it degenerates to one point).
     pub fn finish(&self) -> Result<Path, Error> {
         if let Some(message) = &self.error {
             return Err(Error::InvalidPath(message.clone()));
@@ -234,9 +234,10 @@ fn differs_from_first(first: &mut Option<Point>, p: Point) -> bool {
     }
 }
 
-/// Path đã kiểm tra: gồm các đường con của đoạn thẳng, Bézier bậc 2 và 3, mở hoặc đóng (dp).
+/// A checked path: it consists of subpaths of straight lines and quadratic and cubic Béziers, open or closed (dp).
 ///
-/// Bất biến sau khi dựng; `clone` không cấp phát và giữ cùng dữ liệu. Hai path bằng nhau khi có cùng các đoạn.
+/// It does not change after it is built; `clone` does not allocate and keeps the same data. Two paths are equal when they
+/// have the same segments.
 #[derive(Debug, Clone)]
 pub struct Path {
     pub(super) data: Arc<PathData>,
@@ -252,8 +253,8 @@ pub(super) struct PathData {
 }
 
 impl PartialEq for Path {
-    /// Cùng số nhận dạng thì bằng nhau (cùng `finish`, path bất biến); khác thì so các đoạn. Mọi toạ độ hữu hạn
-    /// (kiểm ở [`PathBuilder::finish`]) nên không có NaN làm "cùng path mà khác nhau".
+    /// The same identifier means equal (the same `finish`, and a path does not change); otherwise the segments are compared.
+    /// All coordinates are finite (checked by [`PathBuilder::finish`]), so no NaN can make "the same path but different".
     fn eq(&self, other: &Self) -> bool {
         if self.data.id == other.data.id {
             return true;
@@ -265,7 +266,7 @@ impl PartialEq for Path {
 }
 
 impl Path {
-    /// Số đoạn (kể cả `move_to` và `close`).
+    /// The number of segments (including `move_to` and `close`).
     pub fn segment_count(&self) -> usize {
         self.data.segments.len()
     }

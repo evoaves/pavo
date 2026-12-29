@@ -59,7 +59,7 @@ impl SampleChoice {
 ///
 /// Tiền đề (I-11):
 /// - mọi tổng cộng bằng phép có kiểm tràn; tràn ở bất kỳ phép nào ⇒ [`SampleChoice::Single`];
-/// - `rảnh ≤ giữ`: hai số lấy từ cùng một lần duyệt sổ ([`PoolBook::transient_bytes`]);
+/// - `rảnh ≤ giữ`: hai số lấy từ cùng một lần đọc sổ ([`PoolBook::transient_bytes`]);
 /// - cỡ khác 0: `TargetDesc::msaa` đã chặn (bản debug);
 /// - không ai khác xin chỗ giữa lúc so và lúc tạo: bộ vẽ giữ `&mut Gpu` và `Accounting` thuộc một bộ vẽ. Nếu về sau dựng
 ///   lớp song song thì hàm này phải thành "lập kế hoạch → giữ chỗ cả nhóm → tạo".

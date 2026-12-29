@@ -3,7 +3,8 @@
 //! shader theo `ReadRule`.
 //!
 //! So hai định dạng của target mờ: `Rgba8UnormSrgb` (cách cũ, chỉ báo số) và `Rgba16Float` (ADR 0019 mục 12,
-//! cổng G-K2 với ngưỡng 24 mã). Xem số: `cargo test -p pavo-engine --lib backdrop_chain -- --nocapture`.
+//! cổng G-K2 với ngưỡng 24 mã). Xem số: `cargo test -p pavo-engine --lib backdrop_chain -- --nocapture`. Đo trên card thật:
+//! module con `hardware`.
 
 use std::sync::OnceLock;
 
@@ -22,6 +23,8 @@ use crate::graphics::backdrop_ref::{self, BlurPass, INTERVAL_LIMIT, Pane, Precis
 use crate::graphics::blur_ref::{self, Bounds, IRect, Plane, Rgba};
 use crate::graphics::effect::BackdropFilter;
 use crate::graphics::layer_ref::{Code, TRANSPARENT};
+
+mod hardware;
 
 const NARROW: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const WIDE: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
@@ -93,23 +96,21 @@ fn view(texture: &wgpu::Texture) -> wgpu::TextureView {
 impl Kit {
     fn new() -> Option<Self> {
         let (device, queue) = software_device()?;
+        Some(Self::on(device, queue))
+    }
+
+    fn on(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let compose = BackdropPipelines::new(&device, NARROW, 1);
-        Some(Self {
+        Self {
             device,
             queue,
             compose,
-        })
+        }
     }
 
-    /// Một pass hiệu ứng: `source` → target mới cỡ `size`, định dạng của `pipelines`.
-    fn pass(
-        &self,
-        (pipelines, format): (&EffectPipelines, wgpu::TextureFormat),
-        source: &wgpu::Texture,
-        size: (u32, u32),
-        pass: &EffectPass,
-    ) -> wgpu::Texture {
-        let target = self.device.create_texture(&wgpu::TextureDescriptor {
+    /// Target trống cỡ `size`.
+    fn target(&self, size: (u32, u32), format: wgpu::TextureFormat) -> wgpu::Texture {
+        self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("backdrop chain target"),
             size: wgpu::Extent3d {
                 width: size.0,
@@ -126,15 +127,29 @@ impl Kit {
                 | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
             texture_binding_view_dimension: None,
-        });
+        })
+    }
+
+    /// Uniform chứa `bytes`.
+    fn uniform(&self, bytes: &[u8]) -> wgpu::Buffer {
         let uniform = self.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("backdrop chain params"),
-            size: EFFECT_PARAMS_SIZE,
+            size: bytes.len() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let bytes = params(pass, Kernel::default().of(pass));
-        self.queue.write_buffer(&uniform, 0, &bytes);
+        self.queue.write_buffer(&uniform, 0, bytes);
+        uniform
+    }
+
+    /// Nhóm 0 và 1 của một pass hiệu ứng đọc `source`.
+    fn groups(
+        &self,
+        pipelines: &EffectPipelines,
+        source: &wgpu::Texture,
+        pass: &EffectPass,
+    ) -> [wgpu::BindGroup; 2] {
+        let uniform = self.uniform(&params(pass, Kernel::default().of(pass)));
         let group = |layout, resource| {
             self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: None,
@@ -145,14 +160,25 @@ impl Kit {
                 }],
             })
         };
-        let source = view(source);
-        let groups = [
+        [
             group(&pipelines.params, uniform.as_entire_binding()),
             group(
                 &pipelines.source,
-                wgpu::BindingResource::TextureView(&source),
+                wgpu::BindingResource::TextureView(&view(source)),
             ),
-        ];
+        ]
+    }
+
+    /// Một pass hiệu ứng: `source` → target mới cỡ `size`, định dạng của `pipelines`.
+    fn pass(
+        &self,
+        (pipelines, format): (&EffectPipelines, wgpu::TextureFormat),
+        source: &wgpu::Texture,
+        size: (u32, u32),
+        pass: &EffectPass,
+    ) -> wgpu::Texture {
+        let target = self.target(size, format);
+        let groups = self.groups(pipelines, source, pass);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -507,18 +533,27 @@ fn wide_precision(kit: &Kit) -> Precision {
     adapter_errors(&info).backdrop.wide(half_errors(&info))
 }
 
-/// G-K2 của cả chuỗi khi target mờ là `Rgba16Float`: ở opacity 0,75 và 1, mọi cảnh, mọi pixel trong khoảng, khoảng không quá
-/// 24 mã và ảnh thật lệch thuật toán `f64` không quá 3 mã. Cùng chuỗi với target 8 bit lệch quá 3 mã ở cảnh (e), `d = 1`: nguyên nhân là lượng
-/// tử của target mờ, vì mô phỏng với giải mã sRGB đúng vẫn lệch 5 mã. Cảnh (c) 8 bit chỉ báo số: phần lớn độ lệch của nó trên
-/// llvmpipe do adapter này giải mã sRGB lệch, giải mã đúng chỉ còn 4 mã.
-#[test]
-fn backdrop_chain_with_half_float_targets_in_interval() {
-    let _gpu = lock_gpu();
-    let Some(kit) = Kit::new() else {
-        return;
-    };
-    let precision = wide_precision(&kit);
-    let scenes = scenes();
+/// Số đo cả chuỗi của một cảnh, gộp qua mọi σ và lọc.
+struct ChainRow {
+    /// `[opacity][8 bit, f16]`: so thuật toán, so lý tưởng.
+    errors: [[[Error; 2]; 2]; OPACITIES.len()],
+    /// Theo opacity, target f16.
+    range: [Range; OPACITIES.len()],
+}
+
+/// Ảnh thật so với khoảng cộng dồn cả chuỗi.
+#[derive(Clone, Copy, Default)]
+struct Range {
+    /// Bề rộng lớn nhất (mã).
+    width: u8,
+    /// Pixel-kênh ngoài khoảng đã nới 1 mã.
+    missed: usize,
+    /// Pixel-kênh ngoài khoảng không nới.
+    strict: usize,
+}
+
+/// Chạy cả chuỗi với hai định dạng target mờ ở mọi cảnh, σ, lọc, opacity; in số, không phán.
+fn chain_rows(kit: &Kit, precision: Precision, scenes: &[Scene]) -> Vec<ChainRow> {
     let cells: Vec<OnceLock<Want>> = (0..scenes.len() * SIGMAS.len())
         .map(|_| OnceLock::new())
         .collect();
@@ -533,11 +568,11 @@ fn backdrop_chain_with_half_float_targets_in_interval() {
         }
     });
     let effects = [NARROW, WIDE].map(|format| (EffectPipelines::new(&kit.device, format), format));
-    for (scene, cells) in scenes.iter().zip(cells.chunks(SIGMAS.len())) {
-        // [opacity][8 bit, f16], mỗi định dạng: so thuật toán, so lý tưởng.
-        let mut errors = [[[Error::default(); 2]; 2]; OPACITIES.len()];
-        // Theo opacity.
-        let (mut width, mut strict) = ([0; OPACITIES.len()], [0; OPACITIES.len()]);
+    let measure = |(scene, cells): (&Scene, &[OnceLock<Want>])| {
+        let mut row = ChainRow {
+            errors: Default::default(),
+            range: Default::default(),
+        };
         for (sigma, cell) in SIGMAS.into_iter().zip(cells) {
             let want = cell.get().expect("tham chiếu");
             for (which, (pipelines, format)) in effects.iter().enumerate() {
@@ -545,51 +580,74 @@ fn backdrop_chain_with_half_float_targets_in_interval() {
                     kit.blur((pipelines, *format), &scene.root, &scene.shape, sigma, None);
                 for (i, (o, t, tone, opacity)) in cases().iter().enumerate() {
                     let got = kit.compose(scene, sigma, &blurred, (tone, *opacity), None);
-                    errors[*o][which][0].add((sigma, *t), &got, &want.algorithm[i]);
-                    errors[*o][which][1].add((sigma, *t), &got, &want.ideal[i]);
+                    let [algorithm, ideal] = &mut row.errors[*o][which];
+                    algorithm.add((sigma, *t), &got, &want.algorithm[i]);
+                    ideal.add((sigma, *t), &got, &want.ideal[i]);
                     if *format == WIDE {
-                        let range = &want.wide[i];
-                        strict[*o] += outside(&got, range, 0);
-                        let missed = outside(&got, range, 1);
-                        assert_eq!(
-                            missed, 0,
-                            "{}, σ {sigma}, lọc {t}, opacity {opacity}: ngoài khoảng",
-                            scene.name
-                        );
-                        let widest = range
+                        let (want, range) = (&want.wide[i], &mut row.range[*o]);
+                        let missed = outside(&got, want, 1);
+                        if missed > 0 {
+                            println!(
+                                "MEASURED chuỗi {}, σ {sigma}, lọc {t}, opacity {opacity}, f16: {missed} kênh ngoài khoảng",
+                                scene.name
+                            );
+                        }
+                        range.missed += missed;
+                        range.strict += outside(&got, want, 0);
+                        let widths = want
                             .iter()
                             .flat_map(|(lo, hi)| [0, 1, 2, 3].map(|c| hi[c] - lo[c]));
-                        width[*o] = width[*o].max(widest.max().unwrap_or(0));
+                        range.width = range.width.max(widths.max().unwrap_or(0));
                     }
                 }
             }
         }
-        for (opacity, errors) in OPACITIES.iter().zip(errors) {
+        for ((opacity, errors), range) in OPACITIES.iter().zip(row.errors).zip(row.range) {
             for (name, [algorithm, ideal]) in ["8 bit", "f16"].iter().zip(errors) {
                 println!(
                     "MEASURED chuỗi {}, opacity {opacity}, target mờ {name}: so thuật toán {algorithm}; so lý tưởng {ideal}",
                     scene.name
                 );
             }
-            let wide = errors[1][0];
-            assert!(
-                wide.most <= 3,
-                "{}, opacity {opacity}: f16 lệch {wide}",
-                scene.name
-            );
-        }
-        for ((opacity, width), strict) in OPACITIES.iter().zip(width).zip(strict) {
             println!(
-                "MEASURED chuỗi {}, opacity {opacity}, f16: khoảng rộng nhất {width} mã, {strict} kênh ngoài khoảng khi không nới 1 mã",
-                scene.name
-            );
-            assert!(
-                width <= INTERVAL_LIMIT,
-                "{}, opacity {opacity}: rộng {width} mã",
-                scene.name
+                "MEASURED chuỗi {}, opacity {opacity}, f16: khoảng rộng nhất {} mã, {} kênh ngoài khoảng khi không nới 1 mã",
+                scene.name, range.width, range.strict
             );
         }
-        let narrow = errors[0][0][0];
+        row
+    };
+    scenes
+        .iter()
+        .zip(cells.chunks(SIGMAS.len()))
+        .map(measure)
+        .collect()
+}
+
+/// G-K2 của cả chuỗi khi target mờ là `Rgba16Float`: ở opacity 0,75 và 1, mọi cảnh, mọi pixel trong khoảng, khoảng không quá
+/// 24 mã và ảnh thật lệch thuật toán `f64` không quá 3 mã. Cùng chuỗi với target 8 bit lệch quá 3 mã ở cảnh (e), `d = 1`: nguyên nhân là lượng
+/// tử của target mờ, vì mô phỏng với giải mã sRGB đúng vẫn lệch 5 mã. Cảnh (c) 8 bit chỉ báo số: phần lớn độ lệch của nó trên
+/// llvmpipe do adapter này giải mã sRGB lệch, giải mã đúng chỉ còn 4 mã.
+#[test]
+fn backdrop_chain_with_half_float_targets_in_interval() {
+    let _gpu = lock_gpu();
+    let Some(kit) = Kit::new() else {
+        return;
+    };
+    let scenes = scenes();
+    let rows = chain_rows(&kit, wide_precision(&kit), &scenes);
+    assert_eq!(rows.len(), 6);
+    for (scene, row) in scenes.iter().zip(rows) {
+        for ((opacity, errors), range) in OPACITIES.iter().zip(row.errors).zip(row.range) {
+            let at = format!("{}, opacity {opacity}", scene.name);
+            assert_eq!(range.missed, 0, "{at}: ngoài khoảng");
+            assert!(errors[1][0].most <= 3, "{at}: f16 lệch {}", errors[1][0]);
+            assert!(
+                range.width <= INTERVAL_LIMIT,
+                "{at}: rộng {} mã",
+                range.width
+            );
+        }
+        let narrow = row.errors[0][0][0];
         if scene.name.starts_with('e') {
             assert!(narrow.level[0] > 3, "{}: 8 bit lệch {narrow}", scene.name);
         }
@@ -755,20 +813,15 @@ fn failures(sigma: f64, checked: &[Checked]) -> Vec<Step> {
     expected_steps(sigma).into_iter().filter(bad).collect()
 }
 
-/// Cổng của tấm kính (ADR 0019 mục 12.6): sáu cảnh, năm σ, từng pass `Down`, `H`, `V` và lệnh ghép ở opacity 0,75 và 1.
-#[test]
-fn backdrop_chain_per_pass_in_interval() {
-    let _gpu = lock_gpu();
-    let Some(kit) = Kit::new() else {
-        return;
-    };
-    let precision = wide_precision(&kit);
+/// Chạy cổng từng pass ở sáu cảnh, năm σ, mọi lọc và opacity; in số. Trả các bước không đạt của từng (cảnh, σ).
+fn per_pass_failures(kit: &Kit, precision: Precision) -> Vec<(&'static str, f64, Vec<Step>)> {
     let pipelines = EffectPipelines::new(&kit.device, WIDE);
+    let mut failed = Vec::new();
     for scene in &scenes() {
         // `Down`, `H`, `V`, ghép ở từng opacity: rộng nhất (mã), kênh ngoài khoảng, kênh ngoài khi không nới.
         let mut rows = [(0.0_f64, 0, 0); 5];
         for sigma in SIGMAS {
-            let checked = per_pass(&kit, &pipelines, scene, sigma, precision, None);
+            let checked = per_pass(kit, &pipelines, scene, sigma, precision, None);
             for c in &checked {
                 let row = &mut rows[match c.step {
                     Step::Blur(pass) => pass as usize,
@@ -776,7 +829,7 @@ fn backdrop_chain_per_pass_in_interval() {
                 }];
                 *row = (row.0.max(c.width), row.1 + c.missed, row.2 + c.strict);
             }
-            assert_eq!(failures(sigma, &checked), [], "{}, σ {sigma}", scene.name);
+            failed.push((scene.name, sigma, failures(sigma, &checked)));
         }
         let names = ["Down", "H", "V", "ghép 0,75", "ghép 1"];
         for (name, (width, missed, strict)) in names.iter().zip(rows) {
@@ -785,6 +838,21 @@ fn backdrop_chain_per_pass_in_interval() {
                 scene.name
             );
         }
+    }
+    failed
+}
+
+/// Cổng của tấm kính (ADR 0019 mục 12.6): sáu cảnh, năm σ, từng pass `Down`, `H`, `V` và lệnh ghép ở opacity 0,75 và 1.
+#[test]
+fn backdrop_chain_per_pass_in_interval() {
+    let _gpu = lock_gpu();
+    let Some(kit) = Kit::new() else {
+        return;
+    };
+    let failed = per_pass_failures(&kit, wide_precision(&kit));
+    assert_eq!(failed.len(), 6 * SIGMAS.len());
+    for (scene, sigma, steps) in failed {
+        assert_eq!(steps, [], "{scene}, σ {sigma}");
     }
 }
 

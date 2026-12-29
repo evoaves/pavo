@@ -1,24 +1,25 @@
-//! Chỉ số trong chuỗi: UTF-8 byte offset là chỉ số chuẩn (chuỗi do UI giữ); các hàm ở đây kiểm ranh
-//! giới ký tự/grapheme (UAX #29) và đổi qua lại giữa byte, char, grapheme và UTF-16.
+//! Indices into a string: the UTF-8 byte offset is the standard index (the UI keeps the string); the functions here
+//! check character and grapheme boundaries (UAX #29) and convert between bytes, chars, graphemes and UTF-16.
 //!
-//! Chỉ số không hợp lệ là LỖI ([`TextIndexError`]), không bị kẹp âm thầm và không panic. Kiểu của
-//! `unicode-segmentation` không lộ ra ngoài.
+//! An invalid index is an ERROR ([`TextIndexError`]); it is not clamped silently and does not panic. No type of
+//! `unicode-segmentation` is exposed.
 
 use std::fmt;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-/// Chỉ số không hợp lệ.
+/// An invalid index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextIndexError {
-    /// Lớn hơn độ dài chuỗi (theo đơn vị của chỉ số).
+    /// Larger than the length of the string (in the unit of the index).
     OutOfRange,
-    /// Nằm giữa một ký tự nhiều byte (hoặc giữa một cặp surrogate UTF-16).
+    /// Inside a character of several bytes (or inside a UTF-16 surrogate pair).
     NotCharBoundary,
-    /// Nằm giữa một cụm grapheme (vd. giữa chữ gốc và dấu tổ hợp, hoặc trong chuỗi emoji ZWJ).
+    /// Inside a grapheme cluster (for example between a base letter and its combining mark, or inside a ZWJ emoji
+    /// sequence).
     NotGraphemeBoundary,
-    /// Điểm có toạ độ không hữu hạn (NaN, vô cực) dùng để hit test.
+    /// A point used for hit testing has a coordinate that is not finite (NaN, infinity).
     NonFinitePoint,
 }
 
@@ -35,16 +36,16 @@ impl fmt::Display for TextIndexError {
 
 impl std::error::Error for TextIndexError {}
 
-/// Hướng tìm ranh giới từ.
+/// The direction in which to look for a word boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Direction {
-    /// Về phía cuối chuỗi.
+    /// Towards the end of the string.
     Forward,
-    /// Về phía đầu chuỗi.
+    /// Towards the start of the string.
     Backward,
 }
 
-/// Kiểm `index` (byte) là ranh giới ký tự UTF-8 trong `text`.
+/// Checks that `index` (bytes) is a UTF-8 character boundary in `text`.
 pub fn check_char_boundary(text: &str, index: usize) -> Result<(), TextIndexError> {
     if index > text.len() {
         return Err(TextIndexError::OutOfRange);
@@ -55,7 +56,7 @@ pub fn check_char_boundary(text: &str, index: usize) -> Result<(), TextIndexErro
     Ok(())
 }
 
-/// Kiểm `index` (byte) là ranh giới grapheme. `0` và `text.len()` luôn hợp lệ.
+/// Checks that `index` (bytes) is a grapheme boundary. `0` and `text.len()` are always valid.
 pub fn check_grapheme_boundary(text: &str, index: usize) -> Result<(), TextIndexError> {
     check_char_boundary(text, index)?;
     if index == 0 || index == text.len() {
@@ -73,8 +74,7 @@ pub fn check_grapheme_boundary(text: &str, index: usize) -> Result<(), TextIndex
     }
 }
 
-/// `true` nếu `index` là ranh giới grapheme; lỗi nếu `index` không phải ranh giới ký tự hoặc ngoài
-/// chuỗi.
+/// `true` if `index` is a grapheme boundary; an error if `index` is not a character boundary or is outside the string.
 pub fn is_grapheme_boundary(text: &str, index: usize) -> Result<bool, TextIndexError> {
     match check_grapheme_boundary(text, index) {
         Ok(()) => Ok(true),
@@ -83,8 +83,7 @@ pub fn is_grapheme_boundary(text: &str, index: usize) -> Result<bool, TextIndexE
     }
 }
 
-/// Ranh giới grapheme kế tiếp sau `index`; `None` nếu `index == text.len()`. `index` phải là ranh
-/// giới grapheme.
+/// The next grapheme boundary after `index`; `None` if `index == text.len()`. `index` must be a grapheme boundary.
 pub fn next_grapheme(text: &str, index: usize) -> Result<Option<usize>, TextIndexError> {
     check_grapheme_boundary(text, index)?;
     Ok(text[index..]
@@ -94,8 +93,7 @@ pub fn next_grapheme(text: &str, index: usize) -> Result<Option<usize>, TextInde
         .or_else(|| (index < text.len()).then_some(text.len())))
 }
 
-/// Ranh giới grapheme liền trước `index`; `None` nếu `index == 0`. `index` phải là ranh giới
-/// grapheme.
+/// The grapheme boundary right before `index`; `None` if `index == 0`. `index` must be a grapheme boundary.
 pub fn prev_grapheme(text: &str, index: usize) -> Result<Option<usize>, TextIndexError> {
     check_grapheme_boundary(text, index)?;
     Ok(text[..index]
@@ -104,9 +102,9 @@ pub fn prev_grapheme(text: &str, index: usize) -> Result<Option<usize>, TextInde
         .map(|(start, _)| start))
 }
 
-/// Ranh giới từ (UAX #29) kế tiếp theo `direction`: `Forward` là ranh giới đầu tiên `> index` (hoặc
-/// `text.len()`), `Backward` là ranh giới cuối cùng `< index` (hoặc `0`). `index` phải là ranh giới
-/// grapheme. Chuỗi rỗng hoặc đã ở đầu/cuối thì trả chính `index`.
+/// The next word boundary (UAX #29) in `direction`: `Forward` is the first boundary `> index` (or `text.len()`),
+/// `Backward` is the last boundary `< index` (or `0`). `index` must be a grapheme boundary. For an empty string, or
+/// when already at the end (`Forward`) or the start (`Backward`), it returns `index` itself.
 ///
 /// The cost grows with the length of the line (up to `\n`) that holds `index`, not with the length of `text`. A single
 /// line of 1 MB is still scanned from its start.
@@ -151,18 +149,18 @@ fn line_start(text: &str, end: usize) -> usize {
         .map_or(0, |at| at + 1)
 }
 
-/// Số grapheme của `text`.
+/// The number of graphemes of `text`.
 pub fn grapheme_count(text: &str) -> usize {
     text.graphemes(true).count()
 }
 
-/// Byte → chỉ số char. `byte` phải là ranh giới ký tự.
+/// Byte → char index. `byte` must be a character boundary.
 pub fn byte_to_char(text: &str, byte: usize) -> Result<usize, TextIndexError> {
     check_char_boundary(text, byte)?;
     Ok(text[..byte].chars().count())
 }
 
-/// Chỉ số char → byte. `char_index` có thể bằng số ký tự (cuối chuỗi).
+/// Char index → byte. `char_index` may equal the number of chars (the end of the string).
 pub fn char_to_byte(text: &str, char_index: usize) -> Result<usize, TextIndexError> {
     if char_index == 0 {
         return Ok(0);
@@ -174,13 +172,13 @@ pub fn char_to_byte(text: &str, char_index: usize) -> Result<usize, TextIndexErr
         .ok_or(TextIndexError::OutOfRange)
 }
 
-/// Byte → chỉ số grapheme. `byte` phải là ranh giới grapheme.
+/// Byte → grapheme index. `byte` must be a grapheme boundary.
 pub fn byte_to_grapheme(text: &str, byte: usize) -> Result<usize, TextIndexError> {
     check_grapheme_boundary(text, byte)?;
     Ok(text[..byte].graphemes(true).count())
 }
 
-/// Chỉ số grapheme → byte. `grapheme_index` có thể bằng số grapheme (cuối chuỗi).
+/// Grapheme index → byte. `grapheme_index` may equal the number of graphemes (the end of the string).
 pub fn grapheme_to_byte(text: &str, grapheme_index: usize) -> Result<usize, TextIndexError> {
     if grapheme_index == 0 {
         return Ok(0);
@@ -192,13 +190,13 @@ pub fn grapheme_to_byte(text: &str, grapheme_index: usize) -> Result<usize, Text
         .ok_or(TextIndexError::OutOfRange)
 }
 
-/// Byte → chỉ số đơn vị UTF-16 (cho phía nền tảng/IME). `byte` phải là ranh giới ký tự.
+/// Byte → index in UTF-16 units (for the platform/IME side). `byte` must be a character boundary.
 pub fn byte_to_utf16(text: &str, byte: usize) -> Result<usize, TextIndexError> {
     check_char_boundary(text, byte)?;
     Ok(text[..byte].chars().map(char::len_utf16).sum())
 }
 
-/// Chỉ số UTF-16 → byte. Nằm giữa một cặp surrogate là `NotCharBoundary`; quá độ dài là `OutOfRange`.
+/// UTF-16 index → byte. An index inside a surrogate pair is `NotCharBoundary`; past the length it is `OutOfRange`.
 pub fn utf16_to_byte(text: &str, utf16: usize) -> Result<usize, TextIndexError> {
     let mut units = 0;
     for (byte, ch) in text.char_indices() {

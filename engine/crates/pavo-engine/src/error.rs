@@ -1,4 +1,4 @@
-//! Lỗi của engine. Không để lộ kiểu của `winit` hay `wgpu`.
+//! The errors of the engine. They do not expose any type of `winit` or `wgpu`.
 
 use std::fmt;
 
@@ -7,11 +7,11 @@ use std::fmt;
 /// này thay vì để `block_on` panic trên web.
 pub(crate) const WEB_UNSUPPORTED: &str = "not supported on the web yet (ADR 0018)";
 
-/// Lỗi khởi tạo hoặc chạy nền tảng/đồ họa.
+/// An error when the platform or the graphics start or run.
 ///
-/// `#[non_exhaustive]`: sẽ thêm biến thể, nên bên ngoài crate `match` phải có nhánh `_`.
+/// `#[non_exhaustive]`: variants will be added, so outside the crate a `match` must have a `_` arm.
 ///
-/// ```compile_fail
+/// ```compile_fail,E0004
 /// use pavo_engine::Error;
 ///
 /// fn kind(e: &Error) -> &'static str {
@@ -41,41 +41,43 @@ pub(crate) const WEB_UNSUPPORTED: &str = "not supported on the web yet (ADR 0018
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Error {
-    /// Không tạo hoặc không chạy được vòng lặp sự kiện.
+    /// The event loop could not be created or could not run.
     EventLoop(String),
-    /// Không tạo được cửa sổ.
+    /// The window could not be created.
     Window(String),
-    /// Không tạo được hoặc không cấu hình được bề mặt vẽ.
+    /// The drawing surface could not be created or configured.
     Surface(String),
-    /// Không có adapter GPU phù hợp.
+    /// There is no suitable GPU adapter.
     NoAdapter(String),
-    /// Không tạo được thiết bị GPU, hoặc GPU báo lỗi lúc chạy (vd. lỗi validation). Thiết bị đã mất là
-    /// [`Error::DeviceLost`].
+    /// The GPU device could not be created, or the GPU reported an error while running (for example a validation
+    /// error). A lost device is [`Error::DeviceLost`].
     Device(String),
-    /// Thiết bị GPU đã tạo được rồi mất (driver reset, thiết bị bị huỷ). Chuỗi là lý do, chỉ để đọc. Cửa sổ và
-    /// headless tự tạo lại thiết bị (xem [`PlatformEvent::GpuRestored`](crate::platform::PlatformEvent::GpuRestored)). Với
-    /// `OffscreenRenderer` lỗi này là vĩnh viễn: thả bộ vẽ đó TRƯỚC, rồi tạo bộ vẽ mới.
+    /// The GPU device was created and then lost (driver reset, device removed). The string is the reason, only for
+    /// reading. The window and headless paths create the device again by themselves (see
+    /// [`PlatformEvent::GpuRestored`](crate::platform::PlatformEvent::GpuRestored)). With `OffscreenRenderer` this
+    /// error is permanent: drop that renderer FIRST, then create a new one.
     DeviceLost(String),
-    /// Không nạp được font hệ thống.
+    /// A font problem: there is no font, the font data has no usable face, or a [`FontId`](crate::text::FontId) or a
+    /// glyph is not available where the call demands it.
     Font(String),
-    /// Kích thước ảnh không hợp lệ (0 pixel).
+    /// An invalid size, for example an image or a window of 0 pixels, or an area outside a texture.
     InvalidSize(String),
-    /// Không ghi hoặc mã hoá được ảnh.
+    /// An image could not be written, encoded or decoded.
     Image(String),
-    /// Vượt ngân sách tài nguyên (`ResourceBudget`) hoặc kích thước cấp phát tràn số.
+    /// Above a resource budget (`ResourceBudget`) or another fixed limit, or the size of an allocation overflows.
     Budget(String),
-    /// Nhóm clip không hợp lệ (hình không hữu hạn/rỗng, hoặc lồng quá sâu).
+    /// An invalid clip group (a shape that is not finite or is empty, or nesting that is too deep).
     InvalidClip(String),
-    /// Tay cầm tài nguyên không hợp lệ: đã giải phóng, của bộ vẽ khác hoặc không tồn tại.
+    /// An invalid resource handle: released, of another renderer, or nonexistent.
     InvalidHandle(String),
-    /// Path hoặc kiểu nét không hợp lệ (toạ độ không hữu hạn, cấu trúc sai, suy biến, quá lớn).
+    /// An invalid path or stroke style (coordinates that are not finite, a wrong structure, degenerate, too large).
     InvalidPath(String),
-    /// Gradient không hợp lệ (số stop, offset, màu hoặc hình học sai).
+    /// An invalid gradient (wrong number of stops, offsets, colours or geometry).
     InvalidGradient(String),
-    /// Lớp hoặc hiệu ứng không hợp lệ.
+    /// An invalid layer or effect.
     InvalidEffect(String),
-    /// Sự kiện không được phép đưa vào kịch bản headless (sự kiện do engine sở hữu, hoặc dữ liệu
-    /// vi phạm hợp đồng của sự kiện, vd. `cursor` của `ImePreedit` sai).
+    /// An event that must not be in a headless script (an event owned by the engine, or data that breaks the contract
+    /// of the event, for example a wrong `cursor` of `ImePreedit`).
     InvalidEvent(String),
     /// **Experimental.** A 3D mesh or camera was refused; the text names it and the broken rule (see
     /// [`MeshData::new`](crate::graphics::MeshData::new) and [`Camera3d::new`](crate::graphics::Camera3d::new)).
@@ -83,8 +85,9 @@ pub enum Error {
     /// **Experimental.** An [`AccessTree`](crate::accessibility::AccessTree) was refused. The text names the broken rule and the id of the node, never
     /// the content of the tree.
     InvalidAccessibilityTree(String),
-    /// Adapter GPU không có khả năng mà cấu hình đòi hỏi (vd. `Msaa::X4` hay `Msaa::Auto` khi định dạng đích không hỗ trợ
-    /// 4 mẫu); chi tiết nêu khả năng, tên adapter và định dạng. Chọn cấu hình khác rồi tạo lại; engine không tự đổi.
+    /// The GPU adapter lacks an ability that the configuration needs (for example `Msaa::X4` or `Msaa::Auto` when the
+    /// target format does not support 4 samples); the text names the ability, the adapter and the format. Choose
+    /// another configuration and create it again; the engine does not switch by itself.
     Unsupported(String),
 }
 

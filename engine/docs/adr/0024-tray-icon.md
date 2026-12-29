@@ -84,16 +84,19 @@
 
 **Explorer vắng mặt hoặc khởi động lại:**
 
-- **`NIM_ADD` thất bại không phải lỗi**, kể cả lúc khởi động: ứng dụng có thể chạy trước Explorer. `Tray::new` vẫn thành công, engine nhớ "icon chưa có" và chờ `TaskbarCreated`.
-- Khi icon chưa có, `set_*` chỉ cập nhật trạng thái, rồi thử thêm lại một lần. Vẫn không được thì chờ tiếp: `apply` trả `Ok`, không trả `Refused`.
-- `NIM_MODIFY` thất bại thì gỡ (`NIM_DELETE`, bỏ qua kết quả) và thêm lại ngay một lần. Không được thì về trạng thái "icon chưa có".
+- **`NIM_ADD` thất bại không phải lỗi**, kể cả lúc khởi động: ứng dụng có thể chạy trước Explorer. `Tray::new` vẫn thành công, engine nhớ "icon chưa có", chờ `TaskbarCreated` và tự thử lại (dưới đây).
+- Khi icon chưa có, `set_*` (kể cả `set_menu`, từ 1.1.1) cập nhật trạng thái, rồi thử gỡ và thêm lại một lần. Vẫn không được thì chờ tiếp: `apply` trả `Ok`, không trả `Refused`.
+- **`NIM_MODIFY` thất bại thì không gỡ icon** (đổi ở 1.1.1): thử `NIM_ADD` ngay một lần, phòng khi icon đã mất. Icon còn đó thì Windows từ chối lần thêm, nên không thành hai icon.
+  Cả hai thất bại thì icon giữ hình cũ và engine tự thử lại. Bản 1.1.0 gỡ rồi mới thêm, nên Explorer bận là mất cả icon đang hiện.
+- **Tự thử lại** (từ 1.1.1): Explorer chưa nhận trạng thái mới nhất thì thử lại sau 1, 2, 4, 8, 16 rồi 30 giây một lần, tới khi được. `set_*` thử ngay nhưng không dời giờ hẹn;
+  `TaskbarCreated` thì tính lại từ 1 giây. Một luồng nhỏ ngủ rồi gọi `Waker`, không cần thêm `unsafe`. Thả `Tray` thì luồng đó thôi chờ, và không ai đợi nó.
 - **Nhận `TaskbarCreated` thì gỡ icon cũ rồi mới thêm lại** từ trạng thái mới nhất, như `tray-icon`: thông điệp này có thể tới khi icon cũ vẫn còn. Hàm xử lý cửa sổ chỉ ghi
   nhận; việc gỡ và thêm chạy ngoài nó, nên menu đang mở thì đợi menu đóng.
 - **Cho `TaskbarCreated` qua bộ lọc quyền** bằng `ChangeWindowMessageFilterEx(…, MSGFLT_ALLOW, …)` ngay sau khi tạo cửa sổ. Không có bước này, ứng dụng chạy quyền quản trị
   không nhận được thông điệp và mất icon. Chỉ mở đúng thông điệp này. Lời gọi thất bại thì khay vẫn chạy.
 - Không có đường nào ở trên gửi `Stopped`, và **luật 10 giây ở QĐ-2 không áp cho Windows**. Nếu áp, ứng dụng đổi tooltip mỗi giây sẽ mất hẳn khay khi Explorer tắt vài giây (W10).
 - `AvailabilityChanged` vẫn chỉ có trên Linux, như bản dùng thư viện.
-- **Giới hạn:** `NIM_ADD` thất bại vì Explorer đang bận, không phải vì vắng mặt, thì sẽ không có `TaskbarCreated`. Icon chỉ hiện ở lần `set_*` kế tiếp. `tray-icon` cũng vậy.
+- Explorer bận, không phải vắng mặt, thì không có `TaskbarCreated`: chỉ việc tự thử lại đưa icon trở về. Suy ra từ mã và kiểm bằng Explorer giả; **chưa tái hiện được với Explorer thật**.
 
 **DPI.** Tiến trình nền không có cửa sổ thường chưa khai hỗ trợ DPI; khi đó Windows có thể phóng to menu thành mờ ở 150 % hay 200 %.
 
@@ -189,6 +192,7 @@ trước và sau), rồi kiểm tay. Bắt buộc có thêm:
 - huỷ cửa sổ từ chính luồng khay: đúng một `Stopped`, `set_*` trả `Closed`, thả `Tray` không treo;
 - gửi thông điệp đánh thức thất bại một lần: lần đánh thức sau vẫn tới;
 - `NIM_ADD` và `NIM_MODIFY` thất bại (giả lập): `Tray::new` và `set_*` vẫn `Ok`, không có `Stopped`; `TaskbarCreated` tới thì gỡ rồi thêm, đúng trạng thái mới nhất;
+- cùng hai lỗi đó mà không có `TaskbarCreated`: icon và tooltip tự tới sau khi Explorer hết bận, icon đang hiện không bị gỡ, và thả `Tray` lúc đang chờ thì trả về ngay;
 - dựng lại icon không huỷ cửa sổ; luồng khay ở đúng chế độ DPI.
 
 Lời gọi Win32 mà test cần (gửi `WM_QUIT` và `WM_CLOSE`, huỷ cửa sổ, đếm handle) cũng nằm trong `win32.rs`, dưới `cfg(test)`. Miri không chạy được Win32, nên không thay được các bước này.

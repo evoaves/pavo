@@ -1,32 +1,32 @@
-//! Input thô theo kiểu của Pavo (không lộ `winit`). Vị trí và delta cuộn tính bằng dp.
+//! Raw input in Pavo's own types (`winit` is not exposed). Positions and scroll deltas are in dp.
 
-/// Trạng thái nút hoặc phím.
+/// The state of a button or a key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ButtonState {
-    /// Vừa nhấn.
+    /// Just pressed.
     Pressed,
-    /// Vừa nhả.
+    /// Just released.
     Released,
 }
 
-/// Nút chuột.
+/// A mouse button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PointerButton {
-    /// Nút chính (mặc định là nút trái).
+    /// The primary button (the left one by default).
     Primary,
-    /// Nút phụ (mặc định là nút phải).
+    /// The secondary button (the right one by default).
     Secondary,
-    /// Nút giữa.
+    /// The middle button.
     Middle,
-    /// Nút lùi.
+    /// The back button.
     Back,
-    /// Nút tiến.
+    /// The forward button.
     Forward,
-    /// Nút khác.
+    /// Another button.
     Other(u16),
 }
 
-/// Độ cuộn của một sự kiện. Dương theo `y` = con lăn đẩy ra xa người dùng (nội dung cuộn lên).
+/// The scroll amount of one event. Positive `y` = the wheel is pushed away from the user (the content scrolls up).
 ///
 /// More units may be added, so a `match` outside the crate needs a `_` arm:
 ///
@@ -43,18 +43,18 @@ pub enum PointerButton {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub enum ScrollDelta {
-    /// Theo dòng (con lăn chuột).
+    /// By lines (mouse wheel).
     Lines {
-        /// Ngang.
+        /// Horizontal.
         x: f32,
-        /// Dọc.
+        /// Vertical.
         y: f32,
     },
-    /// Theo dp (touchpad).
+    /// In dp (touchpad).
     Points {
-        /// Ngang (dp).
+        /// Horizontal (dp).
         x: f32,
-        /// Dọc (dp).
+        /// Vertical (dp).
         y: f32,
     },
 }
@@ -97,7 +97,7 @@ pub enum PinchPhase {
     Ended,
 }
 
-/// Phím bổ trợ đang giữ.
+/// The modifier keys that are held.
 ///
 /// More keys may be added, so code outside the crate starts from [`Modifiers::new`] instead of a literal:
 ///
@@ -115,7 +115,7 @@ pub struct Modifiers {
     pub ctrl: bool,
     /// Alt.
     pub alt: bool,
-    /// Phím logo (Windows/Command).
+    /// The logo key (Windows/Command).
     pub logo: bool,
 }
 
@@ -168,14 +168,14 @@ impl Modifiers {
     }
 }
 
-/// Phím có tên. Phím khác tạm thời là `Key::Unidentified`; bổ sung khi có nhu cầu.
+/// Named keys. Other keys are `Key::Unidentified` for now; more are added when needed.
 ///
-/// `#[non_exhaustive]`: sẽ còn thêm phím, nên bên ngoài crate `match` phải có nhánh `_`; thêm phím mới
-/// không phải thay đổi phá vỡ.
+/// `#[non_exhaustive]`: more keys will be added, so outside the crate a `match` needs a `_` arm; adding a key is not
+/// a breaking change.
 ///
 /// ```compile_fail,E0004
-/// // Liệt kê MỌI phím hiện có mà không có nhánh `_`: phải KHÔNG biên dịch được (enum là
-/// // `#[non_exhaustive]`), nếu không thì thêm phím mới sẽ làm vỡ mã của người dùng crate.
+/// // Lists EVERY key that exists now without a `_` arm: this must NOT compile (the enum is
+/// // `#[non_exhaustive]`), otherwise adding a key would break the code of users of the crate.
 /// use pavo_engine::input::NamedKey;
 ///
 /// fn name(key: NamedKey) -> &'static str {
@@ -229,7 +229,7 @@ impl Modifiers {
 /// }
 /// ```
 ///
-/// Cách viết đúng: luôn có nhánh `_`.
+/// The right way: always have a `_` arm.
 ///
 /// ```
 /// use pavo_engine::input::NamedKey;
@@ -294,13 +294,13 @@ pub enum NamedKey {
     F24,
 }
 
-/// Phím theo nghĩa logic (đã tính bố cục bàn phím).
+/// A key by its logical meaning (the keyboard layout is taken into account).
 ///
-/// `#[non_exhaustive]`: sẽ còn thêm biến thể (vd. phím chết), nên bên ngoài crate `match` phải có
-/// nhánh `_`.
+/// `#[non_exhaustive]`: more variants will be added (for example dead keys), so outside the crate a `match` needs a
+/// `_` arm.
 ///
 /// ```compile_fail,E0004
-/// // Liệt kê MỌI biến thể hiện có mà không có nhánh `_`: phải KHÔNG biên dịch được.
+/// // Lists EVERY variant that exists now without a `_` arm: this must NOT compile.
 /// use pavo_engine::input::Key;
 ///
 /// fn is_named(key: &Key) -> bool {
@@ -312,7 +312,7 @@ pub enum NamedKey {
 /// }
 /// ```
 ///
-/// Cách viết đúng: luôn có nhánh `_`.
+/// The right way: always have a `_` arm.
 ///
 /// ```
 /// use pavo_engine::input::{Key, NamedKey};
@@ -329,27 +329,28 @@ pub enum NamedKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum Key {
-    /// Phím có tên.
+    /// A named key.
     Named(NamedKey),
-    /// Phím sinh ký tự.
+    /// A key that produces characters.
     Character(String),
-    /// Phím chưa hỗ trợ.
+    /// A key that is not supported yet.
     Unidentified,
 }
 
-/// Phím vật lý: VỊ TRÍ của phím trên bàn phím, không đổi theo Shift, Caps Lock, bố cục hay IME.
+/// A physical key: the POSITION of the key on the keyboard. It does not change with Shift, Caps Lock, the layout or the
+/// IME.
 ///
-/// Tên theo vị trí trên bàn phím US (chuẩn `KeyboardEvent.code` của W3C): nhấn phím ở vị trí
-/// <kbd>Q</kbd> của bàn phím US luôn ra [`PhysicalKey::KeyQ`], kể cả khi bố cục là AZERTY (phím
-/// logic `"a"`). Dùng để GHÉP lần nhấn với lần nhả của cùng một phím, và cho phím tắt theo vị trí
-/// (vd. WASD). Văn bản và phím tắt theo chữ thì dùng phím logic [`Key`] và `TextInput`.
+/// The names follow the positions on a US keyboard (the W3C `KeyboardEvent.code` standard): pressing the key at the
+/// <kbd>Q</kbd> position of a US keyboard always gives [`PhysicalKey::KeyQ`], even when the layout is AZERTY (logical
+/// key `"a"`). Use it to MATCH the press with the release of the same key, and for shortcuts by position (for example
+/// WASD). For text and for shortcuts by letter, use the logical key [`Key`] and `TextInput`.
 ///
-/// Vì sao cần: phím logic của lần nhả có thể khác lần nhấn. Nhấn <kbd>Shift</kbd>+<kbd>1</kbd>
-/// ra `Key::Character("!")`, thả Shift trước rồi nhả <kbd>1</kbd> thì lần nhả là
-/// `Key::Character("1")`; ghép theo phím logic sẽ không tìm thấy lần nhấn và phím "kẹt". Cả hai
-/// sự kiện đều có `physical: PhysicalKey::Digit1`.
+/// Why it is needed: the logical key of the release can differ from the one of the press. Pressing
+/// <kbd>Shift</kbd>+<kbd>1</kbd> gives `Key::Character("!")`; if Shift is let go first and then <kbd>1</kbd> is
+/// released, the release is `Key::Character("1")`; matching by logical key would not find the press and the key would
+/// be "stuck". Both events have `physical: PhysicalKey::Digit1`.
 ///
-/// `Copy`, so sánh và băm được (dùng làm khoá `HashMap`/`HashSet`):
+/// `Copy`, comparable and hashable (usable as a key of `HashMap`/`HashSet`):
 ///
 /// ```
 /// use pavo_engine::input::{ButtonState, Key, Modifiers, PhysicalKey};
@@ -357,30 +358,30 @@ pub enum Key {
 ///
 /// #[derive(Default)]
 /// struct HeldKeys {
-///     /// Phím đang giữ: (vị trí, phím logic lúc NHẤN).
+///     /// The held keys: (position, logical key at the PRESS).
 ///     held: Vec<(PhysicalKey, Key)>,
 /// }
 ///
 /// impl HeldKeys {
-///     /// Mục của phím này. `Unidentified(0)` không phân biệt phím (xem [`PhysicalKey::Unidentified`])
-///     /// nên so thêm phím logic; các vị trí khác chỉ so vị trí.
+///     /// The entry of this key. `Unidentified(0)` does not tell keys apart (see [`PhysicalKey::Unidentified`]),
+///     /// so the logical key is compared too; other positions are compared by position only.
 ///     fn find(&self, physical: PhysicalKey, key: &Key) -> Option<usize> {
 ///         let unknown = PhysicalKey::Unidentified(0);
 ///         self.held.iter().position(|(p, k)| *p == physical && (physical != unknown || k == key))
 ///     }
 ///
-///     /// Trả phím logic lúc nhấn khi ghép được lần nhả.
+///     /// Returns the logical key of the press when the release was matched.
 ///     fn on_event(&mut self, event: &PlatformEvent) -> Option<Key> {
 ///         match event {
-///             // Mất focus: hệ điều hành có thể không gửi lần nhả, nên bỏ hết phím đang giữ.
+///             // Focus lost: the operating system may not send the release, so drop all held keys.
 ///             PlatformEvent::FocusChanged(false) => {
 ///                 self.held.clear();
 ///                 None
 ///             }
 ///             PlatformEvent::Key { key, physical, state, .. } => match state {
 ///                 ButtonState::Pressed => {
-///                     // Giữ phím logic của lần nhấn ĐẦU: sự kiện lặp (`repeat`) có thể mang phím
-///                     // logic khác (đã thả Shift) và không được ghi đè.
+///                     // Keep the logical key of the FIRST press: a repeat event (`repeat`) can carry a different
+///                     // logical key (Shift was let go) and must not overwrite it.
 ///                     if self.find(*physical, key).is_none() {
 ///                         self.held.push((*physical, key.clone()));
 ///                     }
@@ -403,14 +404,14 @@ pub enum Key {
 /// let one = Key::Character("1".into());
 /// let digit1 = PhysicalKey::Digit1;
 /// keys.on_event(&PlatformEvent::key_with_physical(bang.clone(), digit1, ButtonState::Pressed, false, shift));
-/// // Shift đã thả trước: phím lặp (`repeat = true`) ra "1", nhưng vẫn giữ "!" của lần nhấn đầu.
+/// // Shift was let go first: the repeated key (`repeat = true`) gives "1", but the "!" of the first press is kept.
 /// keys.on_event(&PlatformEvent::key_with_physical(one.clone(), digit1, ButtonState::Pressed, true, none));
-/// // Lần nhả cũng ra "1", vẫn ghép được với lần nhấn "!".
+/// // The release also gives "1", and still matches the "!" press.
 /// let released = keys.on_event(&PlatformEvent::key_with_physical(one, digit1, ButtonState::Released, false, none));
 /// assert_eq!(released, Some(bang));
 /// assert!(keys.held.is_empty());
 ///
-/// // Hai phím logic khác nhau cùng `Unidentified(0)` không dùng chung mục: nhả "x" không xoá "y".
+/// // Two different logical keys with the same `Unidentified(0)` do not share an entry: releasing "x" keeps "y".
 /// let unknown = PhysicalKey::Unidentified(0);
 /// let x = Key::Character("x".into());
 /// let y = Key::Character("y".into());
@@ -420,22 +421,22 @@ pub enum Key {
 /// assert_eq!(released, Some(x));
 /// assert_eq!(keys.held.len(), 1);
 ///
-/// // Mất focus: bỏ hết, kể cả phím "y" chưa được nhả.
+/// // Focus lost: drop everything, including key "y", which was not released.
 /// keys.on_event(&PlatformEvent::FocusChanged(false));
 /// assert!(keys.held.is_empty());
 /// ```
 ///
-/// `#[non_exhaustive]`: sẽ còn thêm phím có tên, nên bên ngoài crate `match` phải có nhánh `_`.
-/// Phím nay là `Unnamed(thứ tự)` hay `Unidentified(mã)` có thể có tên riêng ở bản sau; ghép nhấn/nhả
-/// bằng `==` trong cùng một lần chạy không bị ảnh hưởng.
+/// `#[non_exhaustive]`: more named keys will be added, so outside the crate a `match` needs a `_` arm. A key that is
+/// `Unnamed(order)` or `Unidentified(code)` now may get its own name in a later version; matching press and release
+/// with `==` within one run is not affected.
 ///
-/// Ví dụ dưới chỉ minh hoạ lỗi khi thiếu `_` (nó cũng lỗi nếu chỉ vì thiếu biến thể khác). Bằng
-/// chứng rằng enum đúng là `#[non_exhaustive]` nằm ở `tests/api_hygiene.rs`
-/// (`physical_key_is_non_exhaustive_for_other_crates`): test đó liệt kê MỌI biến thể và không
-/// biên dịch được nếu bỏ thuộc tính.
+/// The example below only shows the error when `_` is missing (it would also fail just because other variants are
+/// missing). The proof that the enum really is `#[non_exhaustive]` is in `tests/api_hygiene.rs`
+/// (`physical_key_is_non_exhaustive_for_other_crates`): that test lists EVERY variant and does not compile without the
+/// attribute.
 ///
 /// ```compile_fail,E0004
-/// // Thiếu nhánh `_`: phải KHÔNG biên dịch được (enum là `#[non_exhaustive]`).
+/// // Without a `_` arm: this must NOT compile (the enum is `#[non_exhaustive]`).
 /// use pavo_engine::input::PhysicalKey;
 ///
 /// fn is_digit_one(key: PhysicalKey) -> bool {
@@ -446,7 +447,7 @@ pub enum Key {
 /// }
 /// ```
 ///
-/// Cách viết đúng: luôn có nhánh `_`.
+/// The right way: always have a `_` arm.
 ///
 /// ```
 /// use pavo_engine::input::PhysicalKey;
@@ -502,24 +503,24 @@ pub enum PhysicalKey {
     Digit8,
     Digit9,
     // Dấu câu (tên theo ký tự in trên bàn phím US).
-    /// <kbd>`</kbd> trên bàn phím US (phím 半角/全角 trên bàn phím Nhật).
+    /// <kbd>`</kbd> on a US keyboard (the 半角/全角 key on a Japanese keyboard).
     Backquote,
     Minus,
     Equal,
     BracketLeft,
     BracketRight,
-    /// <kbd>\\</kbd> trên bàn phím US (101 phím); <kbd>#</kbd> trên bàn phím UK.
+    /// <kbd>\\</kbd> on a US keyboard (101 keys); <kbd>#</kbd> on a UK keyboard.
     Backslash,
     Semicolon,
     Quote,
     Comma,
     Period,
     Slash,
-    /// Phím thêm cạnh Shift trái trên bàn phím 102 phím (ISO), vd. <kbd>\\</kbd> trên bàn phím UK.
+    /// The extra key next to the left Shift on a 102-key (ISO) keyboard, for example <kbd>\\</kbd> on a UK keyboard.
     IntlBackslash,
-    /// Phím <kbd>ろ</kbd> trên bàn phím Nhật (cạnh Shift phải).
+    /// The <kbd>ろ</kbd> key on a Japanese keyboard (next to the right Shift).
     IntlRo,
-    /// Phím <kbd>¥</kbd> trên bàn phím Nhật.
+    /// The <kbd>¥</kbd> key on a Japanese keyboard.
     IntlYen,
     // Phím chức năng chung.
     Space,
@@ -536,9 +537,9 @@ pub enum PhysicalKey {
     ControlRight,
     AltLeft,
     AltRight,
-    /// Phím logo trái (Windows, Command).
+    /// The left logo key (Windows, Command).
     SuperLeft,
-    /// Phím logo phải (Windows, Command).
+    /// The right logo key (Windows, Command).
     SuperRight,
     // Điều hướng.
     Insert,
@@ -600,25 +601,24 @@ pub enum PhysicalKey {
     F22,
     F23,
     F24,
-    /// Phím mà nền tảng nhận ra và đặt tên nhưng engine chưa đặt tên ở đây (vd. phím media, `F25`+,
-    /// `Lang1`), kèm thứ tự do engine cấp, khác `0`.
+    /// A key that the platform recognizes and names but that the engine has not named here yet (for example media keys,
+    /// `F25`+, `Lang1`), with an order number given by the engine, different from `0`.
     ///
-    /// Hai sự kiện của CÙNG một phím có cùng thứ tự, hai phím khác nhau có thứ tự khác nhau, nên
-    /// ghép nhấn/nhả được bằng `==`. Thứ tự chỉ để so sánh, KHÔNG phải hợp đồng: có thể đổi giữa
-    /// các bản khi engine đặt tên thêm phím (khi đó phím chuyển sang biến thể có tên).
+    /// Two events of the SAME key have the same number, two different keys have different numbers, so press and release
+    /// can be matched with `==`. The number is only for comparison and is NOT a contract: it can change between
+    /// versions when the engine names more keys (the key then moves to a named variant).
     Unnamed(u32),
-    /// Phím nền tảng không đặt tên, kèm mã quét gốc của hệ điều hành (scancode Windows, keycode
-    /// XKB/macOS/Android), giữ nguyên giá trị hệ điều hành báo. Không bao giờ trùng với
-    /// [`PhysicalKey::Unnamed`] vì hai biến thể khác nhau.
+    /// A key that the platform does not name, with the raw scan code of the operating system (Windows scancode,
+    /// XKB/macOS/Android keycode), with the value the operating system reports. It never equals
+    /// [`PhysicalKey::Unnamed`] because they are different variants.
     ///
-    /// Hai sự kiện của CÙNG một phím có cùng mã, nên ghép nhấn/nhả được bằng `==`; hai phím khác
-    /// nhau được phân biệt khi cả hai có mã hữu dụng (khác `0`) trong cùng một nguồn (cùng hệ điều
-    /// hành). `0` là mã dành cho "thiếu mã HOẶC mã 0 của nguồn": hệ điều hành không báo mã
-    /// (`NativeKeyCode::Unidentified`), mã gốc báo đúng `0` (vd. `Xkb(0)`), hoặc kịch bản headless
-    /// gõ ký tự ngoài bố cục US đều ra `Unidentified(0)` và KHÔNG phân biệt được với nhau. Mọi
-    /// phím như vậy trùng nhau, nên ghép nhấn/nhả bằng nó không tin được; khi đó dùng thêm phím
-    /// logic. Mã chỉ có nghĩa trên máy báo nó (khác nhau giữa các hệ điều hành), không phải hợp
-    /// đồng.
+    /// Two events of the SAME key have the same code, so press and release can be matched with `==`; two different keys
+    /// are told apart when both have a useful code (different from `0`) from the same source (the same operating
+    /// system). `0` is the code for "no code OR the source's code 0": the operating system reports no code
+    /// (`NativeKeyCode::Unidentified`), the raw code is exactly `0` (for example `Xkb(0)`), or a headless script types
+    /// a character outside the US layout all give `Unidentified(0)` and CANNOT be told apart. All such keys are equal
+    /// to each other, so matching press and release with it is not reliable; then use the logical key as well. The code
+    /// only has a meaning on the machine that reports it (it differs between operating systems) and is not a contract.
     Unidentified(u32),
 }
 
@@ -754,12 +754,13 @@ impl PhysicalKey {
     }
 }
 
-/// Hình con trỏ chuột.
+/// The shape of the mouse pointer.
 ///
-/// `#[non_exhaustive]`: sẽ còn thêm hình (vd. nắm kéo, cấm), nên bên ngoài crate `match` phải có nhánh `_`.
+/// `#[non_exhaustive]`: more shapes will be added (for example grab, not allowed), so outside the crate a `match`
+/// needs a `_` arm.
 ///
 /// ```compile_fail,E0004
-/// // Liệt kê MỌI hình hiện có mà không có nhánh `_`: phải KHÔNG biên dịch được.
+/// // Lists EVERY shape that exists now without a `_` arm: this must NOT compile.
 /// use pavo_engine::input::CursorIcon;
 ///
 /// fn name(icon: CursorIcon) -> &'static str {
@@ -773,7 +774,7 @@ impl PhysicalKey {
 /// }
 /// ```
 ///
-/// Cách viết đúng: luôn có nhánh `_`.
+/// The right way: always have a `_` arm.
 ///
 /// ```
 /// use pavo_engine::input::CursorIcon;
@@ -790,16 +791,18 @@ impl PhysicalKey {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum CursorIcon {
-    /// Mũi tên.
+    /// Arrow.
     #[default]
     Default,
-    /// Bàn tay (liên kết, nút).
+    /// Hand (links, buttons).
     Pointer,
-    /// Chữ I (văn bản).
+    /// I-beam (text).
     Text,
-    /// Experimental: đổi bề rộng cột, tức vạch chia dọc kéo sang trái/phải. Trên Windows là mũi tên hai đầu nằm ngang.
+    /// Experimental: resizes the width of a column, that is, a vertical divider is dragged left or right. On Windows it
+    /// is the horizontal double-headed arrow.
     ColResize,
-    /// Experimental: đổi chiều cao hàng, tức vạch chia ngang kéo lên/xuống. Trên Windows là mũi tên hai đầu thẳng đứng.
+    /// Experimental: resizes the height of a row, that is, a horizontal divider is dragged up or down. On Windows it is
+    /// the vertical double-headed arrow.
     RowResize,
 }
 

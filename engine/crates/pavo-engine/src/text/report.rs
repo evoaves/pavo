@@ -5,10 +5,10 @@ use cosmic_text::{Buffer, fontdb};
 use super::{FontMode, TextStyle, TextSystem};
 use crate::error::Error;
 
-/// Số glyph theo nguồn của một lần dàn chữ.
+/// Glyph counts by source for one text layout.
 ///
-/// `#[non_exhaustive]`: ngoài crate dựng bằng `GlyphReport::default()` rồi gán trường, không dùng struct
-/// literal; pattern phải có `..`.
+/// `#[non_exhaustive]`: outside this crate, build it with `GlyphReport::default()` and then assign the fields, not
+/// with a struct literal; a pattern must have `..`.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::text::GlyphReport;
@@ -22,18 +22,18 @@ use crate::error::Error;
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct GlyphReport {
-    /// Tổng số glyph.
+    /// Total number of glyphs.
     pub glyphs: usize,
-    /// Glyph không có trong bất kỳ font nào (vẽ `.notdef`).
+    /// Glyphs that are in no font (drawn as `.notdef`).
     pub missing: usize,
-    /// Glyph lấy từ font khác font yêu cầu (dự phòng).
+    /// Glyphs taken from a font other than the requested one (fallback).
     pub fallback: usize,
 }
 
-/// Bộ đếm cộng dồn từ đường vẽ (`layout`); đọc bằng [`TextSystem::stats`].
+/// Cumulative counters from the drawing path (`layout`); read them with [`TextSystem::stats`].
 ///
-/// `#[non_exhaustive]`: ngoài crate dựng bằng `TextStats::default()` rồi gán trường, không dùng struct
-/// literal; pattern phải có `..`.
+/// `#[non_exhaustive]`: outside this crate, build it with `TextStats::default()` and then assign the fields, not
+/// with a struct literal; a pattern must have `..`.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::text::TextStats;
@@ -49,16 +49,17 @@ pub struct GlyphReport {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TextStats {
-    /// Glyph thiếu hẳn, đã dàn để vẽ.
+    /// Missing glyphs laid out for drawing.
     pub glyphs_missing: u64,
-    /// Glyph đã dàn từ font dự phòng.
+    /// Glyphs laid out from a fallback font.
     pub glyphs_fallback: u64,
-    /// Tổng byte font app đã nạp bằng `load_font` (tính vào ngân sách).
+    /// Total bytes of the application fonts loaded with `load_font` (counted in the budget).
     pub font_bytes: u64,
-    /// Ước lượng byte font hệ thống (kích thước tệp, mỗi tệp một lần); không tính vào ngân sách vì
-    /// hệ điều hành sở hữu chúng. Bằng 0 với `deterministic()`.
+    /// Estimated bytes of the system fonts (file sizes, each file once); not counted in the budget because
+    /// the operating system owns them. 0 with `deterministic()`.
     pub system_font_bytes: u64,
-    /// Số lần shaping thật đã chạy (đắt nhất của đường chữ); bố cục lấy từ bộ nhớ đệm không tính.
+    /// Number of real shaping runs (the most expensive part of the text path); a layout taken from the cache does not
+    /// count.
     pub shapes: u64,
 }
 
@@ -80,7 +81,7 @@ pub(super) fn report_of(buffer: &Buffer, primaries: &[Option<fontdb::ID>]) -> Gl
 }
 
 impl TextSystem {
-    /// Bộ đếm cộng dồn từ đường vẽ (glyph thiếu, glyph dự phòng).
+    /// Cumulative counters from the drawing path (missing glyphs, fallback glyphs).
     pub fn stats(&self) -> TextStats {
         TextStats {
             font_bytes: self.font_bytes,
@@ -88,9 +89,10 @@ impl TextSystem {
         }
     }
 
-    /// Dàn `text` rồi báo số glyph thiếu/dự phòng. Theo [`FontMode`]: `Fallback` trả báo cáo;
-    /// `Strict` trả `Error::Font` nếu font yêu cầu không có, có glyph thiếu hoặc glyph lấy từ font
-    /// khác. Cỡ chữ không hợp lệ (không dàn được) trả báo cáo rỗng.
+    /// Lays out `text` and reports the number of missing and fallback glyphs. It follows [`FontMode`]: `Fallback`
+    /// returns the report; `Strict` returns `Error::Font` if the requested font is not available, or there is a missing
+    /// glyph or a glyph taken from another font. A system with no font at all returns `Error::Font` in both modes. Only
+    /// after these checks of the font, an invalid font size (nothing can be laid out) returns an empty report.
     pub fn validate(&mut self, text: &str, style: &TextStyle) -> Result<GlyphReport, Error> {
         if self.fonts.db().faces().next().is_none() {
             return Err(Error::Font("no fonts loaded".into()));

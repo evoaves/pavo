@@ -136,6 +136,15 @@ impl Rig {
         self.explorer.calls()
     }
 
+    /// Chờ tới khi Explorer đã nhận đúng các lời gọi này.
+    fn waits_for(&self, wanted: &[&str]) {
+        let start = Instant::now();
+        while self.explorer.calls() != wanted {
+            assert!(start.elapsed() < LIMIT, "{:?}", self.explorer.calls());
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     /// Đổi tooltip và chờ nó tới Explorer.
     fn shows(&self, tooltip: &str) {
         self.tray.set_tooltip(tooltip).unwrap();
@@ -322,9 +331,59 @@ fn without_explorer_the_icon_waits_and_nothing_fails() {
     rig.tray.set_menu(TrayMenu::new()).unwrap();
     assert_eq!(rig.settle(), []);
     rig.explorer.absent.store(false, Ordering::SeqCst);
-    assert_eq!(rig.restarts_explorer(), ["delete", "add second"]);
+    // Trước đó có thể có thêm một lần tự thử lại.
+    let calls = rig.restarts_explorer();
+    assert!(
+        calls.ends_with(&["delete".into(), "add second".into()]),
+        "{calls:?}"
+    );
     rig.shows("third");
-    assert_eq!(rig.explorer.calls()[2..], ["modify third"]);
+    assert_eq!(rig.explorer.calls().last().unwrap(), "modify third");
+}
+
+#[test]
+fn a_missing_icon_appears_without_another_call() {
+    let rig = rig(Explorer {
+        absent: true.into(),
+        ..Explorer::default()
+    });
+    rig.explorer.absent.store(false, Ordering::SeqCst);
+    rig.waits_for(&["add first", "delete", "add first"]);
+    assert_eq!(rig.settle(), []);
+}
+
+#[test]
+fn a_new_menu_tries_a_missing_icon_at_once() {
+    let rig = rig(Explorer {
+        absent: true.into(),
+        ..Explorer::default()
+    });
+    rig.explorer.absent.store(false, Ordering::SeqCst);
+    rig.tray.set_menu(TrayMenu::new()).unwrap();
+    assert_eq!(rig.settle(), []);
+    assert_eq!(rig.explorer.calls(), ["add first", "delete", "add first"]);
+}
+
+#[test]
+fn a_busy_explorer_keeps_the_icon_and_gets_the_tooltip_later() {
+    let rig = rig(Explorer::default());
+    rig.explorer.absent.store(true, Ordering::SeqCst);
+    rig.shows("second");
+    rig.explorer.absent.store(false, Ordering::SeqCst);
+    rig.waits_for(&["add first", "modify second", "add second", "modify second"]);
+}
+
+#[test]
+fn closing_while_waiting_to_try_again_does_not_wait() {
+    let rig = rig(Explorer {
+        absent: true.into(),
+        ..Explorer::default()
+    });
+    assert_eq!(rig.settle(), []);
+    let start = Instant::now();
+    drop(rig.tray);
+    assert!(start.elapsed() < CLOSE_LIMIT / 2);
+    assert!(!rig.window.exists());
 }
 
 #[test]
@@ -334,7 +393,7 @@ fn a_refused_change_adds_the_icon_again_without_a_rebuild() {
         ..Explorer::default()
     });
     rig.shows("second");
-    let calls = ["add first", "modify second", "delete", "add second"];
+    let calls = ["add first", "modify second", "add second"];
     assert_eq!(rig.explorer.calls(), calls);
 }
 

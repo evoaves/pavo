@@ -126,6 +126,8 @@ pub use pavo_ui::engine::graphics::msaa::Msaa;
 /// **Experimental.** The light or dark mode of the system: what [`UiCx::system_theme`] returns and
 /// [`PlatformEvent::SystemThemeChanged`] holds. It is `non_exhaustive`, so a `match` needs an arm for other modes. Not to
 /// be confused with [`ThemeMode`](crate::theme::ThemeMode), the mode of a [`Theme`](crate::theme::Theme).
+///
+/// On Windows with a high contrast theme on, the system mode is always reported as [`SystemTheme::Light`].
 // An application compares it and keeps it in its state. Defined by the engine, reached through pavo-ui.
 #[doc(inline)]
 pub use pavo_ui::engine::platform::SystemTheme;
@@ -206,7 +208,7 @@ pub use pavo_ui::widgets::virtual_list::VirtualListError;
 /// # Errors
 ///
 /// [`Error::Platform`] when the application cannot start, for example without a window, a GPU adapter or a font, or with
-/// a minimum size, an icon or an `msaa` in `config` that cannot be used.
+/// a size, a minimum size, an icon or an `msaa` in `config` that cannot be used.
 pub fn run<A: Ui + 'static>(config: WindowConfig, app: A) -> Result<(), Error>
 where
     A::Msg: Clone + 'static,

@@ -333,7 +333,7 @@ impl TextStyle {
 impl Context<'_> { pub fn set_ime_allowed(&mut self, allowed: bool); }
 ```
 
-Mọi kiểu mới công khai phải có `///` tiếng Việt (lint `missing_docs`) và cập nhật `docs/SDK.md`, `docs/CODEMAP.md` (sinh lại).
+Mọi kiểu mới công khai phải có `///` tiếng Anh (lint `missing_docs`) và cập nhật `docs/SDK.md`, `docs/CODEMAP.md` (sinh lại).
 
 ---
 

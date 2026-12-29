@@ -5,13 +5,13 @@ use super::FontFamily;
 /// Hệ số chiều cao dòng so với cỡ chữ.
 const LINE_HEIGHT_FACTOR: f32 = 1.25;
 
-/// Kiểu chữ.
+/// Text style.
 ///
-/// Hướng đoạn (BiDi) luôn là `Auto` (ký tự mạnh đầu tiên quyết định): hướng `Ltr`/`Rtl` tường minh
-/// CHƯA hỗ trợ (cosmic-text 0.19 gọi `BidiInfo::new(line, None)`, không cho đặt mức đoạn; không dùng
-/// hack chèn LRM/RLM). Xem `docs/research/e6b-text.md`.
+/// The paragraph direction (BiDi) is always `Auto` (the first strong character decides): an explicit `Ltr` or
+/// `Rtl` direction is NOT YET supported (cosmic-text 0.19 calls `BidiInfo::new(line, None)`, which does not let the
+/// paragraph level be set; the engine does not use the hack of inserting LRM or RLM). See `docs/research/e6b-text.md`.
 ///
-/// `#[non_exhaustive]`: ngoài crate dựng bằng [`TextStyle::new`] và `with_*`, không dùng struct literal.
+/// `#[non_exhaustive]`: outside this crate, build it with [`TextStyle::new`] and `with_*`, not with a struct literal.
 ///
 /// ```compile_fail,E0639
 /// use pavo_engine::text::{FontFamily, FontStyle, FontWeight, TextAlign, TextStyle};
@@ -28,19 +28,19 @@ const LINE_HEIGHT_FACTOR: f32 = 1.25;
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct TextStyle {
-    /// Cỡ chữ (dp). Không hợp lệ (NaN, vô cực, ≤ 0) thì không vẽ chữ; lớn hơn `MAX_FONT_DP` bị kẹp
-    /// ở đó (cả `measure` lẫn vẽ).
+    /// Font size (dp). If it is not valid (NaN, infinite, ≤ 0), no text is drawn; a size above `MAX_FONT_DP` is
+    /// clamped to it (for both `measure` and drawing).
     pub size: f32,
-    /// Họ font.
+    /// Font family.
     pub family: FontFamily,
-    /// Chiều rộng tối đa trước khi xuống dòng (dp); `None` là không xuống dòng. Đặt đúng bằng bề
-    /// rộng mà `measure` trả về thì không làm rớt dòng, ở mọi scale: giới hạn được nới 1/16384 để bù
-    /// sai số làm tròn, nên một dòng có thể dài hơn `max_width` tối đa chừng đó. Giá trị âm, NaN
-    /// hoặc trên 1.000.000 dp được coi như `None`.
+    /// Maximum width before wrapping (dp); `None` means no wrapping. Setting it to exactly the width that `measure`
+    /// returned does not wrap anything more, at any scale: the limit is widened by 1/16384 to make up for rounding
+    /// error, so a line can be longer than `max_width` by at most that much. A negative value, NaN or a value above
+    /// 1,000,000 dp is treated as `None`.
     pub max_width: Option<f32>,
-    /// Experimental: độ đậm; mặc định [`FontWeight::NORMAL`]. Cách chọn face: xem [`FontWeight`].
+    /// Experimental: the font weight; defaults to [`FontWeight::NORMAL`]. See [`FontWeight`] for how a face is chosen.
     pub weight: FontWeight,
-    /// Experimental: kiểu nghiêng; mặc định [`FontStyle::Normal`]. Cách chọn face: xem [`FontStyle`].
+    /// Experimental: the font style; defaults to [`FontStyle::Normal`]. See [`FontStyle`] for how a face is chosen.
     pub style: FontStyle,
     /// Experimental: horizontal alignment of every line; defaults to [`TextAlign::Start`]. See
     /// [`TextAlign`].
@@ -48,7 +48,7 @@ pub struct TextStyle {
 }
 
 impl TextStyle {
-    /// Sans-serif cỡ `size` dp, không xuống dòng.
+    /// Sans-serif of size `size` dp, without wrapping.
     pub const fn new(size: f32) -> Self {
         Self {
             size,
@@ -60,28 +60,28 @@ impl TextStyle {
         }
     }
 
-    /// Đặt chiều rộng tối đa (dp) trước khi xuống dòng.
+    /// Sets the maximum width (dp) before wrapping.
     #[must_use]
     pub const fn with_max_width(mut self, max_width: f32) -> Self {
         self.max_width = Some(max_width);
         self
     }
 
-    /// Đặt họ font.
+    /// Sets the font family.
     #[must_use]
     pub const fn with_family(mut self, family: FontFamily) -> Self {
         self.family = family;
         self
     }
 
-    /// Experimental: đặt độ đậm (xem [`FontWeight`]).
+    /// Experimental: sets the font weight (see [`FontWeight`]).
     #[must_use]
     pub const fn with_weight(mut self, weight: FontWeight) -> Self {
         self.weight = weight;
         self
     }
 
-    /// Experimental: đặt kiểu nghiêng (xem [`FontStyle`]).
+    /// Experimental: sets the font style (see [`FontStyle`]).
     #[must_use]
     pub const fn with_style(mut self, style: FontStyle) -> Self {
         self.style = style;
@@ -95,36 +95,36 @@ impl TextStyle {
         self
     }
 
-    /// Đặt chiều rộng tối đa (dp). Tên cũ của [`TextStyle::with_max_width`]: còn dùng được, có thể
-    /// được đánh dấu `#[deprecated]` ở một bản 1.x và chỉ bị xoá ở 2.0 (ADR 0016, QĐ-12).
+    /// Sets the maximum width (dp). The old name of [`TextStyle::with_max_width`]: it still works, may be marked
+    /// `#[deprecated]` in a 1.x release, and is only removed in 2.0 (ADR 0016, decision 12).
     #[must_use]
     pub const fn wrapped(self, max_width: f32) -> Self {
         self.with_max_width(max_width)
     }
 
-    /// Đặt họ font. Tên cũ của [`TextStyle::with_family`]: còn dùng được, có thể được đánh dấu
-    /// `#[deprecated]` ở một bản 1.x và chỉ bị xoá ở 2.0 (ADR 0016, QĐ-12).
+    /// Sets the font family. The old name of [`TextStyle::with_family`]: it still works, may be marked
+    /// `#[deprecated]` in a 1.x release, and is only removed in 2.0 (ADR 0016, decision 12).
     #[must_use]
     pub const fn family(self, family: FontFamily) -> Self {
         self.with_family(family)
     }
 }
 
-/// Độ đậm của chữ theo thang OpenType `wght` (1..=1000; 400 là thường, 700 là đậm).
+/// The weight of text on the OpenType `wght` scale (1..=1000; 400 is normal, 700 is bold).
 ///
-/// Kiểu của engine, không lộ kiểu của `fontdb`. Dùng ở [`TextStyle::weight`] và
-/// [`Span::weight`](super::Span::weight) (ADR 0016, QĐ-10).
+/// A type of the engine; it does not expose a type of `fontdb`. Used by [`TextStyle::weight`] and
+/// [`Span::weight`](super::Span::weight) (ADR 0016, decision 10).
 ///
-/// Chọn face, trong CÙNG họ font mà kiểu yêu cầu:
-/// - `NORMAL` là "không đổi": dùng face mà [`FontFamily`] đã chọn, kể cả khi face đó tự nó đậm (vd.
-///   `Font(id)` của một tệp Bold).
-/// - Giá trị khác: face có độ đậm đó; không có thì face gần nhất theo quy tắc của CSS (trên 500 tìm
-///   phía đậm hơn trước, dưới 400 tìm phía mảnh hơn trước). Font biến thiên có trục `wght` thì dùng
-///   đúng giá trị, kẹp vào khoảng của trục.
-/// - KHÔNG có đậm giả: họ chỉ có Regular thì chữ đậm vẽ y như Regular, không báo lỗi, kể cả ở
-///   `FontMode::Strict`, và không đếm là glyph dự phòng.
-/// - Ký tự mà face đó không có lấy từ font dự phòng theo đúng thứ tự như chữ thường; họ dự phòng có
-///   face đậm thì dùng face đậm của nó.
+/// A face is chosen within the SAME family that the style asks for:
+/// - `NORMAL` means "no change": use the face that [`FontFamily`] chose, even if that face is bold itself (for
+///   example `Font(id)` of a Bold file).
+/// - Any other value: the face of that weight; if there is none, the closest face by the CSS rule (above 500 the
+///   bolder side is searched first, below 400 the lighter side first). A variable font with a `wght` axis uses
+///   exactly that value, clamped to the range of the axis.
+/// - There is NO synthetic bold: if a family only has Regular, bold text is drawn like Regular, with no error, even
+///   in `FontMode::Strict`, and it is not counted as a fallback glyph.
+/// - A character that the face lacks is taken from a fallback font in the same order as for normal text; if the
+///   fallback family has a bold face, that bold face is used.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FontWeight(u16);
 
@@ -134,26 +134,26 @@ impl FontWeight {
     /// Giá trị lớn nhất hợp lệ.
     const MAX: u16 = 1000;
 
-    /// Mảnh (100).
+    /// Thin (100).
     pub const THIN: Self = Self(100);
-    /// Rất nhẹ (200).
+    /// Extra light (200).
     pub const EXTRA_LIGHT: Self = Self(200);
-    /// Nhẹ (300).
+    /// Light (300).
     pub const LIGHT: Self = Self(300);
-    /// Thường (400).
+    /// Normal (400).
     pub const NORMAL: Self = Self(400);
-    /// Vừa (500).
+    /// Medium (500).
     pub const MEDIUM: Self = Self(500);
-    /// Bán đậm (600).
+    /// Semibold (600).
     pub const SEMIBOLD: Self = Self(600);
-    /// Đậm (700).
+    /// Bold (700).
     pub const BOLD: Self = Self(700);
-    /// Rất đậm (800).
+    /// Extra bold (800).
     pub const EXTRA_BOLD: Self = Self(800);
-    /// Đen (900).
+    /// Black (900).
     pub const BLACK: Self = Self(900);
 
-    /// Độ đậm `value`, kẹp vào 1..=1000.
+    /// The weight `value`, clamped to 1..=1000.
     pub const fn new(value: u16) -> Self {
         if value < Self::MIN {
             Self(Self::MIN)
@@ -164,29 +164,29 @@ impl FontWeight {
         }
     }
 
-    /// Giá trị số (1..=1000).
+    /// The numeric value (1..=1000).
     pub const fn value(self) -> u16 {
         self.0
     }
 }
 
-/// Kiểu nghiêng của chữ.
+/// The slant style of text.
 ///
-/// Dùng ở [`TextStyle::style`] và [`Span::style`](super::Span::style) (ADR 0016, QĐ-11). `Normal` là
-/// "không đổi": dùng face mà [`FontFamily`] đã chọn. `Italic` và `Oblique` chọn face nghiêng trong cùng
-/// họ (loại này không có thì lấy loại kia); họ không có face nghiêng thì face thẳng được xiên 14° khi
-/// vẽ (nghiêng giả: số đo, con trỏ và vùng chọn không đổi).
+/// Used by [`TextStyle::style`] and [`Span::style`](super::Span::style) (ADR 0016, decision 11). `Normal` means
+/// "no change": use the face that [`FontFamily`] chose. `Italic` and `Oblique` choose a slanted face in the same
+/// family (if one kind is missing, the other is used); if the family has no slanted face, the upright face is
+/// skewed by 14° when drawn (synthetic italic: measurements, carets and selections do not change).
 ///
-/// `#[non_exhaustive]`: ngoài crate, `match` phải có nhánh `_`.
+/// `#[non_exhaustive]`: outside this crate, `match` needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum FontStyle {
-    /// Thẳng.
+    /// Upright.
     #[default]
     Normal,
-    /// Nghiêng theo face nghiêng của họ font.
+    /// Slanted, with the italic face of the family.
     Italic,
-    /// Nghiêng cơ học (xiên) của face thẳng.
+    /// Mechanically slanted (skewed) from the upright face.
     Oblique,
 }
 
@@ -244,9 +244,10 @@ pub enum TextAlign {
     End,
 }
 
-/// Cỡ chữ tối đa (dp). Kẹp theo dp TRƯỚC khi nhân scale để `measure` (scale 1) và vẽ (mọi scale)
-/// luôn khớp nhau. Ở scale 8, glyph rộng và cao không quá 1 em vẫn vừa atlas mặt nạ 2048 px. Glyph lớn hơn atlas của nó (rộng
-/// nhiều em, scale lớn hơn, hay glyph màu quá 1024 px) không được vẽ và được đếm ở `Diagnostics::glyphs_unsupported`.
+/// Maximum font size (dp). It is clamped in dp BEFORE multiplying by the scale, so that `measure` (scale 1) and
+/// drawing (any scale) always match. At scale 8, a glyph no wider and no taller than 1 em still fits the 2048 px
+/// mask atlas. A glyph larger than its atlas (several em wide, a scale above that, or a color glyph above 1024 px)
+/// is not drawn and is counted in `Diagnostics::glyphs_unsupported`.
 pub const MAX_FONT_DP: f32 = 256.0;
 
 /// Cỡ chữ (dp) thực sự dùng: `None` nếu không hợp lệ (NaN, vô cực, ≤ 0), ngược lại kẹp ở

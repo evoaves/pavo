@@ -1,4 +1,4 @@
-//! Hẹn giờ một lần theo deadline. Thuần `std`, không biết winit; chỉ dùng trong luồng vòng lặp.
+//! One-shot timers by deadline. Pure `std`, knows nothing about winit; used only on the loop thread.
 
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet};
@@ -9,17 +9,17 @@ use std::time::Duration;
 use crate::error::Error;
 use crate::time::Instant;
 
-/// Số hẹn giờ đang chờ tối đa; vượt thì `Error::Budget`.
+/// The largest number of pending timers; above it the result is `Error::Budget`.
 pub const MAX_TIMERS: usize = 65_536;
 
 /// Số phần tử chết tối thiểu trong heap trước khi dọn, tránh dựng lại liên tục khi heap nhỏ.
 const COMPACT_SLACK: usize = 64;
 
-/// Định danh một hẹn giờ. Không tái sử dụng trong một `Scheduler`.
+/// The identifier of a timer. It is not reused within a `Scheduler`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct TimerId(u64);
 
-/// Hàng đợi hẹn giờ chạy một lần, sắp theo deadline rồi thứ tự tạo.
+/// A queue of one-shot timers, ordered by deadline and then by creation order.
 #[derive(Debug, Default)]
 pub struct Scheduler {
     heap: BinaryHeap<Reverse<(Instant, u64)>>,
@@ -28,12 +28,12 @@ pub struct Scheduler {
 }
 
 impl Scheduler {
-    /// Scheduler rỗng.
+    /// An empty scheduler.
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Hẹn tại `now + delay`. `Duration::MAX` hoặc tràn `Instant` trả `Error::Budget`.
+    /// Sets a timer at `now + delay`. `Duration::MAX` or an `Instant` overflow gives `Error::Budget`.
     pub fn after(&mut self, now: Instant, delay: Duration) -> Result<TimerId, Error> {
         let deadline = now
             .checked_add(delay)
@@ -41,7 +41,7 @@ impl Scheduler {
         self.at(deadline)
     }
 
-    /// Hẹn tại `deadline`. Deadline đã qua vẫn hợp lệ: đến hạn ở lần `take_due` kế tiếp.
+    /// Sets a timer at `deadline`. A deadline in the past is still valid: it is due at the next `take_due`.
     pub fn at(&mut self, deadline: Instant) -> Result<TimerId, Error> {
         if self.live.len() >= MAX_TIMERS {
             return Err(Error::Budget(format!(
@@ -55,7 +55,7 @@ impl Scheduler {
         Ok(TimerId(id))
     }
 
-    /// Huỷ hẹn chưa bắn. `false` nếu id lạ, đã bắn hoặc đã huỷ.
+    /// Cancels a timer that has not fired. `false` if the id is unknown, has fired or was cancelled.
     pub fn cancel(&mut self, id: TimerId) -> bool {
         let removed = self.live.remove(&id.0);
         if removed {
@@ -74,7 +74,7 @@ impl Scheduler {
         }
     }
 
-    /// Deadline sớm nhất còn hiệu lực.
+    /// The earliest deadline that is still active.
     pub fn next_deadline(&mut self) -> Option<Instant> {
         self.peek().map(|(deadline, _)| deadline)
     }
@@ -104,7 +104,7 @@ impl Scheduler {
         self.next_id
     }
 
-    /// Lấy (và gỡ) mọi hẹn có deadline `<= now`, theo deadline rồi thứ tự tạo.
+    /// Takes (and removes) every timer with deadline `<= now`, by deadline and then by creation order.
     pub fn take_due(&mut self, now: Instant) -> Vec<TimerId> {
         let mut due = Vec::new();
         while self.next_deadline().is_some_and(|deadline| deadline <= now) {
@@ -121,12 +121,12 @@ impl Scheduler {
         self.heap.len()
     }
 
-    /// Số hẹn đang chờ.
+    /// The number of pending timers.
     pub fn len(&self) -> usize {
         self.live.len()
     }
 
-    /// Không còn hẹn nào.
+    /// No timers are left.
     pub fn is_empty(&self) -> bool {
         self.live.is_empty()
     }
@@ -230,8 +230,8 @@ struct ProxyShared {
     waker: Box<dyn Waker>,
 }
 
-/// Tay cầm để luồng nền đánh thức vòng lặp. `Clone + Send + Sync`; nhiều `wake` trước khi vòng
-/// lặp xử lý gộp thành đúng một `PlatformEvent::Woken`.
+/// A handle that lets a background thread wake the loop. `Clone + Send + Sync`; several `wake` calls before the loop
+/// handles them merge into exactly one `PlatformEvent::Woken`.
 #[derive(Clone)]
 pub struct Proxy {
     shared: Arc<ProxyShared>,
@@ -279,10 +279,11 @@ impl Proxy {
         Ok(())
     }
 
-    /// Đánh thức vòng lặp: ứng dụng nhận một `PlatformEvent::Woken`. Vòng lặp đã đóng thì
-    /// `Err(Error::EventLoop("closed"))`; không panic, không chặn.
+    /// Wakes the loop: the application receives a `PlatformEvent::Woken`. If the loop has closed, the result is
+    /// `Err(Error::EventLoop("closed"))`; it does not panic and does not block.
     ///
-    /// Mẫu dùng: giải mã ảnh ở luồng nền, gửi kết quả qua kênh rồi `wake`; ứng dụng tạo texture khi nhận `Woken`.
+    /// A pattern to use: decode an image on a background thread, send the result through a channel and call `wake`; the
+    /// application creates the texture when it receives `Woken`.
     ///
     /// ```no_run
     /// use std::sync::mpsc::{Receiver, channel};
@@ -304,7 +305,7 @@ impl Proxy {
     ///         self.decoded = Some(receiver);
     ///         std::thread::spawn(move || match decode_png(&png, &DecodeLimits::default()) {
     ///             Ok(image) => {
-    ///                 // Lỗi ở đây nghĩa là ứng dụng đã đóng.
+    ///                 // An error here means that the application has closed.
     ///                 if sender.send(image).is_ok() {
     ///                     let _ = proxy.wake();
     ///                 }
@@ -339,7 +340,7 @@ impl Proxy {
         self.post(BIT_WAKE)
     }
 
-    /// Yêu cầu một khung `RedrawRequested` từ luồng khác. Cùng quy tắc lỗi với [`Proxy::wake`].
+    /// Asks for a `RedrawRequested` frame from another thread. The error rules are the same as for [`Proxy::wake`].
     pub fn request_redraw(&self) -> Result<(), Error> {
         self.post(BIT_REDRAW)
     }

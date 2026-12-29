@@ -255,16 +255,16 @@ pub(crate) fn assert_golden_with(path: &Path, actual: &str, update: bool) {
     if update {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)
-                .unwrap_or_else(|e| panic!("không tạo được thư mục {}: {e}", dir.display()));
+                .unwrap_or_else(|e| panic!("cannot create the directory {}: {e}", dir.display()));
         }
         std::fs::write(path, actual)
-            .unwrap_or_else(|e| panic!("không ghi được golden {}: {e}", path.display()));
+            .unwrap_or_else(|e| panic!("cannot write the golden file {}: {e}", path.display()));
         return;
     }
     let expected = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => panic!(
-            "không đọc được golden {}: {e}\nchạy lại với {UPDATE_ENV}=1 để tạo",
+            "cannot read the golden file {}: {e}\nrun again with {UPDATE_ENV}=1 to create it",
             path.display()
         ),
     };
@@ -272,7 +272,7 @@ pub(crate) fn assert_golden_with(path: &Path, actual: &str, update: bool) {
     let actual = actual.replace("\r\n", "\n");
     if expected != actual {
         panic!(
-            "golden {} lệch (chạy lại với {UPDATE_ENV}=1 để ghi lại nếu thay đổi là chủ ý):\n{}",
+            "golden file {} differs (if the change is intended, run again with {UPDATE_ENV}=1 to rewrite it):\n{}",
             path.display(),
             line_diff(&expected, &actual)
         );
@@ -298,7 +298,7 @@ fn line_diff(expected: &str, actual: &str) -> String {
         }
     }
     if out.is_empty() {
-        out.push_str("(chỉ khác ở dòng cuối/khoảng trắng cuối)\n");
+        out.push_str("(only the last line or trailing whitespace differs)\n");
     }
     out
 }

@@ -1,4 +1,4 @@
-//! Cửa sổ và vòng lặp sự kiện. Event-driven: chỉ vẽ khi có `RedrawRequested`.
+//! The window and the event loop. Event-driven: it draws only when there is a `RedrawRequested`.
 
 mod accessibility;
 mod alarm;
@@ -107,18 +107,19 @@ fn run_refusal(web: bool, android: bool) -> Option<&'static str> {
     }
 }
 
-/// Mở cửa sổ và chạy vòng lặp tới khi `App` gọi `exit` hoặc cửa sổ đóng.
+/// Opens a window and runs the loop until the `App` calls `exit` or the window closes.
 ///
-/// Trên `wasm32` trả `Error::EventLoop` ngay: trình duyệt không cho chặn luồng (ADR 0018 QĐ-12). Trang web dùng
-/// `run_on_canvas` (chỉ có trên `wasm32`). Trên Android cũng trả `Error::EventLoop` ngay: vòng lặp ở đó cần
-/// `AndroidApp`, dùng `platform::android::run`.
+/// On `wasm32` it returns `Error::EventLoop` at once: the browser does not allow blocking the thread (ADR 0018,
+/// decision 12). A web page uses `run_on_canvas` (only on `wasm32`). On Android it also returns `Error::EventLoop` at
+/// once: the loop there needs an `AndroidApp`, use `platform::android::run`.
 ///
-/// Trả `Error::Unsupported` nếu `config.msaa` là `Msaa::X4` mà adapter không vẽ được 4 mẫu ở định dạng của bề mặt cửa sổ
-/// (xem [`WindowConfig::with_msaa`]). GPU lỗi lúc tạo bộ vẽ: `Error::Budget` nếu hết bộ nhớ GPU, `Error::DeviceLost` nếu
-/// mất thiết bị, còn lại `Error::Device`.
+/// Returns `Error::Unsupported` if `config.msaa` is `Msaa::X4` and the adapter cannot draw 4 samples in the format of
+/// the window surface (see [`WindowConfig::with_msaa`]). A GPU error while the renderer is created: `Error::Budget` if
+/// GPU memory runs out, `Error::DeviceLost` if the device is lost, otherwise `Error::Device`.
 ///
-/// Trả `Error::InvalidSize` ngay nếu `config.size` hoặc `config.min_size` có cạnh âm hoặc không hữu hạn, hoặc `config.icon` không
-/// vuông hay có cạnh ngoài khoảng 16 đến 256 pixel. Trả `Error::Window` ngay nếu `config.app_id` sai quy tắc (xem [`WindowConfig::with_app_id`]).
+/// Returns `Error::InvalidSize` at once if `config.size` or `config.min_size` has a side that is negative or not
+/// finite, or if `config.icon` is not square or has a side outside the range 16 to 256 pixels. Returns `Error::Window`
+/// at once if `config.app_id` breaks the rules (see [`WindowConfig::with_app_id`]).
 pub fn run(config: WindowConfig, app: impl App) -> Result<(), Error> {
     // `cfg!` (không phải `#[cfg]`): phần dưới vẫn được biên dịch trên wasm32 và Android nên không sinh cảnh báo mã
     // chết. Trên Android, `EventLoop::new()` của winit panic khi thiếu `AndroidApp`.

@@ -119,7 +119,7 @@ fn create(shape: Shape, ctx: &mut Context) -> Option<MeshHandle> {
     let mesh = shape.data().and_then(|data| ctx.create_mesh(&data));
     match mesh {
         Ok(mesh) => {
-            // Lưới hỏng chỉ làm vật bị bỏ khi vẽ, nên phải tự báo. Trên web trạng thái luôn là `Pending`.
+            // Lưới hỏng chỉ làm vật bị bỏ khi vẽ, nên phải tự báo. Trên web lúc này trạng thái còn là `Pending`.
             if let Ok(MeshStatus::Failed(why)) = ctx.mesh_status(mesh) {
                 report(&format!("GPU từ chối một lưới: {why:?}"));
             }

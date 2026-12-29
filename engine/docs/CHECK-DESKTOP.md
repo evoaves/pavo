@@ -1,8 +1,8 @@
 # Checking file dialogs and image paste by hand
 
 Automatic tests cover the decoders, the limits, the order of events and the threads. They cannot see a real dialog or a real
-screenshot. Do these steps after a change to `platform/file_dialog.rs`, `platform/clipboard.rs`, `platform/clipboard_image.rs`,
-`platform/dib.rs` or `platform/background.rs`. The design is in [ADR 0026](adr/0026-file-dialog-clipboard-image.md).
+screenshot. The results so far are in section 3. Do these steps after a change to `platform/file_dialog.rs`,
+`platform/clipboard.rs`, `platform/clipboard_image.rs`, `platform/dib.rs` or `platform/background.rs`. The design is in [ADR 0026](adr/0026-file-dialog-clipboard-image.md).
 
 Run the example in `engine/`:
 
@@ -65,5 +65,15 @@ cargo test -p pavo-engine --lib -- --ignored real_clipboard_image
 | Date | System | Steps | Result |
 |---|---|---|---|
 | 2026-12-28 | Windows 11 | D11 (run by a script, nobody looked at the dialog) | The counter grew while the dialog was open; the program ended by itself |
+| 2026-12-29 | Windows 11 (build 26300) | D1, D2, D4, D10 | Run by a script. Passed. The dialog stayed in front, the counter kept growing, the path had its accents |
+| 2026-12-29 | Windows 11 (build 26300) | D5 to D9 | Run by a script. Passed. The system asked before replacing the file |
+| 2026-12-29 | Windows 11 (build 26300) | P1 | Run by a script. Passed |
+| 2026-12-29 | Windows 11 (build 26300) | P2 | Run by a script. Passed with Alt+PrtScn (one window). PrtScn of the whole screen is not recorded |
+| 2026-12-29 | Windows 11 (build 26300) | P3 | Run by a script. Passed with a transparent PNG. Copying from a browser is not recorded |
+| 2026-12-29 | Windows 11 (build 26300) | P4 | Not done. A script did paste a DIB picture made with .NET, which passed; it is not a selection from Paint |
+| 2026-12-29 | Windows 11 (build 26300) | P5, P6 | Run by a script. Passed |
+| 2026-12-29 | Windows 11 (build 26300) | P7 | Run by a script. The image was refused. **Memory rose for a moment**, from 263 MB to 629 MB: Windows copies the picture into the process before the engine knows its size |
+| 2026-12-29 | Windows 11 (build 26300) | P8 | Run by a script. Passed |
 
-All other steps are still open.
+Still open: D3 (the list of file types was not opened), D12, P4, P2 with the whole screen, P3 from a browser, `V` on
+Linux and macOS, and the clipboard test above.

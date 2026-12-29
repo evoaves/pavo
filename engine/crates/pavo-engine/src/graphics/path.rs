@@ -1,32 +1,32 @@
-//! Path 2D, phần thuần CPU: dựng path có kiểm tra và tessellation bằng `lyon_tessellation`. Bộ vẽ (`gpu/path.rs`)
-//! giữ lưới qua khung và vẽ path của `Primitive::Path`.
+//! 2D paths, the CPU-only part: building paths with checks, and tessellation with `lyon_tessellation`. The renderer
+//! (`gpu/path.rs`) keeps the meshes across frames and draws the path of `Primitive::Path`.
 //!
-//! Kiểu của `lyon` được giấu hoàn toàn sau [`Path`]; API công khai chỉ có kiểu của Pavo. Path dùng
-//! đơn vị dp. Tessellation là bước của renderer: nhận `scale` (dp → pixel vật lý, đổi một lần ở đây)
-//! và `tolerance` tính theo **pixel vật lý**; kết quả là lưới tam giác ở pixel vật lý. Tolerance chỉ
-//! điều khiển độ mịn của đường cong, **không phải** khử răng cưa (đó là việc của MSAA, `Msaa::X4`).
+//! The types of `lyon` are completely hidden behind [`Path`]; the public API has only Pavo types. A path uses dp units.
+//! Tessellation is a step of the renderer: it takes `scale` (dp → physical pixels, converted once here) and a `tolerance`
+//! in **physical pixels**; the result is a triangle mesh in physical pixels. The tolerance only controls how fine curves
+//! are, it is **not** anti-aliasing (that is the job of MSAA, `Msaa::X4`).
 //!
-//! Dữ liệu sai bị từ chối ngay khi dựng ([`PathBuilder::finish`], [`StrokeStyle::new`]) bằng
-//! [`Error::InvalidPath`](crate::error::Error::InvalidPath), để không có `Path` không hợp lệ; tessellation không panic: lỗi của lyon và
-//! lưới quá lớn đều thành `Err`.
+//! Wrong data is rejected as soon as it is built ([`PathBuilder::finish`], [`StrokeStyle::new`]) with
+//! [`Error::InvalidPath`](crate::error::Error::InvalidPath), so there is no invalid `Path`; tessellation does not panic:
+//! errors of lyon and meshes that are too large both become `Err`.
 //!
-//! # Chặn chi phí tính toán của tessellation
-//! Giới hạn lưới đầu ra (đỉnh, chỉ số) không chặn chi phí NỘI BỘ của lyon (làm phẳng đường cong,
-//! quét cạnh). Nên trước khi gọi lyon, [`Path`] phải qua ba kiểm tra đầu vào (mỗi cái là `Err`, không
-//! bao giờ treo): (1) `tolerance` trong `[MIN_TOLERANCE, MAX_TOLERANCE]` pixel; (2) `tolerance` không
-//! nhỏ hơn `MIN_RELATIVE_TOLERANCE` lần kích thước path (độ chính xác `f32` không phân giải được
-//! sai số nhỏ hơn thế); (3) ước lượng số bước làm phẳng, `sum(ceil(sqrt(chiều dài đa giác điều khiển /
-//! tolerance)))` (+ phần nối/đầu nét tròn cho nét), không vượt `MAX_FLATTEN_STEPS`, nếu không là
-//! `Error::Budget`. Số đo thời gian ở các test `stress_*` trong module này.
+//! # Bounding the computing cost of tessellation
+//! The limits of the output mesh (vertices, indices) do not bound the INTERNAL cost of lyon (curve flattening, edge
+//! sweeping). So before calling lyon, a [`Path`] must pass three input checks (each one gives `Err`, never a hang): (1)
+//! `tolerance` is in `[MIN_TOLERANCE, MAX_TOLERANCE]` pixels; (2) `tolerance` is not smaller than
+//! `MIN_RELATIVE_TOLERANCE` times the path size (`f32` precision cannot resolve a smaller error than that); (3) the
+//! estimated number of flattening steps, `sum(ceil(sqrt(control polygon length / tolerance)))` (+ the part for round
+//! joins/caps of a stroke), does not exceed `MAX_FLATTEN_STEPS`, otherwise it is `Error::Budget`. Timing measurements are
+//! in the `stress_*` tests of this module.
 //!
-//! Có mô hình công (đơn vị ≈ 1 ns bản release trên máy đo): công
-//! của một path không vượt `U_PATH` (16.000.000), số cặp xa khi tô không vượt `MAX_CROSSING_PAIRS` (4.096), vượt thì
-//! `Error::Budget`. Path tô có từ hai đa giác lồi trở lên được tách thành các phần có vùng trong rời nhau, tô riêng
-//! (`Prepared::check_parts`); path tô khác chỉ tách khi vượt một trong hai trần đó, và khi
-//! đó đỉnh chữ T được chèn vào cạnh bên kia (`tees`). Path
-//! không vừa trần theo cách nào mới là lỗi. Trước khi tô, đỉnh của các đường con chỉ lệch nhau vì làm tròn `f32` được hàn
-//! làm một (`Path::weld`). Mỗi `Path` có số nhận dạng riêng (cache của renderer dùng làm khoá) và hộp bao điểm điều khiển
-//! tính sẵn khi dựng.
+//! There is a work model (unit ≈ 1 ns in a release build on the measuring machine): the work of one path does not exceed
+//! `U_PATH` (16,000,000), the number of far pairs when filling does not exceed `MAX_CROSSING_PAIRS` (4,096), and above
+//! that it is `Error::Budget`. A filled path with two or more convex polygons is split into parts with disjoint interiors,
+//! filled separately (`Prepared::check_parts`); other filled paths are split only when they exceed one of those two limits,
+//! and then T-junction vertices are inserted into the edge on the other side (`tees`). Only a path that does not fit the
+//! limits in any way is an error. Before filling, vertices of subpaths that differ only because of `f32` rounding are
+//! welded into one (`Path::weld`). Each `Path` has its own identifier (the cache of the renderer uses it as a key) and a
+//! bounding box of control points computed when it is built.
 
 mod builder;
 mod dash;

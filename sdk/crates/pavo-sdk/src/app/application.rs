@@ -101,8 +101,7 @@ where
 
     /// The size of the content of the window when it opens, in logical pixels.
     ///
-    /// Unlike [`min_size`](Self::min_size), it is not checked: with a side that is negative or not a finite number the window
-    /// can open with a size of 0, and [`run`](Self::run) returns no error for it. So check a size that comes from a file.
+    /// A side that is negative or not a finite number is an error of [`run`](Self::run).
     pub fn size(mut self, width: f32, height: f32) -> Self {
         self.window.size = Size::new(width, height);
         self
@@ -124,9 +123,10 @@ where
     /// **Experimental.** Whether the user can change the size of the window, which is the default.
     ///
     /// With `false` the window cannot be maximized either: its button is off, and
-    /// [`WindowCommand::Maximize`](super::WindowCommand::Maximize) does nothing. The size can still change when the window
-    /// moves to a screen with another scale. On Linux, the window manager Xfwm4 lets the user change the size of a window
-    /// with the title bar of the system anyway.
+    /// [`WindowCommand::Maximize`](super::WindowCommand::Maximize) does nothing.
+    /// [`WindowCommand::ToggleMaximize`](super::WindowCommand::ToggleMaximize) only restores a window that is maximized.
+    /// The size can still change when the window moves to a screen with another scale. On Linux, the window manager Xfwm4
+    /// lets the user change the size of a window with the title bar of the system anyway.
     pub fn resizable(mut self, resizable: bool) -> Self {
         self.window.resizable = resizable;
         self
@@ -185,7 +185,8 @@ where
     /// **It costs memory of the GPU**: the width times the height of the window in physical pixels, times four samples,
     /// times the bytes of a pixel. With the usual 4 bytes that is 31.6 MiB at 1920 x 1080 and 56.3 MiB at 2560 x 1440, and
     /// twice as much on a screen whose format has 8 bytes. One small path costs as much as many, because the samples are
-    /// those of the whole window. With `Auto`, a frame without a path asks for none of it.
+    /// those of the whole window. With `Auto`, a frame without a path asks for none of it. The check mark of a checked
+    /// [`Checkbox`](crate::widgets::Checkbox) is a path too, so a frame that shows one pays this memory.
     ///
     /// The memory counts towards the resource budget of the engine. A frame that has no room for it is drawn with one
     /// sample, so its paths are jagged, and nothing is reported. A GPU that cannot take four samples is an error of
@@ -438,8 +439,8 @@ where
     /// # Errors
     ///
     /// [`Error::Platform`] when the application cannot start, for example without a window, a GPU adapter or a font. A
-    /// [`min_size`](Self::min_size) or an [`icon`](Self::icon) that cannot be used is one too, before the window opens,
-    /// and so is an [`msaa`](Self::msaa) that the GPU does not support, when the window is created.
+    /// [`size`](Self::size), a [`min_size`](Self::min_size) or an [`icon`](Self::icon) that cannot be used is one too,
+    /// before the window opens, and so is an [`msaa`](Self::msaa) that the GPU does not support, when the window is created.
     /// [`Error::Shortcut`] and [`Error::PlainShortcut`] for a mistake in a [`shortcut`](Self::shortcut) or in the chord of
     /// [`focus_escape`](Self::focus_escape), before the window opens.
     pub fn run(self) -> Result<(), Error> {

@@ -80,6 +80,9 @@ fn window_options_that_cannot_be_used_are_errors_of_run() {
             "{result:?}"
         );
     };
+    refused(form().size(-1.0, 200.0));
+    refused(form().size(320.0, f32::NAN));
+    refused(form().size(f32::INFINITY, 200.0));
     refused(form().min_size(-1.0, 200.0));
     refused(form().min_size(320.0, f32::NAN));
     refused(form().icon(square(15)));

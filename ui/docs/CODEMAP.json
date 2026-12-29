@@ -3441,6 +3441,11 @@
             "tests": 2
           },
           {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 2
+          },
+          {
             "file": "tests/bench_list_frames.rs",
             "match": "import",
             "tests": 2
@@ -5286,6 +5291,11 @@
             "tests": 2
           },
           {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 2
+          },
+          {
             "file": "tests/bench_list_frames.rs",
             "match": "import",
             "tests": 2
@@ -6320,6 +6330,11 @@
             "file": "tests/app.rs",
             "match": "import",
             "tests": 32
+          },
+          {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 2
           },
           {
             "file": "tests/bench_scroll_outside.rs",
@@ -9217,6 +9232,11 @@
             "tests": 2
           },
           {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 2
+          },
+          {
             "file": "tests/bench_list_frames.rs",
             "match": "import",
             "tests": 2
@@ -11000,6 +11020,11 @@
             "file": "tests/app_fonts.rs",
             "match": "import",
             "tests": 5
+          },
+          {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 2
           },
           {
             "file": "tests/bench_list_frames.rs",
@@ -13286,7 +13311,7 @@
           "declared": true,
           "doc": "Tab bar ([`TabBar`]): description, geometry, painting and pure event logic.",
           "path": "src/widgets/tabs.rs",
-          "tests": 4
+          "tests": 5
         },
         {
           "class": "test-only",
@@ -14305,6 +14330,11 @@
             "tests": 20
           },
           {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 2
+          },
+          {
             "file": "tests/bench_list_frames.rs",
             "match": "import",
             "tests": 2
@@ -14650,7 +14680,7 @@
             "tests": 8
           }
         ],
-        "unit": 112
+        "unit": 113
       },
       "used_by": [
         "accessibility",
@@ -15221,7 +15251,7 @@
       "vis": "pub"
     }
   ],
-  "src_tests": 581,
+  "src_tests": 582,
   "unmatched_integration_tests": [
     {
       "file": "tests/public_surface.rs",
@@ -15666,6 +15696,11 @@
             "file": "tests/accessibility_data.rs",
             "match": "import",
             "tests": 6
+          },
+          {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 2
           }
         ],
         "unit": 0
@@ -17420,7 +17455,7 @@
           "declared": true,
           "doc": "Tab bar ([`TabBar`]): description, geometry, painting and pure event logic.",
           "path": "src/widgets/tabs.rs",
-          "tests": 4
+          "tests": 5
         },
         {
           "class": "test-only",
@@ -17690,7 +17725,7 @@
             "tests": 4
           }
         ],
-        "unit": 7
+        "unit": 8
       },
       "visibility": "pub"
     },

@@ -1,59 +1,60 @@
-//! Texture của ứng dụng (ADR 0013): các kiểu công khai ([`TextureHandle`], [`TextureStatus`],
-//! [`TextureFailure`], [`TextureInfo`]; dùng qua `OffscreenRenderer::create_texture` và các hàm cùng
-//! nhóm), và phần thuần CPU của kho: kiểm kích thước, nhân alpha CPU, vòng đời tạo/cập nhật/huỷ với
-//! trạng thái và `content_revision` của ADR 0013 QĐ-5 trên `ResourceTable` và `ResourceLedger`
-//! (ADR 0015 QĐ-2, QĐ-4, QĐ-13).
+//! Textures of the application (ADR 0013): the public types ([`TextureHandle`], [`TextureStatus`], [`TextureFailure`],
+//! [`TextureInfo`]; used through `OffscreenRenderer::create_texture` and the functions of the same group), and the
+//! CPU-only part of the store: size checks, alpha multiplication on the CPU, and the create/update/destroy lifecycle with
+//! the states and `content_revision` of ADR 0013, decision 5, on `ResourceTable` and `ResourceLedger` (ADR 0015,
+//! decisions 2, 4 and 13).
 //!
-//! Phần GPU được truyền vào dưới dạng closure (`make` của `Textures::create`, `prepare`/`apply` của
-//! `Textures::update`) và kết quả GPU bất đồng bộ của **từng** thao tác báo bằng
-//! `Textures::resolve` với định danh `TextureOp` của chính thao tác đó, nên mọi quy tắc trạng
-//! thái test được không cần GPU. Kho thật (`wgpu`) nằm ở `gpu/textures.rs`. Kho gắn với một sổ: sổ sai bị từ chối trước mọi thay đổi.
+//! The GPU part is passed in as closures (`make` of `Textures::create`, `prepare`/`apply` of `Textures::update`), and the
+//! asynchronous GPU result of **each** operation is reported with `Textures::resolve` and the `TextureOp` identifier of
+//! that same operation, so every state rule can be tested without a GPU. The real store (`wgpu`) is in `gpu/textures.rs`.
+//! A store is tied to one ledger: a wrong ledger is rejected before any change.
 //!
-//! # Kết quả GPU gắn với từng thao tác
-//! Mỗi thao tác được nhận (tạo, cập nhật) có định danh `TextureOp` = (texture, revision cấp lúc
-//! nhận). Revision là bộ đếm chung của bảng và thao tác chỉ được nhận khi còn revision phân biệt
-//! (`ResourceTable::reserve_revision`), nên định danh không bao giờ trùng. Mỗi texture giữ danh
-//! sách thao tác còn chờ kết quả (`outstanding`); `resolve` chỉ nhận kết quả của thao tác **có trong
-//! danh sách đó**, nên kết quả muộn, trùng, của thao tác đã bỏ, hay của texture khác không bao giờ
-//! được tính cho thao tác khác. Trạng thái: còn thao tác chờ ⇒ `Pending`; hết ⇒ `Failed` theo lỗi
-//! GPU **đầu tiên** đã nhận (nếu có), ngược lại `Ready`. Một sự kiện mỗi lần danh sách về rỗng.
+//! # GPU results are tied to each operation
+//! Each accepted operation (create, update) has an identifier `TextureOp` = (texture, revision given when it was
+//! accepted). The revision is a counter shared by the table, and an operation is accepted only while there is a distinct
+//! revision left (`ResourceTable::reserve_revision`), so identifiers never repeat. Each texture keeps the list of
+//! operations still waiting for a result (`outstanding`); `resolve` accepts only the result of an operation that **is in
+//! that list**, so a late or duplicate result, or one of a dropped operation or of another texture, is never counted for
+//! another operation. State: operations are waiting ⇒ `Pending`; none left ⇒ `Failed` with the **first** GPU error
+//! received (if any), otherwise `Ready`. One event each time the list becomes empty.
 //!
-//! # Bản ghi damage (ADR 0015 QĐ-13)
-//! Mọi lần revision của một texture đổi (tạo, cập nhật được nhận, `Failed`, huỷ) đi qua **một** hàm
-//! ghi kèm `(texture, revision)` vào bản ghi damage của kho; `Textures::take_damage` lấy và xoá
-//! nó (đầu mỗi khung). Đây là chỗ revision nối vào damage: bên vẽ cộng biên đã ghi của các quad ảnh
-//! có texture trong bản ghi. Ngoại lệ có chủ đích: texture tạo rồi huỷ giữa hai
-//! lần lấy chưa khung nào vẽ và không khung nào vẽ được nữa, nên lúc huỷ mọi mục của nó bị bỏ và
-//! không có mục huỷ. Với kho thật (kết quả GPU phân giải ngay trước khi lấy damage), bản ghi vì thế
-//! không lớn theo số vòng tạo/huỷ. Huỷ là O(1) khấu hao: mục của texture ghi lần
-//! lấy damage nó sinh ra, và bản ghi là một `ByTexture` (bỏ mọi mục của một texture mà không quét bản
-//! ghi). Trần: kết quả GPU phân giải được mà không cần khung nào, nên texture sống có quá
-//! `1 + MAX_OUTSTANDING_OPS` mục chưa lấy thì chỉ giữ mục mới nhất. Bên đọc chỉ cần tập texture có
-//! revision đổi, nên không mất thông tin nào nó dùng.
+//! # Damage record (ADR 0015, decision 13)
+//! Every change of the revision of a texture (create, accepted update, `Failed`, destroy) goes through **one** recording
+//! function that adds `(texture, revision)` to the damage record of the store; `Textures::take_damage` takes it and clears
+//! it (at the start of each frame). This is where the revision connects to damage: the drawing side adds the recorded
+//! bounds of the image quads whose texture is in the record. A deliberate exception: a texture that is created and then
+//! destroyed between two takes has not been drawn by any frame and can no longer be drawn by any frame, so when it is
+//! destroyed all its entries are removed and there is no destroy entry. With the real store (GPU results are resolved
+//! right before damage is taken), the record therefore does not grow with the number of create/destroy rounds. Destroy is
+//! amortised O(1): the entry of a texture records at which damage take it was made, and the record is a `ByTexture` (it
+//! removes every entry of one texture without scanning the record). Limit: GPU results can be resolved without any frame,
+//! so when a live texture has more than `1 + MAX_OUTSTANDING_OPS` entries not yet taken, only the newest entry is kept.
+//! The reader only needs the set of textures whose revision changed, so no information that it uses is lost.
 //!
-//! # Hàng báo cáo
-//! Mỗi lần danh sách chờ của một texture về rỗng, texture vào hàng báo cáo nếu chưa có trong đó.
-//! `Textures::next_report` lấy từng báo cáo, mang trạng thái **lúc lấy**; texture lại `Pending` thì bỏ
-//! (lần phân giải sau báo lại), texture đã huỷ rời hàng ngay lúc huỷ. Phân giải không lấy damage.
+//! # Report queue
+//! Each time the waiting list of a texture becomes empty, the texture joins the report queue if it is not in it yet.
+//! `Textures::next_report` takes the reports one by one, with the state **at the time of taking**; a texture that is
+//! `Pending` again is dropped (the next resolution reports it again), and a destroyed texture leaves the queue at once when
+//! it is destroyed. Resolution does not take damage.
 //!
-//! # Lưu trữ (ADR 0013 QĐ-3 (b))
-//! Đầu vào là `DecodedImage`: RGBA8, mã hoá sRGB, alpha thẳng. Texture lưu `Rgba8UnormSrgb`
-//! **premultiplied tuyến tính**: với mỗi texel, giải mã sRGB → tuyến tính, nhân alpha, mã hoá sRGB
-//! lại. Texel đục (`α = 255`) giữ nguyên byte; `α = 0` thành 0. Ảnh đục hoàn toàn tải thẳng, không
-//! cấp bộ đệm tạm. Giải mã dùng bảng 256 mục (tuyến tính 16 bit); mã hoá dùng bảng 65 536 mục
-//! (64 KiB) đánh chỉ số bằng giá trị tuyến tính 16 bit: khứ hồi 8 bit ở `α = 255` bằng tuyệt đối, sai
-//! số so công thức `f64` ≤ 1/255 (test V2). Đường nóng tra bảng `(alpha, mã)` 64 KiB dựng sẵn từ hai
-//! bảng đó (cùng giá trị từng byte); ảnh lớn chia băng cho tối đa 4 luồng tạm. Ảnh đục được nhận ra bằng một lần quét alpha theo
-//! khối. Mọi bảng dựng một lần mỗi tiến trình.
+//! # Storage (ADR 0013, decision 3 (b))
+//! The input is a `DecodedImage`: RGBA8, sRGB encoded, straight alpha. The texture stores `Rgba8UnormSrgb` in **linear
+//! premultiplied** form: for each texel, decode sRGB → linear, multiply by alpha, encode to sRGB again. An opaque texel
+//! (`α = 255`) keeps its bytes; `α = 0` becomes 0. A fully opaque image is uploaded directly, without a temporary buffer.
+//! Decoding uses a table of 256 entries (16-bit linear); encoding uses a table of 65,536 entries (64 KiB) indexed by the
+//! 16-bit linear value: the 8-bit round trip at `α = 255` is exact, and the error against the `f64` formula is ≤ 1/255
+//! (test V2). The hot path looks up a 64 KiB `(alpha, code)` table built in advance from those two tables (the same value
+//! byte for byte); a large image is split into bands for at most 4 temporary threads. An opaque image is recognised by one
+//! scan of alpha in blocks. All tables are built once per process.
 //!
-//! # Byte của texture trong sổ
-//! Đối tượng GPU tồn tại từ lúc `make` trả về nó; ngay lúc đó grant đổi sang `HeldGrant` (không hoàn
-//! trả được). Mọi texture trong kho đều giữ đối tượng GPU, nên **mọi** kết quả GPU của lần tạo (thành
-//! công, OOM, validation, mất device) giữ byte trong sổ: mất device không chứng minh GPU chưa cấp
-//! bộ nhớ, và kho vẫn giữ đối tượng tới khi huỷ. Byte chỉ rời sổ khi chủ huỷ texture, thả phần GPU
-//! (`Destroyed::release`) và GPU đã xong. Lỗi tạo chỉ đổi trạng thái công khai (`Failed`).
-//! Cập nhật không đổi byte GPU; CPU tạm của nó là một grant chỉ có CPU, hoàn trả trong chính lời gọi
-//! ở mọi kết cục (kể cả panic).
+//! # Texture bytes in the ledger
+//! The GPU object exists from the moment `make` returns it; at that moment the grant changes to a `HeldGrant` (it cannot be
+//! given back). Every texture in the store holds a GPU object, so **every** GPU result of a creation (success, OOM,
+//! validation, device lost) keeps the bytes in the ledger: a lost device does not prove that the GPU did not allocate the
+//! memory, and the store still holds the object until it is destroyed. The bytes leave the ledger only when the owner
+//! destroys the texture, drops the GPU part (`Destroyed::release`) and the GPU is done. A creation error only changes the
+//! public state (`Failed`). An update does not change the GPU bytes; its temporary CPU memory is a CPU-only grant, given
+//! back inside the call itself in every outcome (including panic).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::OnceLock;
@@ -69,8 +70,8 @@ use crate::resource::table::{RawHandle, ResourceTable};
 /// Byte mỗi texel (RGBA8).
 pub(crate) const BYTES_PER_TEXEL: u64 = 4;
 
-/// Tay cầm tới một texture do bộ vẽ sở hữu. `Copy`, không giữ dữ liệu: huỷ tường minh bằng
-/// `destroy_texture`, thả tay cầm không huỷ gì. Tay cầm đã huỷ, giả, hay của bộ vẽ khác cho
+/// A handle to a texture that the renderer owns. `Copy`, holds no data: destroy it explicitly with `destroy_texture`;
+/// dropping the handle destroys nothing. A handle that was destroyed, is fake or belongs to another renderer gives
 /// `Error::InvalidHandle`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct TextureHandle(RawHandle);
@@ -100,62 +101,62 @@ impl TextureHandle {
     }
 }
 
-/// Trạng thái kết quả GPU của các thao tác đã được nhận trên một texture (tạo, cập nhật).
+/// The state of the GPU result of the operations accepted on a texture (create, update).
 ///
-/// Lời gọi tạo/cập nhật kiểm phần CPU (kích thước, ngân sách, tay cầm), rồi làm việc GPU đồng bộ và
-/// lấy kết quả error scope của chính nó; trạng thái công khai chỉ đổi khi bộ vẽ công bố kết quả đó
-/// (offscreen: ở lần `render` hoặc `flush_resources` kế tiếp; bản `*_blocking` công bố ngay trong lời gọi).
+/// A create/update call checks the CPU part (size, budget, handle), then does the GPU work synchronously and takes the
+/// error scope result of its own; the public state changes only when the renderer publishes that result (offscreen: at the
+/// next `render` or `flush_resources`; the `*_blocking` versions publish inside the call).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextureStatus {
-    /// Đã nhận, còn thao tác chưa có kết quả GPU. Vẽ được bình thường (theo thứ tự hàng đợi GPU).
+    /// Accepted, some operation has no GPU result yet. It can be drawn as usual (in the order of the GPU queue).
     ///
     /// On the web this lasts until the browser answers, which can take longer than one turn of the event loop. A frame that
     /// draws the texture before a failure is known can fail too.
     Pending,
-    /// GPU đã xác nhận mọi thao tác đã nhận.
+    /// The GPU has confirmed every accepted operation.
     Ready,
-    /// GPU báo lỗi cho một thao tác (lỗi đầu tiên được giữ): nội dung không còn bảo đảm, texture bị
-    /// bỏ khi vẽ và không cập nhật được nữa; ứng dụng nên huỷ để trả chỗ.
+    /// The GPU reported an error for one operation (the first error is kept): the content is no longer guaranteed, the texture
+    /// is skipped when drawing and can no longer be updated; the application should destroy it to free the slot.
     Failed(TextureFailure),
 }
 
-/// Loại lỗi GPU bất đồng bộ của một thao tác texture.
+/// The kind of asynchronous GPU error of a texture operation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum TextureFailure {
-    /// GPU hết bộ nhớ.
+    /// The GPU is out of memory.
     OutOfMemory,
-    /// Lỗi validation của lớp đồ họa (lỗi cài đặt của engine).
+    /// A validation error of the graphics layer (a bug in the engine implementation).
     Validation,
-    /// Mất device sau khi thao tác đã được nhận.
+    /// The device was lost after the operation was accepted.
     DeviceLost,
 }
 
-/// Thông tin một texture.
+/// Information about a texture.
 ///
-/// `#[non_exhaustive]`: chỉ đọc; bên ngoài crate không dựng được bằng struct literal.
+/// `#[non_exhaustive]`: read only; outside the crate it cannot be built with a struct literal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct TextureInfo {
-    /// Rộng (pixel).
+    /// Width (pixels).
     pub width: u32,
-    /// Cao (pixel).
+    /// Height (pixels).
     pub height: u32,
-    /// Byte GPU tính vào `ResourceBudget` (`width × height × 4`).
+    /// GPU bytes counted in `ResourceBudget` (`width × height × 4`).
     pub bytes: u64,
-    /// Trạng thái kết quả GPU.
+    /// The state of the GPU result.
     pub status: TextureStatus,
 }
 
-/// Vùng chữ nhật theo pixel của texture: `[x, x + width) × [y, y + height)`.
+/// A rectangular region in texture pixels: `[x, x + width) × [y, y + height)`.
 ///
-/// Dùng làm vùng nguồn của ảnh ([`ImagePrimitive::with_source`]).
+/// It is used as the source region of an image ([`ImagePrimitive::with_source`]).
 ///
 /// ```
 /// use pavo_engine::graphics::texture::PixelRegion;
 ///
-/// // Sprite 16 × 16 thứ ba ở hàng đầu của một atlas.
+/// // The third 16 × 16 sprite in the first row of an atlas.
 /// let sprite = PixelRegion { x: 32, y: 0, width: 16, height: 16 };
 /// assert_eq!(sprite.x + sprite.width, 48);
 /// ```
@@ -163,13 +164,13 @@ pub struct TextureInfo {
 /// [`ImagePrimitive::with_source`]: crate::display_list::ImagePrimitive::with_source
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct PixelRegion {
-    /// Cạnh trái (pixel của texture).
+    /// The left edge (texture pixels).
     pub x: u32,
-    /// Cạnh trên.
+    /// The top edge.
     pub y: u32,
-    /// Bề rộng.
+    /// Width.
     pub width: u32,
-    /// Chiều cao.
+    /// Height.
     pub height: u32,
 }
 

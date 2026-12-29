@@ -1,11 +1,20 @@
 # Check by hand: the tray icon
 
-Status: **partly done**. The basic steps passed on Windows, on an earlier development build. Not checked yet:
+Status: **partly done**. On 2026-12-29 these steps were **run by a script** on Windows 11 (build 26300) at a display scale
+of 100 %, on a development build of 1.1.0:
 
-- Explorer ends and starts again while the application runs (W10);
+| Steps | Result |
+|---|---|
+| W1 to W9, W11 | Passed. How sharp the icon is (W1) was not written down |
+| W10 | Passed: one icon came back and the menu worked. The tooltip after the restart was not looked at |
+| W12 | **Not settled.** The window kept drawing with the menu open and `Quit` closed it. A click on the icon restored the minimized window but did not always bring it to the front. Try this by hand |
+| W15 | Passed. The icon appeared a few seconds after Explorer, and `Quit` in its menu worked |
+
+Not checked yet:
+
+- whether a click on the icon brings the window to the front (W12);
 - the menu at a display scale of 150 % and 200 % (W13);
 - the application runs as administrator (W14);
-- the application starts while Explorer is not running (W15);
 - everything on Linux (L1 to L6).
 
 The automated tests use a simulated Explorer and a simulated Linux desktop. Only a real tray shows whether the icon appears.

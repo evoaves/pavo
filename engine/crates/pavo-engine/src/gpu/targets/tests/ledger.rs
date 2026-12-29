@@ -479,3 +479,174 @@ fn pool_drain_reports_bytes_of_every_report() {
     assert_eq!(progress.drain(book.ledger_mut()), A.bytes() + B.bytes());
     assert_eq!(progress.drain(book.ledger_mut()), 0);
 }
+
+/// Mọi phép đọc byte của sổ so với tổng cộng lại từ mảng ô; `holds`: cỡ của các phần giữ depth đang mở.
+fn check_byte_reads(at: &str, book: &Book, pins: &FramePins, holds: &[(u32, u32)]) {
+    let sum = |pick: &dyn Fn(PoolSlot, &Slot) -> bool| -> u64 {
+        Truth::slots(book)
+            .filter(|&(i, slot)| pick(PoolSlot(i as u32), slot))
+            .map(|(_, slot)| slot.desc.bytes())
+            .sum()
+    };
+    let transient = |slot: &Slot| slot.lifetime() == TargetLifetime::Transient;
+    let reserved = |slot: &Slot| {
+        matches!(
+            slot.state,
+            SlotState::InUse { reserved: true } | SlotState::Idle { reserved: true, .. }
+        )
+    };
+    assert_eq!(book.bytes(), sum(&|_, _| true), "{at}: mọi ô");
+    assert_eq!(
+        book.bytes_of(TargetOwner::Scene),
+        sum(&|_, slot| !transient(slot)),
+        "{at}: ô bền"
+    );
+    assert_eq!(book.held(), sum(&|_, slot| reserved(slot)), "{at}: held");
+    let bytes = book.transient_bytes(pins).expect("tổng nhỏ");
+    assert_eq!(bytes.total, book.bytes_transient(), "{at}: tổng ô tạm");
+    assert_eq!(bytes.idle, book.idle_reclaimable(pins), "{at}: phần rảnh");
+    // Phần không thả được: ô bị pin và mọi phần giữ, dù phần giữ có ô đứng thay hay không.
+    let held: u64 = holds
+        .iter()
+        .map(|&size| TargetDesc::depth(size, 1).bytes())
+        .sum();
+    let pinned = sum(&|i, slot| transient(slot) && pins.contains(i));
+    assert_eq!(bytes.total - bytes.idle, pinned + held, "{at}: phần bị pin");
+    if holds.is_empty() {
+        assert_eq!(bytes.total, sum(&|_, slot| transient(slot)), "{at}: ô tạm");
+    }
+}
+
+/// Byte đọc từ sổ bằng tổng cộng lại từng ô sau TỪNG thao tác, kể cả khi có phần giữ cho depth; nợ của khung cũng vậy.
+#[test]
+fn byte_reads_match_the_slots_random() {
+    let (mut held_steps, mut idle_steps, mut debts) = (0_u64, 0_u64, 0_u64);
+    for seed in 0..200 {
+        let mut rng = Rng::new(seed ^ 0xB17E5);
+        let base = Instant::now();
+        let mut offset = Duration::ZERO;
+        let mut book: Book = PoolBook::new(IdlePolicy::ADR);
+        let mut fake: Option<FakeQuota> = None;
+        let mut pins = FramePins::default();
+        let mut holds: Vec<(u32, u32)> = Vec::new();
+        let mut in_frame = false;
+        for step in 0..400 {
+            let now = base + offset;
+            let at = format!("seed {seed} bước {step}");
+            if in_frame && rng.chance(25) {
+                match rng.below(3) {
+                    0 if !holds.is_empty() => {
+                        let size = holds.swap_remove(rng.below(holds.len() as u64) as usize);
+                        book.unhold_depth(size);
+                    }
+                    1 => {
+                        book.release_idle_msaa(&pins);
+                    }
+                    _ => {
+                        let size = rng.pick(&SCENE_SIZES);
+                        book.hold_depth(size);
+                        holds.push(size);
+                    }
+                }
+            } else {
+                match random_op(&mut rng, in_frame) {
+                    Op::Begin => {
+                        book.begin_frame();
+                        in_frame = true;
+                    }
+                    Op::Acquire(desc, kind) => {
+                        let _ = book.acquire(desc, kind, &mut pins);
+                    }
+                    Op::EnsurePersistent(desc) => {
+                        let _ = book.ensure_persistent(TargetOwner::Scene, desc, &pins);
+                    }
+                    Op::PinScene => pins.pin_scene(),
+                    Op::DropPersistent => {
+                        book.drop_persistent(TargetOwner::Scene, &pins);
+                    }
+                    Op::SetQuota(quota) => {
+                        if let Some(fake) = &fake {
+                            FakeQuota::set_quota(fake, quota);
+                        }
+                    }
+                    Op::Deny(deny) => {
+                        if let Some(fake) = &fake {
+                            fake.set_deny(deny);
+                        }
+                    }
+                    Op::Fit => {
+                        fit(&mut book, now, &pins);
+                    }
+                    Op::ReleaseIdle => {
+                        let before = book.bytes_transient();
+                        let want = book.idle_reclaimable(&pins);
+                        assert_eq!(book.release_idle(&pins), want, "{at}: byte đã thả");
+                        assert_eq!(before - book.bytes_transient(), want, "{at}: tổng giảm");
+                    }
+                    Op::UnreserveMsaa => book.unreserve_msaa(),
+                    Op::End => {
+                        for size in holds.drain(..) {
+                            book.unhold_depth(size);
+                        }
+                        let pinned: u64 = Truth::slots(&book)
+                            .filter(|(_, slot)| slot.state == SlotState::InUse { reserved: true })
+                            .map(|(_, slot)| slot.desc.bytes())
+                            .sum();
+                        let quota = fake.as_ref().map_or(u64::MAX, Quota::quota);
+                        let (out, _) = end(&mut book, now, std::mem::take(&mut pins));
+                        assert_eq!(out.debt, pinned.saturating_sub(quota), "{at}: nợ");
+                        debts += u64::from(out.debt > 0);
+                        in_frame = false;
+                    }
+                    Op::Attach(quota) => {
+                        let quota = FakeQuota::with_quota(quota);
+                        book.attach(quota.clone());
+                        fake = Some(quota);
+                    }
+                    Op::Clock(ms) => {
+                        let step = Duration::from_millis(ms.unsigned_abs());
+                        offset = if ms < 0 {
+                            offset.saturating_sub(step)
+                        } else {
+                            offset + step
+                        };
+                    }
+                }
+            }
+            check_byte_reads(&at, &book, &pins, &holds);
+            held_steps += u64::from(!holds.is_empty());
+            idle_steps += u64::from(book.idle_reclaimable(&pins) > 0);
+        }
+    }
+    println!("MODEL byte reads held={held_steps} idle={idle_steps} debts={debts}");
+    assert!(held_steps > 0 && idle_steps > 0 && debts > 0);
+}
+
+/// Hai ô rảnh `2^63` byte: phần rảnh bão hoà, `transient_bytes` báo tràn, và cả hai về đúng sau khi thả bớt.
+#[test]
+fn idle_bytes_recover_after_saturating() {
+    let clock = Clock::new();
+    let big = TargetDesc::viewport((1 << 31, 1 << 30), FMT);
+    let mut book = new_book(IdlePolicy::ADR, None);
+    frame(&mut book, clock.at(0), &[big, big, A]);
+    assert_eq!(book.idle_reclaimable(&FramePins::EMPTY), u64::MAX);
+    assert_eq!(book.transient_bytes(&FramePins::EMPTY), None);
+    assert_eq!(book.bytes(), u64::MAX);
+    book.begin_frame();
+    let mut pins = FramePins::default();
+    book.acquire(big, TargetKind::Viewport, &mut pins)
+        .expect("ô cùng khoá");
+    let idle = (1 << 63) + A.bytes();
+    assert_eq!(book.idle_reclaimable(&pins), idle);
+    assert_eq!(book.transient_bytes(&pins), None);
+    assert_eq!(book.release_idle(&pins), idle);
+    assert_eq!(
+        book.transient_bytes(&pins),
+        Some(TransientBytes {
+            total: 1 << 63,
+            idle: 0
+        })
+    );
+    assert_eq!(book.bytes(), 1 << 63);
+    end(&mut book, clock.at(1), pins);
+}

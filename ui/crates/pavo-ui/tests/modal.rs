@@ -1664,7 +1664,7 @@ fn click_by_id_hits_the_visible_part_of_a_button_cut_by_the_window_edge() {
 
 /// Nút nằm hoàn toàn ngoài cửa sổ: `Harness::click` báo lỗi rõ ràng thay vì nhấp vào một điểm ngoài cửa sổ.
 #[test]
-#[should_panic(expected = "không có phần nào nhìn thấy trong cửa sổ")]
+#[should_panic(expected = "is visible in the window")]
 fn click_by_id_refuses_a_button_entirely_outside_the_window() {
     let mut demo = Demo::new();
     demo.open = true;

@@ -1,5 +1,5 @@
-//! Điểm vào trên Android: winit đòi `AndroidApp` để tạo vòng lặp sự kiện.
-//! Chỉ biên dịch cho Android. CI chỉ kiểm biên dịch.
+//! The entry point on Android: winit needs an `AndroidApp` to create the event loop.
+//! Compiled only for Android. CI only checks that it compiles.
 
 use winit::event_loop::EventLoop;
 use winit::platform::android::EventLoopBuilderExtAndroid;
@@ -7,25 +7,27 @@ use winit::platform::android::EventLoopBuilderExtAndroid;
 use crate::error::Error;
 use crate::runtime::event::{App, WindowConfig};
 
-/// **Experimental.** Kiểu mà `android_main` nhận, của crate `android-activity` bản winit đang dùng.
+/// **Experimental.** The type that `android_main` receives, from the version of the `android-activity` crate that winit
+/// uses.
 pub use winit::platform::android::activity::AndroidApp;
 
-/// **Experimental.** Như [`platform::run`](super::run), cho Android: mở cửa sổ của `NativeActivity` và chạy vòng lặp tới
-/// khi `App` gọi `exit` (hoặc engine dừng vì lỗi). Android không gửi `CloseRequested`, và winit 0.30 bỏ qua việc huỷ
-/// `Activity`: xem `docs/SDK.md`, mục Android, về `configChanges` và cách thoát. Gọi từ `android_main`, hàm mà ứng dụng
-/// (thư viện `cdylib`) xuất ra:
+/// **Experimental.** Like [`platform::run`](super::run), for Android: opens the window of the `NativeActivity` and runs
+/// the loop until the `App` calls `exit` (or the engine stops because of an error). Android does not send
+/// `CloseRequested`, and winit 0.30 ignores the destruction of the `Activity`: see `docs/SDK.md`, section Android,
+/// about `configChanges` and how to exit. Call it from `android_main`, the function that the application (a `cdylib`
+/// library) exports:
 ///
 /// ```ignore
 /// #[unsafe(no_mangle)]
 /// fn android_main(android_app: AndroidApp) {
 ///     let config = WindowConfig::new("app", Size::new(360.0, 640.0));
 ///     if let Err(error) = pavo_engine::platform::android::run(android_app, config, MyApp) {
-///         // ghi `error` vào log của ứng dụng
+///         // write `error` to the log of the application
 ///     }
 /// }
 /// ```
 ///
-/// Lỗi trả về như `platform::run`. Clipboard là `Unavailable`; IME và nút Back chưa làm.
+/// Errors are returned as by `platform::run`. The clipboard is `Unavailable`; IME and the Back button are not done yet.
 pub fn run(android_app: AndroidApp, config: WindowConfig, app: impl App) -> Result<(), Error> {
     let mut builder = EventLoop::builder();
     builder.with_android_app(android_app);

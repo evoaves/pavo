@@ -1,6 +1,26 @@
-# Pavo Engine `1.1.0` (phát hành 2026-12-29): giới hạn đã biết
+# Pavo Engine `1.1.1` (phát hành 2026-12-29): giới hạn đã biết
 
-Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
+Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-29. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.1.1 (2026-12-29)
+
+Chỉ sửa lỗi, tài liệu và test. Không đổi API, không thêm sự kiện.
+
+**Sửa lỗi** (icon khay trên Windows, cờ `tray`)
+
+- Explorer đang bận đúng lúc ứng dụng đặt icon thì icon có thể không bao giờ hiện. Nay engine tự thử lại sau 1, 2, 4… giây, cách nhau tối đa 30 giây, tới khi được. Khi icon còn thiếu, `set_menu` cũng thử lại ngay, như `set_tooltip` và `set_icon`.
+- Đổi tooltip hay ảnh lúc Explorer bận có thể làm mất icon đang hiện. Nay icon giữ nguyên, và thay đổi được gửi lại tới khi Explorer nhận.
+- **Mức đã kiểm:** test tự động với Explorer giả. Chưa tái hiện được lỗi với Explorer thật.
+
+**Tài liệu**
+
+- Toàn bộ rustdoc công khai nay viết bằng tiếng Anh. Vài chuỗi trong ví dụ mã còn tiếng Việt.
+- Sửa các câu lệch với mã, trong đó: `load_font` trả `Error::Budget` khi quá số font hay quá ngân sách byte; `measure` trả cỡ 0 khi cỡ chữ không hợp lệ, kể cả với chữ rỗng; `FontMode` và `validate` kiểm font trước cỡ chữ; ảnh, path và nhóm clip có trong danh sách lệnh vẽ được hỗ trợ; `InputScript` từ chối cả `AccessibilityRequested`.
+- Ví dụ chứng minh `match` phải có nhánh `_` (`PlatformEvent`, `Primitive`...) nay liệt kê đủ biến thể, nên hỏng đúng khi enum thôi `#[non_exhaustive]`.
+
+**Bên trong**
+
+- Pool texture đích đọc số byte từ tổng chạy sẵn thay vì cộng lại từng ô. Kết quả như cũ.
 
 ## 1.1.0 (2026-12-29)
 
@@ -8,17 +28,17 @@ Không có trong `v1.0.0`. Tóm tắt cả ba phần: [`RELEASE_NOTES.md`](../..
 
 **Tính năng mới**
 
-- **Experimental:** trợ năng trên Windows. Ứng dụng đưa cây bằng `Context::set_accessibility_tree`, engine nối nó với UI Automation. **Chưa ai nghe thử bản này bằng Narrator hay NVDA**; mới kiểm tự động và qua UI Automation. Nền khác chưa có. Các bước: [`CHECK-ACCESSIBILITY.md`](CHECK-ACCESSIBILITY.md). Bản Windows chứa AccessKit: phải kèm [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+- **Experimental:** trợ năng trên Windows. Ứng dụng đưa cây bằng `Context::set_accessibility_tree`, engine nối nó với UI Automation. **Chưa có người nghe thử bản này.** Đã kiểm tự động, qua UI Automation, và phần lớn các bước với Narrator chạy bằng script đọc lại lời Narrator nói, trên một máy Windows. Chưa làm các bước ở tỷ lệ 150 %; chưa thử NVDA. Nền khác chưa có. Các bước: [`CHECK-ACCESSIBILITY.md`](CHECK-ACCESSIBILITY.md). Bản Windows chứa AccessKit: phải kèm [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
   - **Giới hạn đã biết:** khi trợ năng đang bật, một chương trình cùng phiên đăng nhập gửi giá trị là UTF-16 hỏng qua UI Automation thì tiến trình dừng. Lỗi nằm trong AccessKit; biết từ đọc mã, chưa thử.
-- **Experimental:** hộp thoại chọn tệp và thư mục, sau cờ `file-dialog` tắt mặc định: `Context::open_file_dialog`. Huỷ là `FileDialogError::Cancelled`, không mở được là `FileDialogError::Failed`; hệ điều hành từ chối chậm hơn 100 ms thì vẫn ra `Cancelled`. Chưa kiểm tay; chưa chạy trên Linux và macOS. Các bước: [`CHECK-DESKTOP.md`](CHECK-DESKTOP.md).
-- **Experimental:** dán ảnh từ clipboard, chỉ Windows: `Context::request_clipboard_image`. Chưa thử với ảnh chụp màn hình thật.
+- **Experimental:** hộp thoại chọn tệp và thư mục, sau cờ `file-dialog` tắt mặc định: `Context::open_file_dialog`. Huỷ là `FileDialogError::Cancelled`, không mở được là `FileDialogError::Failed`; hệ điều hành từ chối chậm hơn 100 ms thì vẫn ra `Cancelled`. Trên Windows đã chạy bằng script trên một máy, không phải bước nào cũng đã làm; chưa chạy trên Linux và macOS. Các bước: [`CHECK-DESKTOP.md`](CHECK-DESKTOP.md).
+- **Experimental:** dán ảnh từ clipboard, chỉ Windows: `Context::request_clipboard_image`. Đã chạy bằng script trên một máy với ảnh chụp bằng Win+Shift+S và Alt+PrtScn; chưa thử PrtScn cả màn hình, ảnh chép từ Paint hay từ trình duyệt.
 - **Experimental:** icon khay hệ thống, sau cờ `tray` tắt mặc định. Module `platform::tray`: `Tray`, `TrayConfig`, `TrayMenu`, `TrayEvent`, `TrayError`. Icon có tooltip đổi được và một menu nhỏ, dùng được trong tiến trình không có cửa sổ. Có trên Windows (10 bản 1607 trở lên) và Linux (KDE Plasma; GNOME cần phần mở rộng AppIndicator); macOS, web, Android và iOS trả `TrayError::Unsupported`. Cách dùng: [`SDK.md`](SDK.md), mục "Icon khay".
-  - **Mức đã kiểm:** Windows mới kiểm tay phần cơ bản. Chưa kiểm: Explorer tắt rồi mở lại khi khay đang chạy, mở ứng dụng lúc Explorer đang tắt, menu ở tỷ lệ 150 % và 200 %, chạy quyền quản trị. Linux mới chạy với một desktop giả qua D-Bus, chưa có trên khay thật. Các bước: [`CHECK-TRAY.md`](CHECK-TRAY.md).
+  - **Mức đã kiểm:** trên Windows, icon, menu, Quit, Explorer tắt rồi mở lại khi khay đang chạy và mở ứng dụng lúc Explorer đang tắt đều đạt khi chạy bằng script, trên một máy Windows 11 ở tỷ lệ 100 %. **Chưa chắc bấm icon có đưa cửa sổ ra trước:** cửa sổ thu nhỏ được mở lại nhưng không phải lần nào cũng nằm trên cùng. Chưa kiểm: menu ở tỷ lệ 150 % và 200 %, chạy quyền quản trị. Linux mới chạy với một desktop giả qua D-Bus, chưa có trên khay thật. Các bước: [`CHECK-TRAY.md`](CHECK-TRAY.md).
   - Khay tự dừng thì ứng dụng nhận `TrayEvent::Stopped { error }`. Mất kết nối D-Bus trên Linux cũng báo như vậy, sau một lần thử kết nối lại.
   - Chưa ẩn được cửa sổ xuống khay trong cùng tiến trình: để tiến trình nền giữ khay và mở giao diện là tiến trình riêng.
   - Bật cờ trên Linux kéo `zbus` (MIT) và các gói của nó; trên Windows không thêm gói nào. Không cần ngoại lệ giấy phép.
   - Bản Windows có bật cờ chứa mã `unsafe`, trong đúng một tệp. Mọi bản khác vẫn cấm `unsafe`.
-- **Experimental:** vật liệu nền cửa sổ Mica và Acrylic, Windows 11 22H2 trở lên: `WindowConfig::with_material`, `Context::window_material`. Nơi khác cửa sổ có nền đặc, không lỗi. Chưa kiểm tay phần nhìn; mới chạy trên một máy NVIDIA. Các bước: [`CHECK-MATERIAL.md`](CHECK-MATERIAL.md).
+- **Experimental:** vật liệu nền cửa sổ Mica và Acrylic, Windows 11 22H2 trở lên: `WindowConfig::with_material`, `Context::window_material`. Nơi khác cửa sổ có nền đặc, không lỗi. Phần nhìn đã kiểm bằng script có ảnh chụp, trên một máy NVIDIA, chế độ sáng, tỷ lệ 100 %; chưa kiểm chế độ tối, tắt hiệu ứng trong suốt, theme tương phản, thả tệp vào cửa sổ, Windows 10 và 11 21H2. Các bước: [`CHECK-MATERIAL.md`](CHECK-MATERIAL.md).
 - **Experimental:** `quad_group_status(group)` cho biết trên web nhóm tứ giác nào bị GPU từ chối. Mới kiểm bằng giả lập, chưa chạy trong trình duyệt thật.
 - Emoji SVG được vẽ màu, trừ các loại nêu ở mục "Chữ".
 
@@ -46,12 +66,12 @@ Không có trong `v1.0.0`. Tóm tắt cả ba phần: [`RELEASE_NOTES.md`](../..
   | Vulkan | 154 MiB | 228 MiB |
   | DirectX 12 | 243 MiB | 376 MiB |
 
-- **Trợ năng:** 1.0.0 chưa có, trình đọc màn hình không đọc được ứng dụng Pavo. Từ 1.1 có trên Windows, nhưng chưa ai nghe thử bằng trình đọc thật.
+- **Trợ năng:** 1.0.0 chưa có, trình đọc màn hình không đọc được ứng dụng Pavo. Từ 1.1 có trên Windows, nhưng chưa có người nghe thử: mới chạy với Narrator bằng script, chưa thử NVDA.
 - **Web và di động là thử nghiệm.** Web chỉ chạy qua `platform::run_on_canvas`; mới thử trong Edge và mở một lần trong Chrome, trên một máy Windows. Android mới chạy trên một điện thoại. iOS và macOS chưa chạy lần nào.
 
 ## Đã thử ở đâu
 
-Các lượt cửa sổ và điện thoại dưới đây chạy trên bản phát triển **trước 1.0.0**, chưa làm lại trên bản này.
+Các lượt cửa sổ và điện thoại dưới đây chạy trên bản phát triển **trước 1.0.0**, chưa làm lại trên bản này. Các lượt chạy bằng script cho tính năng mới của 1.1 ghi trong các tệp `CHECK-*.md`.
 
 | Máy | Đã thử |
 |---|---|
@@ -86,15 +106,16 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 | Lớp và blur nền (nội bộ) | Khung không có lớp đạt trần thời gian CPU trên một máy Linux với bộ vẽ phần mềm, đo trước khi có các bước blur nền. Chưa thử GPU thật |
 | Đường dẫn build trong tệp release | Một test tự động tìm trong tệp test bản release trên Linux và Windows. Chưa kiểm trên macOS |
 | Nạp font ở `web_map`, vị trí con trỏ khi cuộn trên web | Chưa thử trong trình duyệt; phần cuộn mới kiểm bằng test trên native |
-| Kiểm tay trên Windows và lượt cửa sổ 8 giờ | **Chưa làm trên bản này**. Lượt 8 giờ gần nhất đạt ngày 2026-12-24, trên bản phát triển |
+| Kiểm tay trên Windows và lượt cửa sổ 8 giờ | **Chưa làm lại trên bản này** (tính năng mới của 1.1 có lượt chạy bằng script, xem các tệp `CHECK-*.md`). Lượt 8 giờ gần nhất đạt ngày 2026-12-24, trên bản phát triển |
 
 ## Cửa sổ và nhập liệu
 
 - Mỗi ứng dụng một cửa sổ.
 - Kéo thả tệp không có trên Wayland, web và di động. Trên X11, sự kiện kết thúc một lần kéo có thể bị thiếu.
 - Tệp từ clipboard: trên X11, lời gọi có thể chặn khoảng 4 giây khi ứng dụng kia không trả lời.
-- Ảnh từ clipboard: chỉ đọc, chỉ Windows; chưa kiểm tay với ảnh chụp màn hình hay trình duyệt.
-- Hộp thoại chọn tệp (feature `file-dialog`): hệ điều hành từ chối chậm hơn 100 ms thì ứng dụng thấy như người dùng huỷ; chưa kiểm tay.
+- Ảnh từ clipboard: chỉ đọc, chỉ Windows; ảnh chụp màn hình mới chạy bằng script, chưa thử ảnh chép từ trình duyệt.
+- Dán ảnh rất lớn làm bộ nhớ tăng tạm, kể cả khi ảnh vượt giới hạn và bị từ chối: Windows chép ảnh vào tiến trình trước khi engine biết cỡ của nó. Trong một lần thử với ảnh vượt giới hạn, bộ nhớ tiến trình tăng từ 263 MB lên 629 MB rồi mới giảm.
+- Hộp thoại chọn tệp (feature `file-dialog`): hệ điều hành từ chối chậm hơn 100 ms thì ứng dụng thấy như người dùng huỷ; chưa thử trường hợp này.
 - Hộp thoại chọn tệp: chọn một mục không có đường dẫn tệp (vd. ảnh trên điện thoại cắm USB ở Windows, URI từ portal không phải `file://` ở Linux) cũng ra `Cancelled`. Chọn nhiều tệp: một mục như vậy làm cả lượt ra `Cancelled` trên Windows; trên Linux mục đó bị bỏ khỏi danh sách.
 - Màn cảm ứng và bút trên Windows: chỉ ngón đầu tiên (hoặc đầu bút) có tác dụng, như chuột, trừ khi bật chụm hai ngón. Vuốt không cuộn, giữ lâu không thành nút phụ, không có lực bút; khung tự vẽ không kéo hay đổi cỡ được bằng ngón. Chưa thử trên máy có màn cảm ứng.
 - Cỡ nhỏ nhất, cửa sổ không đổi cỡ, biểu tượng và theme hệ thống: đã kiểm tay trên một máy Windows 11 ở một bản phát triển trước, chưa kiểm lại trên bản này; chưa thử trên cửa sổ thật ở hệ điều hành khác.
@@ -109,7 +130,7 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 
 - Chưa có: blur và hiệu ứng lớp; gradient cho chữ hay viền; bóng cho chữ hay path; clip theo path; render pass riêng; mipmap.
 - Cửa sổ vẽ lại toàn bộ ở mỗi khung, kể cả khi chỉ một phần nhỏ đổi.
-- **Nội dung ngoài vùng nhìn:** chữ ở đó vẫn được dàn, glyph ẩn ở gần mép vẫn chiếm chỗ trong atlas và cache glyph, và mỗi lệnh vẫn tốn thời gian CPU. Danh sách dài thì chỉ nên thêm các hàng nhìn thấy.
+- **Nội dung ngoài vùng nhìn:** chữ chắc chắn ở xa không được dàn, và glyph ẩn không chiếm chỗ trong atlas (glyph màu vẫn phải rasterize một lần để biết cỡ). Chữ ở ngoài nhưng gần mép vẫn được dàn, và mỗi lệnh vẫn tốn thời gian CPU. Danh sách dài thì chỉ nên thêm các hàng nhìn thấy.
 - Cạnh path có răng cưa ở mặc định `Msaa::Off`. Muốn mịn thì bật `Msaa::Auto`.
 - Path quá phức tạp bị bỏ cả hình, vd. tô biểu đồ 10.000 điểm. `Diagnostics::paths_dropped` đếm các path này.
 - **Path gộp:** tường 5.000 viên gạch đã gần trần công của một path. Path bị từ chối có thể tốn tới ba lần trần đó ở khung đầu tiên vẽ nó.
@@ -131,7 +152,7 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 
 ## Web
 
-- **Lời gọi không báo việc tạo thất bại.** `create_quads` trả `Ok` (từ 1.1 đọc `quad_group_status` để biết nhóm nào hỏng), texture thành `Ready` và lưới 3D vẫn `Pending` dù GPU đã từ chối. Lỗi hiện ở một khung sau và không nêu tên tài nguyên.
+- **Lời gọi tạo không báo thất bại ngay.** `create_quads`, `create_texture` và `create_mesh` trả `Ok` trước khi GPU trả lời. Tài nguyên là `Pending` tới khi trình duyệt trả lời, rồi thành `Ready` hoặc `Failed`: texture phát sự kiện `TextureStatus`, còn nhóm tứ giác và lưới 3D phải đọc bằng `quad_group_status` và `mesh_status`. Khung vẽ tài nguyên hỏng trước khi có câu trả lời vẫn có thể lỗi. Mới kiểm bằng giả lập, chưa chạy trong trình duyệt thật.
 - **Một phần bộ nhớ vẫn đợi trình duyệt dọn rác:** buffer tạo cho mỗi lượt vẽ 3D và các buffer nội bộ mà engine thay khi chúng lớn lên.
 
 ## Hiệu năng
