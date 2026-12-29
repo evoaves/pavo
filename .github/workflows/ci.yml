@@ -290,6 +290,13 @@ jobs:
           cargo run -p pavo-engine --locked --example runtime_headless -- --software --check --out target/runtime_headless 2>&1 | tee example-headless.log
           grep -q 'CHECK OK: 62 khung' example-headless.log || { echo "::error::runtime_headless không báo CHECK OK"; exit 1; }
           if grep -q 'SKIPPED' example-headless.log; then echo "::error::runtime_headless bị SKIPPED"; exit 1; fi
+      # Test lib từng chết SIGSEGV trên lavapipe mà không tái hiện được ngoài CI: giữ core dump để in stack.
+      - name: Chuẩn bị bắt core dump (lavapipe)
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        run: |
+          sudo apt-get install -y gdb || echo "::warning::không cài được gdb"
+          echo "/tmp/core.%p" | sudo tee /proc/sys/kernel/core_pattern
       - name: Test đơn vị cần font (không được bỏ qua)
         if: matrix.lib_part != 'none'
         timeout-minutes: 45
@@ -316,7 +323,19 @@ jobs:
           wc -l lib-*.txt
           cmp lib-all.txt lib-union.txt || { echo "::error::các phần test lib không chia đúng toàn bộ"; exit 1; }
           part_args "$LIB_PART"
+          if [ "$RUNNER_OS" = Linux ]; then ulimit -c unlimited; fi
           cargo test -p pavo-engine --lib --locked -- --nocapture "${args[@]}" 2>&1 | tee lib-test.log
+      - name: In stack từ core dump
+        if: failure() && runner.os == 'Linux'
+        timeout-minutes: 10
+        shell: bash
+        run: |
+          bin=$(find target -type f -executable -name 'pavo_engine-*' -printf '%T@ %p\n' | sort -n | tail -1 | cut -d' ' -f2-)
+          for c in /tmp/core.*; do
+            [ -e "$c" ] || continue
+            echo "core: $c, binary: $bin"
+            timeout 240 gdb -batch -ex bt -ex "thread apply all bt" "$bin" "$c" || true
+          done
       - name: Không được xanh giả
         if: always()
         shell: bash
