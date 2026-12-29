@@ -1,15 +1,8 @@
 # Release notes
 
-## 1.1.1 (2026-12-29)
+## 1.1.1 (not released yet)
 
 Bug fixes, documentation and tests only. No new names and no changed behaviour of the API: an application that compiles with 1.1.0 compiles with this version.
-
-### Use it
-
-```toml
-[dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.1" }
-```
 
 ### Fixed
 

@@ -2,7 +2,7 @@
 
 A native graphics and application stack in Rust: a GPU engine, a declarative UI framework and an SDK for building applications, in one repository. It is built on [wgpu](https://wgpu.rs), [winit](https://github.com/rust-windowing/winit) and [cosmic-text](https://github.com/pop-os/cosmic-text).
 
-Version 1.1.1 is the latest release, with bug fixes only. Version 1.1 adds screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
+Version 1.1.0 is the latest release. It adds screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
 
 ## Layout
 
@@ -63,7 +63,7 @@ Create a project with `cargo new` and add the SDK to its `Cargo.toml`. It brings
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.1" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.0" }
 ```
 
 ```rust

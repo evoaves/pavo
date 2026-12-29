@@ -1,8 +1,8 @@
-# Pavo Engine `1.1.1` (phát hành 2026-12-29): giới hạn đã biết
+# Pavo Engine `1.1.0` (phát hành 2026-12-29): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-29. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
 
-## 1.1.1 (2026-12-29)
+## 1.1.1 (chưa phát hành)
 
 Chỉ sửa lỗi, tài liệu và test. Không đổi API, không thêm sự kiện.
 
