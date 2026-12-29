@@ -59,12 +59,14 @@ Không có trong `v1.0.0`. Tóm tắt cả ba phần: [`RELEASE_NOTES.md`](../..
 - **GPU AMD và Intel chưa thử trên Windows.** Mọi lượt cửa sổ thật trên Windows chạy trên một máy, NVIDIA RTX 5060.
 - **Bộ nhớ tăng khoảng 4 MiB mỗi giờ** khi vẽ liên tục 60 khung/giây trên Windows với Vulkan và NVIDIA. Ứng dụng chỉ vẽ khi có thay đổi thì tăng ít hơn. Chương trình nhỏ gọi thẳng Vulkan, không có engine, cũng tăng; nhiều khả năng do driver. Mới đo trên một GPU và một driver. Cách tránh có thể thử: đặt `WGPU_BACKEND=dx12`; phép thử không có engine trên DirectX 12 không tăng.
 - **Mất GPU có thể để rò bộ nhớ.** Khi driver khởi động lại, engine tự tạo lại GPU; ứng dụng phải tạo lại texture, nhóm tứ giác và lưới 3D khi nhận `GpuRestored`. Nếu driver cũ không trả lời, engine bỏ lại GPU cũ mà không giải phóng, báo `GpuUnavailable`, và phải mở lại ứng dụng. Trong ca hiếm, thư viện đồ hoạ vẫn có thể làm tiến trình dừng đột ngột. Mới kiểm bằng giả lập, chưa gây được mất GPU hay mất surface thật.
-- **Cửa sổ rảnh giữ nhiều bộ nhớ hơn mức dùng.** Đo ở 1080p trên RTX 5060:
+- **Cửa sổ rảnh giữ nhiều bộ nhớ hơn mức dùng.** Đo một cửa sổ thật 1080p trên RTX 5060, trên bản phát triển trước 1.0.0:
 
-  | Lúc rảnh | Bộ nhớ đồ hoạ | Bộ nhớ tiến trình |
-  |---|---|---|
-  | Vulkan | 154 MiB | 228 MiB |
-  | DirectX 12 | 243 MiB | 376 MiB |
+  | Lúc rảnh | Bộ nhớ đồ hoạ | Private bytes | Working set |
+  |---|---|---|---|
+  | Vulkan | 216 MiB | 297 MiB | 134 MiB |
+  | DirectX 12 | 268 MiB | 340 MiB | 101 MiB |
+
+  Working set là RAM đang chiếm; private bytes là bộ nhớ đã xin. Ghi chú của 1.0.0 và 1.1.0 ghi 154/228 MiB (Vulkan) và 243/376 MiB (DirectX 12): các số đó đo bộ vẽ không có cửa sổ.
 
 - **Trợ năng:** 1.0.0 chưa có, trình đọc màn hình không đọc được ứng dụng Pavo. Từ 1.1 có trên Windows, nhưng chưa có người nghe thử: mới chạy với Narrator bằng script, chưa thử NVDA.
 - **Web và di động là thử nghiệm.** Web chỉ chạy qua `platform::run_on_canvas`; mới thử trong Edge và mở một lần trong Chrome, trên một máy Windows. Android mới chạy trên một điện thoại. iOS và macOS chưa chạy lần nào.

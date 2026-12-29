@@ -20,6 +20,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.1" }
 - The public API documentation of all three crates is now in English. A few strings inside code examples are still Vietnamese.
 - Sentences that did not match the code were corrected. The main ones: `TextSystem::load_font` can return `Error::Budget`; measuring text with an invalid font size gives 0, also for empty text; a window size that is negative or not finite is an error of `Application::run`; and with a high contrast theme on Windows the system mode is reported as light.
 - The messages of the test harness of `pavo-ui` and the SDK are in English too.
+- **The idle memory figures published with 1.0.0 and 1.1.0 were wrong**: they were measured without a window. With a real window at 1080p on an RTX 5060, an idle application holds 216 MiB of graphics memory with Vulkan and 268 MiB with DirectX 12, and its working set is 134 MiB and 101 MiB. The code did not change.
 
 ### Known limits
 

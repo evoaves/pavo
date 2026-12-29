@@ -14,6 +14,7 @@ Bug fixes, documentation and tests only. Nothing in the API of the SDK is new or
 - The documentation of pavo-engine that the SDK shows for its re-exported types is now in English.
 - The messages of the test harness when a test goes wrong are now in English.
 - The fix of the tray icon is in pavo-engine only; the SDK does not offer the tray icon yet.
+- The idle memory figures of 1.0.0 were measured without a window. They are corrected below.
 
 ## 1.1.0
 
@@ -221,8 +222,8 @@ The main limits that come from pavo-engine and pavo-ui. The full lists are in th
   NVIDIA GPU. On Linux it never opened a window on a real display, and macOS was never run.
 - **Memory grows by about 4 MiB an hour** when an application draws 60 frames a second without a pause, on Windows with
   Vulkan and NVIDIA. The driver is the likely cause. `WGPU_BACKEND=dx12` may avoid it.
-- **An idle window holds much memory**: 228 MiB for the process with Vulkan and 376 MiB with DirectX 12, measured by the
-  engine at 1080p on one machine.
+- **An idle window holds much memory**: at 1080p on one machine with an RTX 5060, 216 MiB of graphics memory with Vulkan
+  and 268 MiB with DirectX 12, and a working set of 134 MiB and 101 MiB. (Corrected in 1.1.1.)
 - Losing the GPU can leak memory. After `PlatformEvent::GpuUnavailable` the user may have to start the application again. In
   rare cases the graphics library can still end the process.
 - A window draws every frame in full, even when little changed.
