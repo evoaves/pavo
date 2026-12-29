@@ -2,11 +2,14 @@
 //! `winit`/`wgpu`. Đồng hồ và `Instant` nằm ở module lá `crate::time` (ADR 0018 QĐ-2) để `profile`, mà runtime
 //! dùng, cũng lấy được mà không tạo vòng phụ thuộc.
 
+pub(crate) mod accessibility;
 pub mod clipboard;
 #[cfg(test)]
 pub(crate) mod conformance;
 pub mod context;
 pub mod event;
+#[cfg(feature = "file-dialog")]
+pub mod file_dialog;
 pub mod frame;
 pub(crate) mod gpu_recovery;
 pub mod input;

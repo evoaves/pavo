@@ -6,9 +6,9 @@
 //! [`Primitive::Rect`] (bo góc, viền), [`Primitive::Text`], [`Primitive::Viewport`],
 //! [`Primitive::Clip`] (nhóm clip hình chữ nhật hoặc chữ nhật bo góc, lồng nhau), [`Primitive::Segment`] (nhóm lệnh có
 //! khoá, dùng lại được giữa các khung; vẽ y như nội dung đặt tại chỗ) và [`Primitive::Path`] (path tô hay nét, màu
-//! đặc hay gradient; xem [`PathPrimitive`]). Glyph màu bitmap (emoji CBDT, sbix) và COLR
-//! (v0, v1) được vẽ bằng atlas RGBA; glyph SVG KHÔNG vẽ được (không vẽ, được đếm trong
-//! `Diagnostics::glyphs_unsupported`). Hình chữ nhật tô được gradient tuyến tính/xuyên tâm
+//! đặc hay gradient; xem [`PathPrimitive`]). Glyph màu bitmap (emoji CBDT, sbix), COLR
+//! (v0, v1) và SVG được vẽ bằng atlas RGBA; glyph SVG có thứ engine không vẽ được (chữ, ảnh, bộ lọc...) để trống và được
+//! đếm trong `Diagnostics::glyphs_unsupported`. Hình chữ nhật tô được gradient tuyến tính/xuyên tâm
 //! ([`RectPrimitive::with_paint`]) và mang một bóng ngoài, một bóng trong giải tích
 //! ([`RectPrimitive::with_shadow`], [`RectPrimitive::with_inner_shadow`]). CHƯA hỗ trợ: ảnh/texture của ứng
 //! dụng, gradient cho chữ hay viền, bóng cho chữ hay path, clip theo
@@ -442,7 +442,7 @@ impl PathPrimitive {
 /// KHÔNG được vẽ (đoạn chữ sau khi cache đầy bị bỏ nguyên khối); khung kế tiếp xoá cache và được vẽ
 /// lại. Riêng chữ có mức phóng ([`TextPrimitive::with_zoom`]) không bị bỏ nguyên khối: glyph thiếu ảnh nét được vẽ bằng ảnh
 /// cỡ khác, kéo giãn, nếu có. Việc bị bỏ không gây panic mà được đếm trong [`crate::Diagnostics`]
-/// (`glyphs_dropped`, `texts_skipped`, `glyphs_unsupported` cho glyph không vẽ được, vd. SVG hay lớn hơn atlas): ứng dụng PHẢI chủ động
+/// (`glyphs_dropped`, `texts_skipped`, `glyphs_unsupported` cho glyph không vẽ được, vd. SVG có bộ lọc hay lớn hơn atlas): ứng dụng PHẢI chủ động
 /// đọc qua `ResourceStats::diagnostics`, lấy từ `OffscreenRenderer::resource_stats` (offscreen trả thêm `Error`) hay
 /// `Context::resource_stats` (cửa sổ và headless, ảnh chụp lúc bắt đầu sự kiện). Cỡ chữ không hợp lệ (NaN, vô cực,
 /// <= 0) không vẽ gì; lớn hơn

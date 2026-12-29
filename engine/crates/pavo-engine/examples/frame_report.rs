@@ -210,7 +210,7 @@ fn parse_args() -> Result<Args, String> {
 }
 
 fn style() -> TextStyle {
-    TextStyle::new(FONT_DP).family(FontFamily::Monospace)
+    TextStyle::new(FONT_DP).with_family(FontFamily::Monospace)
 }
 
 /// Hệ thống chữ với font nhúng (kết quả không phụ thuộc font của máy).

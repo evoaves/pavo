@@ -2,8 +2,11 @@
 //! với đường cong là phép đi dọc đường bằng dây cung rất mịn, không dùng chung mã với phép cắt.
 
 use super::dash::MAX_DASHES;
+use super::work::{stroke_front_units, weights};
 use super::*;
 use crate::display_list::{PathPrimitive, RectPrimitive};
+use crate::error::Error;
+use crate::geometry::Point;
 
 const TOLERANCE: f32 = 0.05;
 const JOINS: [LineJoin; 3] = [LineJoin::Miter, LineJoin::Round, LineJoin::Bevel];

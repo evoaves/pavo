@@ -3,9 +3,9 @@
 use super::super::context::Gpu;
 use super::super::scope::with_frame_scopes;
 use super::super::targets::book::{FramePins, TargetDesc, TargetKind};
-use super::super::textures::{Fault, FaultPoint, MAX_PENDING_UPLOAD_BYTES, arm_fault};
 use super::super::unpremultiply::{frame_with, rgba_bytes, surface_stand_in};
 use super::super::window_texture_tests::{image, window, window_for};
+use super::super::{Fault, FaultPoint, MAX_PENDING_UPLOAD_BYTES, arm_fault};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -13,7 +13,7 @@ use super::Emulated;
 use crate::display_list::{DisplayList, ViewportPrimitive};
 use crate::error::Error;
 use crate::geometry::{Color, Point, Rect, Size};
-use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle};
+use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
 use crate::graphics::texture::{TextureFailure, TextureHandle, TextureStatus};
 use crate::offscreen::scene3d_tests::{scene3d, small_scene};
@@ -367,9 +367,10 @@ fn the_answer_of_the_browser_wakes_the_loop() {
         count.fetch_add(1, Ordering::Relaxed);
     }));
     let web = Emulated::start();
-    let creations: [fn(&mut Gpu); 2] = [
+    let creations: [fn(&mut Gpu); 3] = [
         |gpu| assert!(gpu.create_texture(&image(4, TEXEL)).is_ok()),
         |gpu| assert!(mesh(gpu).is_ok()),
+        |gpu| assert!(group(gpu).is_ok()),
     ];
     for create in creations {
         let before = woken.load(Ordering::Relaxed);
@@ -393,13 +394,20 @@ fn a_resource_destroyed_before_the_answer_reports_nothing() {
     gpu.update_texture(texture, (0, 0), &image(1, TEXEL))
         .unwrap();
     let old = mesh(&mut gpu).unwrap();
+    let kept_group = group(&mut gpu).unwrap();
+    let old_group = group(&mut gpu).unwrap();
     turn(&mut gpu);
+    gpu.destroy_quads(old_group).unwrap();
     gpu.destroy_texture(texture).unwrap();
     gpu.destroy_mesh(old).unwrap();
     web.answer();
     assert_eq!(turn(&mut gpu), [(kept, TextureStatus::Ready)]);
     assert_eq!(gpu.mesh_status(kept_mesh), Ok(MeshStatus::Ready));
     assert!(matches!(gpu.mesh_status(old), Err(Error::InvalidHandle(_))));
+    let status = gpu.quad_group_status(kept_group);
+    assert_eq!(status, Ok(QuadGroupStatus::Ready));
+    let status = gpu.quad_group_status(old_group);
+    assert!(matches!(status, Err(Error::InvalidHandle(_))));
 }
 
 /// Device mất thì không chờ trình duyệt trả lời nữa.
@@ -409,8 +417,12 @@ fn a_lost_device_ends_the_wait_for_an_answer() {
     let Some(mut gpu) = window() else { return };
     let _web = Emulated::start();
     let texture = gpu.create_texture(&image(4, TEXEL)).unwrap();
+    let group = group(&mut gpu).unwrap();
     assert_eq!(turn(&mut gpu), []);
     gpu.textures.simulate_device_lost();
     let lost = TextureStatus::Failed(TextureFailure::DeviceLost);
     assert_eq!(turn(&mut gpu), [(texture, lost)]);
+    let status = gpu.quad_group_status(group);
+    assert!(matches!(status, Err(Error::DeviceLost(_))), "{status:?}");
+    assert_eq!(gpu.destroy_quads(group), Ok(()));
 }

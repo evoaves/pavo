@@ -137,7 +137,7 @@ def doc_summary(lines):
 # Mục lục theo nhóm chức năng (thứ tự đọc: từ ứng dụng xuống GPU). Module không có trong bảng vào nhóm UNGROUPED;
 # test `RealTree` giữ bảng khớp cây thật (không module chưa xếp, không tên thừa).
 MODULE_GROUPS = (
-    ("Ứng dụng, vòng lặp và nền tảng", ("runtime", "platform", "headless", "time")),
+    ("Ứng dụng, vòng lặp và nền tảng", ("runtime", "platform", "headless", "time", "accessibility")),
     ("Mô tả cảnh (dữ liệu thuần, theo dp)", ("display_list", "geometry", "graphics", "text", "text_index")),
     ("Vẽ (GPU, offscreen, damage phía CPU)", ("gpu", "offscreen", "damage")),
     ("Tài nguyên, bộ nhớ và chẩn đoán", ("resource", "memory", "profile", "error")),
@@ -151,7 +151,7 @@ UNGROUPED = "Chưa xếp nhóm"
 FILE_GROUPS = {
     "gpu": (
         ("Ngữ cảnh thiết bị, khoá vòng đời, error scope", ("context", "backend", "lock", "scope")),
-        ("Bề mặt cửa sổ và kết quả khung", ("surface", "service", "recovery", "release", "frame", "unpremultiply")),
+        ("Bề mặt cửa sổ và kết quả khung", ("surface", "see_through", "service", "recovery", "release", "frame", "unpremultiply")),
         ("Dựng một khung: instance, lượt vẽ, clip, kích thước đích", ("draw", "batch", "instance", "image", "clip", "target")),
         ("Kế hoạch khung (`FramePlan`)", ("plan",)),
         ("Pipeline", ("pipeline", "pipeline_tests")),
@@ -164,7 +164,7 @@ FILE_GROUPS = {
             "targets", "samples", "format_tests", "window_msaa_tests", "msaa_probe_tests",
             "tests/common/scissor_probe.rs",
         )),
-        ("Render target bền vững `R`, vẽ một phần và phép nhận chỗ", ("retained", "partial", "scene_output", "scene_reads", "window_scene_tests", "admit")),
+        ("Render target bền vững `R`, vẽ một phần và phép nhận chỗ", ("retained", "partial", "scene_output", "scene_reads", "present_damage", "window_scene_tests", "admit")),
         ("Lớp (thuần CPU, chưa nối vào bộ vẽ)", (
             "effect_budget", "layer_bounds", "layer_decide", "layer_plan_tests", "retry",
         )),
@@ -172,7 +172,7 @@ FILE_GROUPS = {
             "backdrop_pass", "backdrop_plan", "blur_plan", "compose", "effect_bounds", "effect_draw", "effect_passes", "effect_plan",
             "srgb_probe_tests",
         )),
-        ("Texture của ứng dụng, lấy lại byte giữa các kho", ("textures", "reclaim", "web")),
+        ("Texture của ứng dụng, lấy lại byte giữa các kho", ("textures", "store", "progress", "fault", "reclaim", "web")),
         ("Đo thời gian GPU", ("timer", "frame_timer")),
         ("Mô hình và phép đo chỉ cho test", ("damage_tests", "frame_fault", "growth_tests", "limits_probe", "pool_harness", "submit_index_tests", "window_fault_tests", "window_recovery_tests", "window_texture_tests", "service_tests")),
     ),

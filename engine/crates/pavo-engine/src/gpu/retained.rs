@@ -23,14 +23,21 @@ pub(crate) mod policy;
 #[cfg(test)]
 mod tests;
 
+use std::time::Duration;
+
 use crate::memory::{CacheDesc, CacheError, CacheKind, CacheLink, MemoryLedger};
 use crate::profile::{DirectReason, SceneTargetState};
 use crate::time::Instant;
 
-use super::effect_budget::{T_RETRY_MAX, T_RETRY_MIN};
 use super::targets::TargetPool;
 use super::targets::book::{Ensured, FramePins, TargetFormat};
 use policy::{Decision, FrameOutcome, SceneBudget, SceneCounters, SceneEvent, SceneMachine};
+
+/// `T_RETRY(1)` (ADR 0015 QĐ-15): khoảng chờ ngắn nhất trước một lần thử lại; nhân đôi sau mỗi lần thất bại.
+pub(crate) const T_RETRY_MIN: Duration = Duration::from_millis(500);
+
+/// Trần của `T_RETRY(n)`.
+pub(crate) const T_RETRY_MAX: Duration = Duration::from_secs(8);
 
 /// Tên cache của `R` trong sổ cái bộ nhớ (bản thể 0, loại `GpuLayer`).
 pub(crate) const SCENE_TARGET_NAME: &str = "pavo.scene_target";

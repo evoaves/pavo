@@ -368,7 +368,7 @@ impl Probe {
             Point::new(12.0, 340.0),
             shown,
             color,
-            TextStyle::new(18.0).wrapped(796.0),
+            TextStyle::new(18.0).with_max_width(796.0),
         ));
         list
     }

@@ -40,7 +40,7 @@ fn draw_path_cpu_bench() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(60);
     let cols = 200;
-    let style = TextStyle::new(14.0).family(FontFamily::Monospace);
+    let style = TextStyle::new(14.0).with_family(FontFamily::Monospace);
     let font = include_bytes!("../../tests/fonts/BeVietnamPro-Regular.ttf").to_vec();
     println!(
         "| scale | chế độ | kịch bản | primitive/khung | shape khung đầu | ms/khung trung vị | ms/khung p95 | shape/khung trung vị | shape/khung max |"
@@ -127,7 +127,7 @@ fn memory_case(run: &str, scenario: Scenario) {
         "performance" => MemoryProfile::Performance,
         _ => MemoryProfile::Balanced,
     };
-    let style = TextStyle::new(14.0).family(FontFamily::Monospace);
+    let style = TextStyle::new(14.0).with_family(FontFamily::Monospace);
     let font = include_bytes!("../../tests/fonts/BeVietnamPro-Regular.ttf").to_vec();
     let mut ledger = MemoryLedger::with_profile(profile);
     let mut system = TextSystem::with_font_data(font).unwrap();

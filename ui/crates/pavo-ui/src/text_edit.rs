@@ -407,6 +407,11 @@ impl TextEditState {
         self.caret
     }
 
+    /// Neo của vùng chọn (byte); bằng con trỏ khi không chọn gì.
+    pub(crate) fn anchor(&self) -> usize {
+        self.anchor
+    }
+
     /// Experimental: the selection in bytes; empty (`caret..caret`) when nothing is selected.
     pub fn selection(&self) -> Range<usize> {
         self.anchor.min(self.caret)..self.anchor.max(self.caret)
@@ -754,6 +759,22 @@ impl TextEditState {
         } else {
             word_right(&self.text, self.caret, self.multiline)
         }
+    }
+
+    /// Đầu các từ trong vùng `range` (byte của chữ người dùng thấy, [`TextEditState::shown`]), tăng dần: những chỗ Ctrl+→ dừng, và
+    /// đầu vùng khi nó không phải khoảng trắng. Có thể có chỗ nằm giữa một grapheme. Ô che: cả chuỗi là một từ.
+    pub(crate) fn word_starts(&self, range: Range<usize>) -> Vec<usize> {
+        if self.masked {
+            return if range.is_empty() {
+                Vec::new()
+            } else {
+                vec![0]
+            };
+        }
+        text_index::words(&self.text[range.clone()])
+            .filter(|(_, word)| !is_blank(word))
+            .map(|(at, _)| range.start + at)
+            .collect()
     }
 
     /// Ranh giới grapheme liền kề `from` theo hướng cho trước; đứng yên ở hai đầu.

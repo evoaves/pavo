@@ -23,7 +23,7 @@
 //! QĐ-10).
 //!
 //! # Hằng tạm
-//! [`T_PARTIAL_PCT`], [`N_LARGE_STREAK`], [`K_SCENE`], [`RETRY_AFTER_FRAMES`] là số TẠM, chưa đo: benchmark
+//! [`T_PARTIAL_PCT`], [`N_LARGE_STREAK`], [`MAX_UNUSED_SEEDS`], [`MAX_MISSED_FRAMES`], [`K_SCENE`], [`RETRY_AFTER_FRAMES`] là số TẠM, chưa đo: benchmark
 //! chốt `T_partial`, `N` bằng bench (QĐ-9.2) và thời gian chờ sau lỗi cấp `R`, đo `K_SCENE` khi có
 //! backdrop (ADR 0015 QĐ-9). Chỉ có hiệu lực khi cờ bật. Theo ADR
 //! 0017 QĐ-9.2 (ghi chú target `R`), chúng là tham số NỘI BỘ: giữ `pub(crate)`, không đưa vào `OffscreenConfig`
@@ -45,6 +45,16 @@ pub(crate) const T_PARTIAL_PCT: u64 = 25;
 /// `N` tạm: số khung damage lớn liên tiếp để đi đường D (khung không có backdrop). Giữa lưới {1, 2, 4, 8}
 /// của QĐ-9.2; chưa đo.
 pub(crate) const N_LARGE_STREAK: u32 = 4;
+
+/// Số lần gieo `R` (đường F) liên tiếp mà không khung nào sau đó đi P hay C: tới mức này thì ngừng gieo. Một lần dùng tiết kiệm
+/// ít nhất 0,65 khung và một lần chép tốn khoảng 0,1 khung (số đã đo), nên một lần dùng bù được ngần này lần gieo. Nhờ vậy
+/// lần chép của F không lặp lại mãi khi không ai dùng `R`: chuỗi khung lớn xen khung nhỏ, lớp chính nhiều mẫu, hay khung luôn
+/// có hình bị bỏ.
+pub(crate) const MAX_UNUSED_SEEDS: u32 = 6;
+
+/// Khi đã ngừng gieo: gieo lại sau ngần này khung đáng ra đã dùng được `R` nếu khung ngay trước nó được gieo. Bắt đầu từ 1, gấp
+/// đôi sau mỗi đợt gieo lại, tới trần này; một khung P hay C đặt lại về 1.
+pub(crate) const MAX_MISSED_FRAMES: u32 = 64;
 
 /// `K_SCENE` (ADR 0015 QĐ-9): `R` còn được muốn trong ngần này khung sau pass đọc cảnh gần nhất. Đề xuất,
 /// chưa đo. Khi cờ tắt còn hạn [`T_SCENE`], mốc nào đến trước thì áp dụng.
@@ -266,6 +276,14 @@ pub(crate) struct SceneMachine {
     since_scene_read: Option<u32>,
     /// `chuỗi_lớn` của QĐ-9.2.
     streak: u32,
+    /// Số lần gieo `R` liên tiếp chưa khung nào dùng ([`MAX_UNUSED_SEEDS`]). Khung có pass đọc cảnh tự dùng `R` nên không tính.
+    unused_seeds: u32,
+    /// Từ lúc ngừng gieo: số khung đáng ra đã dùng được `R`, và số khung như vậy cần có để gieo lại ([`MAX_MISSED_FRAMES`]).
+    missed: u32,
+    missed_needed: u32,
+    /// Số mẫu của khung trước, nếu nội dung của nó đã (hay đáng ra đã, khi ngừng gieo) nằm trong `R` mà không lỗi, không thiếu
+    /// hình.
+    seedable: Option<u32>,
     counters: SceneCounters,
     /// `R` được cấp trong lần thử đang chạy (lỗi scope của lần thử là lỗi cấp `R`).
     fresh: bool,
@@ -304,6 +322,10 @@ impl SceneMachine {
             scene_denied: false,
             since_scene_read: None,
             streak: 0,
+            unused_seeds: 0,
+            missed: 0,
+            missed_needed: 1,
+            seedable: None,
             counters: SceneCounters::default(),
             fresh: false,
             retry_in: 0,
@@ -502,6 +524,43 @@ impl SceneMachine {
     /// Chọn đường cho khung đang chạy (QĐ-9.2). Có thể cấp `R` (qua `budget`, trạng thái thành Cũ: có
     /// texture, chưa có nội dung) rồi trả F.
     pub(crate) fn select(&mut self, input: FrameInput, budget: &mut impl SceneBudget) -> Decision {
+        let decision = self.choose(input, budget);
+        match decision.path {
+            RenderPath::RetainedFull if !self.scene_reads => self.unused_seeds += 1,
+            RenderPath::RetainedPartial | RenderPath::RetainedCopyOnly => {
+                self.forget_unused_seeds()
+            }
+            _ => {}
+        }
+        decision
+    }
+
+    /// `R` vừa được dùng, hoặc cờ tắt: đếm lại từ đầu.
+    fn forget_unused_seeds(&mut self) {
+        (self.unused_seeds, self.missed, self.missed_needed) = (0, 0, 1);
+    }
+
+    /// Gieo `R` ở khung này có còn đáng không, sau các lần gieo chưa ai dùng. `missed`: khung này đáng ra đã dùng được `R` nếu
+    /// khung trước được gieo.
+    fn seed_pays(&mut self, missed: bool) -> bool {
+        #[cfg(test)]
+        if mutated(Mutation::SeedForever) || NEVER_LARGE.with(std::cell::Cell::get) {
+            return true;
+        }
+        if self.unused_seeds < MAX_UNUSED_SEEDS {
+            return true;
+        }
+        self.missed += u32::from(missed);
+        if self.missed < self.missed_needed {
+            return false;
+        }
+        (self.unused_seeds, self.missed) = (0, 0);
+        self.missed_needed = (self.missed_needed * 2).min(MAX_MISSED_FRAMES);
+        true
+    }
+
+    /// Phần chọn của [`SceneMachine::select`].
+    fn choose(&mut self, input: FrameInput, budget: &mut impl SceneBudget) -> Decision {
         let b = self.scene_reads;
         // Device mất: damage rendering coi như tắt cho bộ vẽ này (không chuỗi, không cấp `R`).
         if self.blocked_by_lost_device() {
@@ -511,6 +570,7 @@ impl SceneMachine {
             return self.direct(DirectReason::NoBudget);
         }
         if !self.enabled && !b {
+            self.forget_unused_seeds();
             return self.direct(DirectReason::Disabled);
         }
         // Khung có tấm và khung ngay sau nó: đổi gì cũng là toàn khung, vì damage chưa tính vùng nền mà tấm đọc.
@@ -536,8 +596,21 @@ impl SceneMachine {
         let backdrop_direct = mutated(Mutation::BackdropTakesDirect);
         #[cfg(not(test))]
         let backdrop_direct = false;
+        // Khung này đi P hay C được nếu `R` Hợp lệ và cùng số mẫu.
+        let reusable = !large
+            && if damage.empty() {
+                input.caps.copy_only
+            } else {
+                input.caps.partial && input.samples <= 1
+            };
         if self.streak >= N_LARGE_STREAK && (!b || backdrop_direct) {
             return self.direct(DirectReason::LargeDamageStreak);
+        }
+        let current = self.state == SceneState::Valid && self.content_samples == input.samples;
+        let resized = self.state == SceneState::Absent && self.resizing;
+        let missed = reusable && !self.resizing && self.seedable == Some(input.samples);
+        if !b && !resized && !(reusable && current) && !self.seed_pays(missed) {
+            return self.direct(DirectReason::UnusedTarget);
         }
         if self.state == SceneState::Absent {
             #[cfg(test)]
@@ -692,6 +765,9 @@ impl SceneMachine {
 
     /// Cuối khung: cập nhật trạng thái theo đường đã đi và kết cục. `samples`: số mẫu của pass lớp chính đã encode.
     pub(crate) fn finish(&mut self, decision: Decision, outcome: FrameOutcome, samples: u32) {
+        let seedable = decision.copy || decision.reason == Some(DirectReason::UnusedTarget);
+        let whole = !outcome.scope_error && !outcome.dropped;
+        self.seedable = (seedable && whole).then_some(samples);
         if decision.path == RenderPath::RetainedFull {
             self.counters.seeds += 1;
         }
@@ -731,7 +807,7 @@ impl SceneMachine {
 
 #[cfg(test)]
 thread_local! {
-    /// Bỏ ngưỡng `T_partial` và chuỗi `N` (chỉ cho phép đo ngưỡng: đo P và F ở mọi mức damage).
+    /// Bỏ ngưỡng `T_partial`, chuỗi `N` và luật gieo phí (chỉ cho phép đo ngưỡng: đo P và F ở mọi mức damage).
     pub(crate) static NEVER_LARGE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -762,6 +838,8 @@ pub(crate) enum Mutation {
     NoRetryAfterEvict,
     /// `chuỗi_lớn` không về 0 khi damage nhỏ.
     StreakNeverResets,
+    /// Gieo `R` mãi dù không khung nào dùng nó.
+    SeedForever,
     /// Dùng lại nội dung `R` vẽ ở số mẫu khác số mẫu của khung.
     ReuseAcrossSamples,
     /// Mất device không bỏ `R`.

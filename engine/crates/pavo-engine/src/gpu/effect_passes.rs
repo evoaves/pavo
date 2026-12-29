@@ -99,6 +99,7 @@ pub(crate) fn push_effect_passes(
                     effect: *effect,
                     divisor: d,
                     uniform_slot: *next_slot,
+                    root: None,
                 }),
                 group: PassGroup::Effect,
             });

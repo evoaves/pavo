@@ -7,11 +7,11 @@
 > 3. Windows cần `unsafe`. Nó chỉ được nằm trong **một tệp**, trình biên dịch và CI cùng canh. Mọi nơi khác vẫn cấm.
 > 4. Không còn ngoại lệ giấy phép Unlicense.
 > 5. API công khai ở QĐ-6. Sau cờ `tray`, **tắt mặc định**.
-> 6. **Chưa ai thấy icon trên khay thật**, và mã theo bản này chưa viết.
+> 6. Mã theo bản này đã có. Mới kiểm tay phần cơ bản trên Windows; **chưa chạy trên khay Linux thật** (`docs/CHECK-TRAY.md`).
 
-- **Trạng thái:** Đề xuất
+- **Trạng thái:** Chấp nhận, API Experimental
 - **Ngày:** 2026-12-27
-- **Đã quyết:** tự viết phần khay, và cho dùng `unsafe` cho việc đó. Cách làm dưới đây là đề xuất.
+- **Kiểm tay:** các bước W1–W15 và L1–L6 ở `docs/CHECK-TRAY.md`.
 - **Thay bản đề xuất trước** của chính ADR này (dùng `tray-icon`, `winmsg-executor`, `ksni`), chưa từng được chấp nhận. Mã theo bản trước (dưới đây gọi là "bản dùng thư viện") không nằm trong repo này.
 - **Liên quan:** ADR 0007 (giấy phép; văn bản không có trong repo này), ADR 0016 QĐ-9 (clipboard: đã loại cách tự viết Win32, và ghi rằng nới `unsafe` cần ADR
   riêng; đây là ADR đó, **chỉ cho khay**), ADR 0018 (web), ADR 0021 (trợ năng: cùng lý do không lộ kiểu của crate ngoài).
@@ -106,7 +106,7 @@
 - **Menu:** mở ở góc trên trái của icon, lấy từ `Shell_NotifyIconGetRect`; không lấy được thì ở con trỏ chuột (`GetCursorPos`). Cả hai là pixel vật lý nhờ chế độ trên, đưa thẳng cho
   `TrackPopupMenu`, không nhân chia tỷ lệ. Canh `TPM_LEFTALIGN | TPM_BOTTOMALIGN`, như `tray-icon`.
 
-**Kiểm tay phải thêm:**
+**Kiểm tay phải thêm** (W13, W14, W15):
 
 - W5 ở 150 % và 200 %, trong tiến trình không cửa sổ và không khai DPI: chữ trong menu nét, menu nằm cạnh icon. Có hai màn hình khác tỷ lệ thì thử cả hai;
 - W10 với ứng dụng chạy quyền quản trị;
@@ -320,7 +320,7 @@ Bước 2 và 3 độc lập nhau. `CONTRIBUTING.md` mục 3 đổi cùng bướ
 
 | Rủi ro | Mức | Cách giảm |
 |---|---|---|
-| **Chưa kiểm được trên khay thật.** CI Windows chỉ chứng minh lời gọi thành công, CI Linux chỉ có desktop giả. Không ai biết icon có hiện, menu có đóng đúng | **Cao** | Kiểm tay (các bước W1–W12, L1–L6) **trước khi merge**. Kết quả có thể buộc sửa ADR này |
+| **Chưa kiểm đủ trên khay thật.** CI Windows chỉ chứng minh lời gọi thành công, CI Linux chỉ có desktop giả. Mới kiểm tay phần cơ bản trên Windows | **Cao** | Làm nốt các bước còn nợ ở `docs/CHECK-TRAY.md`. Kết quả có thể buộc sửa ADR này |
 | Lỗi bộ nhớ trong `win32.rs` | Trung bình | S1–S9, một tệp nhỏ, soát riêng |
 | Mất các mẹo mà thư viện đã tích luỹ. Ví dụ `ksni` gửi hai lần một tín hiệu vì lỗi của thư viện menu bên KDE | Trung bình | Đọc lại mã `tray-icon` và `ksni` khi viết, lập danh sách mẹo và ghi rõ giữ hay bỏ cái nào. Mẹo vừa nêu là cho menu con, bản này không có |
 | Desktop Linux khác nhau về cách bấm và đọc menu | Trung bình | Giữ `tray_dbus.rs` xanh, kiểm tay KDE và GNOME |
@@ -333,16 +333,21 @@ Bước 2 và 3 độc lập nhau. `CONTRIBUTING.md` mục 3 đổi cùng bướ
 - Công cụ đếm `unsafe` chạy trên ứng dụng sẽ thấy engine không còn là 0.
 - API Experimental: từ 1.0, thay đổi không tương thích chờ bản 2.0.
 
-**Chưa kiểm, phải kiểm khi làm:**
+**Chưa kiểm:**
 
-- mọi hành vi Win32 ở QĐ-1, gồm `TPM_RETURNCMD`, `WM_QUIT` khi menu đang mở, và bàn phím trên icon. Các luật về `WM_CLOSE`, bộ lọc quyền, Explorer và DPI dựa trên hiểu biết về
-  Win32 và mã `tray-icon` 0.29.0, chưa chạy thử;
-- tắt bus thật thì `Connection::closed()` có xong không, và mất bao lâu;
-- mã do macro `proxy` của `zbus` sinh có qua được `forbid(unsafe_code)` không. Macro `interface` thì có: `tests/tray_dbus.rs` của bản dùng thư viện dùng nó dưới luật hiện tại;
-- đọc tín hiệu D-Bus mà không thêm lại `futures-util`;
+- với Explorer thật: khởi động lại, vắng mặt lúc mở ứng dụng, bộ lọc quyền; menu ở 150 % và 200 %; bàn phím trên icon;
+- mọi thứ trên KDE và GNOME thật;
 - máy Windows của CI có Explorer hay không.
+
+**Trả lời khi viết mã:**
+
+- Tắt bus thật thì `Connection::closed()` xong ngay sau khi `dbus-daemon` thoát.
+- Không cần macro `proxy` của `zbus`: dùng thẳng kiểu `zbus::Proxy`. Macro `interface` qua được `forbid(unsafe_code)`.
+- Đọc tín hiệu cần trait `Stream` của `futures-core`. Để phụ thuộc trực tiếp chỉ là `windows-sys` và `zbus`, mã lấy trait đó qua `zbus::export`, module
+  mà mã do macro của `zbus` sinh ra cũng dùng. `zbus` không coi module này là API công khai: bản `zbus` sau bỏ nó thì phải khai `futures-core`, gói đã có sẵn
+  trong cây phụ thuộc.
+- `WM_DESTROY` có thể tới ngay bên trong `GetMessageW`, và lời gọi đó không trả về khi hàng thông điệp trống. Vì vậy hàm xử lý gửi thêm `WM_NULL` cho luồng khay.
 
 ## 6. Còn mở
 
-- Văn bản này, nhất là QĐ-3 (đổi `forbid` thành `deny`, `unsafe` trong một tệp): chưa quyết.
 - Lệnh ẩn/hiện cửa sổ, để làm "ẩn xuống khay" trong một tiến trình: chưa quyết.

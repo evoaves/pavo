@@ -7,6 +7,7 @@
 //! use pavo_ui::engine::scheduler::MAX_TIMERS;
 //! ```
 
+pub mod accessibility;
 pub mod app;
 pub mod callback;
 #[doc(hidden)]

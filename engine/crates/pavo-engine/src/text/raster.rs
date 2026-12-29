@@ -1,8 +1,8 @@
-//! Glyph đã dàn và rasterize glyph (swash; COLR v1 ở `colr.rs`).
+//! Glyph đã dàn và rasterize glyph (swash; COLR v1 ở `colr.rs`, SVG ở `svg.rs`).
 
 use cosmic_text::{CacheKey, CacheKeyFlags, fontdb};
 
-use super::{TextSystem, color, colr};
+use super::{TextSystem, color, colr, svg};
 use crate::geometry::Color;
 
 /// Một glyph đã dàn: vị trí bút (pixel vật lý, so với gốc hộp chữ).
@@ -17,16 +17,16 @@ pub(crate) struct PlacedGlyph {
 
 /// Lề của [`TextSystem::glyph_is_far`] tính theo cỡ chữ, cộng thêm vào hộp bao mà font khai: phòng font khai thiếu, trục
 /// biến thiên và bitmap lớn hơn nét.
-const FAR_EMS: f32 = 4.0;
+pub(super) const FAR_EMS: f32 = 4.0;
 
 /// Lề thêm (pixel) cho phần lẻ của vị trí bút, làm tròn ảnh và khử răng cưa.
-const FAR_PX: f32 = 2.0;
+pub(super) const FAR_PX: f32 = 2.0;
 
 /// Tầm của một font (em): xa nhất mà ảnh glyph vươn ra khỏi vị trí bút theo mỗi chiều.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Reach {
-    x: f32,
-    y: f32,
+    pub(super) x: f32,
+    pub(super) y: f32,
 }
 
 /// Tầm của font hỏi gần nhất trong một đoạn chữ; `None` bên trong: font không cho biết.
@@ -34,7 +34,7 @@ pub(crate) type LastReach = Option<(fontdb::ID, Option<Reach>)>;
 
 /// Tầm theo hộp bao mọi glyph của bảng `head`. Chiều ngang lấy gấp đôi, vì trục độ đậm làm glyph rộng ra theo tỉ lệ và có
 /// chữ ghép rộng hàng chục em, cộng một phần tư chiều dọc cho nghiêng giả (tan 14° < 1/4).
-fn font_box_reach(head: &[u8]) -> Option<Reach> {
+pub(super) fn font_box_reach(head: &[u8]) -> Option<Reach> {
     let em = color::u16_at(head, 18).filter(|em| *em > 0)?;
     let edge = |at| Some(color::u16_at(head, at)?.cast_signed().unsigned_abs());
     let ems = |low, high| Some(f32::from(edge(low)?.max(edge(high)?)) / f32::from(em));
@@ -52,7 +52,7 @@ pub(crate) struct GlyphBitmap {
     pub(crate) left: i32,
     /// Lệch dọc từ đường cơ sở lên cạnh trên ảnh.
     pub(crate) top: i32,
-    /// Vẽ bằng CPU từ paint COLR v1: đắt hơn nhiều so với giải mã bitmap, nên đáng giữ lại khi atlas đầy.
+    /// Vẽ bằng CPU từ paint COLR v1 hay tài liệu SVG: đắt hơn nhiều so với giải mã bitmap, nên đáng giữ lại khi atlas đầy.
     pub(crate) painted: bool,
     pub(crate) data: Vec<u8>,
 }
@@ -60,10 +60,11 @@ pub(crate) struct GlyphBitmap {
 /// Kết quả rasterize một glyph.
 pub(crate) enum Raster {
     Mask(GlyphBitmap),
-    /// Glyph màu dạng bitmap (CBDT, sbix) hoặc COLR (v0, v1): RGBA8 đã nhân alpha.
+    /// Glyph màu dạng bitmap (CBDT, sbix), COLR (v0, v1) hoặc SVG: RGBA8 đã nhân alpha.
     Color(GlyphBitmap),
     Empty,
-    /// Glyph màu không vẽ được (SVG, COLR v1 hỏng hoặc vượt trần, nội dung lạ), hoặc glyph ghép lồng nhau quá giới hạn
+    /// Glyph màu không vẽ được (COLR v1 hay SVG hỏng, vượt trần, SVG có thứ engine không vẽ, nội dung lạ), hoặc glyph ghép
+    /// lồng nhau quá giới hạn
     /// (`nesting.rs`): không vẽ, phải được đếm.
     Unsupported,
 }
@@ -121,39 +122,40 @@ impl TextSystem {
         reach
     }
 
-    /// Glyph `key` thuộc định dạng màu mà swash không vẽ được (COLR v1, SVG): vẽ COLR v1, báo
-    /// `Unsupported` cho SVG. `None` với glyph khác. Với hai định dạng này swash trả hình đơn sắc của glyph
+    /// Glyph `key` thuộc định dạng màu mà swash không vẽ được (COLR v1, SVG): tự vẽ, hoặc báo
+    /// `Unsupported`. `None` với glyph khác. Với hai định dạng này swash trả hình đơn sắc của glyph
     /// nền (hoặc rỗng) mà KHÔNG báo lỗi, nên phải tự đọc bảng.
     fn rasterize_beyond_swash(&mut self, key: CacheKey) -> Option<Raster> {
         let index = self.fonts.db().face(key.font_id)?.index;
         let font = self.fonts.get_font(key.font_id, key.font_weight)?;
         let (data, offset) = (font.data(), font.as_swash().offset as usize);
         let table = |tag: &[u8; 4]| color::table(data, offset, tag);
-        if table(b"COLR").is_some_and(|t| color::colr_v1_has_glyph(t, key.glyph_id)) {
-            // Cùng cỡ, độ lệch và góc nghiêng giả mà cosmic-text đưa cho swash.
-            let placement = colr::Placement {
-                size: f32::from_bits(key.font_size_bits),
-                weight: key.font_weight.0,
-                offset: (key.x_bin.as_float(), key.y_bin.as_float()),
-                skew: if key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
-                    14.0_f32.to_radians().tan()
-                } else {
-                    0.0
-                },
-            };
+        // Cùng cỡ, độ lệch và góc nghiêng giả mà cosmic-text đưa cho swash.
+        let placement = colr::Placement {
+            size: f32::from_bits(key.font_size_bits),
+            weight: key.font_weight.0,
+            offset: (key.x_bin.as_float(), key.y_bin.as_float()),
+            skew: if key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
+                14.0_f32.to_radians().tan()
+            } else {
+                0.0
+            },
+        };
+        let painted = if table(b"COLR").is_some_and(|t| color::colr_v1_has_glyph(t, key.glyph_id)) {
             #[cfg(test)]
             {
                 self.colr_rendered += 1;
             }
-            return Some(match colr::render(data, index, key.glyph_id, &placement) {
-                Some(bitmap) if bitmap.data.is_empty() => Raster::Empty,
-                Some(bitmap) => Raster::Color(bitmap),
-                None => Raster::Unsupported,
-            });
-        }
-        table(b"SVG ")
-            .is_some_and(|t| color::svg_has_glyph(t, key.glyph_id))
-            .then_some(Raster::Unsupported)
+            colr::render(data, index, key.glyph_id, &placement)
+        } else {
+            let document = color::svg_document(table(b"SVG ")?, key.glyph_id)?;
+            svg::render(data, index, key.glyph_id, document, &placement)
+        };
+        Some(match painted {
+            Some(bitmap) if bitmap.data.is_empty() => Raster::Empty,
+            Some(bitmap) => Raster::Color(bitmap),
+            None => Raster::Unsupported,
+        })
     }
 
     /// Rasterize một glyph: ảnh mặt nạ, ảnh màu RGBA, rỗng (khoảng trắng...), hoặc glyph màu mà

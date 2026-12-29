@@ -27,6 +27,20 @@ pub enum WindowFrame {
     Custom,
 }
 
+/// Material that Windows 11 draws behind the window, asked for with
+/// [`WindowConfig::with_material`](crate::platform::WindowConfig::with_material). **Experimental.**
+///
+/// `#[non_exhaustive]`: outside this crate a `match` needs a `_` arm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum WindowMaterial {
+    /// A faint tint of the desktop wallpaper, for the background of a main window.
+    Mica,
+    /// Frosted glass that shows what is behind the window, for windows that stay open for a short time. Text on it is harder to
+    /// read than on [`Mica`](WindowMaterial::Mica).
+    Acrylic,
+}
+
 /// Chế độ sáng hay tối mà người dùng đặt cho hệ điều hành, đọc bằng
 /// [`Context::system_theme`](crate::platform::Context::system_theme). **Experimental.**
 ///

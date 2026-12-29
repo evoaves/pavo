@@ -1,7 +1,7 @@
 //! Error scope đồng bộ quanh MỘT khung: gom lỗi hết bộ nhớ và lỗi validation của mọi lệnh GPU chạy trong
 //! closure (cấu hình lại bề mặt, lấy texture, cấp phát, vẽ), để báo đúng khung thay vì chỉ in ra stderr.
 //!
-//! Tạo và cập nhật texture, tạo lưới dùng [`with_op_scopes`]: mỗi thao tác một cặp scope, trên web thì kết quả tới sau.
+//! Tạo và cập nhật texture, tạo và ghi nhóm tứ giác, tạo lưới dùng [`with_op_scopes`]: mỗi thao tác một cặp scope, trên web thì kết quả tới sau.
 
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -33,7 +33,7 @@ impl ScopeErrors {
 ///
 /// Trên web không chặn luồng để chờ kết quả được: `f` chạy không có scope và `ScopeErrors` luôn sạch. Lỗi của `f` tới sau
 /// qua callback lỗi của device (`GpuHealth`) và được tính vào khung kế tiếp (`surface::late_errors`). Quy lỗi về đúng
-/// khung là việc của khung web bất đồng bộ (ADR 0018 QĐ-9). Nhóm tứ giác còn dùng hàm này nên lỗi của nó trên web cũng tới như vậy.
+/// khung là việc của khung web bất đồng bộ (ADR 0018 QĐ-9).
 pub(crate) fn with_frame_scopes<T>(
     device: &wgpu::Device,
     f: impl FnOnce() -> T,

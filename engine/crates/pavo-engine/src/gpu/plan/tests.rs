@@ -767,6 +767,7 @@ fn validate_rejects_mismatched_depth() {
         effect: StepPx::Blur { sigma: 1.0 },
         divisor: 1,
         uniform_slot: 0,
+        root: None,
     });
     let mut fx = Fx::new();
     let mut plan = depth_case(&mut fx, good, 1);
@@ -1663,7 +1664,12 @@ fn reference(plan: &FramePlan, env: &PlanEnv<'_>) -> Result<Lifetimes, PlanError
                 .all(|&flag| !t.usage.contains(flag)),
             _ => false,
         };
-        if is_draw && (!t.usage.contains(ATT) || t.format != env.surface.format || !pipeline_fits) {
+        // Target mờ nửa số thực: chỉ pass hiệu ứng, 1 mẫu.
+        let format_fits = t.format == env.surface.format
+            || (t.format == TargetFormat::Rgba16Float
+                && t.samples == 1
+                && matches!(p.work, PassWork::Effect(_)));
+        if is_draw && (!t.usage.contains(ATT) || !format_fits || !pipeline_fits) {
             return fail(PlanErrorKind::AttachmentMismatch);
         }
         // K13 (thao tác): vẽ vào target nhiều mẫu thì xoá, bỏ, resolve; đoạn tiếp nối nạp, đoạn chưa cuối lưu, và attachment
@@ -2879,6 +2885,7 @@ fn plan_validate_effect_ping_pong() {
             effect: StepPx::Blur { sigma: 1.0 },
             divisor: 1,
             uniform_slot: slot,
+            root: None,
         }),
         group: PassGroup::Effect,
         ..draw(target, Load::Clear([0.0; 4]), vec![source])
@@ -2895,6 +2902,59 @@ fn plan_validate_effect_ping_pong() {
     assert_eq!(lifetimes.peak_bytes(), 2 * VP.bytes());
     plan.passes[2].reads = vec![cur];
     assert_eq!(fx.check(&plan), err(PlanErrorKind::ReadWriteSame, 2));
+}
+
+/// K7: target mờ của `Backdrop` là `Rgba16Float` ở mọi định dạng đích, nên pass hiệu ứng được ghi nó; pass vẽ thì không (pipeline
+/// vẽ chỉ có định dạng đích), và pass hiệu ứng không được ghi định dạng khác hay nhiều mẫu.
+#[test]
+fn only_effect_passes_write_half_float_targets() {
+    let blur = PassWork::Effect(EffectPass {
+        kind: EffectPassKind::H,
+        effect: StepPx::Blur { sigma: 1.0 },
+        divisor: 1,
+        uniform_slot: 0,
+        root: None,
+    });
+    let check = |format, samples, work| {
+        let mut fx = Fx::new();
+        let mut plan = FramePlan::new();
+        let usage = if samples == 1 {
+            ATT.union(SAMPLED)
+        } else {
+            ATT
+        };
+        let target = fx.declare(
+            &mut plan,
+            TargetDesc {
+                format,
+                ..desc((8, 4), samples, usage)
+            },
+        );
+        plan.push(PassDesc {
+            work,
+            ..draw(target, Load::Clear([0.0; 4]), vec![])
+        });
+        plan.push(draw(TargetRef::Surface, Load::Clear(BG), vec![target]));
+        let got = fx.check(&plan).map(|_| ());
+        let env = PlanEnv {
+            surface: fx.surface,
+            scene_valid: fx.scene_valid,
+            pool: &fx.book,
+            pins: &fx.pins,
+        };
+        assert_eq!(got, reference(&plan, &env).map(|_| ()));
+        got
+    };
+    let half = TargetFormat::Rgba16Float;
+    let mismatch = Err(PlanError {
+        kind: PlanErrorKind::AttachmentMismatch,
+        pass: Some(0),
+    });
+    assert_eq!(check(half, 1, blur), Ok(()));
+    assert_eq!(check(FMT, 1, blur), Ok(()));
+    assert_eq!(check(half, 1, PassWork::Draw(LayerIndex(0))), mismatch);
+    assert_eq!(check(WIDE, 1, blur), mismatch);
+    assert!(check(half, 4, blur).is_err());
 }
 
 /// Pass hiệu ứng là render pass: `validate` áp đúng các luật của pass vẽ. Đổi mọi pass `Draw` của kế hoạch tuỳ ý thành
@@ -2919,6 +2979,7 @@ fn effect_passes_follow_the_draw_rules() {
                     effect: StepPx::Blur { sigma: 1.0 },
                     divisor: 1,
                     uniform_slot: 0,
+                    root: None,
                 });
             }
         }

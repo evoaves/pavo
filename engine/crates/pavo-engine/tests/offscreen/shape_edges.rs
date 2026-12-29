@@ -357,6 +357,13 @@ fn a_nearly_empty_rect_neither_cuts_nor_shows_its_shadows() {
     let _watchdog = common::watchdog!();
     let Some(mut r) = renderer(true) else { return };
     let thin = 1.0 / 4096.0;
+    // Bóng phủ `1 − 1/4096`; card này cắt alpha về `f16` còn `1 − 1/2048`, nên nền trắng góp 1,6 mã thay vì 0,8. Cộng 0,8 mã
+    // của chính hình là 2,4 (kênh đỏ), qua hai lần làm tròn thành 3.
+    let limit = if r.adapter_name() == crate::RADV_POLARIS {
+        3
+    } else {
+        2
+    };
     let mut failures = Vec::new();
     for (w, h) in [(thin, 20.0), (20.0, thin), (thin, thin)] {
         let empty = |v: f32| if v < 1.0 { 0.0 } else { v };
@@ -379,7 +386,7 @@ fn a_nearly_empty_rect_neither_cuts_nor_shows_its_shadows() {
             let got = draw(&mut r, &one(shape), 1.0);
             let wrong = wrong_pixels(&got, |x, y, p| {
                 let w = want.pixel(x, y);
-                p.iter().zip(w).all(|(a, b)| a.abs_diff(b) <= 2)
+                p.iter().zip(w).all(|(a, b)| a.abs_diff(b) <= limit)
             });
             if let Some((n, first)) = wrong {
                 failures.push(format!(

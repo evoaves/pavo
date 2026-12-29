@@ -156,6 +156,8 @@ impl Gpu {
             partial: _,
             // Giữ: pipeline blit `R` lên bề mặt và số lần đưa `R` ra (đều đổi sau phần dựng).
             scene_output: _,
+            // Giữ: vùng đã vẽ lại (đặt sau phần dựng).
+            redrawn: _,
             // Giữ: pipeline 3D và bản ghi của test. Ô 3D đã nhận chỗ ở lần dựng bị bỏ được dùng lại (`LayerBuild::spare_cells`).
             scene3d: _,
             #[cfg(test)]

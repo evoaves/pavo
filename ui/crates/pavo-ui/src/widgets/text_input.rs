@@ -567,6 +567,19 @@ pub(crate) struct TextFrame {
     caret_visible: bool,
 }
 
+/// Một dòng đã vẽ như trình đọc màn hình cần.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct ReadLine {
+    /// Mọi ranh giới grapheme (byte của chữ đã vẽ), kể cả đầu và cuối dòng.
+    pub(crate) bytes: Vec<usize>,
+    /// Hoành độ của từng ranh giới, tính từ đầu dòng.
+    pub(crate) xs: Vec<f32>,
+    pub(crate) origin: Point,
+    pub(crate) height: f32,
+    /// Ngay sau dòng là `\n`.
+    pub(crate) hard: bool,
+}
+
 /// Vùng mà vùng IME phải nằm trong. **Chính sách**: `region` (clip của tổ tiên, không có thì vùng nội dung của ô) giao
 /// cửa sổ; vùng IME không bao giờ ra ngoài cửa sổ, và khi có clip thì nằm trong clip. Hai hình rời nhau (ô còn viền
 /// trong cửa sổ nhưng vùng nội dung nằm ngoài, mọi hướng) thì không có điểm nào thoả cả hai; khi đó cửa sổ thắng: kết
@@ -580,6 +593,22 @@ impl TextFrame {
     /// Chuỗi hiển thị đã vẽ ở khung này (chuỗi có preedit chèn vào; rỗng khi đang hiện chữ gợi ý): chữ của bảng `stops`.
     fn painted(&self) -> &str {
         if self.placeholder { "" } else { &self.shown }
+    }
+
+    /// Chữ mà trình đọc màn hình đọc: chữ đã vẽ, không gồm chữ gợi ý.
+    pub(crate) fn read_text(&self) -> &str {
+        self.painted()
+    }
+
+    /// Dòng duy nhất của ô, cho trình đọc màn hình.
+    pub(crate) fn read_line(&self) -> ReadLine {
+        ReadLine {
+            bytes: self.stops.bytes().to_vec(),
+            xs: self.stops.xs().to_vec(),
+            origin: self.origin,
+            height: line_height(&self.style),
+            hard: false,
+        }
     }
 
     /// Tập đích hợp lệ của hit-test ở khung này: `(hoành độ, byte của chuỗi đã chốt lúc vẽ)`, hai dãy cùng độ dài, không
@@ -896,6 +925,8 @@ pub(crate) enum TextEvent {
     Press { at: Point, extend: bool },
     /// Kéo (rê khi ô đang giữ pointer capture).
     Drag { at: Point },
+    /// Trình đọc màn hình đặt vùng chọn: neo và con trỏ (byte của chuỗi thật; quá cuối thì là cuối).
+    Select { anchor: usize, caret: usize },
     /// Lần đọc lại đã xác nhận chuỗi của một lần cắt ([`ClipboardRequest::Cut`]) có trong clipboard: xoá vùng chọn. Chỉ
     /// `UiApp::confirm_cut` tạo nó, khi câu trả lời khớp và vùng chọn chưa đổi.
     CutAccepted,
@@ -985,6 +1016,18 @@ impl<Msg> Response<Msg> {
     }
 }
 
+/// Đặt neo của vùng chọn, trả lệnh đặt con trỏ ([`TextEvent::Select`]).
+pub(crate) fn select(edit: &mut TextEditState, anchor: usize, caret: usize) -> EditCommand {
+    edit.apply(EditCommand::SetCaret {
+        byte: anchor,
+        select: false,
+    });
+    EditCommand::SetCaret {
+        byte: caret,
+        select: true,
+    }
+}
+
 /// Không kèm Ctrl/Alt/Logo.
 fn is_plain(modifiers: Modifiers) -> bool {
     !modifiers.ctrl && !modifiers.alt && !modifiers.logo
@@ -1062,6 +1105,7 @@ pub(crate) fn respond<Msg: Clone>(
             }
             _ => None,
         },
+        TextEvent::Select { anchor, caret } => Some(select(&mut edit, anchor, caret)),
     };
     let Some(command) = command else {
         return Response::nothing();

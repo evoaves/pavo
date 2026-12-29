@@ -21,7 +21,7 @@ mod tests;
 const GRID_PX: i64 = blur_plan::MAX_DIVISOR as i64;
 
 /// Cỡ `EffectParams` (byte) theo luật bố trí uniform của WGSL.
-pub(crate) const EFFECT_PARAMS_SIZE: u64 = 624;
+pub(crate) const EFFECT_PARAMS_SIZE: u64 = 656;
 
 /// Một bước của chuỗi hiệu dụng, ở pixel vật lý.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -164,7 +164,6 @@ pub(crate) struct EffectPlan {
     /// Byte target (`C` và `EffectTransient`) và byte uniform.
     pub(crate) demand: Demand,
     /// `effect_passes`; bộ vẽ đếm pass đã encode, chỉ test đọc trường này.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) passes: u32,
     /// `effects_degraded`: tổng số nấc thật đã hạ.
     pub(crate) degraded: u32,
@@ -182,7 +181,6 @@ pub(crate) enum EffectOutcome {
         /// `T` vượt giới hạn cạnh của device: tất định, không phải thiếu ngân sách (không thử lại).
         too_large: bool,
         /// `effects_skipped`: `1 + n`; bộ vẽ đếm ở `Gpu::layer_fallback`, chỉ test đọc trường này.
-        #[cfg_attr(not(test), allow(dead_code))]
         skipped: u32,
     },
 }

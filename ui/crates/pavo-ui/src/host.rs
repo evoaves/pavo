@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use crate::engine::accessibility::AccessTree;
 use crate::engine::clipboard::ClipboardError;
 use crate::engine::display_list::DisplayList;
 use crate::engine::geometry::{Rect, Size};
@@ -204,6 +205,21 @@ pub trait UiHost {
     fn diagnostics(&self) -> Diagnostics {
         Diagnostics::default()
     }
+    /// Experimental: Whether a screen reader (or another assistive technology) reads the window, like the engine's
+    /// `Context::accessibility_active`. While it is `false`, `UiApp` builds no tree. Default `false`. A host that wraps
+    /// another one must forward this method and [`UiHost::set_accessibility_tree`].
+    fn accessibility_active(&self) -> bool {
+        false
+    }
+    /// Experimental: Replaces the tree that the screen reader sees, like the engine's
+    /// `Context::set_accessibility_tree`. Default: drops it.
+    ///
+    /// # Errors
+    /// If the tree breaks a rule of [`AccessTree`]; the previous tree stays.
+    fn set_accessibility_tree(&mut self, tree: AccessTree) -> Result<(), Error> {
+        let _ = tree;
+        Ok(())
+    }
 }
 
 /// Lỗi của các hàm texture mặc định của [`UiHost`].
@@ -296,6 +312,12 @@ impl UiHost for Context<'_> {
     }
     fn diagnostics(&self) -> Diagnostics {
         Context::resource_stats(self).diagnostics
+    }
+    fn accessibility_active(&self) -> bool {
+        Context::accessibility_active(self)
+    }
+    fn set_accessibility_tree(&mut self, tree: AccessTree) -> Result<(), Error> {
+        Context::set_accessibility_tree(self, tree)
     }
 }
 

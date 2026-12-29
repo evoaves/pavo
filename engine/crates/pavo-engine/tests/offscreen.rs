@@ -34,6 +34,8 @@ use pavo_engine::offscreen::{Image, OffscreenConfig, OffscreenRenderer};
 use pavo_engine::profile::{FrameAttemptOutcome, FrameStats, ProfileLevel};
 use pavo_engine::text::{TextStyle, TextSystem};
 
+/// Card thật có giới hạn làm tròn riêng trong các test dưới đây; số đo ở `gpu::srgb_probe_tests`. Card khác giữ giới hạn chung.
+const RADV_POLARIS: &str = "AMD Radeon RX 580 Series (RADV POLARIS10)";
 const BACKGROUND: Color = Color::rgb(0.1, 0.1, 0.1);
 /// 0.1 sRGB * 255 = 25.5 → 26 (làm tròn) hoặc 25 tuỳ bộ xử lý.
 const BACKGROUND_RGB: [u8; 3] = [26, 26, 26];

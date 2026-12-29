@@ -1,13 +1,15 @@
 //! Phần nới của tứ giác ở 1 mẫu (`margin_reaches` của `quads.wgsl`): bản hẹp cho ảnh giống từng byte với bản rộng dùng ở 4 mẫu,
-//! và vẽ ít fragment hơn. Cả pipeline có cạnh riêng.
+//! và vẽ ít fragment hơn. Cả pipeline có cạnh riêng. Cùng bộ dựng cảnh: alpha của hình đục đúng bằng 1.
 
 use super::super::compose::kit_tests::{Image, over};
 use super::super::pipeline_tests::software_device;
+use super::super::srgb_probe_tests::half_value;
 use super::*;
 use crate::damage::model::Rng;
 
 const SRGB: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 const UNORM: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+const HALF: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 const SIDE: u32 = 64;
 
 /// Camera của một lượt: góc, px mỗi đơn vị bản đồ, tâm trên đích, cỡ đích.
@@ -22,6 +24,8 @@ struct View {
     outline: f64,
     /// Cỡ nhỏ nhất của mỗi cạnh (px); 0: tắt.
     min_size: f64,
+    /// Chu kỳ (px) và phần nét của viền; chu kỳ 0: nét liền.
+    dash: [f64; 2],
 }
 
 /// `v` quay theo `angle`.
@@ -88,6 +92,8 @@ impl Scene {
             view.outline,
             view.min_size / 2.0,
             1.0,
+            view.dash[0],
+            view.dash[1],
         ]
         .map(|v| v as f32);
         let mut bytes = Vec::new();
@@ -239,6 +245,7 @@ fn the_single_sample_margin_changes_no_byte() {
                     // Một phần ba lượt có viền, một phần ba có cỡ nhỏ nhất.
                     outline: if round % 3 == 1 { 1.3 } else { 0.0 },
                     min_size: if round % 3 == 2 { 4.7 } else { 0.0 },
+                    dash: [0.0, 1.0],
                 };
                 let quads: Vec<_> = (0..40)
                     .map(|_| quad_on_target(&mut rng, view, low, high))
@@ -288,6 +295,7 @@ fn the_single_sample_margin_draws_fewer_fragments() {
         seamless: false,
         outline: 0.0,
         min_size: 0.0,
+        dash: [0.0, 1.0],
     };
     let root = Image::new((1920, 1080), |_, _| [0; 4]);
     for rotation in [0.0, 0.3] {
@@ -324,4 +332,140 @@ fn the_single_sample_margin_draws_fewer_fragments() {
             "xoay {rotation}: {old} trước, {new} sau"
         );
     }
+}
+
+/// Alpha mà pipeline ghi ở mỗi pixel, trên đích `Rgba16Float` trong suốt cỡ `SIDE`. Đích này cắt về 0 khi ghi (đo ở
+/// `srgb_probe_tests`), nên alpha hụt một ulp `f32` cũng thành số nhỏ hơn 1.
+fn half_alpha(
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
+    scene: &Scene,
+    pipeline: &wgpu::RenderPipeline,
+) -> Vec<f64> {
+    let size = wgpu::Extent3d {
+        width: SIDE,
+        height: SIDE,
+        depth_or_array_layers: 1,
+    };
+    let target = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("quad alpha test"),
+        size,
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: HALF,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    // 8 byte mỗi pixel: hàng 64 px là 512 byte, bội của 256.
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("quad alpha test readback"),
+        size: u64::from(8 * SIDE * SIDE),
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("quad alpha test"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            ..Default::default()
+        });
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &scene.camera, &[0]);
+        scene.group.draw(&mut pass);
+    }
+    encoder.copy_texture_to_buffer(
+        target.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(8 * SIDE),
+                rows_per_image: Some(SIDE),
+            },
+        },
+        size,
+    );
+    queue.submit([encoder.finish()]);
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+    device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .expect("poll");
+    let bytes = readback.slice(..).get_mapped_range().expect("mapped");
+    let texels = bytes.as_chunks::<8>().0;
+    texels
+        .iter()
+        .map(|t| half_value(u16::from_le_bytes([t[6], t[7]])))
+        .collect()
+}
+
+/// Một hình đục che trọn pixel thì alpha đúng bằng 1, kể cả ở viền và nét đứt: hụt một ulp là nền lọt qua. Card AMD cắt giá trị
+/// của lần vẽ có trộn về `f16`, nên một ulp đó thành `2^-11` của nền: nền trắng dưới hình đen ra mã 2.
+#[test]
+fn an_opaque_quad_writes_an_alpha_of_exactly_one() {
+    let _gpu = crate::gpu::test_gpu();
+    let Some((device, queue)) = software_device() else {
+        return;
+    };
+    let gpu = (&device, &queue);
+    let cameras = camera_layout(&device);
+    let quad = Quad::new([0.0, 0.0], [44.0, 40.0], Color::BLACK);
+    let mut wrong = Vec::new();
+    for edged in [false, true] {
+        let pipeline = create_quad_group_pipeline(&device, HALF, &cameras, 1, None, edged);
+        for turn in [0.0, 0.13, 0.5, -1.1] {
+            for seamless in [false, true] {
+                for dash in [[0.0, 1.0], [5.0, 0.6], [3.7, 0.3]] {
+                    let view = View {
+                        turn,
+                        scale: 1.0,
+                        screen: [32.3, 31.6],
+                        size: [SIDE; 2],
+                        seamless,
+                        outline: 2.7,
+                        min_size: 0.0,
+                        dash,
+                    };
+                    // Nhóm có cạnh riêng cần mọi cạnh có viền: hình thứ 15 của `Scene::new`; các hình trước nó có cỡ 0.
+                    let mut quads = vec![Quad::new([0.0; 2], [0.0; 2], Color::BLACK); 15];
+                    quads.push(quad);
+                    let alpha = half_alpha(gpu, &Scene::new(gpu, &quads, view), &pipeline);
+                    let covered = |i: usize| {
+                        let at = [i % SIDE as usize, i / SIDE as usize];
+                        let from = [0, 1].map(|a| at[a] as f64 + 0.5 - view.screen[a]);
+                        let local = turned(from, -turn);
+                        // Cả ô pixel nằm trong hình ở mọi góc.
+                        local[0].abs() < 22.0 - 0.8 && local[1].abs() < 20.0 - 0.8
+                    };
+                    let low: Vec<_> = (0..alpha.len())
+                        .filter(|&i| covered(i) && alpha[i] != 1.0)
+                        .collect();
+                    if let Some(&i) = low.first() {
+                        wrong.push(format!(
+                            "cạnh riêng {edged}, xoay {turn}, không khe {seamless}, nét {dash:?}: {} pixel, alpha {}",
+                            low.len(),
+                            alpha[i]
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} cảnh hụt alpha: {wrong:#?}",
+        wrong.len()
+    );
 }

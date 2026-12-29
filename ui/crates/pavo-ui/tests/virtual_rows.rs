@@ -484,8 +484,9 @@ impl Ui for Beside {
     }
 }
 
-/// Khung cuộn dựng hàng mới không chép phần cây ngoài danh sách. Mỗi lần layout dựng một chỉ mục input, và chỉ mục giữ một bản
-/// của thông điệp mỗi nút: đó là mọi lần chép được phép.
+/// Khung cuộn dựng hàng mới không chép phần cây ngoài danh sách. Chỉ mục input giữ một bản của thông điệp mỗi nút, và đó là mọi
+/// lần chép được phép: hàng cao cố định thì chỉ vùng cuộn của danh sách được lập chỉ mục lại; danh sách đo chiều cao hàng thì
+/// mỗi lượt layout lập chỉ mục cả cây.
 #[test]
 fn building_rows_by_scrolling_does_not_copy_the_rest_of_the_tree() {
     // Ước lượng cao hơn hàng thật nhiều lần: khung phải dựng thêm hàng sau khi đo.
@@ -506,9 +507,14 @@ fn building_rows_by_scrolling_does_not_copy_the_rest_of_the_tree() {
             assert_eq!(stats.view_calls, 0, "{height:?}, bước {step}: chỉ cuộn");
             assert!(stats.applies > 0, "{height:?}, bước {step}: phải dựng hàng");
             applies = applies.max(stats.applies);
+            let indexed = match height {
+                // Khung đầu vừa ghi vị trí so với cuối của vùng cuộn chứa các nút, nên vùng đó được tính lại một lần.
+                RowHeight::Fixed(_) => usize::from(step == 0),
+                _ => stats.layout_passes as usize,
+            };
             assert_eq!(
                 copies.load(Ordering::Relaxed),
-                BUTTONS * stats.layout_passes as usize,
+                BUTTONS * indexed,
                 "{height:?}, bước {step}: {stats:?}"
             );
         }

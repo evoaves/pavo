@@ -334,7 +334,16 @@ fn render_settles_the_frame_after_its_scopes() {
 
 /// Mã ngoài test của `source`, bỏ chú thích và mọi khoảng trắng.
 fn compact(source: &str) -> String {
-    super::non_test_lines(source)
+    compact_lines(&super::non_test_lines(source))
+}
+
+/// [`compact`] của vòng lặp cửa sổ, nằm ở nhiều tệp của `platform`.
+fn compact_window_loop() -> String {
+    compact_lines(&super::window_loop_lines())
+}
+
+fn compact_lines(lines: &[&str]) -> String {
+    lines
         .iter()
         .flat_map(|line| {
             line.split("//")
@@ -366,7 +375,7 @@ fn the_window_wires_begin_errors_and_device_loss() {
     assert!(merged.is_some() && merged < failed, "lỗi của begin_attempt");
     assert_eq!(render.matches("self.loss.note(").count(), 2);
 
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let create = body(&platform, "fncreate(", "fnfit_engine_caches(");
     assert!(create.contains("renderer.on_device_lost(move||proxy.device_lost());"));
     assert!(platform.contains("resume||(!occluded&&renderer.has_deferred_paths())"));
@@ -380,7 +389,7 @@ fn the_window_wires_begin_errors_and_device_loss() {
 /// thử thêm khi cửa sổ được focus hay hiện lại.
 #[test]
 fn the_window_loop_drives_gpu_recovery() {
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let user = body(&platform, "MessageHostforWindowHost", "fnearliest(");
     let sleep = body(&platform, "fnabout_to_wait(", "fnwindow_event(");
     for (name, code, call) in [
@@ -404,7 +413,7 @@ fn the_window_loop_drives_gpu_recovery() {
     assert!(sleep.contains("self.next_gpu_attempt()"), "ngủ của winit");
     let alarm = body(&platform, "fnarm_alarm(", "fnnext_gpu_attempt(");
     assert!(alarm.contains("self.next_gpu_attempt()"), "chuông");
-    let window = body(&platform, "fnwindow_event(", "fnime_event(");
+    let window = body(&platform, "fnwindow_event(", "pub(super)fnime_event(");
     assert!(window.contains("gfx.gpu.renderer().map(|_|PlatformEvent::RedrawRequested)"));
     assert_eq!(window.matches("self.nudge_gpu();").count(), 3);
 }
@@ -413,7 +422,7 @@ fn the_window_loop_drives_gpu_recovery() {
 /// hai cách ngủ (chuông: `LoopState::alarm_deadline`), và tới hạn thì xin khung.
 #[test]
 fn the_window_loop_schedules_a_refused_frame() {
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let dispatch = body(&platform, "fndispatch_event(", "fndrain_proxy(");
     let told =
         dispatch.find("lettold=self.loop_state.frame_refused(renderer.refused(),attempt_outcome,");
@@ -430,7 +439,7 @@ fn the_window_loop_schedules_a_refused_frame() {
 /// thì xoá mất khoảng nghỉ của chính khung đó), và nghe cỡ mới của cửa sổ.
 #[test]
 fn the_window_loop_hears_what_ends_a_pause() {
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let dispatch = body(&platform, "fndispatch_event(", "fndrain_proxy(");
     let heard = dispatch.find("self.loop_state.app_released(&commands);");
     let drawn = dispatch.find("renderer.render(");
@@ -454,7 +463,7 @@ fn the_window_loop_hears_what_ends_a_pause() {
 fn the_window_asks_for_a_path_frame_before_the_attempt_ends() {
     let surface = compact(include_str!("surface.rs"));
     assert!(surface.contains("path_frame_due(&self.gpu,self.surface_stalled())"));
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let dispatch = body(&platform, "fndispatch_event(", "fndrain_proxy(");
     let asked = dispatch.find("||renderer.wants_path_frame()");
     let ended = dispatch.find("renderer.end_attempt()");
@@ -468,7 +477,7 @@ fn the_window_asks_for_a_path_frame_before_the_attempt_ends() {
 /// lại thì lời xin mới bị coi là đã phục vụ.
 #[test]
 fn the_loop_hears_about_the_attempt_before_new_requests() {
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let dispatch = body(&platform, "fndispatch_event(", "fndrain_proxy(");
     let attempted = dispatch.find("self.loop_state.frame_attempted(attempt_outcome);");
     let applied = dispatch.find("self.loop_state.apply(");
@@ -482,7 +491,7 @@ fn the_loop_hears_about_the_attempt_before_new_requests() {
 /// (`Runner::request_frame`), không xin thẳng winit.
 #[test]
 fn timer_and_proxy_frames_wait_for_a_visible_window() {
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let drain = body(&platform, "fndrain_proxy(", "fnfire_due_timers(");
     let timers = body(&platform, "fnfire_due_timers(", "fnrequest_frame(");
     for (name, code) in [("drain_proxy", drain), ("fire_due_timers", timers)] {
@@ -495,7 +504,7 @@ fn timer_and_proxy_frames_wait_for_a_visible_window() {
 /// thức phải xử lý hẹn đến hạn, và sau mỗi callback chuông được đặt lại theo hẹn mới nhất; lúc winit tự ngủ tới hẹn thì tắt.
 #[test]
 fn timers_are_served_while_windows_runs_its_own_loop() {
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     // Thứ tự trong `serve_message` có test hành vi ở `platform`; ở đây chỉ kiểm cửa sổ thật có nối vào nó.
     let user = body(&platform, "fnuser_event(", "fnnew_events(");
     assert!(
@@ -519,7 +528,7 @@ fn timers_are_served_while_windows_runs_its_own_loop() {
     );
     let sleep = body(&platform, "fnabout_to_wait(", "fnwindow_event(");
     assert!(sleep.contains("self.alarm.set(None);"), "about_to_wait");
-    let window = body(&platform, "fnwindow_event(", "fnime_event(");
+    let window = body(&platform, "fnwindow_event(", "pub(super)fnime_event(");
     assert!(
         window.ends_with("self.arm_alarm(event_loop.exiting());}}"),
         "window_event"
@@ -530,7 +539,7 @@ fn timers_are_served_while_windows_runs_its_own_loop() {
 /// chỉ web nối callback GPU xong vào `Proxy`. Hành vi của các hàm này có test ở `platform/maintenance`.
 #[test]
 fn the_window_loop_schedules_idle_maintenance() {
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let new_events = body(&platform, "fnnew_events(", "fnabout_to_wait(");
     let at = |code: &str, call: &str| code.find(call).unwrap_or_else(|| panic!("thiếu {call}"));
     assert!(
@@ -560,7 +569,7 @@ fn the_window_loop_schedules_idle_maintenance() {
 /// phát đi qua `finish_turn` (thoát thì rời vòng lặp riêng của Windows; menu sắp mở thì chuông được đặt).
 #[test]
 fn the_window_loop_drives_the_system_menu() {
-    let platform = compact(include_str!("../platform/mod.rs"));
+    let platform = compact_window_loop();
     let run = body(&platform, "fnrun_on(", "structWinitWaker");
     let steps = [
         "menu.hook(&mutbuilder);",

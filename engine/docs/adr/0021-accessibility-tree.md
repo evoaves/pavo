@@ -452,3 +452,34 @@ Trên các nền này `accessibility_active()` là `false`: không lỗi, chỉ 
 | Lộ kiểu AccessKit ở API công khai | Mỗi lần AccessKit đổi bản `0.x` là phá API của engine |
 | Gửi cây ở mỗi khung | Đứng yên vẫn tốn; cửa sổ thu nhỏ không có khung nào nên cây sẽ cũ |
 | Gửi từng phần thay đổi | Hai bên dễ lệch nhau, mà cây lệch là sập (F1, F10). Để dành khi số đo đòi |
+
+## 10. Kết quả bản thử và những chỗ làm khác bản thiết kế (2026-12-28)
+
+Bản thử A0 đạt phần tự động: cây và hành động qua UI Automation, 25 giây đổi cây liên tục không panic, tệp chạy tăng 431,5 KiB, gắn bộ nối 3,4 ms p95. Người dùng đã nghe Narrator sơ bộ và đạt. Chưa thử NVDA.
+
+**Đã rõ sau bản thử:**
+
+| Mục | Kết quả |
+|---|---|
+| F10 | Panic trong lúc đưa cây không sập ngay: tiến trình hỏng sống tiếp và chết ở thông điệp focus kế tiếp. Kiểm cây trước khi giao vẫn là bắt buộc |
+| F13 | "Chọn" trên mục danh sách gửi yêu cầu nhấn **kể cả khi node không khai**. Vì vậy phải kiểm hành động nhận được với những gì node đã khai |
+| Mục 8, mở cửa sổ thất bại giữa chừng | `run` trả lỗi, không panic |
+| `word_starts` là `u8` | Một đoạn chữ dài tối đa 255 ký tự; dòng dài thành nhiều đoạn nối nhau. Không phải 256: vị trí cuối đoạn cũng bị ép về `u8` |
+| Đoạn chữ rỗng | Chỉ hợp lệ khi là đoạn duy nhất của ô. Nằm cạnh đoạn khác thì AccessKit panic, hoặc lặp đủ số bước mà chương trình ngoài xin trong khi giữ khoá đọc cây. Dòng cuối trống vì vậy có một `\n` giả, không nằm trong giá trị của ô |
+| Gốc đổi giữa hai cây | Được: engine báo gốc mới và giao lại cả gốc cũ |
+
+**Lỗi đang mở của AccessKit mà mã phải tránh** (số là số báo lỗi ở kho AccessKit): thanh chia luôn chỉ đọc (866); đọc thừa "unselected" khi vùng chọn bị xoá cùng lúc với đổi focus (920); sự kiện focus tới lúc luồng đang thoát làm tiến trình dừng (930), nên bộ nối được thả trước cửa sổ; `IValueProvider::SetValue` dừng tiến trình nếu chương trình ngoài gửi chuỗi UTF-16 hỏng (đọc mã, không sửa được từ phía này).
+
+**Làm khác bản thiết kế:**
+
+- `AccessAction::SetSelection` và dữ liệu đoạn chữ vào ngay A1, không đợi A4, để mọi dữ liệu qua một phép kiểm.
+- `Splitter` đổi thành vai trò thanh trượt của AccessKit, vì lỗi 866. Trình đọc nói "thanh trượt" cho vạch chia.
+- `List` và `ListItem` đổi thành `ListBox` và `ListBoxOption`: cùng loại điều khiển UIA, và danh sách có thêm mục đang chọn.
+- Thêm trần: sâu 256 tầng, 255 ký tự mỗi đoạn chữ, chữ do trình đọc đặt quá 1 MiB bị bỏ.
+- Không lấy được `HWND` thì ứng dụng chạy không có trợ năng, không dừng.
+- pavo-ui gửi cây sau mỗi khung, không theo từng sự kiện: chữ, vị trí ký tự và layout của cây phải cùng một khung. Cửa sổ thu nhỏ hay đang mất GPU thì trình đọc thấy trạng thái cũ tới khung kế tiếp.
+- `Popup` là hộp thoại `modal`, vì trình đọc không được ra khỏi lớp phủ trên cùng. `SplitPane` và `Dock` chỉ có node khi app đặt tên.
+- Chiều sắp xếp của bảng chỉ nằm trong tên nút tiêu đề (dấu mũi tên). Tên hàng gồm chữ các ô, không kèm tên cột.
+- Chữ dài hơn 64 KiB: chỉ phần quanh con trỏ được đọc, và trình đọc không thay được cả chữ.
+
+**Đã làm (2026-12-28):** so `THIRD_PARTY_NOTICES.md` với tệp `LICENSE.chromium` trong kho AccessKit. Phần điều khoản trùng từng chữ.

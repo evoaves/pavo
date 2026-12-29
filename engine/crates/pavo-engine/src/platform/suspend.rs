@@ -1,7 +1,7 @@
 //! Hệ điều hành treo ứng dụng rồi cho chạy lại (Android, iOS): thứ tự các bước với bộ vẽ và sự kiện tới ứng dụng. Như
 //! `gpu_slot`, vòng lặp đi qua một trait nên thứ tự đó được test không cần cửa sổ.
 
-use super::dispatch_in_order;
+use super::dispatch::dispatch_in_order;
 use super::gpu_slot::{GpuHost, GpuSlot, WindowRenderer, serve_gpu};
 use crate::runtime::event::PlatformEvent;
 use crate::time::Instant;

@@ -8,23 +8,17 @@
 //!
 //! Chưa nối vào khung; chỉ test dùng.
 
-#![cfg_attr(not(test), allow(dead_code))]
-
 use std::time::Duration;
 
 use crate::time::Instant;
+
+use super::retained::{T_RETRY_MAX, T_RETRY_MIN};
 
 #[cfg(test)]
 mod tests;
 
 /// Hệ số hạ `α`, phần nghìn. Chưa nghiệm thu: ĐO-OOM (ADR 0019 8.1) đo và chốt.
 pub(crate) const LOWERING_PERMILLE: u64 = 750;
-
-/// `T_RETRY(1)`: khoảng tối thiểu từ lần đổi `B_eff` hay lần thử trước tới lần thử kế, và hạn của lần thử đầu.
-pub(crate) const T_RETRY_MIN: Duration = Duration::from_millis(500);
-
-/// Trần của `T_RETRY(n)`.
-pub(crate) const T_RETRY_MAX: Duration = Duration::from_secs(8);
 
 /// Số lần thử nâng thất bại liên tiếp mà sau đó máy thôi thử theo hạn.
 pub(crate) const N_RETRY_MAX: u32 = 6;

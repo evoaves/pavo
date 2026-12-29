@@ -196,6 +196,12 @@ fn dashed(place: vec2<f32>, extent: vec2<f32>, low: vec2<bool>, high: vec2<bool>
     return clamp(ink / max(all_band, 1e-6), 0.0, 1.0);
 }
 
+// Màu của pixel có `plain` phần là màu hình, `ink` phần là màu viền; hai phần cộng lại là `cover`. Hai màu cùng alpha, nên alpha
+// tính thẳng từ `cover`: cộng từng phần thì hụt một ulp dưới 1, và card trộn bằng `f16` cắt cụt (AMD) để lọt `2^-11` của nền.
+fn inked(color: vec4<f32>, edge: vec4<f32>, cover: f32, plain: f32, ink: f32) -> vec4<f32> {
+    return vec4(color.rgb * plain + edge.rgb * ink, color.a * cover);
+}
+
 @fragment
 fn fs_quads(in: QuadOut) -> @location(0) vec4<f32> {
     let from_center = in.position.xy - in.center;
@@ -218,8 +224,7 @@ fn fs_quads(in: QuadOut) -> @location(0) vec4<f32> {
     }
     let line = cover - inside;
     let ink = line * dashed(place, in.extent, vec2(true), vec2(true));
-    // Nét liền: `line - ink` đúng bằng 0.
-    return in.color * (inside + (line - ink)) + in.edge * ink;
+    return inked(in.color, in.edge, cover, inside + (line - ink), ink);
 }
 
 // Độ phủ không khe theo từng trục: 1 tới cạnh, rồi giảm thẳng về 0 trong dải `fade`.

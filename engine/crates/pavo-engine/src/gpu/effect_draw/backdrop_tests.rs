@@ -1,6 +1,6 @@
 //! Chuỗi nền mờ thật trên GPU với texture dựng sẵn: `Down`, `H`, `V` của `effect.wgsl` rồi
-//! `fs_backdrop`, sáu cảnh của 6.1. Chưa nối vào bộ vẽ: gốc là texture cỡ vùng thu `A`, đã kẹp theo `read_P` ở CPU, vì
-//! shader chưa có cờ đọc gốc.
+//! `fs_backdrop`, sáu cảnh của 6.1. Chưa nối vào bộ vẽ: gốc là texture cỡ `T_P` đưa lên từ CPU; pass đầu đọc nó trong
+//! shader theo `ReadRule`.
 //!
 //! So hai định dạng của target mờ: `Rgba8UnormSrgb` (cách cũ, chỉ báo số) và `Rgba16Float` (ADR 0019 mục 12,
 //! cổng G-K2 với ngưỡng 24 mã). Xem số: `cargo test -p pavo-engine --lib backdrop_chain -- --nocapture`.
@@ -8,8 +8,10 @@
 use std::sync::OnceLock;
 
 use super::*;
+use crate::damage::PixelBox;
 use crate::geometry::Color;
 use crate::gpu::backdrop_pass::{BackdropParams, BackdropPipelines, ContentImage};
+use crate::gpu::backdrop_plan::ReadRule;
 use crate::gpu::compose::FilterTail;
 use crate::gpu::compose::kit_tests::{Draw, Image};
 use crate::gpu::format_tests::software_device;
@@ -36,6 +38,8 @@ const DOT: Code = [149, 63, 0, 128];
 enum Bug {
     /// `read_P` trả 0 ngoài `G_P` thay vì kẹp (PK-6).
     ReadZero,
+    /// `read_P` kẹp vào `T_P` thay vì trả 0 trong `G_P` mà ngoài `T_P` (PK-7).
+    ClampToTarget,
     /// Vùng thu đọc nền lệch một pixel.
     Shift,
     /// σ lớn hơn 5 %.
@@ -272,14 +276,26 @@ impl Kit {
     ) -> Vec<(BlurPass, wgpu::Texture)> {
         let area = backdrop_ref::capture(shape, sigma);
         let d = blur_ref::d_sigma(sigma);
-        let g = &root.region;
-        let inside = |[x, y]: [i64; 2]| x >= g.x0 && x < g.x1 && y >= g.y0 && y < g.y1;
-        let source = image(&area, |[x, y]| match bug {
-            Some(Bug::ReadZero) if !inside([x, y]) => TRANSPARENT,
-            Some(Bug::Shift) => root.code([x + 1, y]),
-            _ => root.code([x, y]),
+        let source = Image::new(size_of(&root.target), |x, y| {
+            root.codes[(i64::from(y) * root.target.width() + i64::from(x)) as usize]
         });
         let source = source.upload(&self.device, &self.queue, NARROW);
+        let pixels = |b: &IRect| PixelBox {
+            x0: b.x0,
+            y0: b.y0,
+            x1: b.x1,
+            y1: b.y1,
+        };
+        let rule = ReadRule {
+            target: pixels(&root.target),
+            region: match bug {
+                // Không kẹp: mọi điểm ngoài target đọc 0.
+                Some(Bug::ReadZero) => pixels(&IRect::new(-4096, -4096, 4096, 4096)),
+                Some(Bug::ClampToTarget) => pixels(&root.target),
+                _ => pixels(&root.region),
+            },
+        }
+        .relative_to((area.x0 + i64::from(bug == Some(Bug::Shift)), area.y0));
         let scale = if bug == Some(Bug::Sigma) { 1.05 } else { 1.0 };
         let step = StepPx::Blur {
             sigma: (sigma * scale) as f32,
@@ -300,6 +316,7 @@ impl Kit {
                 effect: step,
                 divisor: d,
                 uniform_slot: 0,
+                root: done.is_empty().then_some(rule),
             };
             let input = shifted.as_ref().unwrap_or(input);
             let target = self.pass(effect, input, (w / d, h / d), &pass);
@@ -642,13 +659,37 @@ fn per_pass(
         }
     };
     let area = backdrop_ref::capture(shape, sigma);
-    let mut input = backdrop_ref::read_bounds(root, &area, precision.delta());
+    // Pass đọc gốc thấy cả pixel ngoài `A`: tham chiếu tính trên `A` nới bằng bán kính nhân rồi cắt lại. `Down` chỉ đọc trong
+    // `A`. Phần thêm không tới được ảnh cuối, vì `A` đã gồm tầm mờ quanh `Ŝ`.
+    let margin = if d == 1 {
+        blur_ref::kernel(sigma, blur_ref::CUT_SIGMAS).len() as i64 / 2
+    } else {
+        0
+    };
+    let grown = IRect::new(
+        area.x0 - margin,
+        area.y0 - margin,
+        area.x1 + margin,
+        area.y1 + margin,
+    );
+    let mut input = backdrop_ref::read_bounds(root, &grown, precision.delta());
     let chain = kit.chain((pipelines, WIDE), root, shape, sigma, bug);
     for (pass, target) in &chain {
         let got = kit.read(target);
         let step = Step::Blur(*pass);
         check(step, &|| {
-            let want = pass.run(&input, sigma, d, precision);
+            let mut want = pass.run(&input, sigma, d, precision);
+            if *pass == chain[0].0 {
+                let m = margin as usize;
+                let inner = |p: Plane| {
+                    let cut = |line: &[f64]| line[m..line.len() - m].to_vec();
+                    p.rows(cut).cols(cut)
+                };
+                want = Bounds {
+                    lo: want.lo.map(inner),
+                    hi: want.hi.map(inner),
+                };
+            }
             let (mut missed, mut width) = (0, 0.0_f64);
             for (c, plane) in got.iter().enumerate() {
                 assert_eq!(plane.v.len(), want.lo[c].v.len());
@@ -776,6 +817,31 @@ fn backdrop_per_pass_gate_catches_mutants() {
         assert_eq!(red(Some(Bug::Saturation)), composes);
         for step in expected_steps(sigma) {
             assert_eq!(red(Some(Bug::Skip(step))), [step]);
+        }
+    }
+}
+
+/// Gốc là lớp có target nhỏ hơn vùng có thể có nội dung (cảnh (e)): trong `G_P` mà ngoài `T_P`, pass đầu đọc trong suốt. Kẹp vào
+/// `T_P` thì chính pass đó đỏ, ở bậc 1 (`H`) và bậc 2 (`Down`).
+#[test]
+fn backdrop_root_read_is_transparent_outside_the_target() {
+    let _gpu = lock_gpu();
+    let Some(kit) = Kit::new() else {
+        return;
+    };
+    let precision = wide_precision(&kit);
+    let pipelines = EffectPipelines::new(&kit.device, WIDE);
+    let scene = &scenes()[4];
+    assert!(scene.name.starts_with('e'));
+    assert_ne!(scene.root.region, scene.root.target);
+    for (sigma, first) in [(4.0, BlurPass::H), (12.0, BlurPass::Down)] {
+        let red = |bug| {
+            let checked = per_pass(&kit, &pipelines, scene, sigma, precision, bug);
+            failures(sigma, &checked)
+        };
+        assert_eq!(red(None), [], "σ {sigma}");
+        for bug in [Bug::ClampToTarget, Bug::Shift] {
+            assert_eq!(red(Some(bug)), [Step::Blur(first)], "σ {sigma}, {bug:?}");
         }
     }
 }

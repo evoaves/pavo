@@ -133,7 +133,7 @@ pub(crate) enum EffectStep {
     },
     /// Bóng trong của hình: không nở.
     // Chỉ test dựng: `rect_shadow_bounds` bỏ bóng trong (lề 0), chuỗi `E*` của lớp chỉ gồm bộ lọc.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     BoxShadowInner,
 }
 
@@ -183,6 +183,7 @@ impl EffectStep {
                 })
             }
             Self::BoxShadowOuter { .. } => None,
+            #[cfg(test)]
             Self::BoxShadowInner => Some(Insets::ZERO),
         }
     }

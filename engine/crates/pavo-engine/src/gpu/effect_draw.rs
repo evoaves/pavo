@@ -36,6 +36,12 @@ const OFFSET_AT: usize = 584;
 const DIR_AT: usize = 592;
 const K_AT: usize = 600;
 const D_AT: usize = 604;
+const FLAGS_AT: usize = 608;
+const READ_BOX_AT: usize = 624;
+const CLAMP_BOX_AT: usize = 640;
+
+/// Pass đọc thẳng target của gốc backdrop (`FLAG_READ_ROOT` trong WGSL).
+const FLAG_READ_ROOT: u32 = 1;
 
 /// Phần lẻ offset mà pass `H` hay `V` của bóng mờ ở bậc 1 đưa vào nhân (`fs_shift`). `None`: nhân đối xứng
 /// (`fs_blur`), gồm cả trục có offset nguyên, nên ảnh của nó không đổi.
@@ -59,6 +65,21 @@ fn params(pass: &EffectPass, weights: &[f32]) -> [u8; PARAMS_BYTES] {
     let mut out = [0; PARAMS_BYTES];
     let mut put = |at: usize, word: [u8; 4]| out[at..at + 4].copy_from_slice(&word);
     put(D_AT, pass.divisor.to_le_bytes());
+    if let Some(rule) = pass.root {
+        debug_assert!(
+            pass.kind == EffectPassKind::Down
+                || (pass.kind == EffectPassKind::H && pass.divisor == 1),
+            "chỉ pass đầu của chuỗi mờ đọc gốc"
+        );
+        debug_assert!(shift(pass).is_none(), "`fs_shift` không đọc gốc");
+        put(FLAGS_AT, FLAG_READ_ROOT.to_le_bytes());
+        for (at, b) in [(READ_BOX_AT, rule.target), (CLAMP_BOX_AT, rule.region)] {
+            for (at, v) in (at..).step_by(4).zip([b.x0, b.y0, b.x1, b.y1]) {
+                let v = v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32;
+                put(at, v.to_le_bytes());
+            }
+        }
+    }
     match (pass.kind, pass.effect) {
         (EffectPassKind::H | EffectPassKind::V, _) => {
             debug_assert!(

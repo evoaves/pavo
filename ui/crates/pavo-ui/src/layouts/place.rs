@@ -43,6 +43,8 @@ pub(super) struct Solved<'p, 'e, Msg> {
     /// Xem [`LayoutNode::wrap_width`].
     pub(super) wrap_width: &'p [Option<f32>],
     pub(super) runtime: &'p UiRuntime,
+    /// Vùng cắt mà gốc thừa hưởng.
+    pub(super) clip: Option<Rect>,
     pub(super) theme: &'p Theme,
     pub(super) scale: f32,
 }
@@ -118,7 +120,7 @@ impl<Msg> Solved<'_, '_, Msg> {
             if let Some(popup_shift) = self.popup_shift(rects, &nodes, i, rect) {
                 child_shift[i] = popup_shift;
             }
-            let inherited = parent.and_then(|p| nodes[p].clip);
+            let inherited = parent.map_or(self.clip, |p| nodes[p].clip);
             let clip = if it.clips {
                 Some(inherited.map_or(rect, |c| intersect(c, rect)))
             } else {

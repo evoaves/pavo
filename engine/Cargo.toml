@@ -3,7 +3,7 @@ resolver = "3"
 members = ["crates/*"]
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 publish = false # Chưa kiểm tra tên crate trên crates.io và nhãn hiệu; bỏ khi sẵn sàng phát hành.
@@ -12,5 +12,7 @@ publish = false # Chưa kiểm tra tên crate trên crates.io và nhãn hiệu; 
 pavo-engine = { path = "crates/pavo-engine" }
 
 [workspace.lints.rust]
-unsafe_code = "forbid" # Chưa chốt giữa forbid và deny.
+# `deny`, không phải `forbid`: phần khay Windows cần `unsafe` trong đúng một module (ADR 0024 QĐ-3). `lib.rs` vẫn `forbid`
+# ở mọi bản khác, và `tools/check_boundaries.py` canh phần còn lại.
+unsafe_code = "deny"
 missing_docs = "warn"

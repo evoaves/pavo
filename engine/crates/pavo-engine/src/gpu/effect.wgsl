@@ -1,7 +1,7 @@
 // Pass hiệu ứng của lớp: tam giác phủ cả đích, đọc nguồn bằng `textureLoad` (texel nguyên, không
 // sampler). Mọi giá trị là premultiplied tuyến tính; texel ngoài nguồn là 0.
 
-// Bố trí uniform: offset từng trường là hằng của `gpu/effect_draw.rs`. `mask_*`, `origin`, `flags` dành cho
+// Bố trí uniform: offset từng trường là hằng của `gpu/effect_draw.rs`. `mask_*`, `origin` dành cho
 // mặt nạ hình (cần pipeline hình của lớp).
 struct EffectParams {
     weights: array<vec4<f32>, 33>, // ô i ở [i / 4][i % 4]; `fs_blur`: w_i, i <= k <= 128; `fs_shift`: w_(i - k), k <= 32
@@ -13,8 +13,12 @@ struct EffectParams {
     dir: vec2<i32>,
     k: u32,
     d: u32,
-    flags: u32,
+    flags: u32,           // FLAG_READ_ROOT
+    read_box: vec4<i32>,  // FLAG_READ_ROOT: hộp target của gốc (x0, y0, x1, y1), pixel tính từ gốc vùng thu
+    clamp_box: vec4<i32>, // FLAG_READ_ROOT: vùng có thể có nội dung của gốc, cùng toạ độ
 };
+
+const FLAG_READ_ROOT = 1u; // pass đầu của chuỗi mờ `Backdrop`: nguồn là target của gốc
 
 @group(0) @binding(0) var<uniform> params: EffectParams;
 @group(1) @binding(0) var source: texture_2d<f32>;
@@ -35,14 +39,27 @@ fn texel(p: vec2<i32>) -> vec4<f32> {
     return textureLoad(source, p, 0);
 }
 
+// Nguồn của `fs_blur`, `fs_down`. Đọc gốc backdrop thì theo `ReadRule` (`gpu/backdrop_plan.rs`): kẹp vào `clamp_box`, rồi
+// trong suốt nếu ngoài `read_box`.
+fn source_texel(p: vec2<i32>) -> vec4<f32> {
+    if (params.flags & FLAG_READ_ROOT) == 0u {
+        return texel(p);
+    }
+    let at = clamp(p, params.clamp_box.xy, params.clamp_box.zw - 1);
+    if any(at >= params.read_box.zw) {
+        return vec4(0.0);
+    }
+    return texel(at - params.read_box.xy);
+}
+
 // Nhân Gaussian một trục theo `dir`, đối xứng, chính xác từng texel.
 @fragment
 fn fs_blur(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(position.xy);
-    var sum = params.weights[0].x * texel(p);
+    var sum = params.weights[0].x * source_texel(p);
     for (var j = 1u; j <= params.k; j++) {
         let at = i32(j) * params.dir;
-        sum += params.weights[j / 4u][j % 4u] * (texel(p + at) + texel(p - at));
+        sum += params.weights[j / 4u][j % 4u] * (source_texel(p + at) + source_texel(p - at));
     }
     return sum;
 }
@@ -67,7 +84,7 @@ fn fs_down(@builtin(position) position: vec4<f32>) -> @location(0) vec4<f32> {
     var sum = vec4(0.0);
     for (var y = 0; y < d; y++) {
         for (var x = 0; x < d; x++) {
-            sum += texel(base + vec2(x, y));
+            sum += source_texel(base + vec2(x, y));
         }
     }
     return sum / f32(d * d);

@@ -1,11 +1,31 @@
 //! Backend đồ hoạ mà engine xin của wgpu. Biến môi trường `WGPU_BACKEND` chọn backend; các biến `WGPU_*` khác không được
 //! đọc.
 
+use super::see_through::Attempt;
 use crate::error::Error;
 
 /// Instance wgpu cho mã sản phẩm: các backend của `WGPU_BACKEND`, hoặc mặc định của wgpu khi biến không đặt.
 pub(crate) fn wgpu_instance() -> Result<wgpu::Instance, Error> {
-    Ok(wgpu::Instance::new(descriptor(wgpu::Backends::from_env())?))
+    window_instance(Attempt::Opaque)
+}
+
+/// Như [`wgpu_instance`], cho lần thử `attempt` mở bộ vẽ của cửa sổ.
+pub(super) fn window_instance(attempt: Attempt) -> Result<wgpu::Instance, Error> {
+    let mut descriptor = descriptor(wgpu::Backends::from_env())?;
+    descriptor.backend_options = backend_options(attempt);
+    Ok(wgpu::Instance::new(descriptor))
+}
+
+/// Cách đưa hình lên cửa sổ (ADR 0025 QĐ-3). DX12 mặc định chỉ có `Opaque`, nên bề mặt trong suốt nào cũng đi qua visual ở đó.
+fn backend_options(attempt: Attempt) -> wgpu::BackendOptions {
+    let mut options = wgpu::BackendOptions::default();
+    if attempt.see_through() {
+        options.dx12.presentation_system = wgpu::Dx12SwapchainKind::DxgiFromVisual;
+    }
+    if attempt == Attempt::SeeThroughVisual {
+        options.vulkan.swapchain_kind = wgpu::VulkanSwapchainKind::DxgiFromVisual;
+    }
+    options
 }
 
 /// Cấu hình instance khi `WGPU_BACKEND` cho tập `chosen` (`None`: biến không đặt). Tập rỗng (chuỗi rỗng hoặc không tên nào
@@ -34,6 +54,27 @@ mod tests {
         let got = descriptor(None).expect("mặc định");
         let default = wgpu::InstanceDescriptor::new_without_display_handle();
         assert_eq!(format!("{got:?}"), format!("{default:?}"));
+    }
+
+    /// Cửa sổ thường giữ cấu hình mặc định của wgpu; bề mặt trong suốt chỉ đổi cách đưa hình lên cửa sổ.
+    #[test]
+    fn only_see_through_windows_change_the_swapchain() {
+        use wgpu::{Dx12SwapchainKind as Dx12, VulkanSwapchainKind as Vulkan};
+        for (attempt, dx12, vulkan) in [
+            (Attempt::Opaque, Dx12::default(), Vulkan::default()),
+            (Attempt::SeeThrough, Dx12::DxgiFromVisual, Vulkan::Native),
+            (
+                Attempt::SeeThroughVisual,
+                Dx12::DxgiFromVisual,
+                Vulkan::DxgiFromVisual,
+            ),
+        ] {
+            let mut want = wgpu::InstanceDescriptor::new_without_display_handle().backend_options;
+            want.dx12.presentation_system = dx12;
+            want.vulkan.swapchain_kind = vulkan;
+            let got = backend_options(attempt);
+            assert_eq!(format!("{got:?}"), format!("{want:?}"), "{attempt:?}");
+        }
     }
 
     /// Chỉ trường `backends` đổi: tuỳ chọn khác của wgpu giữ mặc định.

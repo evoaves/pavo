@@ -151,6 +151,22 @@ pub(crate) fn any_size(key: &CacheKey) -> CacheKey {
 }
 
 impl TextSystem {
+    /// Nét của glyph `key` như lúc rasterize (chưa dời theo phần lẻ của vị trí bút). `None` với font có glyph màu và glyph không
+    /// đọc được.
+    pub(super) fn plain_outline(&mut self, key: CacheKey) -> Option<Box<[swash::zeno::Command]>> {
+        let font = self.fonts.get_font(key.font_id, key.font_weight)?;
+        let offset = font.as_swash().offset as usize;
+        let coloured = [b"COLR", b"CBDT", b"sbix", b"SVG "]
+            .iter()
+            .any(|tag| color::table(font.data(), offset, tag).is_some());
+        if coloured {
+            return None;
+        }
+        let key = self.admit_nesting(key)?;
+        self.swash
+            .get_outline_commands_uncached(&mut self.fonts, key)
+    }
+
     /// Nét của glyph `key`, bút ở `(x, y)` và mỗi pixel ảnh rộng `by` pixel, chắc chắn nằm ngoài hộp `[x0, y0, x1, y1]`. Đo từ
     /// nét, không rasterize: chữ phóng lớn có nhiều glyph sát ngoài khung, nạp ảnh của chúng thì đầy atlas. Chỉ hỏi font
     /// không có glyph màu; `false` khi không biết.
@@ -166,23 +182,7 @@ impl TextSystem {
         if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
             return false;
         }
-        let Some(font) = self.fonts.get_font(key.font_id, key.font_weight) else {
-            return false;
-        };
-        let offset = font.as_swash().offset as usize;
-        let coloured = [b"COLR", b"CBDT", b"sbix", b"SVG "]
-            .iter()
-            .any(|tag| color::table(font.data(), offset, tag).is_some());
-        if coloured {
-            return false;
-        }
-        let Some(key) = self.admit_nesting(*key) else {
-            return false;
-        };
-        let Some(commands) = self
-            .swash
-            .get_outline_commands_uncached(&mut self.fonts, key)
-        else {
+        let Some(commands) = self.plain_outline(*key) else {
             return false;
         };
         let mut found: Option<[f32; 4]> = None;

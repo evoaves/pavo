@@ -215,6 +215,10 @@ const BIT_REDRAW: u8 = 2;
 const BIT_DEVICE_LOST: u8 = 4;
 /// Nội bộ: GPU đã xong một submit mà bộ vẽ theo dõi (không phát `Woken`). Chỉ vòng lặp web dùng.
 const BIT_GPU_DONE: u8 = 8;
+/// Nội bộ: trình đọc màn hình vừa hỏi cây hoặc xin một hành động (không phát `Woken`).
+const BIT_ACCESSIBILITY: u8 = 16;
+/// Nội bộ: một việc nền đã xếp sự kiện kết quả của nó (không phát `Woken`).
+const BIT_ANSWERED: u8 = 32;
 
 struct ProxyShared {
     /// Yêu cầu chưa được vòng lặp xử lý. Chỉ gửi đánh thức khi chuyển từ 0 sang khác 0.
@@ -246,6 +250,8 @@ pub(crate) struct Requests {
     pub redraw: bool,
     pub device_lost: bool,
     pub gpu_done: bool,
+    pub accessibility: bool,
+    pub answered: bool,
 }
 
 impl Proxy {
@@ -349,6 +355,17 @@ impl Proxy {
         let _ = self.post(BIT_GPU_DONE);
     }
 
+    /// Trình đọc màn hình để lại yêu cầu: đánh thức vòng lặp để nó lấy, không phát `Woken`. Vòng lặp đã đóng thì bỏ qua.
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))] // Chỉ Windows có bộ nối trợ năng.
+    pub(crate) fn accessibility(&self) {
+        let _ = self.post(BIT_ACCESSIBILITY);
+    }
+
+    /// Một việc nền đã xếp xong kết quả: đánh thức vòng lặp để nó phát, không phát `Woken`. Vòng lặp đã đóng thì bỏ qua.
+    pub(crate) fn answered(&self) {
+        let _ = self.post(BIT_ANSWERED);
+    }
+
     /// Xin dừng ứng dụng và luôn đánh thức vòng lặp, kể cả khi còn yêu cầu khác đang chờ. Gọi lại vô hại. Cùng quy tắc lỗi
     /// với [`Proxy::wake`].
     #[cfg(any(test, target_arch = "wasm32"))]
@@ -378,6 +395,8 @@ impl Proxy {
             redraw: bits & BIT_REDRAW != 0,
             device_lost: bits & BIT_DEVICE_LOST != 0,
             gpu_done: bits & BIT_GPU_DONE != 0,
+            accessibility: bits & BIT_ACCESSIBILITY != 0,
+            answered: bits & BIT_ANSWERED != 0,
         }
     }
 

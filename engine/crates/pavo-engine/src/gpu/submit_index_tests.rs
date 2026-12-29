@@ -10,8 +10,8 @@ use std::sync::Arc;
 
 use super::context::Gpu;
 use super::growth_tests::{SIZE, pixels, text_system};
+use super::progress::MAX_PENDING_UPLOAD_BYTES;
 use super::surface::{WindowGpu, begin_attempt, settle_frame, window_gpu};
-use super::textures::MAX_PENDING_UPLOAD_BYTES;
 use super::unpremultiply::{FORMAT, surface_stand_in};
 use crate::display_list::{DisplayList, ImagePrimitive, RectPrimitive, TextPrimitive};
 use crate::geometry::{Color, Point, Rect, Size};
@@ -54,7 +54,7 @@ pub(crate) fn scene(text: &str, texture: Option<TextureHandle>) -> DisplayList {
 
 /// Bộ vẽ cửa sổ với một texture thay cho ảnh của swapchain.
 struct Window {
-    gpu: Gpu,
+    gpu: Box<Gpu>,
     health: Arc<GpuHealth>,
     text: TextSystem,
     attempt: u64,

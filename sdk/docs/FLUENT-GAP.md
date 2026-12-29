@@ -15,7 +15,7 @@ What each target of the fluent API needs (nothing, SDK code, a pavo-ui change, o
 
 - **Exists**: pavo-ui has the target form, and the SDK re-exports it.
 - **Done**: SDK code that calls public pavo-ui API and nothing else. `crates/pavo-sdk/tests/equivalence/` compares each
-  target with the calls in its row. `crates/pavo-sdk/src/app/tests.rs` and `crates/pavo-sdk/tests/screen.rs` cover the
+  target with the calls in its row. `crates/pavo-sdk/src/app/tests/` and `crates/pavo-sdk/tests/screen.rs` cover the
   application API.
 - **Waits for a decision**: `.center()`. The SDK could provide it, but its meaning is open
   ([Q2](#q2-what-does-center-centre)), so it does not exist yet.

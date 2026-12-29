@@ -1,8 +1,10 @@
 //! Đầu ra cho bề mặt `PostMultiplied` (ADR 0015 QĐ-8, "Surface — alpha mode"): trình ghép tự nhân alpha nên
 //! bề mặt phải chứa alpha THẲNG, còn mọi pipeline ghi premultiplied tuyến tính. Khung được vẽ vào một đích
 //! trung gian cỡ bề mặt, cùng định dạng (pipeline dựng cho định dạng đó), rồi pass cuối (`unpremultiply.wgsl`)
-//! chia RGB cho alpha trong không gian tuyến tính khi chép lên bề mặt. Chỉ bề mặt `PostMultiplied` dùng
-//! module này; mode khác vẽ thẳng lên bề mặt như trước.
+//! chia RGB cho alpha trong không gian tuyến tính khi chép lên bề mặt.
+//!
+//! Cửa sổ có vật liệu nền (ADR 0025 QĐ-4) dùng cùng đường này với pass cuối khác ([`FinalPass::Encoded`]): Windows trộn cửa sổ
+//! trên giá trị đã mã hoá sRGB, nên phép nhân alpha phải làm lại trên giá trị đó, và bề mặt không phải sRGB. Bề mặt khác vẽ thẳng.
 //!
 //! Định dạng surface (`view_formats` sRGB, pass mã hoá cho định dạng không có biến thể sRGB) thuộc T-surface,
 //! không ở đây: với bề mặt không phải sRGB, phép chia vẫn đúng trên giá trị tuyến tính nhưng không được mã
@@ -31,8 +33,36 @@ use crate::resource::Accounting;
 use crate::runtime::loop_state::Refusal;
 use crate::text::TextSystem;
 
-/// Pass chia alpha cộng đích trung gian (tạo lười, thả khi bề mặt đổi cỡ).
+/// Pass cuối đổi khung premultiplied tuyến tính thành gì.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum FinalPass {
+    /// Alpha thẳng, cho bề mặt `PostMultiplied` cùng định dạng với đích trung gian.
+    Straight,
+    /// RGB mã hoá sRGB rồi mới nhân alpha, cho bề mặt `PreMultiplied` mà Windows ghép với thứ phía sau. Bề mặt có định dạng của
+    /// đích trung gian bỏ hậu tố sRGB: shader tự mã hoá.
+    Encoded,
+}
+
+impl FinalPass {
+    fn entry_point(self) -> &'static str {
+        match self {
+            Self::Straight => "fs_main",
+            Self::Encoded => "fs_encoded",
+        }
+    }
+
+    /// Định dạng của view bề mặt mà pass ghi vào, khi đích trung gian là `staging`.
+    fn target_format(self, staging: wgpu::TextureFormat) -> wgpu::TextureFormat {
+        match self {
+            Self::Straight => staging,
+            Self::Encoded => staging.remove_srgb_suffix(),
+        }
+    }
+}
+
+/// Pass cuối cộng đích trung gian (tạo lười, thả khi bề mặt đổi cỡ).
 pub(super) struct PostMultipliedOutput {
+    pass: FinalPass,
     format: wgpu::TextureFormat,
     /// Byte mỗi pixel THẬT của `format` (`output_format`): không bao giờ đoán.
     bytes_per_pixel: u64,
@@ -65,9 +95,13 @@ fn staging_bytes(bytes_per_pixel: u64, size: (u32, u32)) -> u64 {
 }
 
 impl PostMultipliedOutput {
-    /// Pipeline của pass cuối cho bề mặt định dạng `format` (đích trung gian cùng định dạng). `Error::Surface` nếu
+    /// Pipeline của pass cuối `pass` cho đích trung gian định dạng `format`. `Error::Surface` nếu
     /// `format` không có số byte mỗi pixel (`staging_bytes_per_pixel`), trước khi tạo đối tượng GPU nào.
-    pub(super) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Result<Self, Error> {
+    pub(super) fn new(
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
+        pass: FinalPass,
+    ) -> Result<Self, Error> {
         let bytes_per_pixel = staging_bytes_per_pixel(format)?;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("unpremultiply"),
@@ -102,11 +136,11 @@ impl PostMultipliedOutput {
             },
             fragment: Some(wgpu::FragmentState {
                 module: &shader,
-                entry_point: Some("fs_main"),
+                entry_point: Some(pass.entry_point()),
                 compilation_options: Default::default(),
                 // Không trộn: pass ghi đè từng pixel của bề mặt.
                 targets: &[Some(wgpu::ColorTargetState {
-                    format,
+                    format: pass.target_format(format),
                     blend: None,
                     write_mask: wgpu::ColorWrites::ALL,
                 })],
@@ -118,6 +152,7 @@ impl PostMultipliedOutput {
             cache: None,
         });
         Ok(Self {
+            pass,
             format,
             bytes_per_pixel,
             pipeline,
@@ -129,6 +164,24 @@ impl PostMultipliedOutput {
             #[cfg(test)]
             created: 0,
         })
+    }
+
+    /// Pass cuối mà khung có màu xoá `clear` phải đi qua; `None`: vẽ thẳng lên bề mặt. `direct`: bề mặt có view để vẽ thẳng.
+    ///
+    /// Màu xoá đặc thì mọi pixel của khung đều đặc (phép trộn nào của bộ vẽ cũng giữ alpha 1), nên `Encoded` không có gì để sửa: đích
+    /// trung gian được thả. `Straight` không có đường vẽ thẳng.
+    pub(super) fn for_frame<'a>(
+        post: Option<&'a mut Self>,
+        clear: Color,
+        direct: bool,
+        acct: &mut Accounting,
+    ) -> Option<&'a mut Self> {
+        let post = post?;
+        if post.pass == FinalPass::Encoded && direct && clear.a >= 1.0 {
+            post.release(acct);
+            return None;
+        }
+        Some(post)
     }
 
     /// Byte THỰC của đích trung gian đang giữ, cỡ đọc từ chính texture (không từ sổ); 0 nếu không có. Texture luôn
@@ -288,7 +341,7 @@ impl PostMultipliedOutput {
         Some(overflowed)
     }
 
-    /// Ghi vào `encoder` pass chép `source` (premultiplied tuyến tính) lên `target` (alpha thẳng), cùng kích
+    /// Ghi vào `encoder` pass chép `source` (premultiplied tuyến tính) lên `target` (theo `FinalPass`), cùng kích
     /// thước; `draw` ghi nó vào encoder của khung, người gọi submit (`Gpu::submit_frame`). `timestamps`: chỗ ghi timestamp của profiler cho pass
     /// này (như mọi pass khác), `None` nếu không đo.
     pub(super) fn resolve(
@@ -408,8 +461,9 @@ mod tests {
         };
         let (device, queue) =
             pollster::block_on(adapter.request_device(&Default::default())).expect("device");
-        let output = PostMultipliedOutput::new(&device, FORMAT).expect("định dạng có số byte");
-        let pixels = pass_table(&device, &queue, &output);
+        let output = PostMultipliedOutput::new(&device, FORMAT, FinalPass::Straight)
+            .expect("định dạng có số byte");
+        let pixels = pass_table(&device, &queue, &output, FORMAT);
 
         let (lo, hi) = model_band(93, 128);
         assert!((128.5..128.7).contains(&model_straight(93.0, 128)));
@@ -439,15 +493,57 @@ mod tests {
         );
     }
 
+    /// Pass `Encoded` trên MỌI cặp (mã, α): RGB = mã hoá(min(tuyến tính / α, 1)) · α, mô hình f64 độc lập. Vùng đục trùng từng
+    /// byte, RGB không vượt α, α 0 ra 0. Trắng 50 % là 127 hoặc 128, không phải 188 như ghi thẳng.
+    #[test]
+    fn the_encoded_pass_multiplies_alpha_after_encoding() {
+        let _gpu = crate::gpu::test_gpu();
+        let Some((device, queue)) = software_device() else {
+            return;
+        };
+        let output = PostMultipliedOutput::new(&device, FORMAT, FinalPass::Encoded).expect("pass");
+        let pixels = pass_table(&device, &queue, &output, FORMAT.remove_srgb_suffix());
+        for (i, got) in pixels.as_chunks::<4>().0.iter().enumerate() {
+            let (code, alpha) = ((i % 256) as u8, (i / 256) as u8);
+            let cell = format!("mã {code}, α {alpha}: {got:?}");
+            assert_eq!(got[3], alpha, "{cell}");
+            let a = f64::from(alpha) / 255.0;
+            // Đầu vào lệch tới nửa mã như `model_band`; đầu ra làm tròn thêm tới 1 mã.
+            let model = |code: f64| {
+                if alpha == 0 {
+                    0.0
+                } else {
+                    model_straight(code, alpha) * a
+                }
+            };
+            let code = f64::from(code);
+            let band = model(code - 0.5) - 1.0..=model(code + 0.5) + 1.0;
+            for &c in &got[..3] {
+                assert!(band.contains(&f64::from(c)), "{cell}, dải {band:?}");
+                assert!(c <= alpha, "{cell}: RGB vượt α");
+                assert!(alpha > 0 || c == 0, "{cell}");
+                assert!(
+                    alpha < 255 || f64::from(c) == code,
+                    "{cell}: vùng đục đổi màu"
+                );
+            }
+        }
+        // Trắng 50 %: tuyến tính nhân trước 0,5 là mã 188.
+        let white = pixels[(128 * 256 + 188) * 4];
+        assert!((127..=128).contains(&white), "{white}");
+    }
+
     /// Ảnh mà pass chia alpha của `output` cho từ đích trung gian 256x256 chứa MỌI cặp (mã, α): texel `(x, y)` =
     /// `(x, x, x, y)`, đọc về theo hàng (pixel `y · 256 + x`). Pass tính từng texel độc lập và từng kênh độc lập, nên
-    /// đây là bảng tra đúng của nó trên adapter này: kênh RGB của texel nhân trước `(mã, α)` thành `bảng[α][mã]`.
+    /// đây là bảng tra đúng của nó trên adapter này: kênh RGB của texel nhân trước `(mã, α)` thành `bảng[α][mã]`. `surface`:
+    /// định dạng mà pass ghi vào.
     pub(in crate::gpu) fn pass_table(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         output: &PostMultipliedOutput,
+        surface: wgpu::TextureFormat,
     ) -> Vec<u8> {
-        let texture = |label, usage| {
+        let texture = |label, format, usage| {
             device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(label),
                 size: wgpu::Extent3d {
@@ -458,7 +554,7 @@ mod tests {
                 mip_level_count: 1,
                 sample_count: 1,
                 dimension: wgpu::TextureDimension::D2,
-                format: FORMAT,
+                format,
                 usage,
                 view_formats: &[],
                 texture_binding_view_dimension: None,
@@ -467,6 +563,7 @@ mod tests {
         // Như đích trung gian (`staging`), thêm `COPY_DST` để nạp texel thử.
         let source_texture = texture(
             "staging stand-in",
+            FORMAT,
             wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         );
         let source = source_texture.create_view(&wgpu::TextureViewDescriptor::default());
@@ -485,6 +582,7 @@ mod tests {
         );
         let target = texture(
             "post-multiplied surface stand-in",
+            surface,
             wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
         );
         let target_view = target.create_view(&wgpu::TextureViewDescriptor::default());
@@ -765,7 +863,8 @@ mod tests {
         let mut gpu = Gpu::new(device.clone(), queue.clone(), FORMAT).expect("bộ vẽ");
         gpu.attach_memory(&crate::memory::MemoryLedger::new())
             .expect("ledger");
-        let mut post = PostMultipliedOutput::new(&device, FORMAT).expect("định dạng có số byte");
+        let mut post = PostMultipliedOutput::new(&device, FORMAT, FinalPass::Straight)
+            .expect("định dạng có số byte");
         let fixed = gpu.gpu_bytes_held();
         assert_eq!((post.held_bytes(), gpu.acct.staging_bytes), (0, 0));
         let (a, b, c) = ((128, 96), (64, 48), (192, 144));
@@ -842,7 +941,8 @@ mod tests {
             return;
         };
         let mut gpu = Gpu::new(device.clone(), queue.clone(), FORMAT).expect("bộ vẽ");
-        let mut post = PostMultipliedOutput::new(&device, FORMAT).expect("định dạng có số byte");
+        let mut post = PostMultipliedOutput::new(&device, FORMAT, FinalPass::Straight)
+            .expect("định dạng có số byte");
         let fixed = gpu.gpu_bytes_held();
         let over = (device.limits().max_texture_dimension_2d + 1, 1);
         let (a, b) = ((128, 96), (64, 48));
@@ -955,7 +1055,8 @@ mod tests {
             return;
         };
         let mut gpu = Gpu::new(device.clone(), queue.clone(), FORMAT).expect("bộ vẽ");
-        let mut post = PostMultipliedOutput::new(&device, FORMAT).expect("định dạng có số byte");
+        let mut post = PostMultipliedOutput::new(&device, FORMAT, FinalPass::Straight)
+            .expect("định dạng có số byte");
         for attempt in 1..=2 {
             gpu.begin_attempt(attempt, crate::profile::ProfileLevel::Counters);
             let (drawn, errors, target) = frame(&device, &mut gpu, &mut post, (128, 96), false);
@@ -984,7 +1085,8 @@ mod tests {
             return;
         };
         let mut gpu = Gpu::new(device.clone(), queue, FORMAT).expect("bộ vẽ");
-        let mut post = PostMultipliedOutput::new(&device, FORMAT).expect("định dạng có số byte");
+        let mut post = PostMultipliedOutput::new(&device, FORMAT, FinalPass::Straight)
+            .expect("định dạng có số byte");
         let fixed = gpu.gpu_bytes_held();
         let list = DisplayList::new();
         let (a, c) = ((128, 96), (192, 144));

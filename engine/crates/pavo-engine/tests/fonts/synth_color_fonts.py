@@ -1,5 +1,5 @@
 """Generates the tiny synthetic colour test fonts: PavoTestColrV0, PavoTestColrV1,
-PavoTestSbix, PavoTestSvg, PavoTestMulti, PavoTestColrHybrid, PavoTestColrV1Paint. Each maps U+E000 to a 900x900 em box. Authored for this repo (no
+PavoTestSbix, PavoTestSvg, PavoTestSvgRefused, PavoTestMulti, PavoTestColrHybrid, PavoTestColrV1Paint. Each maps U+E000 to a 900x900 em box. Authored for this repo (no
 upstream font data), licensed MIT OR Apache-2.0 like the repo. Needs fontTools (4.x)."""
 import struct
 import zlib
@@ -94,13 +94,18 @@ t.strikes[64] = s
 fb.font["sbix"] = t
 fb.save("PavoTestSbix.ttf")
 
-# SVG table (swash cannot render it).
+# SVG table. The second font holds a text element, which the engine refuses to draw.
 fb = base("PavoTestSvg", {"box": sq(0, 0, 900, 900)})
 svg = newTable("SVG ")
 doc = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 -900 1000 1000"><rect id="glyph1" x="0" y="-900" width="900" height="900" fill="red"/></svg>'
 svg.docList = [(doc, 1, 1)]
 fb.font["SVG "] = svg
 fb.save("PavoTestSvg.ttf")
+fb = base("PavoTestSvgRefused", {"box": sq(0, 0, 900, 900)})
+svg = newTable("SVG ")
+svg.docList = [('<svg xmlns="http://www.w3.org/2000/svg"><text id="glyph1">A</text></svg>', 1, 1)]
+fb.font["SVG "] = svg
+fb.save("PavoTestSvgRefused.ttf")
 
 # Multi-format: U+E000 is a COLR v0 glyph (opaque red box); U+E001 has NO COLR entry and is only an
 # sbix bitmap with 50% alpha straight red. Swash renders the first via ColorOutline (premultiplied)

@@ -105,11 +105,21 @@ impl Default for DecodeLimits {
 
 /// Ảnh RGBA8 (alpha thẳng) trong bộ nhớ CPU, rẻ để sao chép (dữ liệu chia sẻ bằng `Arc`; dựng từ
 /// `Vec` không sao chép dữ liệu).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DecodedImage {
     width: u32,
     height: u32,
     rgba: Arc<Vec<u8>>,
+}
+
+/// Chỉ in cỡ ảnh, không in điểm ảnh.
+impl std::fmt::Debug for DecodedImage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DecodedImage")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .finish_non_exhaustive()
+    }
 }
 
 impl DecodedImage {
@@ -315,6 +325,14 @@ mod tests {
             rgba8_len(u32::MAX, u32::MAX),
             Err(Error::Budget(_))
         ));
+    }
+
+    /// Ảnh nằm trong `PlatformEvent::ClipboardImage`: in sự kiện không được in hàng triệu số.
+    #[test]
+    fn debug_prints_the_size_but_no_pixels() {
+        let image = DecodedImage::from_rgba8(2, 1, vec![213; 8]).unwrap();
+        let text = format!("{image:?}");
+        assert_eq!(text, "DecodedImage { width: 2, height: 1, .. }");
     }
 
     #[test]

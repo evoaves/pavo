@@ -1,6 +1,38 @@
-# Pavo Engine `1.0.0`: giới hạn đã biết
+# Pavo Engine `1.1.0` (phát hành 2026-12-29): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
+
+## 1.1.0 (2026-12-29)
+
+Không có trong `v1.0.0`. Tóm tắt cả ba phần: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo.
+
+**Tính năng mới**
+
+- **Experimental:** trợ năng trên Windows. Ứng dụng đưa cây bằng `Context::set_accessibility_tree`, engine nối nó với UI Automation. **Chưa ai nghe thử bản này bằng Narrator hay NVDA**; mới kiểm tự động và qua UI Automation. Nền khác chưa có. Các bước: [`CHECK-ACCESSIBILITY.md`](CHECK-ACCESSIBILITY.md). Bản Windows chứa AccessKit: phải kèm [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md).
+  - **Giới hạn đã biết:** khi trợ năng đang bật, một chương trình cùng phiên đăng nhập gửi giá trị là UTF-16 hỏng qua UI Automation thì tiến trình dừng. Lỗi nằm trong AccessKit; biết từ đọc mã, chưa thử.
+- **Experimental:** hộp thoại chọn tệp và thư mục, sau cờ `file-dialog` tắt mặc định: `Context::open_file_dialog`. Huỷ là `FileDialogError::Cancelled`, không mở được là `FileDialogError::Failed`; hệ điều hành từ chối chậm hơn 100 ms thì vẫn ra `Cancelled`. Chưa kiểm tay; chưa chạy trên Linux và macOS. Các bước: [`CHECK-DESKTOP.md`](CHECK-DESKTOP.md).
+- **Experimental:** dán ảnh từ clipboard, chỉ Windows: `Context::request_clipboard_image`. Chưa thử với ảnh chụp màn hình thật.
+- **Experimental:** icon khay hệ thống, sau cờ `tray` tắt mặc định. Module `platform::tray`: `Tray`, `TrayConfig`, `TrayMenu`, `TrayEvent`, `TrayError`. Icon có tooltip đổi được và một menu nhỏ, dùng được trong tiến trình không có cửa sổ. Có trên Windows (10 bản 1607 trở lên) và Linux (KDE Plasma; GNOME cần phần mở rộng AppIndicator); macOS, web, Android và iOS trả `TrayError::Unsupported`. Cách dùng: [`SDK.md`](SDK.md), mục "Icon khay".
+  - **Mức đã kiểm:** Windows mới kiểm tay phần cơ bản. Chưa kiểm: Explorer tắt rồi mở lại khi khay đang chạy, mở ứng dụng lúc Explorer đang tắt, menu ở tỷ lệ 150 % và 200 %, chạy quyền quản trị. Linux mới chạy với một desktop giả qua D-Bus, chưa có trên khay thật. Các bước: [`CHECK-TRAY.md`](CHECK-TRAY.md).
+  - Khay tự dừng thì ứng dụng nhận `TrayEvent::Stopped { error }`. Mất kết nối D-Bus trên Linux cũng báo như vậy, sau một lần thử kết nối lại.
+  - Chưa ẩn được cửa sổ xuống khay trong cùng tiến trình: để tiến trình nền giữ khay và mở giao diện là tiến trình riêng.
+  - Bật cờ trên Linux kéo `zbus` (MIT) và các gói của nó; trên Windows không thêm gói nào. Không cần ngoại lệ giấy phép.
+  - Bản Windows có bật cờ chứa mã `unsafe`, trong đúng một tệp. Mọi bản khác vẫn cấm `unsafe`.
+- **Experimental:** vật liệu nền cửa sổ Mica và Acrylic, Windows 11 22H2 trở lên: `WindowConfig::with_material`, `Context::window_material`. Nơi khác cửa sổ có nền đặc, không lỗi. Chưa kiểm tay phần nhìn; mới chạy trên một máy NVIDIA. Các bước: [`CHECK-MATERIAL.md`](CHECK-MATERIAL.md).
+- **Experimental:** `quad_group_status(group)` cho biết trên web nhóm tứ giác nào bị GPU từ chối. Mới kiểm bằng giả lập, chưa chạy trong trình duyệt thật.
+- Emoji SVG được vẽ màu, trừ các loại nêu ở mục "Chữ".
+
+**Thay đổi**
+
+- **Chữ tối trên nền sáng đậm và rõ hơn**, nên ảnh chụp có chữ tối khác bản trước. Trên Windows, độ đậm nay gần bằng chữ xám của DirectWrite; trước đó chữ đen cỡ nhỏ nhạt hơn thấy rõ. Chữ sáng, bố cục và số đo chữ không đổi. **Experimental:** `FontConfig::with_contrast(TextContrast::Linear)` trả về cách vẽ cũ.
+- Chữ chắc chắn ở xa vùng nhìn không còn được dàn, và glyph ẩn không chiếm atlas. `TextStats::shapes` vì vậy có thể thấp hơn trước. Chưa đo thời gian khung.
+- Khung chỉ vẽ lại một phần báo vùng đổi cho trình ghép; thêm `DirectReason::UnusedTarget`. Vẽ một phần cho cả cửa sổ vẫn tắt.
+- Mở cửa sổ tốn ít ngăn xếp hơn: vừa trong 1 MiB cả ở bản debug, có test kiểm.
+
+**Sửa lỗi**
+
+- Nhóm tứ giác: trên GPU AMD, hình đục có viền nét đứt để nền lọt qua rất mờ (tối đa 2 trên 255, thấy ở hình đen trên nền trắng). Nay hình đục ghi alpha đúng bằng 1.
+- `OffscreenRenderer` ở nhiều luồng: một luồng vẽ liên tục có thể bắt luồng khác chờ rất lâu, kể cả luồng đang mở cửa sổ, vì khoá GPU chung không theo thứ tự. Nay luồng chờ lâu nhất được phục vụ trước. Vẫn chỉ một luồng vẽ tại một thời điểm.
 
 ## Nên đọc trước
 
@@ -14,7 +46,7 @@ Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở g�
   | Vulkan | 154 MiB | 228 MiB |
   | DirectX 12 | 243 MiB | 376 MiB |
 
-- **Chưa có trợ năng.** Trình đọc màn hình không đọc được ứng dụng Pavo.
+- **Trợ năng:** 1.0.0 chưa có, trình đọc màn hình không đọc được ứng dụng Pavo. Từ 1.1 có trên Windows, nhưng chưa ai nghe thử bằng trình đọc thật.
 - **Web và di động là thử nghiệm.** Web chỉ chạy qua `platform::run_on_canvas`; mới thử trong Edge và mở một lần trong Chrome, trên một máy Windows. Android mới chạy trên một điện thoại. iOS và macOS chưa chạy lần nào.
 
 ## Đã thử ở đâu
@@ -26,10 +58,18 @@ Các lượt cửa sổ và điện thoại dưới đây chạy trên bản ph�
 | Windows 11, RTX 5060, Vulkan | Kiểm tay 2026-12-23 và 2026-12-24: đổi cỡ, thu nhỏ, tỷ lệ 100/125/150/200 %, khoá máy, ngủ rồi thức, rút màn hình phụ, khung tự vẽ, Telex của Windows, clipboard, phím, texture, ảnh. Một lượt 8 giờ (2026-12-24): bộ nhớ +3 MiB, không lỗi GPU |
 | Cùng máy, DirectX 12 | `texture_window` kiểm tay; 21 ví dụ chạy bằng script, không phím, không chuột |
 | Bộ vẽ phần mềm (WARP, lavapipe) | Test tự động trong CI |
-| Linux, GPU AMD Radeon RX 580 (Mesa, Vulkan) | Bộ test đạt, trừ hai test hết bộ nhớ thật không chạy; các test đòi bộ vẽ phần mềm chạy bằng llvmpipe, không trên card AMD. Không có cửa sổ, không đo thời gian |
+| Linux, GPU AMD Radeon RX 580 (Mesa, Vulkan) | Bộ test chạy thẳng trên card, trừ các test hết bộ nhớ thật. Không có cửa sổ, không đo thời gian. Chi tiết ở mục "GPU AMD" dưới đây |
 | Linux, GPU Intel tích hợp và GPU NVIDIA | Một lượt test ngắn, không có cửa sổ |
 | Linux, màn hình ảo (Xvfb) | Một lượt cửa sổ 90 giây, bộ vẽ phần mềm. Chưa mở cửa sổ trên màn hình thật |
 | Điện thoại arm64, Android 13 | Khởi động, chữ sans và đơn cách, dấu tiếng Việt; với bản vá phông cục bộ: chạm, xoay, về màn hình chính rồi quay lại |
+
+### GPU AMD
+
+Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 26.2.4, Vulkan), bằng bộ test vẽ ra ảnh:
+
+- **Một lỗi của engine, đã sửa:** nền lọt qua viền nét đứt của nhóm tứ giác (xem "Sửa lỗi" ở trên).
+- **Khác biệt làm tròn của card, không phải lỗi:** card xoá nền ở 1 mẫu và ở 4 mẫu có thể ra hai mã kề nhau khi màu nằm sát giữa hai mã; màu 8 bit nằm đúng mã nên không bị. Khi vẽ chồng có trộn, card cắt bớt màu nguồn về số thực 16 bit; màu lưu lệch tới 1,7 mã trên 255 so với phép tính chính xác (đen mờ trên nền trắng). Bộ test có giới hạn riêng cho card này, giới hạn của các card khác giữ nguyên.
+- **Chưa soát:** AMD trên Windows, các đời AMD khác, driver khác RADV, cửa sổ thật, thời gian vẽ, và việc hết bộ nhớ GPU thật.
 
 ## Chưa đo hoặc chưa thử
 
@@ -52,7 +92,10 @@ Các lượt cửa sổ và điện thoại dưới đây chạy trên bản ph�
 
 - Mỗi ứng dụng một cửa sổ.
 - Kéo thả tệp không có trên Wayland, web và di động. Trên X11, sự kiện kết thúc một lần kéo có thể bị thiếu.
-- Tệp từ clipboard: trên X11, lời gọi có thể chặn khoảng 4 giây khi ứng dụng kia không trả lời. Chưa đọc được ảnh từ clipboard.
+- Tệp từ clipboard: trên X11, lời gọi có thể chặn khoảng 4 giây khi ứng dụng kia không trả lời.
+- Ảnh từ clipboard: chỉ đọc, chỉ Windows; chưa kiểm tay với ảnh chụp màn hình hay trình duyệt.
+- Hộp thoại chọn tệp (feature `file-dialog`): hệ điều hành từ chối chậm hơn 100 ms thì ứng dụng thấy như người dùng huỷ; chưa kiểm tay.
+- Hộp thoại chọn tệp: chọn một mục không có đường dẫn tệp (vd. ảnh trên điện thoại cắm USB ở Windows, URI từ portal không phải `file://` ở Linux) cũng ra `Cancelled`. Chọn nhiều tệp: một mục như vậy làm cả lượt ra `Cancelled` trên Windows; trên Linux mục đó bị bỏ khỏi danh sách.
 - Màn cảm ứng và bút trên Windows: chỉ ngón đầu tiên (hoặc đầu bút) có tác dụng, như chuột, trừ khi bật chụm hai ngón. Vuốt không cuộn, giữ lâu không thành nút phụ, không có lực bút; khung tự vẽ không kéo hay đổi cỡ được bằng ngón. Chưa thử trên máy có màn cảm ứng.
 - Cỡ nhỏ nhất, cửa sổ không đổi cỡ, biểu tượng và theme hệ thống: đã kiểm tay trên một máy Windows 11 ở một bản phát triển trước, chưa kiểm lại trên bản này; chưa thử trên cửa sổ thật ở hệ điều hành khác.
 - Chưa thử: tắt IME giữa lúc đang soạn; mở menu hệ thống trong lúc đang kéo; từng mục của menu do ứng dụng mở.
@@ -80,7 +123,7 @@ Các lượt cửa sổ và điện thoại dưới đây chạy trên bản ph�
 ## Chữ
 
 - Hướng đoạn chỉ tự dò, chưa ép được. Không có đậm giả: phông không có mặt chữ đậm thì vẽ chữ thường.
-- Emoji SVG để trống. Glyph COLR v1 lớn hơn 1.024 pixel hoặc quá phức tạp cũng vậy; các emoji Noto nặng nhất để trống từ khoảng 400 pixel.
+- Emoji SVG có chữ, ảnh, bộ lọc, mặt nạ, hoạ tiết, `<style>` hay nét đứt để trống; chưa thử với phông emoji SVG thật. Glyph SVG và COLR v1 lớn hơn 1.024 pixel hoặc quá phức tạp cũng để trống; các emoji Noto nặng nhất để trống từ khoảng 400 pixel.
 - Glyph rất lớn để trống, không được vẽ phóng từ cỡ nhỏ hơn, trừ chữ có mức phóng (`TextPrimitive::with_zoom`).
 - **Phóng chữ và path** (`geometry::Zoom`, thử nghiệm): mới kiểm trên bộ vẽ phần mềm, chưa đo thời gian khung trên GPU thật. Ảnh glyph không quá 512 px mỗi em, trên cỡ đó thì kéo giãn nên hơi mờ. Nhiều glyph rất lớn không cùng vừa atlas thì một số glyph dùng ảnh nhỏ hơn, mờ hơn. Sau khi dừng phóng, path lớn có thể còn là lưới cũ kéo giãn trong vài khung.
 - Chữ Thái chưa ngắt dòng theo từ. Không có chữ dọc. Chưa kiểm Hangul và phông CJK đầy đủ.
@@ -88,7 +131,7 @@ Các lượt cửa sổ và điện thoại dưới đây chạy trên bản ph�
 
 ## Web
 
-- **Lời gọi không báo việc tạo thất bại.** `create_quads` trả `Ok`, texture thành `Ready` và lưới 3D vẫn `Pending` dù GPU đã từ chối. Lỗi hiện ở một khung sau và không nêu tên tài nguyên.
+- **Lời gọi không báo việc tạo thất bại.** `create_quads` trả `Ok` (từ 1.1 đọc `quad_group_status` để biết nhóm nào hỏng), texture thành `Ready` và lưới 3D vẫn `Pending` dù GPU đã từ chối. Lỗi hiện ở một khung sau và không nêu tên tài nguyên.
 - **Một phần bộ nhớ vẫn đợi trình duyệt dọn rác:** buffer tạo cho mỗi lượt vẽ 3D và các buffer nội bộ mà engine thay khi chúng lớn lên.
 
 ## Hiệu năng

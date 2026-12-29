@@ -128,6 +128,12 @@ pub fn word_boundary(
     })
 }
 
+/// Every word of `text` (UAX #29) as its start and its characters, in one pass. Blanks and punctuation are words too. A start
+/// can lie inside a grapheme, for example before the Thai vowel U+0E33.
+pub fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
+    text.split_word_bound_indices()
+}
+
 /// Đầu của mọi từ (UAX #29) từ `from`, là đầu một dòng ([`line_start`]).
 fn word_starts(text: &str, from: usize) -> impl Iterator<Item = usize> + '_ {
     text[from..]
@@ -224,6 +230,22 @@ pub(crate) fn grapheme_to_byte_all(text: &str) -> Vec<usize> {
 mod tests {
     use super::*;
     use crate::damage::model::Rng;
+
+    #[test]
+    fn words_cover_the_text_and_start_where_word_boundary_stops() {
+        let text = "một  hai-ba\nn\u{E49}\u{E33}";
+        let found: Vec<_> = words(text).collect();
+        assert_eq!(
+            found.iter().map(|(_, word)| *word).collect::<String>(),
+            text
+        );
+        let mut at = 0;
+        for (start, _) in found {
+            assert_eq!(start, at);
+            // Từ kế có thể bắt đầu giữa một grapheme (chữ Thái cuối chuỗi): `word_boundary` không đi tiếp từ đó.
+            at = word_boundary(text, at, Direction::Forward).unwrap_or(text.len());
+        }
+    }
 
     #[test]
     fn a_search_starts_at_its_line() {

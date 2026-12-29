@@ -1,7 +1,7 @@
 //! Nhận biết glyph màu mà swash KHÔNG vẽ được: COLR v1 và SVG. Swash chỉ hỗ trợ COLR v0, CBDT/sbix
 //! (bitmap); với COLR v1/SVG nó trả ảnh mặt nạ của glyph nền (hoặc rỗng), tức là một hình đơn sắc sai,
 //! im lặng. Ta tự đọc hai bảng (chỉ đọc, kiểm biên, không `unsafe`) để biết glyph thuộc loại nào: COLR v1
-//! vẽ bằng `colr.rs`, SVG đếm là "không hỗ trợ" thay vì vẽ sai.
+//! vẽ bằng `colr.rs`, SVG bằng `svg.rs`.
 
 pub(super) fn u16_at(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_be_bytes(
@@ -57,22 +57,23 @@ fn colr_v1_lookup(colr: &[u8], glyph: u16) -> Option<bool> {
     Some(false)
 }
 
-/// `glyph` có tài liệu SVG (bảng `SVG `) không. Bảng hỏng thì `false`.
-pub(super) fn svg_has_glyph(svg: &[u8], glyph: u16) -> bool {
-    svg_lookup(svg, glyph).unwrap_or(false)
-}
-
-fn svg_lookup(svg: &[u8], glyph: u16) -> Option<bool> {
+/// Tài liệu SVG (có thể nén gzip) chứa `glyph` trong bảng `SVG `. `None` khi glyph không có tài liệu hay danh sách hỏng;
+/// rỗng khi bản ghi của glyph chỉ ra ngoài bảng: glyph vẫn là glyph SVG, chỉ là không vẽ được.
+pub(super) fn svg_document(svg: &[u8], glyph: u16) -> Option<&[u8]> {
     let list = u32_at(svg, 2)?;
     let count = usize::from(u16_at(svg, list)?);
     for i in 0..count {
         // Mỗi bản ghi: startGlyphID, endGlyphID (u16), svgDocOffset, svgDocLength (u32).
         let at = list.checked_add(2)?.checked_add(i.checked_mul(12)?)?;
         if (u16_at(svg, at)?..=u16_at(svg, at + 2)?).contains(&glyph) {
-            return Some(true);
+            let document = || {
+                let start = list.checked_add(u32_at(svg, at + 4)?)?;
+                svg.get(start..start.checked_add(u32_at(svg, at + 8)?)?)
+            };
+            return Some(document().unwrap_or_default());
         }
     }
-    Some(false)
+    None
 }
 
 #[cfg(test)]
@@ -110,14 +111,18 @@ mod tests {
         t.extend(10u32.to_be_bytes()); // danh sách tại 10 -> offset 6..10 đệm
         t.extend([0u8; 4]);
         t.extend(be16(2)); // hai bản ghi
-        for (a, b) in [(1u16, 3u16), (8, 8)] {
+        // Danh sách dài 26 byte; tài liệu của glyph 8 chỉ ra ngoài bảng.
+        for (a, b, offset, len) in [(1u16, 3u16, 26u32, 3u32), (8, 8, 27, 9)] {
             t.extend(be16(a));
             t.extend(be16(b));
-            t.extend([0u8; 8]);
+            t.extend(offset.to_be_bytes());
+            t.extend(len.to_be_bytes());
         }
-        assert!(svg_has_glyph(&t, 2) && svg_has_glyph(&t, 8));
-        assert!(!svg_has_glyph(&t, 5));
-        assert!(!svg_has_glyph(&t[..14], 8));
-        assert!(!svg_has_glyph(&[], 1));
+        t.extend(b"svg");
+        assert_eq!(svg_document(&t, 2), Some(&b"svg"[..]));
+        assert_eq!(svg_document(&t, 8), Some(&[][..]));
+        assert_eq!(svg_document(&t, 5), None);
+        assert_eq!(svg_document(&t[..14], 8), None);
+        assert_eq!(svg_document(&[], 1), None);
     }
 }

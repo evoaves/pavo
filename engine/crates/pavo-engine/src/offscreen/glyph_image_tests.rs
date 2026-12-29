@@ -61,7 +61,8 @@ fn mixed_system() -> (TextSystem, FontId, FontId) {
 }
 
 /// Vẽ `letters` (chữ thường) ở 40 cỡ, kèm 40 emoji (không vừa atlas màu) nếu `emoji`; trả như [`draw`]. Bảy chữ khác nhau
-/// là 280 glyph mặt nạ: vừa atlas mặt nạ, nhưng hai bộ như vậy thì không.
+/// là 280 glyph mặt nạ: vừa atlas mặt nạ, nhưng hai bộ như vậy thì không. Mỗi chữ một đoạn ở cùng chỗ, vì chữ ngoài khung không
+/// vào atlas.
 fn draw_mixed(
     r: &mut OffscreenRenderer,
     system: &mut (TextSystem, FontId, FontId),
@@ -93,7 +94,9 @@ fn mixed_list(
         if emoji {
             push(EMOJI, *emoji_font);
         }
-        push(letters, *mono);
+        for letter in letters.chars() {
+            push(&letter.to_string(), *mono);
+        }
     }
     list
 }

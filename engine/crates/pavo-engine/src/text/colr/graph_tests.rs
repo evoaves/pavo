@@ -234,14 +234,15 @@ fn outlines_are_not_read_after_a_failure() {
     // Lớp đầu tô không có biên: glyph hỏng ngay.
     table.layers = [vec![solid()], vec![shape(); 8]].concat();
     recorded(&table, 100.0, |recorder| {
-        assert!(recorder.failed);
-        assert_eq!((recorder.commands, recorder.ops.len()), (0, 0));
+        assert!(recorder.tape.failed);
+        assert_eq!((recorder.tape.commands, recorder.tape.ops.len()), (0, 0));
     });
 }
 
 fn total_work(table: &Table, size: f32) -> u64 {
     recorded(table, size, |r| {
-        r.ops.iter().map(|op| work(op, r.ink)).sum()
+        let tape = &r.tape;
+        tape.ops.iter().map(|op| work(op, tape.ink)).sum()
     })
 }
 
@@ -277,7 +278,7 @@ fn too_much_work_is_refused() {
     let shapes = u8::try_from(MAX_WORK / one + 1).unwrap();
     let mut table = Table::root(layers(0, shapes));
     table.layers = vec![shape(); usize::from(shapes)];
-    recorded(&table, 1000.0, |r| assert!(draw(&r.ops, r.ink).is_none()));
+    recorded(&table, 1000.0, |r| assert!(r.tape.draw().is_none()));
     // Nét dài trên diện tích nhỏ cũng là công: 64×64 pixel, 9 đơn vị mỗi pixel nét.
     let area = Area {
         x0: 0,
@@ -287,6 +288,7 @@ fn too_much_work_is_refused() {
     };
     let scribble = |units: u64| Op::Clip {
         path: Vec::new(),
+        rule: Fill::NonZero,
         length: (units / 9) as f32,
         area,
     };

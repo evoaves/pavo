@@ -18,7 +18,7 @@ use crate::gpu::{
 };
 use crate::graphics::image::DecodedImage;
 use crate::graphics::msaa::Msaa;
-use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle};
+use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
 use crate::graphics::texture::{TextureFailure, TextureHandle, TextureInfo, TextureStatus};
 use crate::memory::MemoryLedger;
@@ -1038,6 +1038,16 @@ impl OffscreenRenderer {
         self.gpu.destroy_quads(group)
     }
 
+    /// **Experimental.** What the GPU said about `group`. Read-only. Without a browser the calls that create and change a
+    /// group return its errors themselves, so a group that exists is [`QuadGroupStatus::Ready`].
+    ///
+    /// # Errors
+    /// `Error::InvalidHandle` when the handle is dead or belongs to another renderer; `Error::DeviceLost` when the GPU is
+    /// lost, for any handle.
+    pub fn quad_group_status(&self, group: QuadGroupHandle) -> Result<QuadGroupStatus, Error> {
+        self.gpu.quad_group_status(group)
+    }
+
     /// Kích thước, byte và trạng thái của `texture`. Tay cầm không hợp lệ ⇒ `Error::InvalidHandle`;
     /// mất device ⇒ `Error::DeviceLost`.
     pub fn texture_info(&self, texture: TextureHandle) -> Result<TextureInfo, Error> {
@@ -1753,9 +1763,9 @@ mod tests {
         let early_seen = early.is_some();
         log.extend(early);
         while !log.contains(&Step::Done) {
-            match seen.recv_timeout(wait) {
-                Ok(step) => log.push(step),
-                Err(_) => panic!("{what} không xong sau khi thả khoá GPU: {log:?}"),
+            match crate::gpu::recv_behind_the_gpu_lock(&seen) {
+                Some(step) => log.push(step),
+                None => panic!("{what} không xong sau khi thả khoá GPU: {log:?}"),
             }
         }
         let renderer = worker.join().expect("luồng thử không panic");

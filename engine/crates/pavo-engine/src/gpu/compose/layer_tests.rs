@@ -55,7 +55,7 @@ fn layer_shader_matches_the_mask_model() {
     let Some((device, queue)) = software_device() else {
         return;
     };
-    let limit = adapter_errors(&device.adapter_info()).blur.blend;
+    let limits = adapter_errors(&device.adapter_info()).blur;
     let layout = texture_sampler_layout(&device);
     let pipeline =
         create_textured_quad_pipeline(&device, FORMAT, &layout, "layer mask", LAYER_WGSL, 1, None);
@@ -142,15 +142,16 @@ fn layer_shader_matches_the_mask_model() {
                     // Mỗi kênh đơn điệu theo `M`, nên hai đầu của đoạn mặt nạ cho hai cận.
                     let end = |m: f64| {
                         let term = layer_ref::scale(c, f64::from(opacity) * m);
-                        let v = layer_ref::over(term, layer_ref::load(bg));
-                        [0, 1, 2, 3].map(|ch| {
+                        let (lo, hi) = limits.blended(term, layer_ref::load(bg));
+                        let codes = |v: [f64; 4], ch: usize| {
                             let v = if ch == 3 {
                                 v[3]
                             } else {
                                 layer_ref::encode(v[ch])
                             };
-                            layer_ref::round_options(255.0 * v, limit)
-                        })
+                            layer_ref::round_options(255.0 * v, limits.blend)
+                        };
+                        [0, 1, 2, 3].map(|ch| (codes(lo, ch).0, codes(hi, ch).1))
                     };
                     let (low, high) = (end(m.ranges[0].0), end(m.ranges[0].1));
                     for ch in 0..4 {

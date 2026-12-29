@@ -107,8 +107,8 @@ fn stop(offset: f32, color: Color) -> GradientStop {
 }
 
 /// Hai hình gradient (tuyến tính, toả tròn), một hình có bóng ngoài và bóng trong; cả bộ lặp lại trong một
-/// viewport.
-fn paint_scene() -> DisplayList {
+/// viewport nền `view`.
+fn paint_scene(view: Color) -> DisplayList {
     let shapes = |dx: f32| {
         let mut list = DisplayList::new();
         let linear = LinearGradient::new(
@@ -160,7 +160,7 @@ fn paint_scene() -> DisplayList {
     let mut list = shapes(0.0);
     list.push_viewport(ViewportPrimitive::new(
         rect(100.0, 2.0, 96.0, 56.0),
-        Color::rgb(0.2, 0.2, 0.3),
+        view,
         shapes(0.0),
     ));
     list
@@ -253,15 +253,35 @@ fn image_cases(msaa: Msaa, sink: Sink<'_>) {
     let transparent = Color::new(0.0, 0.0, 0.0, 0.0);
     let mut text = test_text_system();
     let mut r = software(false, msaa);
+    // Card này xoá ở 1 mẫu và ở 4 mẫu ra hai mã khác nhau khi màu nằm giữa hai mã (0,1 là 25,5 mã; 0,3 là 76,5): hạ màu xoá về
+    // đúng mã dưới, luật so của các test giữ nguyên.
+    let on_radv = r.adapter_name() == super::RADV_POLARIS;
+    let settled = |color: Color| {
+        let code = |v: f32| {
+            if on_radv {
+                (v * 255.0).floor() / 255.0
+            } else {
+                v
+            }
+        };
+        Color::rgb(code(color.r), code(color.g), code(color.b))
+    };
+    let background = settled(BACKGROUND);
+    let view = settled(Color::rgb(0.2, 0.2, 0.3));
     for (scale, tag) in SCALES {
         for (name, list, size, clear) in [
-            ("shapes", shapes_scene(), SIZE, BACKGROUND),
-            ("viewport", viewport_scene(), SIZE, BACKGROUND),
+            ("shapes", shapes_scene(), SIZE, background),
+            ("viewport", viewport_scene(), SIZE, background),
             ("viewport_transparent", viewport_scene(), SIZE, transparent),
-            ("profile", profile_scene(), SIZE, BACKGROUND),
-            ("text", text_scene(), TEXT_SCENE_SIZE, BACKGROUND),
-            ("paint", paint_scene(), Size::new(200.0, 75.0), BACKGROUND),
-            ("mixed", mixed_scene(), SIZE, BACKGROUND),
+            ("profile", profile_scene(), SIZE, background),
+            ("text", text_scene(), TEXT_SCENE_SIZE, background),
+            (
+                "paint",
+                paint_scene(view),
+                Size::new(200.0, 75.0),
+                background,
+            ),
+            ("mixed", mixed_scene(), SIZE, background),
         ] {
             let with_text = matches!(name, "profile" | "text" | "mixed");
             let text = with_text.then_some(&mut text);
@@ -272,7 +292,7 @@ fn image_cases(msaa: Msaa, sink: Sink<'_>) {
     for m in [0, 1, 15, 16, 20] {
         for (scale, tag) in [(1.0, "1x"), (1.5, "1_5x"), (2.0, "2x")] {
             let name = format!("viewports_m{m}_{tag}");
-            shot(&mut r, name, (&viewports(m), AREA), scale, BACKGROUND, None);
+            shot(&mut r, name, (&viewports(m), AREA), scale, background, None);
         }
     }
     // Atlas glyph tràn giữa khung (chữ trong và ngoài viewport), rồi khung kế vẽ lại cảnh thường.
@@ -283,7 +303,7 @@ fn image_cases(msaa: Msaa, sink: Sink<'_>) {
         ("flood_then_profile", profile_scene(), SIZE),
     ] {
         let text = Some(&mut flood);
-        shot(&mut a, name.into(), (&list, size), 1.0, BACKGROUND, text);
+        shot(&mut a, name.into(), (&list, size), 1.0, background, text);
     }
     // `R` bật: khung đầu và khung lặp lại đều đi F, có và không viewport.
     let mut f = software(true, msaa);
@@ -291,7 +311,7 @@ fn image_cases(msaa: Msaa, sink: Sink<'_>) {
         for (scale, tag) in [(1.0, "1x"), (1.5, "1_5x")] {
             for frame in ["first", "again"] {
                 let name = format!("retained_m{m}_{tag}_{frame}");
-                shot(&mut f, name, (&viewports(m), AREA), scale, BACKGROUND, None);
+                shot(&mut f, name, (&viewports(m), AREA), scale, background, None);
             }
         }
     }
@@ -302,7 +322,7 @@ fn image_cases(msaa: Msaa, sink: Sink<'_>) {
         "retained_mixed_1x".into(),
         mixed,
         1.0,
-        BACKGROUND,
+        background,
         text,
     );
 }

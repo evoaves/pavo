@@ -9,7 +9,7 @@
 //! | nhấn vạch ([`press`]) | giữ nguyên | không |
 //! | rê ([`drag_to`]) | cỡ theo con trỏ | chỉ khi `live` và cỡ khác lần phát trước |
 //! | nhả ([`release`]) | giữ tới lần dựng lại nếu lần phát sau cùng còn chờ nó, không thì bỏ ngay | một lần nếu cỡ khác lần phát trước |
-//! | phím trên vạch ([`key`]) | giữ tới lần dựng lại | ngay, nếu cỡ đổi |
+//! | phím trên vạch ([`key`]), trình đọc màn hình ([`set`]) | giữ tới lần dựng lại | ngay, nếu cỡ đổi |
 //! | mất focus cửa sổ, nhấn mới, mất capture ([`cancel`], [`abandon`]) | về cỡ đã phát nếu còn chờ dựng lại, không thì bỏ | không |
 //! | dựng lại ([`settle`]) | giữ của lần đang kéo, bỏ mọi cỡ chờ khác | không |
 //!
@@ -159,6 +159,15 @@ impl<Msg> Handle<'_, Msg> {
             (None, Owner::Panes { frame, .. }) => frame.extents.clone(),
             (None, Owner::Dock { ratio, .. }) => vec![*ratio],
         }
+    }
+
+    /// Cỡ (dp) của ô đứng trước vạch này theo `sizes`.
+    fn first(&self, sizes: &[f32]) -> Option<f32> {
+        let size = *sizes.get(self.divider)?;
+        Some(match &self.owner {
+            Owner::Panes { .. } => size,
+            Owner::Dock { frame, .. } => frame.first(size),
+        })
     }
 
     /// `sizes` với vạch này dời tới chỗ ô trước nó có cỡ `to(cỡ của ô đó theo sizes)`, dp.
@@ -334,7 +343,7 @@ pub(super) fn release<Msg>(env: &mut Env<'_, Msg>, position: Point) -> Vec<Msg> 
 }
 
 /// Quãng dời của một phím mũi tên, dp.
-const KEY_STEP: f32 = 16.0;
+pub(super) const KEY_STEP: f32 = 16.0;
 
 /// Quãng mà `key` dời vạch, dp (Home/End: xa hơn mọi cỡ, `move_divider` dừng ở mép); `None` nếu vạch không dùng phím này.
 pub(super) fn key_step(axis: SplitAxis, key: &Key) -> Option<f32> {
@@ -353,14 +362,46 @@ pub(super) fn key_step(axis: SplitAxis, key: &Key) -> Option<f32> {
 /// bước cộng dồn. Vạch đã ở mép, hay đang có lần kéo bằng chuột: nuốt phím, không phát.
 pub(super) fn key<Msg>(env: &mut Env<'_, Msg>, node: &InputNode<Msg>, key: &Key) -> Vec<Msg> {
     let step = axis_of(&node.behavior).and_then(|axis| key_step(axis, key));
-    let Some((handle, step)) = handle_of(env.index, node).zip(step) else {
+    step.map_or_else(Vec::new, |step| place(env, node, |start| start + step))
+}
+
+/// Trình đọc màn hình đặt cỡ (dp) của ô đứng trước vạch `node`; quá mép thì dừng ở mép.
+pub(super) fn set<Msg>(env: &mut Env<'_, Msg>, node: &InputNode<Msg>, size: f64) -> Vec<Msg> {
+    let size = size as f32;
+    if !size.is_finite() {
+        return Vec::new();
+    }
+    place(env, node, |_| size)
+}
+
+/// Cỡ (dp) của ô đứng trước vạch `node`, cỡ nhỏ nhất và lớn nhất mà vạch dời nó tới được.
+pub(super) fn range<Msg>(
+    index: &InputIndex<Msg>,
+    runtime: &UiRuntime,
+    node: &InputNode<Msg>,
+) -> Option<[f64; 3]> {
+    let handle = handle_of(index, node)?;
+    let sizes = handle.current(runtime);
+    let first = |sizes: &[f32]| handle.first(sizes).map(f64::from);
+    let end = |to: f32| first(&handle.moved(&sizes, |_| to)?);
+    let (value, min, max) = (first(&sizes)?, end(f32::MIN)?, end(f32::MAX)?);
+    Some([value, min.min(value), max.max(value)])
+}
+
+/// Dời vạch `node` để ô đứng trước nó có cỡ `to(cỡ lúc này)`: đặt cỡ tạm và phát ngay.
+fn place<Msg>(
+    env: &mut Env<'_, Msg>,
+    node: &InputNode<Msg>,
+    to: impl FnOnce(f32) -> f32,
+) -> Vec<Msg> {
+    let Some(handle) = handle_of(env.index, node) else {
         return Vec::new();
     };
     if env.input.split.drag.is_some() {
         return Vec::new();
     }
     let sizes = handle.current(env.runtime);
-    let next = handle.moved(&sizes, |start| start + step);
+    let next = handle.moved(&sizes, to);
     let Some(next) = next.filter(|next| next[..] != sizes[..]) else {
         return Vec::new();
     };

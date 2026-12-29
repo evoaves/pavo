@@ -119,10 +119,15 @@ pub fn create_quads(&mut self, quads: &[Quad]) -> Result<QuadGroupHandle, Error>
 pub fn update_quads(&mut self, group: QuadGroupHandle, first: usize, quads: &[Quad]) -> Result<(), Error>;
 pub fn set_quad_colors(&mut self, group: QuadGroupHandle, first: usize, colors: &[Color]) -> Result<(), Error>;
 pub fn destroy_quads(&mut self, group: QuadGroupHandle) -> Result<(), Error>;
+pub fn quad_group_status(&self, group: QuadGroupHandle) -> Result<QuadGroupStatus, Error>; // thêm sau, xem dưới
 
 // Diagnostics
 pub quad_groups_skipped: u64
 ```
+
+`quad_group_status` thêm sau, cho web: ở đó `create_quads` và các lời gọi ghi không đợi được GPU, nên trả `Ok` rồi lỗi mới tới. Cùng
+hình dạng với `mesh_status` (`Pending`, `Ready`, `Failed(lý do)`); một lần ghi bị từ chối cũng làm hỏng nhóm, như texture. Không có
+sự kiện báo. Native không đổi: lỗi GPU là lỗi của lời gọi.
 
 Ứng dụng tự xin khung (`request_redraw`) sau khi cập nhật, như với texture.
 

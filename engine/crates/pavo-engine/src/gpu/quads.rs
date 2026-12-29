@@ -1,20 +1,20 @@
 //! Kho nhóm tứ giác của ứng dụng (ADR 0023): hai buffer mỗi nhóm (hình học, màu) sống qua khung, byte qua sổ
 //! `ResourceLedger` của chính kho, cùng vòng đời với kho lưới 3D (`meshes`). Khác kho lưới: nhóm sửa được từng đoạn, và lỗi
-//! GPU lúc tạo hay ghi là lỗi của chính lời gọi (trên web nó tới sau, ở khung kế tiếp; xem `scope`).
+//! GPU lúc tạo hay ghi là lỗi của chính lời gọi. Trên web lời gọi không đợi được câu trả lời: nhóm là
+//! `QuadGroupStatus::Pending` tới khi trình duyệt trả lời scope của từng thao tác, và một thao tác bị từ chối làm hỏng nhóm
+//! ([`QuadState::settle_answers`]; mới kiểm bằng giả lập, chưa chạy trên trình duyệt).
 //!
 //! Tệp cũng giữ pipeline của nhóm ([`QuadState`]), tạo lười. Dựng và ghi lệnh vẽ: `draw/quads.rs`.
 
 use std::borrow::Cow;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::task::Waker;
 
 use crate::error::Error;
 use crate::geometry::Color;
-use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle};
+use crate::graphics::quads::{Quad, QuadEdges, QuadGroupFailure, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::texture::TextureHandle;
-use crate::resource::ledger::{
-    NoPins, ReserveRequest, ResourceId, ResourceKind, ResourceLedger, Retention,
-};
+use crate::resource::ledger::{NoPins, ReserveRequest, ResourceId, ResourceKind, Retention};
 use crate::resource::table::{ResourceTable, next_renderer_id};
 use crate::resource::{Demand, GpuHealth, ResourceBudget};
 
@@ -22,9 +22,10 @@ use super::admit::Item;
 use super::context::Gpu;
 use super::instance::write_floats;
 use super::pipeline::{BLEND, PerSamples, fragment_source, multisample, pipeline_layout};
+use super::progress::{lost, make_room_for_upload, poll_checked, wait_idle};
 use super::reclaim::Store;
-use super::scope::{ScopeErrors, with_frame_scopes};
-use super::textures::{SubmitMarks, lost, make_room_for_upload, poll_checked, wait_idle};
+use super::scope::{OpErrors, ScopeErrors, with_op_scopes};
+use super::store::StoreLedger;
 use super::web;
 
 /// Byte hình học mỗi tứ giác: tâm, nửa cỡ, cos và sin (sáu `f32`).
@@ -219,6 +220,24 @@ fn gpu_result(errors: ScopeErrors) -> Result<(), Error> {
     }
 }
 
+/// Như [`gpu_result`] khi đã biết kết quả; chưa biết thì trả lại để hỏi sau.
+fn known(errors: OpErrors) -> Result<Option<OpErrors>, Error> {
+    match errors {
+        OpErrors::Known(errors) => gpu_result(errors).map(|()| None),
+        waiting => Ok(Some(waiting)),
+    }
+}
+
+/// Lý do hỏng của nhóm theo câu trả lời tới sau; `None` nếu GPU đã nhận.
+fn failure_of(errors: &ScopeErrors) -> Option<QuadGroupFailure> {
+    if errors.out_of_memory {
+        Some(QuadGroupFailure::OutOfMemory)
+    } else {
+        let refused = errors.validation.is_some();
+        refused.then_some(QuadGroupFailure::Validation)
+    }
+}
+
 /// Khoá damage của `group` trong bản ghi ảnh của `DamageTracker`: mỗi kho có id riêng nên tay cầm thô không trùng texture.
 pub(super) fn damage_key(group: QuadGroupHandle) -> TextureHandle {
     TextureHandle::from_raw(group.raw())
@@ -230,18 +249,14 @@ struct Entry {
     id: ResourceId,
     /// Mục của buffer cạnh trong sổ.
     edges_id: Option<ResourceId>,
+    /// Câu trả lời tới sau đầu tiên từ chối nhóm hay một lần ghi vào nó; không bao giờ xoá.
+    failure: Option<QuadGroupFailure>,
 }
 
 /// Các nhóm của một bộ vẽ và pipeline vẽ chúng.
 pub(crate) struct QuadState {
     table: ResourceTable<Entry>,
-    ledger: ResourceLedger,
-    health: Arc<GpuHealth>,
-    /// Đã báo mất device cho sổ và mốc submit.
-    lost_noted: bool,
-    marks: SubmitMarks,
-    /// Bản chép của `ledger.used()`. Mọi hàm đổi sổ kết thúc bằng [`copy_used`](Self::copy_used).
-    held: u64,
+    store: StoreLedger,
     /// `max_buffer_size` của device.
     max_buffer: u64,
     format: wgpu::TextureFormat,
@@ -249,6 +264,10 @@ pub(crate) struct QuadState {
     pipelines: PerSamples<wgpu::RenderPipeline>,
     /// Pipeline của nhóm có cạnh riêng.
     edge_pipelines: PerSamples<wgpu::RenderPipeline>,
+    /// Thao tác chờ trình duyệt trả lời, theo thứ tự nhận. Native: luôn rỗng.
+    asked: Vec<(QuadGroupHandle, OpErrors)>,
+    /// Đánh thức vòng lặp khi có câu trả lời.
+    waker: Waker,
     /// Tổng byte đã ghi vào buffer của các nhóm.
     #[cfg(test)]
     pub(super) uploaded: u64,
@@ -263,48 +282,69 @@ impl QuadState {
     ) -> Self {
         Self {
             table: ResourceTable::new(next_renderer_id()),
-            ledger: ResourceLedger::new(ResourceBudget::default()),
-            health,
-            lost_noted: false,
-            marks: SubmitMarks::default(),
-            held: 0,
+            store: StoreLedger::new(health),
             max_buffer: device.limits().max_buffer_size,
             format,
             layout: None,
             pipelines: PerSamples::default(),
             edge_pipelines: PerSamples::default(),
+            asked: Vec::new(),
+            waker: Waker::noop().clone(),
             #[cfg(test)]
             uploaded: 0,
         }
     }
 
-    /// Byte GPU kho đang giữ, kể cả nhóm đã huỷ mà GPU có thể chưa xong. Mỗi hình của khung 2D đọc số này một lần, nên ở đây
-    /// không khoá sổ.
+    /// `waker` được gọi khi trình duyệt trả lời một thao tác.
+    pub(super) fn set_waker(&mut self, waker: Waker) {
+        self.waker = waker;
+    }
+
+    /// Nhận các câu trả lời đã tới; trả các nhóm vừa hỏng. Không chờ. Mất device thì `status` không đọc kết quả nữa, nên bỏ
+    /// mọi thao tác còn chờ.
+    fn settle_answers(&mut self) -> Vec<QuadGroupHandle> {
+        let mut failed = Vec::new();
+        if self.store.health.is_lost() {
+            self.asked.clear();
+        }
+        for (group, errors) in std::mem::take(&mut self.asked) {
+            match errors.ask(&self.waker) {
+                Ok(errors) => {
+                    if let Some(failure) = failure_of(&errors)
+                        && let Ok(entry) = self.table.get_mut(group.raw())
+                        && entry.failure.is_none()
+                    {
+                        entry.failure = Some(failure);
+                        failed.push(group);
+                    }
+                }
+                Err(waiting) => self.asked.push((group, waiting)),
+            }
+        }
+        failed
+    }
+
+    /// Trạng thái của `group`; mất device ⇒ `Error::DeviceLost`, kể cả với tay cầm chết (như lưới).
+    fn status(&self, group: QuadGroupHandle) -> Result<QuadGroupStatus, Error> {
+        if let Some(message) = self.store.health.lost_message() {
+            return Err(lost(&message));
+        }
+        Ok(match self.table.get(group.raw())?.failure {
+            Some(failure) => QuadGroupStatus::Failed(failure),
+            None if self.asked.iter().any(|(asked, _)| *asked == group) => QuadGroupStatus::Pending,
+            None => QuadGroupStatus::Ready,
+        })
+    }
+
+    /// Byte GPU kho đang giữ, kể cả nhóm hỏng chưa huỷ và nhóm đã huỷ mà GPU có thể chưa xong.
     #[inline]
     pub(super) fn bytes(&self) -> u64 {
-        debug_assert_eq!(
-            self.held,
-            self.ledger.snapshot().used,
-            "quên `copy_used` sau khi đổi sổ"
-        );
-        self.held
-    }
-
-    /// Sổ vừa đổi: chép lại tổng byte cho [`bytes`](Self::bytes).
-    fn copy_used(&mut self) {
-        self.held = self.ledger.used();
-    }
-
-    /// `freed` byte vừa rời sổ sau một lần rút tiến độ; không có gì rời thì khỏi khoá sổ.
-    fn note_freed(&mut self, freed: u64) {
-        if freed > 0 {
-            self.copy_used();
-        }
+        self.store.bytes()
     }
 
     /// Byte của nhóm đã huỷ mà GPU có thể chưa xong.
     pub(super) fn pending_release(&self) -> u64 {
-        self.ledger.pending_release()
+        self.store.pending_release()
     }
 
     /// Chỗ GPU có giúp được `quads` không: số liệu hợp lệ, buffer vừa giới hạn của device và CPU tạm vừa `max_cpu`.
@@ -316,6 +356,7 @@ impl QuadState {
     }
 
     /// Tạo nhóm. `budget`: phần ngân sách của bộ vẽ chưa dùng bởi tài nguyên khác. Lỗi thì không nhóm nào được tạo.
+    /// Trên web lỗi GPU tới sau, ở [`status`](Self::status).
     fn create(
         &mut self,
         device: &wgpu::Device,
@@ -323,7 +364,7 @@ impl QuadState {
         budget: ResourceBudget,
         quads: &[Quad],
     ) -> Result<QuadGroupHandle, Error> {
-        self.check_health()?;
+        self.store.check_health()?;
         if quads.is_empty() {
             return Err(Error::InvalidSize("a quad group needs a quad".into()));
         }
@@ -337,8 +378,7 @@ impl QuadState {
                 self.max_buffer
             )));
         };
-        self.ledger.set_budget(budget);
-        self.ledger.apply_budget();
+        self.store.fit_budget(budget);
         let bytes = group_bytes(quads.len());
         self.reclaim_for(device, queue, bytes)?;
         self.make_room(device, queue, bytes)?;
@@ -351,26 +391,29 @@ impl QuadState {
         let request = ReserveRequest::new(kind, Retention::Explicit, bytes)
             .with_cpu_scratch(upload_scratch(quads.len()));
         let grant = self
+            .store
             .ledger
             .try_reserve(request, &NoPins)
             .map_err(|refusal| refusal.to_error(kind, bytes))?;
-        let (group, errors) = with_frame_scopes(device, || {
+        let (group, errors) = with_op_scopes(device, &self.waker, || {
             let group = QuadGroup::new(device, count, origin);
             group.write_geometry(queue, 0, quads);
             group.write_colors(queue, 0, quads.iter().map(|quad| quad.color));
             group
         });
         // GPU từ chối: buffer lỗi được thả ở đây, chỗ đã dành và ô tự trả.
-        gpu_result(errors)?;
+        let waiting = known(errors)?;
         let id = grant.object_created().commit();
-        let handle = slot.insert(Entry {
+        let handle = QuadGroupHandle::from_raw(slot.insert(Entry {
             group,
             id,
             edges_id: None,
-        });
-        self.copy_used();
+            failure: None,
+        }));
+        self.asked.extend(waiting.map(|errors| (handle, errors)));
+        self.store.copy_used();
         self.count_upload(bytes);
-        Ok(QuadGroupHandle::from_raw(handle))
+        Ok(handle)
     }
 
     /// Thiếu ngân sách cho `bytes` byte: hỏi tiến độ GPU; vẫn thiếu mà byte của nhóm đã huỷ bù đủ thì chờ GPU, có hạn.
@@ -380,17 +423,20 @@ impl QuadState {
         queue: &wgpu::Queue,
         bytes: u64,
     ) -> Result<(), Error> {
-        let limit = self.ledger.budget().max_gpu_bytes;
+        let limit = self.store.ledger.budget().max_gpu_bytes;
         let fits = |used: u64| used.saturating_add(bytes) <= limit;
-        if fits(self.ledger.used()) || self.ledger.pending_release() == 0 {
+        if fits(self.store.ledger.used()) || self.store.ledger.pending_release() == 0 {
             return Ok(());
         }
-        poll_checked(device, &self.health, wgpu::PollType::Poll)?;
+        poll_checked(device, &self.store.health, wgpu::PollType::Poll)?;
         self.drain_progress();
-        self.check_health()?;
-        let pending = self.ledger.pending_release();
-        if pending > 0 && !fits(self.ledger.used()) && fits(self.ledger.used() - pending) {
-            wait_idle(device, queue, &self.health)?;
+        self.store.check_health()?;
+        let pending = self.store.ledger.pending_release();
+        if pending > 0
+            && !fits(self.store.ledger.used())
+            && fits(self.store.ledger.used() - pending)
+        {
+            wait_idle(device, queue, &self.store.health)?;
             self.gpu_idle();
         }
         Ok(())
@@ -403,33 +449,39 @@ impl QuadState {
         queue: &wgpu::Queue,
         bytes: u64,
     ) -> Result<(), Error> {
-        if self.marks.over_cap(bytes) {
-            poll_checked(device, &self.health, wgpu::PollType::Poll)?;
+        if self.store.marks.over_cap(bytes) {
+            poll_checked(device, &self.store.health, wgpu::PollType::Poll)?;
             self.drain_progress();
-            self.check_health()?;
+            self.store.check_health()?;
         }
-        if make_room_for_upload(device, queue, &self.health, &self.marks, bytes)? {
+        if make_room_for_upload(device, queue, &self.store.health, &self.store.marks, bytes)? {
             self.gpu_idle();
         }
         Ok(())
     }
 
     fn count_upload(&mut self, bytes: u64) {
-        self.marks.add_upload(bytes);
+        self.store.marks.add_upload(bytes);
         #[cfg(test)]
         {
             self.uploaded += bytes;
         }
     }
 
-    /// Nhóm của tay cầm, sau khi kiểm đoạn `len` phần tử từ `first` nằm trong nó.
+    /// Nhóm của tay cầm, sau khi kiểm nó không hỏng và đoạn `len` phần tử từ `first` nằm trong nó.
     fn locate(
         &self,
         group: QuadGroupHandle,
         first: usize,
         len: usize,
     ) -> Result<&QuadGroup, Error> {
-        let found = &self.table.get(group.raw())?.group;
+        let entry = self.table.get(group.raw())?;
+        if entry.failure.is_some() {
+            return Err(Error::InvalidHandle(
+                "the GPU refused this quad group; destroy it and create it again".into(),
+            ));
+        }
+        let found = &entry.group;
         if first
             .checked_add(len)
             .is_none_or(|end| end > found.count as usize)
@@ -456,9 +508,11 @@ impl QuadState {
         }
         self.make_room(device, queue, bytes)?;
         let target = &self.table.get(group.raw())?.group;
-        let ((), errors) = with_frame_scopes(device, || write(target));
+        let ((), errors) = with_op_scopes(device, &self.waker, || write(target));
         self.count_upload(bytes);
-        gpu_result(errors)
+        let waiting = known(errors)?;
+        self.asked.extend(waiting.map(|errors| (group, errors)));
+        Ok(())
     }
 
     fn update(
@@ -469,7 +523,7 @@ impl QuadState {
         first: usize,
         quads: &[Quad],
     ) -> Result<(), Error> {
-        self.check_health()?;
+        self.store.check_health()?;
         check(quads, self.locate(group, first, quads.len())?.origin)?;
         self.upload(device, queue, group, group_bytes(quads.len()), |target| {
             target.write_geometry(queue, first, quads);
@@ -485,7 +539,7 @@ impl QuadState {
         first: usize,
         colors: &[Color],
     ) -> Result<(), Error> {
-        self.check_health()?;
+        self.store.check_health()?;
         self.locate(group, first, colors.len())?;
         let bytes = colors.len() as u64 * COLOR_BYTES;
         self.upload(device, queue, group, bytes, |target| {
@@ -513,15 +567,14 @@ impl QuadState {
         first: usize,
         edges: &[QuadEdges],
     ) -> Result<(), Error> {
-        self.check_health()?;
+        self.store.check_health()?;
         self.locate(group, first, edges.len())?;
         let bytes = edges.len() as u64 * EDGE_BYTES;
         let room = self.new_edge_bytes(group, first, edges);
         if room > 0 {
             // Trước khi tạo buffer: hết hạn chờ ở đây thì chưa có gì đổi.
             self.make_room(device, queue, bytes)?;
-            self.ledger.set_budget(budget);
-            self.ledger.apply_budget();
+            self.store.fit_budget(budget);
             self.reclaim_for(device, queue, room)?;
             self.add_edges(device, group, room)?;
         } else if !self.table.get(group.raw())?.group.has_edges() {
@@ -543,6 +596,7 @@ impl QuadState {
         let entry = self.table.get_mut(group.raw())?;
         let kind = ResourceKind::AppMesh;
         let grant = self
+            .store
             .ledger
             .try_reserve(
                 ReserveRequest::new(kind, Retention::Explicit, bytes),
@@ -550,13 +604,14 @@ impl QuadState {
             )
             .map_err(|refusal| refusal.to_error(kind, bytes))?;
         let count = entry.group.count;
-        let (buffer, errors) = with_frame_scopes(device, || {
+        let (buffer, errors) = with_op_scopes(device, &self.waker, || {
             instance_buffer(device, "quad group edges", count, EDGE_BYTES)
         });
-        gpu_result(errors)?;
+        let waiting = known(errors)?;
         entry.edges_id = Some(grant.object_created().commit());
         entry.group.edges = Some(buffer);
-        self.copy_used();
+        self.asked.extend(waiting.map(|errors| (group, errors)));
+        self.store.copy_used();
         Ok(())
     }
 
@@ -564,98 +619,63 @@ impl QuadState {
     fn destroy(&mut self, group: QuadGroupHandle) -> Result<(), Error> {
         let entry = self.table.get(group.raw())?;
         let ids = [Some(entry.id), entry.edges_id];
-        let mark = self.marks.next();
+        let mark = self.store.marks.next();
         let mut tickets = Vec::with_capacity(ids.len());
         for id in ids.into_iter().flatten() {
-            tickets.push(self.ledger.begin_release(id, mark)?);
+            tickets.push(self.store.ledger.begin_release(id, mark)?);
         }
         drop(self.table.remove(group.raw())?);
+        self.asked.retain(|(asked, _)| *asked != group);
         for ticket in tickets {
-            self.ledger
+            self.store
+                .ledger
                 .confirm_released(ticket)
                 .map_err(|rejected| rejected.error)?;
         }
-        if self.health.is_lost() {
-            self.note_lost();
-            self.ledger.maintain();
+        if self.store.health.is_lost() {
+            self.store.note_lost();
+            self.store.ledger.maintain();
         }
-        self.copy_used();
+        self.store.copy_used();
         Ok(())
     }
 
-    /// Nhóm vẽ được của tay cầm: sống, của kho này, device còn.
+    /// Nhóm vẽ được của tay cầm: sống, của kho này, GPU không từ chối, device còn. Nhóm `Pending` vẫn vẽ được.
     pub(super) fn drawable(&self, group: QuadGroupHandle) -> Option<&QuadGroup> {
-        if self.health.is_lost() {
+        if self.store.health.is_lost() {
             return None;
         }
-        self.table.get(group.raw()).ok().map(|entry| &entry.group)
+        let entry = self.table.get(group.raw()).ok()?;
+        entry.failure.is_none().then_some(&entry.group)
     }
 
-    /// Khung vừa được submit: cấp mốc, và nếu còn byte chờ thì để GPU báo mốc khi xong.
+    /// Khung vừa được submit (xem [`StoreLedger::note_submit`]).
     pub(super) fn note_submit(&mut self, queue: &wgpu::Queue) {
-        let mark = self.marks.issue();
-        if self.health.is_lost() || !self.marks.waiting(&self.ledger) {
-            return;
-        }
-        let cell = self.marks.cell();
-        queue.on_submitted_work_done(move || {
-            cell.fetch_max(mark, Ordering::Release);
-        });
+        self.store.note_submit(queue);
     }
 
-    /// Khung bị bỏ trước submit vì ngân sách: như `TextureStore::submit_release`.
+    /// Khung bị bỏ trước submit vì ngân sách (xem [`StoreLedger::submit_release`]): rút tiến độ ngay.
     pub(super) fn submit_release(&mut self, queue: &wgpu::Queue) {
-        if self.health.is_lost() || self.ledger.pending_release() == 0 {
-            return;
+        if self.store.submit_release(queue) {
+            self.drain_progress();
         }
-        queue.submit([]);
-        self.note_submit(queue);
-        self.drain_progress();
     }
 
     /// Hỏi GPU mà không chờ, rồi [`drain_progress`](Self::drain_progress). Không còn byte chờ thì không `poll`.
     pub(super) fn poll_progress(&mut self, device: &wgpu::Device) {
-        if !self.health.is_lost() && self.marks.waiting(&self.ledger) {
-            // Lỗi duy nhất đáng kể là mất device; `drain_progress` đọc nó ngay sau đây.
-            let _ = poll_checked(device, &self.health, wgpu::PollType::Poll);
-        }
+        self.store.poll_progress(device);
         self.drain_progress();
     }
 
     /// Trả về sổ mọi byte mà GPU đã báo xong. Không gọi wgpu.
     pub(crate) fn drain_progress(&mut self) {
-        if self.health.is_lost() {
-            self.note_lost();
-        } else {
-            let freed = self.marks.drain(&mut self.ledger);
-            self.note_freed(freed);
-        }
+        self.store.drain_progress();
     }
 
     /// Bộ vẽ vừa submit rồi chờ GPU xong: mọi việc trước lần submit đó đã xong.
     pub(super) fn gpu_idle(&mut self) {
-        let mark = self.marks.issue();
-        let freed = self.marks.finish(mark, &mut self.ledger);
-        self.note_freed(freed);
-    }
-
-    fn check_health(&mut self) -> Result<(), Error> {
-        match self.health.lost_message() {
-            None => Ok(()),
-            Some(message) => {
-                self.note_lost();
-                Err(lost(&message))
-            }
-        }
-    }
-
-    fn note_lost(&mut self) {
-        if !self.lost_noted {
-            self.lost_noted = true;
-            self.marks.device_lost();
-            self.ledger.device_lost();
-            self.copy_used();
-        }
+        let mark = self.store.marks.issue();
+        self.store.finish(mark);
     }
 
     /// Tạo các pipeline `samples` mẫu còn thiếu cho những loại nhóm trong `needs`, và trả layout bản ghi camera.
@@ -930,6 +950,32 @@ impl Gpu {
         self.quads.destroy(group)
     }
 
+    /// Nhận câu trả lời của trình duyệt cho các nhóm, và báo từng nhóm vừa hỏng cho damage: nó biến mất khỏi ảnh mà danh sách thì
+    /// không đổi. Nhóm thành `Ready` không đổi ảnh.
+    pub(super) fn settle_quads(&mut self) {
+        for group in self.quads.settle_answers() {
+            self.damage.texture_changed(damage_key(group));
+        }
+    }
+
+    /// Cho `group` câu trả lời "hết bộ nhớ" ở lần phân giải kế tiếp (chỉ test).
+    #[cfg(test)]
+    pub(crate) fn answer_out_of_memory(&mut self, group: QuadGroupHandle) {
+        let errors = ScopeErrors {
+            out_of_memory: true,
+            validation: None,
+        };
+        self.quads.asked.push((group, OpErrors::Known(errors)));
+    }
+
+    /// Trạng thái nhóm (xem [`QuadState::status`]).
+    pub(crate) fn quad_group_status(
+        &self,
+        group: QuadGroupHandle,
+    ) -> Result<QuadGroupStatus, Error> {
+        self.quads.status(group)
+    }
+
     /// Tổng byte đã ghi vào buffer của các nhóm.
     #[cfg(test)]
     pub(crate) fn quad_bytes_uploaded(&self) -> u64 {
@@ -951,6 +997,8 @@ impl Gpu {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod margin_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod web_tests;
 
 #[cfg(test)]
 mod tests {

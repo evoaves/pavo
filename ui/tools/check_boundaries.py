@@ -134,6 +134,7 @@ MODULE_LAYERS = (
     ("painter",),
     ("widgets",),
     ("dispatch", "paint"),
+    ("accessibility",),
     ("app",),
     ("testing",),
 )

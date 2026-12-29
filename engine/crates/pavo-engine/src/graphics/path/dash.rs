@@ -5,7 +5,8 @@ use lyon_tessellation as lyon;
 use lyon_tessellation::geom::{CubicBezierSegment, LineSegment, QuadraticBezierSegment};
 use lyon_tessellation::path::PathEvent;
 
-use super::{Prepared, Stop, WorkMeter, flatten_steps, polygon_length, weights};
+use super::prepare::{Prepared, flatten_steps, polygon_length};
+use super::work::{Stop, WorkMeter, weights};
 use crate::error::Error;
 
 /// Số nét tối đa của một path (mọi đường con); vượt thì `Error::Budget` trước khi cắt.

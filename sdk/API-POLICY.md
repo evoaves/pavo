@@ -111,7 +111,7 @@ and with the key `key`. This is a commitment, because applications write paths t
 1. **The contract stays.** `Ui` is the trait of pavo-ui, and `run(WindowConfig, app)` keeps working. `Application` is a
    second way to run the same state, not another kind of application.
 2. **Nothing unasked.** An `Application` without options behaves like the `UiApp` of pavo-ui, except that failures are
-   reported. Shortcuts that are not pressed change nothing either. `src/app/tests.rs` sends the same events to both and
+   reported. Shortcuts that are not pressed change nothing either. `src/app/tests/contract.rs` sends the same events to both and
    compares layout, painting, state and focus after each.
 3. **Every method of `Ui` is forwarded**, with its answer. A test covers each method, and a clippy lint rejects a method
    that is missing.
@@ -138,7 +138,7 @@ and with the key `key`. This is a commitment, because applications write paths t
    copy of the error, which is kept to recognise it when it comes again, and what the report allocates.
    `screen` costs what one more key in the path of a widget costs in pavo-ui, which copies these paths at almost every
    event: [the numbers](docs/P2-DESIGN.md#budget). An application without it pays nothing.
-   `tools/allocations` counts all of this except the start message, whose copies a test in `src/app/tests.rs` counts, and
+   `tools/allocations` counts all of this except the start message, whose copies a test in `src/app/tests/shortcuts.rs` counts, and
    the default report.
 
 ### Messages of the facade
@@ -184,7 +184,7 @@ After a change of the public API of pavo-ui:
    extension method**: the inherent one silently wins. Look also for **new methods of `Ui` with a default body**:
    `Application` has to forward them, or the method of the application never runs. The code compiles without that. The lint
    `clippy::missing_trait_methods` on the shell in `src/app/application.rs` stops CI; add the method there, and to
-   `every_method_of_ui_is_forwarded` in `src/app/tests.rs`. Two smaller checks for `src/app/`: a new variant of
+   `every_method_of_ui_is_forwarded` in `src/app/tests/contract.rs`. Two smaller checks for `src/app/`: a new variant of
    `ChordParseError` needs an English text in `error.rs`; and `message_of` in `application.rs` takes for granted that
    `KeyChord::matches` never takes one ASCII character for another, except for its case.
 2. Update the changelog, and the table below when a version changes. `tests/policy.rs` fails when the row is missing.
@@ -195,6 +195,7 @@ After a change of the public API of pavo-ui:
 | SDK | pavo-ui | pavo-engine | Rust |
 |---|---|---|---|
 | 1.0.0 | 1.0.0 | 1.0.0 | 1.101.0 |
+| 1.1.0 | 1.1.0 | 1.1.0 | 1.101.0 |
 
 The Rust column is the minimum supported version, `rust-version` in `Cargo.toml`. It is the toolchain of
 `rust-toolchain.toml`, the only one that is tested, and `tests/policy.rs` checks that the two are the same. Cargo refuses

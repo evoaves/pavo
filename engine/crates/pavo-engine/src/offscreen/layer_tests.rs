@@ -3409,7 +3409,7 @@ fn layer_counters_zero_without_layers() {
                 c.reused,
                 c.denials
             ),
-            (0, 0, 0, [[0; 3]; 3]),
+            (0, 0, 0, [[0; 2]; 3]),
             "{what}: bộ đếm lớp"
         );
         assert_eq!(c.budget_fallbacks, budget_fallbacks, "{what}: cộng dồn");

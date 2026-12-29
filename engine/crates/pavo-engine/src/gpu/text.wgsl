@@ -4,7 +4,7 @@ struct Instance {
     @location(0) dst: vec4<f32>,     // x, y, w, h
     @location(1) uv: vec4<f32>,      // u0, v0, u1, v1
     @location(2) color: vec4<f32>,   // linear RGBA
-    @location(3) viewport: vec4<f32>, // w, h, texel mỗi pixel khung (0: ảnh đúng cỡ), 0
+    @location(3) viewport: vec4<f32>, // w, h, texel mỗi pixel khung (0: ảnh đúng cỡ), độ tăng tương phản
 };
 
 struct VsOut {
@@ -13,6 +13,7 @@ struct VsOut {
     @location(1) @interpolate(flat) color: vec4<f32>,
     @location(2) @interpolate(flat) rect: vec4<f32>,
     @location(3) @interpolate(flat) texels: f32,
+    @location(4) @interpolate(flat) contrast: f32,
 };
 
 const CORNERS = array<vec2<f32>, 6>(
@@ -34,6 +35,7 @@ fn vs_main(@builtin(vertex_index) index: u32, inst: Instance) -> VsOut {
     out.color = inst.color;
     out.rect = inst.uv;
     out.texels = inst.viewport.z;
+    out.contrast = inst.viewport.w;
     return out;
 }
 
@@ -42,6 +44,15 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     var coverage = textureSample(atlas, atlas_sampler, in.uv).r;
     if in.texels > 0.0 {
         coverage = stretched_glyph(in.uv, in.rect, in.texels).r;
+    }
+    // Chữ tối: tăng độ phủ ở mép, giữ nguyên 0 và 1 (`contrast` ở `text_render.rs`). 0 là không đổi.
+    if in.contrast > 0.0 {
+        coverage = coverage * (1.0 + in.contrast) / (1.0 + in.contrast * coverage);
+        // Ảnh đúng cỡ: làm tròn về 1/255 như độ phủ lấy từ atlas R8, vì có GPU trộn với alpha 8 bit, và gần màu đen sai số đó
+        // bị sRGB phóng to. Ảnh kéo giãn có độ phủ liên tục: làm tròn chỉ tạo thêm bậc.
+        if in.texels == 0.0 {
+            coverage = round(coverage * 255.0) / 255.0;
+        }
     }
     // Premultiplied tuyến tính: `vec4(C · cov · opacity, cov · opacity)`, `opacity` là alpha màu chữ.
     let a = in.color.a * coverage;

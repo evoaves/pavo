@@ -17,9 +17,11 @@ Các ADR cũ được viết khi engine và UI còn là hai repo riêng; nay c�
 | 0019 | API hiệu ứng công khai: paint, bóng, lớp và hiệu ứng lớp | Chấp nhận (2026-12-14) | [0019-effects-api.md](0019-effects-api.md) |
 | 0020 | API cảnh 3D: `Scene3d`, `create_mesh`, `destroy_mesh` | Chấp nhận, API Experimental (2026-12-25) | [0020-scene3d-api.md](0020-scene3d-api.md) |
 | 0021 | Cây trợ năng: trình đọc màn hình trên Windows | Chấp nhận (2026-12-24); API chốt sau A0; mục 9 (bổ sung) chấp nhận 2026-12-25 | [0021-accessibility-tree.md](0021-accessibility-tree.md) |
-| 0022 | Emoji màu COLR v1: vẽ trên CPU, không thêm crate | Chấp nhận (2026-12-25) | [0022-colr-v1-emoji.md](0022-colr-v1-emoji.md) |
+| 0022 | Emoji màu COLR v1: vẽ trên CPU, không thêm crate | Chấp nhận (2026-12-25); mục 7 (glyph SVG) chấp nhận 2026-12-28 | [0022-colr-v1-emoji.md](0022-colr-v1-emoji.md) |
 | 0023 | Nhóm tứ giác giữ trên GPU và camera 2D | Chấp nhận, API Experimental (2026-12-25) | [0023-quad-groups-camera.md](0023-quad-groups-camera.md) |
-| 0024 | Icon khay hệ thống: tự viết phần nối, `unsafe` trong một module, API | Đề xuất (2026-12-27) | [0024-tray-icon.md](0024-tray-icon.md) |
+| 0024 | Icon khay hệ thống: tự viết phần nối, `unsafe` trong một module, API | Chấp nhận, API Experimental (2026-12-27) | [0024-tray-icon.md](0024-tray-icon.md) |
+| 0025 | Vật liệu nền cửa sổ: Mica và Acrylic trên Windows 11 | Chấp nhận, API Experimental (2026-12-28) | [0025-window-material.md](0025-window-material.md) |
+| 0026 | Hộp thoại chọn tệp và dán ảnh từ clipboard | Chấp nhận, API Experimental (2026-12-28) | [0026-file-dialog-clipboard-image.md](0026-file-dialog-clipboard-image.md) |
 
 ## Được tham chiếu nhưng chưa có văn bản trong repo này
 

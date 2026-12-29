@@ -261,7 +261,7 @@ fn add_list(
             }
             Primitive::Text(t) => {
                 if let Some(system) = text.as_deref_mut()
-                    && let Some((estimate, has_text)) = text_bounds(system, t, scale, room)
+                    && let Some((estimate, has_text)) = text_bounds(system, t, scale, clip, room)
                 {
                     // Móc test `TEXT_BOUNDS_SHIFT_PX`: dời ước lượng TRƯỚC khi cắt clip.
                     #[cfg(test)]
@@ -371,7 +371,7 @@ fn rect_bounds(rect: &RectPrimitive, scale: f32) -> Option<PixelBox> {
 
 /// Ước lượng biên của một đoạn chữ (hộp bố cục nới 1 em, chưa cắt clip; `None` khi cỡ chữ không hợp lệ) và cờ chữ;
 /// `None` khi đường vẽ bỏ đoạn này trước khi cắt theo ngân sách (gốc không hữu hạn). Chỉ dàn phần đầu vừa `room` (xem
-/// [`content_bounds`]).
+/// [`content_bounds`]), và không dàn đoạn chắc chắn ngoài `clip` (`TextSystem::text_misses`).
 ///
 /// Cờ chữ (đầu vào "có chữ" của D-L, chặn cull L3 khi `V_p = ∅`) bật khi chuỗi KHÔNG rỗng, có glyph hay không: đường vẽ (`TextRenderer::queue_text`) cắt chuỗi theo chỗ CÒN LẠI lúc vẽ, nhỏ hơn hay
 /// bằng `room`, và ghi phần bị cắt vào `over_budget` trước khi dàn, kể cả khi chuỗi không sinh glyph (dòng trống) hay
@@ -381,6 +381,7 @@ fn text_bounds(
     system: &mut TextSystem,
     text: &TextPrimitive,
     scale: f32,
+    clip: PixelBox,
     room: (u64, u64),
 ) -> Option<(Option<PixelBox>, bool)> {
     let (ox, oy) = text_origin(text, scale)?;
@@ -389,6 +390,13 @@ fn text_bounds(
         (_, Some(cut)) => &text.text[..cut],
         (_, None) => text.text.as_str(),
     };
+    // Đường vẽ cũng không dàn đoạn này (cùng phép hỏi), và biên của nó sau khi cắt theo `clip` đằng nào cũng rỗng.
+    let spans = crate::text::spans_for_draw(source, &text.spans);
+    let view = [clip.x0, clip.y0, clip.x1, clip.y1];
+    let at = (scale, text.zoom);
+    if system.text_misses(source, &text.style, &spans, at, (ox, oy), view) {
+        return Some((None, has_text));
+    }
     let extent = system.layout_extent(source, &text.style, &text.spans, scale);
     let Some(extent) = extent.filter(|_| text.zoom.stretch().is_some()) else {
         return Some((None, has_text));

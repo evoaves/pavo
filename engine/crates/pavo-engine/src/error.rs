@@ -33,6 +33,7 @@ pub(crate) const WEB_UNSUPPORTED: &str = "not supported on the web yet (ADR 0018
 ///         Error::InvalidEffect(_) => "effect",
 ///         Error::InvalidEvent(_) => "event",
 ///         Error::InvalidScene(_) => "scene",
+///         Error::InvalidAccessibilityTree(_) => "accessibility tree",
 ///         Error::Unsupported(_) => "unsupported",
 ///     }
 /// }
@@ -79,6 +80,9 @@ pub enum Error {
     /// **Experimental.** A 3D mesh or camera was refused; the text names it and the broken rule (see
     /// [`MeshData::new`](crate::graphics::MeshData::new) and [`Camera3d::new`](crate::graphics::Camera3d::new)).
     InvalidScene(String),
+    /// **Experimental.** An [`AccessTree`](crate::accessibility::AccessTree) was refused. The text names the broken rule and the id of the node, never
+    /// the content of the tree.
+    InvalidAccessibilityTree(String),
     /// Adapter GPU không có khả năng mà cấu hình đòi hỏi (vd. `Msaa::X4` hay `Msaa::Auto` khi định dạng đích không hỗ trợ
     /// 4 mẫu); chi tiết nêu khả năng, tên adapter và định dạng. Chọn cấu hình khác rồi tạo lại; engine không tự đổi.
     Unsupported(String),
@@ -104,6 +108,7 @@ impl fmt::Display for Error {
             Self::InvalidEffect(d) => ("invalid effect", d),
             Self::InvalidEvent(d) => ("invalid event", d),
             Self::InvalidScene(d) => ("invalid 3D scene", d),
+            Self::InvalidAccessibilityTree(d) => ("invalid accessibility tree", d),
             Self::Unsupported(d) => ("not supported by the GPU adapter", d),
         };
         write!(f, "{what}: {detail}")

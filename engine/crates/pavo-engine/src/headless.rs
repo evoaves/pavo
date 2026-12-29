@@ -8,6 +8,8 @@
 //! Cần bơm input vào app (phím, chuột, văn bản) thì dựng [`InputScript`] và chạy bằng
 //! [`HeadlessRunner`]; [`run`] giữ nguyên cho trường hợp không có kịch bản.
 
+#[cfg(test)]
+mod accessibility_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod resource_tests;
 mod resources;
@@ -17,6 +19,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 use self::resources::{HeadlessResources, Restore, scripted_loss};
+use crate::accessibility::{AccessAction, AccessTree};
 use crate::error::Error;
 use crate::geometry::{Color, EdgeInsets, Size};
 use crate::graphics::msaa::Msaa;
@@ -24,8 +27,10 @@ use crate::graphics::texture::TextureFailure;
 use crate::memory::MemoryLedger;
 use crate::offscreen::{Image, OffscreenConfig, OffscreenRenderer};
 use crate::profile::{FrameAttemptOutcome, FrameProfiler, FrameWork, TextCounters};
+use crate::runtime::accessibility::HeldTree;
 use crate::runtime::clipboard::{
     ClipboardBackend, EventOrigin, MemoryClipboard, apply_clipboard, read_clipboard_files,
+    read_clipboard_image,
 };
 use crate::runtime::context::Context;
 use crate::runtime::event::{App, PlatformEvent, preedit_cursor_is_valid};
@@ -85,6 +90,8 @@ pub struct HeadlessConfig {
     pub max_events: u64,
     /// Số mẫu mỗi pixel khi vẽ. Mặc định `Msaa::Off`. Xem [`HeadlessConfig::with_msaa`].
     pub msaa: Msaa,
+    /// Whether a screen reader is simulated. Off by default. See [`HeadlessConfig::with_accessibility`].
+    pub accessibility: bool,
 }
 
 /// `max_events` mặc định: đủ cho vài giờ ảo ở 60 Hz, vẫn dừng nhanh khi app lặp vô hạn.
@@ -132,6 +139,7 @@ impl HeadlessConfig {
             prefer_software: false,
             max_events: DEFAULT_MAX_EVENTS,
             msaa: Msaa::Off,
+            accessibility: false,
         }
     }
 
@@ -175,6 +183,15 @@ impl HeadlessConfig {
     #[must_use]
     pub const fn with_msaa(mut self, msaa: Msaa) -> Self {
         self.msaa = msaa;
+        self
+    }
+
+    /// **Experimental.** Runs as if a screen reader were on: [`Context::accessibility_active`] is `true` from the start, and the application gets
+    /// [`PlatformEvent::AccessibilityRequested`] once, after the first `Resized`. Read the trees with
+    /// [`HeadlessRunner::run_with_accessibility`], and send actions with a script.
+    #[must_use]
+    pub const fn with_accessibility(mut self, enabled: bool) -> Self {
+        self.accessibility = enabled;
         self
     }
 }
@@ -439,16 +456,22 @@ fn engine_owned_name(event: &PlatformEvent) -> Option<&'static str> {
         | PlatformEvent::FocusChanged(_)
         | PlatformEvent::MaximizedChanged(_)
         // Không có cửa sổ nên không có nguồn áp lực: kịch bản đưa vào, driver áp mức vào sổ trước.
-        | PlatformEvent::MemoryPressure(_) => None,
+        | PlatformEvent::MemoryPressure(_)
+        | PlatformEvent::AccessibilityAction { .. } => None,
+        // Headless không mở hộp thoại, nên ứng dụng thử câu trả lời bằng kịch bản.
+        #[cfg(feature = "file-dialog")]
+        PlatformEvent::FileDialogClosed(_) => None,
         PlatformEvent::RedrawRequested => Some("RedrawRequested"),
         PlatformEvent::Woken => Some("Woken"),
         PlatformEvent::Timer(_) => Some("Timer"),
         PlatformEvent::Frame(_) => Some("Frame"),
         PlatformEvent::ClipboardText(_) => Some("ClipboardText"),
         PlatformEvent::ClipboardFiles(_) => Some("ClipboardFiles"),
+        PlatformEvent::ClipboardImage(_) => Some("ClipboardImage"),
         PlatformEvent::TextureStatus { .. } => Some("TextureStatus"),
         PlatformEvent::GpuRestored => Some("GpuRestored"),
         PlatformEvent::GpuUnavailable(_) => Some("GpuUnavailable"),
+        PlatformEvent::AccessibilityRequested => Some("AccessibilityRequested"),
     }
 }
 
@@ -508,7 +531,7 @@ impl InputScript {
     /// Thêm một sự kiện tại mốc `at`.
     ///
     /// Trả [`Error::InvalidEvent`] nếu sự kiện do engine sở hữu: `RedrawRequested`, `Woken`,
-    /// `Timer`, `Frame`, `ClipboardText`, `TextureStatus`, `GpuRestored` và `GpuUnavailable` (giả lập mất GPU:
+    /// `Timer`, `Frame`, `ClipboardText`, `ClipboardFiles`, `ClipboardImage`, `TextureStatus`, `GpuRestored` và `GpuUnavailable` (giả lập mất GPU:
     /// [`with_gpu_loss`](Self::with_gpu_loss); giả lập lỗi texture: [`with_texture_failure`](Self::with_texture_failure)); các sự kiện này do driver tự phát, đưa vào kịch bản sẽ
     /// làm sai trình tự khung và hẹn giờ (hoặc giả kết quả clipboard). Cũng trả lỗi này với `ImePreedit` có `cursor` vi phạm hợp đồng của nó
     /// (đầu > cuối, vượt độ dài `text`, hoặc nằm giữa một ký tự UTF-8): đường cửa sổ bỏ cursor sai
@@ -525,6 +548,8 @@ impl InputScript {
     /// 0). Phát nguyên văn, kể cả khi trùng giá trị cũ; lề âm hoặc không hữu hạn trả [`Error::InvalidEvent`].
     /// `SystemThemeChanged` giả lập chế độ sáng/tối của hệ thống: từ sự kiện đó `Context::system_theme` trả giá trị của nó (trước đó
     /// là `None`). Phát nguyên văn, kể cả khi trùng giá trị cũ.
+    /// `AccessibilityAction` is accepted, but running the script needs [`HeadlessConfig::with_accessibility`], because a window sends
+    /// no action before a reader has asked. A `SetNumericValue` that is not finite is refused here: a window drops it.
     /// Mọi sự kiện khác được nhận, kể cả `Resized` có kích thước không hợp lệ
     /// (0, âm, NaN): `push` không kiểm, và khung vẽ sau đó làm `HeadlessRunner::run` trả
     /// [`Error::InvalidSize`] thay vì panic. Trả [`Error::Budget`] nếu kịch bản đã đủ
@@ -577,6 +602,16 @@ impl InputScript {
                     "safe-area insets must be finite and not negative (got {insets:?})"
                 )));
             }
+        }
+        if let PlatformEvent::AccessibilityAction {
+            action: AccessAction::SetNumericValue(value),
+            ..
+        } = &event
+            && !value.is_finite()
+        {
+            return Err(Error::InvalidEvent(
+                "SetNumericValue must carry a finite number".into(),
+            ));
         }
         self.insert(at, ScriptStep::Event(event), false)
     }
@@ -966,6 +1001,22 @@ impl InputScript {
         Ok(())
     }
 
+    /// Lỗi nếu kịch bản có hành động trợ năng: cửa sổ không bao giờ phát nó khi chưa có trình đọc nào hỏi.
+    fn check_no_accessibility(&self) -> Result<(), Error> {
+        let scripted = |entry: &Scripted| {
+            matches!(
+                entry.event(),
+                Some(PlatformEvent::AccessibilityAction { .. })
+            )
+        };
+        match self.events.iter().position(scripted) {
+            Some(index) => Err(Error::InvalidEvent(format!(
+                "event {index}: AccessibilityAction needs HeadlessConfig::with_accessibility(true)"
+            ))),
+            None => Ok(()),
+        }
+    }
+
     /// Số sự kiện trong kịch bản.
     pub fn len(&self) -> usize {
         self.events.len()
@@ -1112,20 +1163,113 @@ impl HeadlessRunner {
     ///
     /// Khung có primitive bị bỏ vì ngân sách kết thúc lần chạy bằng [`Error::Budget`], khác cửa sổ: xem [`run`].
     pub fn run(self, app: impl App, on_frame: impl FnMut(&Image)) -> Result<(), Error> {
+        self.run_to(app, (on_frame, |_: &AccessTree| {}))
+    }
+
+    /// **Experimental.** Like [`run`](Self::run), and gives `on_tree` every tree that the application sets, also when it equals the previous one. The
+    /// last call has the final tree. No GPU is needed for this.
+    ///
+    /// Without [`HeadlessConfig::with_accessibility`] the trees are ignored, as in a window that no reader looks at.
+    ///
+    /// ```
+    /// use std::time::Duration;
+    /// use pavo_engine::Error;
+    /// use pavo_engine::accessibility::{AccessAction, AccessNode, AccessNodeId, AccessRole, AccessTree};
+    /// use pavo_engine::geometry::Size;
+    /// use pavo_engine::headless::{HeadlessConfig, HeadlessRunner, InputScript, TimeMode};
+    /// use pavo_engine::platform::{App, Context, PlatformEvent};
+    ///
+    /// /// One button that counts how often it was pressed.
+    /// struct Counter(u32);
+    /// impl App for Counter {
+    ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
+    ///         match event {
+    ///             PlatformEvent::AccessibilityRequested => {}
+    ///             PlatformEvent::AccessibilityAction { action: AccessAction::Press, .. } => self.0 += 1,
+    ///             _ => return,
+    ///         }
+    ///         let button = AccessNodeId(1);
+    ///         let mut tree = AccessTree::new(button, button);
+    ///         tree.push(button, AccessNode::new(AccessRole::Button).with_name(format!("Pressed {}", self.0)));
+    ///         ctx.set_accessibility_tree(tree).expect("the tree is valid");
+    ///     }
+    /// }
+    ///
+    /// let config = HeadlessConfig::new(Size::new(64.0, 48.0))
+    ///     .with_time(TimeMode::Virtual)
+    ///     .with_duration(Some(Duration::from_millis(20)))
+    ///     .with_accessibility(true);
+    /// let press = PlatformEvent::accessibility_action(AccessNodeId(1), AccessAction::Press);
+    /// let script = InputScript::new().with(Duration::from_millis(10), press).unwrap();
+    /// let mut names = Vec::new();
+    /// let result = HeadlessRunner::new(config).with_script(script).run_with_accessibility(
+    ///     Counter(0),
+    ///     |_image| {},
+    ///     |tree| names.extend(tree.node(tree.root()).and_then(AccessNode::name).map(String::from)),
+    /// );
+    /// match result {
+    ///     Err(Error::Font(_)) => {} // This machine has no system font.
+    ///     other => {
+    ///         other.unwrap();
+    ///         assert_eq!(names, ["Pressed 0", "Pressed 1"]);
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// As for [`run`](Self::run).
+    pub fn run_with_accessibility(
+        self,
+        app: impl App,
+        on_frame: impl FnMut(&Image),
+        on_tree: impl FnMut(&AccessTree),
+    ) -> Result<(), Error> {
+        self.run_to(app, (on_frame, on_tree))
+    }
+
+    fn run_to(self, app: impl App, output: impl Output) -> Result<(), Error> {
         let Self { config, script } = self;
+        let clipboard = MemoryClipboard::default();
         match config.time {
             TimeMode::Real if cfg!(target_arch = "wasm32") => {
                 Err(Error::EventLoop(crate::error::WEB_UNSUPPORTED.into()))
             }
-            TimeMode::Real => drive(config, script, app, on_frame, &RealPacer),
-            TimeMode::Virtual => drive(
+            TimeMode::Real => drive_to(
                 config,
                 script,
                 app,
-                on_frame,
+                output,
+                &RealPacer,
+                TextSystem::new,
+                clipboard,
+            ),
+            TimeMode::Virtual => drive_to(
+                config,
+                script,
+                app,
+                output,
                 &VirtualPacer(ManualClock::new()),
+                TextSystem::new,
+                clipboard,
             ),
         }
+    }
+}
+
+/// Nơi nhận kết quả của lần chạy: ảnh của mỗi khung và cây trợ năng mỗi lần ứng dụng đặt.
+trait Output {
+    fn frame(&mut self, image: &Image);
+    fn tree(&mut self, tree: &AccessTree);
+}
+
+impl<F: FnMut(&Image), T: FnMut(&AccessTree)> Output for (F, T) {
+    fn frame(&mut self, image: &Image) {
+        (self.0)(image);
+    }
+
+    fn tree(&mut self, tree: &AccessTree) {
+        (self.1)(tree);
     }
 }
 
@@ -1148,6 +1292,8 @@ pub fn run(
     HeadlessRunner::new(config).run(app, on_frame)
 }
 
+/// Chạy thẳng với đồng hồ của test.
+#[cfg(test)]
 fn drive(
     config: HeadlessConfig,
     script: InputScript,
@@ -1160,6 +1306,7 @@ fn drive(
 
 /// Như [`drive`] nhưng `text` dựng `TextSystem` (gọi sau khi kiểm kịch bản): test dùng
 /// `TextSystem::deterministic` để không phụ thuộc font hệ thống.
+#[cfg(test)]
 fn drive_with(
     config: HeadlessConfig,
     script: InputScript,
@@ -1180,11 +1327,26 @@ fn drive_with(
 }
 
 /// Như [`drive_with`] nhưng có thể thay clipboard (test dùng bản đếm lời gọi để kiểm backend có bị chạm).
+#[cfg(test)]
 fn drive_with_clipboard(
     config: HeadlessConfig,
     script: InputScript,
     app: impl App,
     on_frame: impl FnMut(&Image),
+    pacer: &impl Pacer,
+    text: impl FnOnce() -> Result<TextSystem, Error>,
+    clipboard: impl ClipboardBackend,
+) -> Result<(), Error> {
+    let output = (on_frame, |_: &AccessTree| {});
+    drive_to(config, script, app, output, pacer, text, clipboard)
+}
+
+/// Vòng chạy của [`HeadlessRunner`]: `text` dựng `TextSystem` sau khi kiểm kịch bản.
+fn drive_to(
+    config: HeadlessConfig,
+    script: InputScript,
+    app: impl App,
+    output: impl Output,
     pacer: &impl Pacer,
     text: impl FnOnce() -> Result<TextSystem, Error>,
     clipboard: impl ClipboardBackend,
@@ -1212,6 +1374,9 @@ fn drive_with_clipboard(
         })
         .collect::<Result<Vec<_>, _>>()?;
     script.check_text()?;
+    if !config.accessibility {
+        script.check_no_accessibility()?;
+    }
     let mut script = marks
         .into_iter()
         .zip(script.events)
@@ -1242,11 +1407,12 @@ fn drive_with_clipboard(
         system_theme: None,
         script,
         app,
-        on_frame,
+        output,
         pacer,
         proxy: proxy.clone(),
         text,
         memory,
+        accessibility: HeldTree::default(),
         clipboard,
         resources,
         profiler: FrameProfiler::default(),
@@ -1311,7 +1477,7 @@ enum Source {
     Frame,
 }
 
-struct Driver<'p, A, F, P, C> {
+struct Driver<'p, A, O, P, C> {
     config: HeadlessConfig,
     /// Kích thước (dp) và hệ số tỉ lệ hiện hành; đổi khi kịch bản phát `Resized`.
     size: Size,
@@ -1323,12 +1489,14 @@ struct Driver<'p, A, F, P, C> {
     /// Mục kịch bản chưa tới lượt, đã đổi sang mốc `Instant`, tăng dần.
     script: VecDeque<(Instant, ScriptStep)>,
     app: A,
-    on_frame: F,
+    output: O,
     pacer: &'p P,
     proxy: Proxy,
     text: TextSystem,
     /// Sổ cái bộ nhớ của runner; `Context` mượn nó, cache chữ và pool viewport đăng ký vào nó.
     memory: MemoryLedger,
+    /// Cây trợ năng ứng dụng đặt gần nhất.
+    accessibility: HeldTree,
     /// Clipboard trong bộ nhớ của lần chạy (bắt đầu rỗng); không bao giờ chạm clipboard của hệ thống.
     clipboard: C,
     /// Bộ vẽ (tạo lười), cấu hình và ngân sách của nó; `Context` mượn nó cho các lời gọi texture.
@@ -1351,7 +1519,7 @@ struct Driver<'p, A, F, P, C> {
     events: u64,
 }
 
-impl<A: App, F: FnMut(&Image), P: Pacer, C: ClipboardBackend> Driver<'_, A, F, P, C> {
+impl<A: App, O: Output, P: Pacer, C: ClipboardBackend> Driver<'_, A, O, P, C> {
     /// Phát một sự kiện cho app và áp lệnh. Trả `true` nếu app yêu cầu thoát.
     fn deliver(&mut self, event: PlatformEvent) -> Result<bool, Error> {
         self.events += 1;
@@ -1399,11 +1567,19 @@ impl<A: App, F: FnMut(&Image), P: Pacer, C: ClipboardBackend> Driver<'_, A, F, P
         ctx.frame_attempt = attempt;
         ctx.safe_area = self.safe_area;
         ctx.system_theme = self.system_theme;
+        ctx.accessibility = self.config.accessibility;
         ctx.stats = self.resources.stats();
         self.resources.set_profile_level(self.profiler.level());
         ctx.resources = Some(&mut self.resources);
         self.app.event(event, &mut ctx);
         let mut commands = ctx.into_commands();
+        if let Some(tree) = commands.accessibility_tree.take() {
+            // Phần đã đổi chỉ cửa sổ cần; ở đây nó chạy để test đi qua cùng một đường.
+            self.accessibility.replace(tree, &self.memory);
+            if let Some(tree) = self.accessibility.tree() {
+                self.output.tree(tree);
+            }
+        }
         // Bộ vẽ vừa tạo trong callback vào sổ của runner trước mọi việc khác (H2).
         self.resources.attach_memory(&self.memory)?;
         // Thao tác texture chưa báo: hẹn lượt phát, trừ phần mà lượt đang chạy sẽ phát.
@@ -1426,6 +1602,14 @@ impl<A: App, F: FnMut(&Image), P: Pacer, C: ClipboardBackend> Driver<'_, A, F, P
             origin,
             true,
         );
+        // Không có cửa sổ để giữ mượt: giải mã tại chỗ.
+        let clipboard_image = read_clipboard_image(
+            &mut self.clipboard,
+            commands.clipboard_image.filter(|_| !commands.exit),
+            origin,
+            true,
+        )
+        .map(|answer| PlatformEvent::ClipboardImage(answer.and_then(|decode| decode())));
         if let Some(budget) = commands.budget {
             self.resources.set_budget(budget);
         }
@@ -1461,7 +1645,7 @@ impl<A: App, F: FnMut(&Image), P: Pacer, C: ClipboardBackend> Driver<'_, A, F, P
             self.profiler.set_level(level);
         }
         match drawn {
-            Ok(Some(image)) => (self.on_frame)(&image),
+            Ok(Some(image)) => self.output.frame(&image),
             Ok(None) => {}
             // GPU mất: khung này không có ảnh; vòng phát báo ứng dụng và thay bộ vẽ (`serve_gpu`).
             // App vừa gọi `exit` thì không còn vòng nào để báo, nên khung mất GPU này là lỗi của lần chạy.
@@ -1506,7 +1690,8 @@ impl<A: App, F: FnMut(&Image), P: Pacer, C: ClipboardBackend> Driver<'_, A, F, P
         }
         // Kết quả đọc clipboard phát ngay, trong cùng bước, trước mọi việc đang chờ khác. Yêu cầu đọc
         // trong chính `ClipboardText` không có kết quả (xem `apply_clipboard`), nên đệ quy sâu tối đa 1.
-        for reply in clipboard_reply.into_iter().chain(clipboard_files) {
+        let replies = clipboard_reply.into_iter().chain(clipboard_files);
+        for reply in replies.chain(clipboard_image) {
             if self.deliver(reply)? {
                 return Ok(true);
             }
@@ -1791,6 +1976,9 @@ impl<A: App, F: FnMut(&Image), P: Pacer, C: ClipboardBackend> Driver<'_, A, F, P
             scale_factor: self.config.scale_factor,
         };
         if self.deliver(initial)? {
+            return Ok(());
+        }
+        if self.config.accessibility && self.deliver(PlatformEvent::AccessibilityRequested)? {
             return Ok(());
         }
         loop {
@@ -3075,6 +3263,7 @@ mod tests {
             PlatformEvent::ClipboardText(Ok("dán".into())),
             PlatformEvent::ClipboardText(Err(crate::clipboard::ClipboardError::NotText)),
             PlatformEvent::ClipboardFiles(Ok(vec!["a".into()])),
+            PlatformEvent::ClipboardImage(Err(crate::clipboard::ClipboardError::NoImage)),
         ];
         for event in owned {
             let mut script = InputScript::new();
@@ -3368,7 +3557,7 @@ mod tests {
 
     /// Các hàng của bảng "chuỗi kịch bản -> đường cửa sổ -> headless" (rustdoc của [`InputScript`],
     /// `docs/research/e-textsrc.md`). Đối chiếu với đường cửa sổ thật ở
-    /// `platform::tests::headless_text_checks_accept_exactly_what_the_window_path_emits`.
+    /// `platform::tests::text_input::headless_text_checks_accept_exactly_what_the_window_path_emits`.
     #[test]
     fn text_rules_accept_only_sequences_the_window_path_can_emit() {
         use TextStep::*;

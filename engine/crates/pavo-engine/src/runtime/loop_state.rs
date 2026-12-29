@@ -3,8 +3,10 @@
 
 use std::time::Duration;
 
+use crate::accessibility::AccessTree;
 use crate::display_list::DisplayList;
 use crate::geometry::{Color, Rect};
+use crate::graphics::image::DecodeLimits;
 use crate::memory::{MemoryLedger, MemoryPressure, MemoryProfile};
 use crate::profile::{FrameAttemptOutcome, ProfileLevel};
 use crate::resource::ResourceBudget;
@@ -465,8 +467,15 @@ pub(crate) struct Commands {
     pub(crate) clipboard_read: bool,
     /// App đã gọi `Context::request_clipboard_files` trong sự kiện này.
     pub(crate) clipboard_files: bool,
+    /// Giới hạn của `Context::request_clipboard_image` trong sự kiện này (lần gọi cuối thắng).
+    pub(crate) clipboard_image: Option<DecodeLimits>,
+    /// Hộp thoại phải mở sau sự kiện này (`Context::open_file_dialog`).
+    #[cfg(feature = "file-dialog")]
+    pub(crate) file_dialog: Option<crate::runtime::file_dialog::FileDialog>,
     /// Lệnh cửa sổ (`Context::window_command`, lần gọi cuối thắng).
     pub(crate) window: Option<WindowCommand>,
+    /// Cây trợ năng mới (`Context::set_accessibility_tree`, lần gọi cuối thắng), đã kiểm. `Debug` không in nội dung.
+    pub(crate) accessibility_tree: Option<AccessTree>,
 }
 
 /// Quyết định có vẽ khung theo lệnh của ứng dụng không, và chuẩn hoá lệnh. Trả về `true` nếu phải

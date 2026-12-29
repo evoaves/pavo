@@ -16,12 +16,14 @@ mod colr;
 mod fallback;
 mod font;
 mod footprint;
+mod hidden;
 mod layout;
 mod nesting;
 mod raster;
 mod report;
 mod shaping;
 mod style;
+mod svg;
 mod zoom;
 use cache::ScanResistantCache;
 pub use caret::{Affinity, CaretPosition};
@@ -30,7 +32,12 @@ use font::{
     ANDROID_DEFAULT_GENERICS, IOS_DEFAULT_GENERICS, LoadedFont, NEXT_OWNER,
     WINDOWS_DEFAULT_GENERICS, system_font_bytes,
 };
-pub use font::{DEFAULT_MAX_FONT_BYTES, FontConfig, FontFamily, FontId, FontMode, MAX_FONTS};
+pub use font::{
+    DEFAULT_MAX_FONT_BYTES, FontConfig, FontFamily, FontId, FontMode, MAX_FONTS, TextContrast,
+};
+pub(crate) use hidden::ImageBox;
+#[cfg(test)]
+pub(crate) use hidden::hooks as hidden_hooks;
 #[cfg(test)]
 pub(crate) use layout::take_longest_shaped;
 pub use layout::{Span, TextLayout, TextLayoutError};
@@ -42,14 +49,16 @@ pub(crate) use zoom::{ExactGlyph, Stretch, any_size};
 
 /// The text system: the available fonts and the glyph rasterizer.
 ///
-/// Bitmap colour glyphs (CBDT, sbix) and COLR glyphs (v0, v1) are drawn through an RGBA atlas. SVG glyphs are
-/// left blank and counted in `Diagnostics::glyphs_unsupported`, and so is a glyph built from so many nested
-/// components that reading it would not finish in a bounded time; no ordinary font has one. Normal text and
+/// Bitmap colour glyphs (CBDT, sbix), COLR glyphs (v0, v1) and SVG glyphs are drawn through an RGBA atlas. An SVG glyph
+/// that uses a feature the engine does not draw (text, images, filters, masks, patterns, style sheets, dashes) is left
+/// blank and counted in `Diagnostics::glyphs_unsupported`, and so is a glyph built from so many nested components that reading it would not finish in a bounded time; no ordinary font has one. Normal text and
 /// monochrome emoji draw as usual.
 pub struct TextSystem {
     fonts: FontSystem,
     swash: SwashCache,
     nesting: nesting::Nesting,
+    /// Số đo của face và hộp ảnh glyph, để bỏ chữ không thấy trước khi dàn hay rasterize.
+    measured: hidden::Measured,
     loaded: Vec<LoadedFont>,
     /// Face do app nạp bằng `load_font` (không phải font hệ điều hành); `system_font` bỏ qua chúng.
     app_faces: HashSet<fontdb::ID>,
@@ -92,6 +101,7 @@ impl TextSystem {
             fonts,
             swash: SwashCache::new(),
             nesting: nesting::Nesting::default(),
+            measured: hidden::Measured::default(),
             loaded: Vec::new(),
             app_faces: HashSet::new(),
             owner: NEXT_OWNER.fetch_add(1, Ordering::Relaxed),
@@ -200,6 +210,7 @@ impl TextSystem {
     /// này). Gọi SAU khi đã đổi trạng thái font, và chỉ khi việc đổi đã thành công.
     pub(super) fn bump_generation(&mut self) {
         self.cache.clear();
+        self.measured.forget_faces();
         #[cfg(test)]
         if SUPPRESS_BUMP.with(std::cell::Cell::get) {
             return;
@@ -248,6 +259,7 @@ impl TextSystem {
             fonts: _,
             swash: _,
             nesting: _,
+            measured: _,
             loaded: _,
             app_faces: _,
             owner: _,

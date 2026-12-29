@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use crate::app::UiHost;
 use crate::engine::Error;
+use crate::engine::accessibility::AccessTree;
 use crate::engine::clipboard::{ClipboardError, MAX_CLIPBOARD_TEXT_BYTES};
 use crate::engine::display_list::DisplayList;
 use crate::engine::geometry::{Rect, Size};
@@ -93,6 +94,15 @@ pub struct FakeHost {
     system_theme: Option<SystemTheme>,
     mode: RedrawMode,
     clipboard: FakeClipboard,
+    accessibility: FakeAccessibility,
+}
+
+/// Trình đọc màn hình giả của [`FakeHost`].
+#[derive(Default)]
+struct FakeAccessibility {
+    active: bool,
+    tree: Option<AccessTree>,
+    sent: usize,
 }
 
 /// Clipboard trong bộ nhớ của [`FakeHost`] và cổng cử chỉ, focus của engine (luật ở tài liệu của `FakeHost`).
@@ -138,6 +148,7 @@ impl FakeHost {
             system_theme: None,
             mode: RedrawMode::OnDemand,
             clipboard: FakeClipboard::default(),
+            accessibility: FakeAccessibility::default(),
         }
     }
 
@@ -264,6 +275,23 @@ impl FakeHost {
     /// Experimental: The current redraw mode (default `RedrawMode::OnDemand`).
     pub fn redraw_mode(&self) -> RedrawMode {
         self.mode
+    }
+
+    /// Experimental: The value of [`UiHost::accessibility_active`] (default `false`). Emits no event: the engine sends
+    /// `PlatformEvent::AccessibilityRequested` when a screen reader first asks, see
+    /// [`HarnessBuilder::accessibility`](crate::testing::HarnessBuilder::accessibility).
+    pub fn set_accessibility_active(&mut self, active: bool) {
+        self.accessibility.active = active;
+    }
+
+    /// Experimental: The tree the UI sent last.
+    pub fn accessibility_tree(&self) -> Option<&AccessTree> {
+        self.accessibility.tree.as_ref()
+    }
+
+    /// Experimental: How many trees the UI has sent.
+    pub fn accessibility_trees_sent(&self) -> usize {
+        self.accessibility.sent
     }
 
     /// Experimental: The number of pending timers.
@@ -452,6 +480,21 @@ impl UiHost for FakeHost {
 
     fn text_generation(&self) -> u64 {
         self.text_generation
+    }
+
+    fn accessibility_active(&self) -> bool {
+        self.accessibility.active
+    }
+
+    /// # Panics
+    /// If the tree breaks a rule of [`AccessTree`]: the engine would refuse it.
+    fn set_accessibility_tree(&mut self, tree: AccessTree) -> Result<(), Error> {
+        if let Err(error) = tree.check() {
+            panic!("UI gửi cây trợ năng không hợp lệ: {error}");
+        }
+        self.accessibility.tree = Some(tree);
+        self.accessibility.sent += 1;
+        Ok(())
     }
 
     fn load_font(&mut self, font_data: Vec<u8>) -> Result<FontId, Error> {

@@ -1,6 +1,6 @@
 # Roadmap
 
-What the SDK has in 1.0.0 and what is still open. No dates are promised. 1.0.0 is the first release of the SDK, pavo-ui and
+What the SDK had in 1.0.0 and what is still open; what 1.1.0 adds is in the [changelog](CHANGELOG.md). No dates are promised. 1.0.0 is the first release of the SDK, pavo-ui and
 pavo-engine together, and from it on the API follows Semantic Versioning: [API-POLICY.md](API-POLICY.md#versioning).
 
 ## In 1.0.0

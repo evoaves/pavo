@@ -1116,6 +1116,10 @@ struct Oracle {
     denied: bool,
     since: Option<u32>,
     streak: u32,
+    /// Các khung từ lần dùng `R` gần nhất: (có gieo, đáng ra dùng được `R` nếu khung trước gieo).
+    history: Vec<(bool, bool)>,
+    /// Khung trước để lại (hay đáng ra để lại) một ảnh dùng lại được, vẽ ở ngần này mẫu.
+    left: Option<u32>,
     created: u64,
     seeds: u64,
     copies: u64,
@@ -1153,6 +1157,8 @@ impl Oracle {
             denied: false,
             since: None,
             streak: 0,
+            history: Vec::new(),
+            left: None,
             created: 0,
             seeds: 0,
             copies: 0,
@@ -1298,6 +1304,32 @@ impl Oracle {
     }
 
     fn select(&mut self, input: FrameInput, grant: Grant, log: &mut Vec<Call>) -> Decision {
+        let chosen = self.history.len();
+        let d = self.choose(input, grant, log);
+        match d.path {
+            RenderPath::RetainedPartial | RenderPath::RetainedCopyOnly => self.history.clear(),
+            RenderPath::RetainedFull if !self.b => self.history[chosen].0 = true,
+            _ => {}
+        }
+        d
+    }
+
+    /// Phát lại các khung từ lần dùng gần nhất: ngừng ở 6 lần gieo phí, gieo lại sau 1, 2, 4, ... tới 64 khung bị lỡ.
+    fn stopped_seeding(&self) -> bool {
+        let (mut seeds, mut missed, mut round) = (0, 0, 0_u32);
+        for &(seeded, chance) in &self.history {
+            if seeds == 6 && chance {
+                missed += 1;
+                if missed == 1 << round.min(6) {
+                    (seeds, missed, round) = (0, 0, round + 1);
+                }
+            }
+            seeds += u32::from(seeded);
+        }
+        seeds == 6
+    }
+
+    fn choose(&mut self, input: FrameInput, grant: Grant, log: &mut Vec<Call>) -> Decision {
         let dmg = input.damage;
         if self.lost {
             return direct(DirectReason::Disabled);
@@ -1306,14 +1338,28 @@ impl Oracle {
             return direct(DirectReason::NoBudget);
         }
         if !self.enabled && !self.b {
+            self.history.clear();
             return direct(DirectReason::Disabled);
         }
         let empty = !dmg.full && dmg.px == 0;
         let full = dmg.full || ((self.b || self.since == Some(1)) && !empty);
         let large = full || dmg.px * 100 >= 25 * dmg.total;
         self.streak = if large { self.streak + 1 } else { 0 };
+        let usable = !large
+            && if empty {
+                input.caps.copy_only
+            } else {
+                input.caps.partial && input.samples == 1
+            };
+        let chance = usable && !self.b && !self.resizing && self.left == Some(input.samples);
+        self.history.push((false, chance));
         if self.streak >= 4 && !self.b {
             return direct(DirectReason::LargeDamageStreak);
+        }
+        let reuses = usable && self.st == St::Valid && self.r_samples == input.samples;
+        let resized = self.st == St::Absent && self.resizing;
+        if !self.b && !reuses && !resized && self.stopped_seeding() {
+            return direct(DirectReason::UnusedTarget);
         }
         match self.st {
             St::Absent => {
@@ -1356,6 +1402,11 @@ impl Oracle {
 
     /// `drawn`: số mẫu đã encode của pass lớp chính.
     fn finish(&mut self, d: Decision, outcome: FrameOutcome, drawn: u32) {
+        let left = match d.reason {
+            None | Some(DirectReason::UnusedTarget) => !outcome.scope_error && !outcome.dropped,
+            Some(_) => false,
+        };
+        self.left = left.then_some(drawn);
         if matches!(
             d.path,
             RenderPath::RetainedFull | RenderPath::RetainedPartial
@@ -1421,6 +1472,7 @@ struct Coverage {
     disabled: u64,
     no_budget: u64,
     streak: u64,
+    unused: u64,
     resizing: u64,
     retry_granted: u64,
     events: u64,
@@ -1452,6 +1504,7 @@ impl Coverage {
             (_, Some(DirectReason::Disabled)) => self.disabled += 1,
             (_, Some(DirectReason::NoBudget)) => self.no_budget += 1,
             (_, Some(DirectReason::LargeDamageStreak)) => self.streak += 1,
+            (_, Some(DirectReason::UnusedTarget)) => self.unused += 1,
             (_, Some(DirectReason::Resizing)) => self.resizing += 1,
             _ => {}
         }
@@ -1464,6 +1517,7 @@ impl Coverage {
         self.disabled += o.disabled;
         self.no_budget += o.no_budget;
         self.streak += o.streak;
+        self.unused += o.unused;
         self.resizing += o.resizing;
         self.retry_granted += o.retry_granted;
         self.events += o.events;
@@ -1796,6 +1850,7 @@ fn reference_model_matches_on_random_sequences() {
         ("D Disabled", cov.disabled),
         ("D NoBudget", cov.no_budget),
         ("D LargeDamageStreak", cov.streak),
+        ("D UnusedTarget", cov.unused),
         ("D Resizing", cov.resizing),
         ("cấp sau khi đuổi", cov.retry_granted),
         ("sự kiện", cov.events),
@@ -1845,6 +1900,7 @@ fn every_mutation_is_caught_by_the_reference_model() {
         Mutation::LedgerBeforeHardNoRelease,
         Mutation::NoRetryAfterEvict,
         Mutation::StreakNeverResets,
+        Mutation::SeedForever,
         Mutation::ReuseAcrossSamples,
         Mutation::KeepOnDeviceLost,
         Mutation::KeepOnQuotaDrop,
@@ -1864,5 +1920,135 @@ fn every_mutation_is_caught_by_the_reference_model() {
         eprintln!("bắt được {line}");
     }
     assert_eq!(caught.len(), mutations.len());
-    assert_eq!(caught.len(), 19);
+    assert_eq!(caught.len(), 20);
+}
+
+// --- Chi phí so với vẽ thẳng ----------------------------------------------------------------------
+
+/// Một khung trong chuỗi của phép tính chi phí.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Beat {
+    /// Đổi cả khung.
+    Whole,
+    /// Đổi 1/16 khung.
+    Small,
+    /// Không đổi gì.
+    Same,
+    /// Đổi 1/16 khung, lớp chính 4 mẫu (không đi P được).
+    SmallAt4,
+    /// Không đổi gì, lớp chính 4 mẫu.
+    SameAt4,
+    /// Đổi 1/16 khung và có hình bị bỏ (`R` không dùng lại được).
+    SmallDropped,
+}
+
+use Beat::{Same, SameAt4, Small, SmallAt4, SmallDropped, Whole};
+
+const BEATS: [Beat; 6] = [Whole, Small, Same, SmallAt4, SameAt4, SmallDropped];
+
+/// Số khung của một phép tính chi phí.
+const COST_FRAMES: usize = 1_000;
+
+/// Chi phí trung bình một khung của `beats`, tính theo khung vẽ thẳng (1,0). Lần chép tính 0,1, là mức đã đo ở khung đổi 100 %;
+/// P tính đắt nhất có thể (đúng ngưỡng damage lớn).
+fn cost_of(beats: impl Iterator<Item = Beat>) -> f64 {
+    const COPY: f64 = 0.1;
+    let mut h = Harness::new();
+    let mut total = 0.0;
+    for beat in beats.take(COST_FRAMES) {
+        let input = match beat {
+            Whole => input(FrameDamage::full(TOTAL)),
+            Small | SmallDropped => input(damage(SMALL)),
+            Same => input(damage(0)),
+            SmallAt4 => input_at(damage(SMALL), MSAA_SAMPLES),
+            SameAt4 => input_at(damage(0), MSAA_SAMPLES),
+        };
+        let outcome = FrameOutcome {
+            scope_error: false,
+            dropped: beat == SmallDropped,
+        };
+        total += match h.frame(true, input, outcome).path {
+            RenderPath::Direct => 1.0,
+            RenderPath::RetainedFull => 1.0 + COPY,
+            RenderPath::RetainedPartial => 0.25 + COPY,
+            RenderPath::RetainedCopyOnly => COPY,
+        };
+    }
+    total / COST_FRAMES as f64
+}
+
+/// Lặp `pattern`.
+fn cost_of_repeating(pattern: &[Beat]) -> f64 {
+    cost_of(pattern.iter().copied().cycle())
+}
+
+/// Không chuỗi lặp nào dài tới 5 khung làm giữ `R` đắt hơn vẽ thẳng quá 1 %. Chuỗi dài hơn, trộn đổi số mẫu với bỏ hình, là ca
+/// xấu nhất tìm được bằng dò ngẫu nhiên: dưới 5 %.
+#[test]
+fn no_repeating_sequence_costs_much_more_than_drawing_directly() {
+    let mut worst = (0.0, Vec::new());
+    for len in 1..=5_u32 {
+        for code in 0..BEATS.len().pow(len) {
+            let pattern: Vec<Beat> = (0..len)
+                .map(|at| BEATS[code / BEATS.len().pow(at) % BEATS.len()])
+                .collect();
+            let cost = cost_of_repeating(&pattern);
+            if cost > worst.0 {
+                worst = (cost, pattern);
+            }
+        }
+    }
+    eprintln!("chuỗi đắt nhất: {worst:?}");
+    assert!(worst.0 <= 1.01, "{worst:?}");
+    let mixed = [
+        SmallDropped,
+        SameAt4,
+        Same,
+        Whole,
+        SameAt4,
+        SmallAt4,
+        Same,
+        SmallDropped,
+        SmallAt4,
+        Small,
+        SmallAt4,
+        Whole,
+        Whole,
+        SmallDropped,
+    ];
+    let cost = cost_of_repeating(&mixed);
+    eprintln!("chuỗi trộn: {cost}");
+    assert!(cost <= 1.05, "{cost}");
+}
+
+/// Luật lùi không làm mất phần lợi: cảnh đổi ít, cảnh xen kẽ khung lớn với khung nhỏ, và cảnh phần nhiều là khung lớn với vài
+/// khung nhỏ hay không đổi rải ngẫu nhiên (không có đoạn yên dài nào) vẫn dùng lại `R`.
+#[test]
+fn reused_seeds_keep_the_target_in_use() {
+    for (pattern, most) in [
+        (&[Small][..], 0.36),
+        (&[Same], 0.11),
+        (&[Whole, Small], 0.73),
+        (&[Whole, Whole, Small], 0.86),
+        (&[Whole, Whole, Whole, Whole, Small, Small], 0.97),
+        (&[SmallAt4, SameAt4], 0.61),
+    ] {
+        let cost = cost_of_repeating(pattern);
+        assert!(cost <= most, "{pattern:?}: {cost}");
+    }
+    let mut total = 0.0;
+    const RUNS: u64 = 20;
+    for seed in 0..RUNS {
+        let mut rng = Rng::new(seed + 1);
+        total += cost_of(std::iter::from_fn(|| {
+            Some(match rng.below(8) {
+                0 => Small,
+                1 => Same,
+                _ => Whole,
+            })
+        }));
+    }
+    let mean = total / RUNS as f64;
+    eprintln!("phần nhiều khung lớn: {mean}");
+    assert!(mean <= 0.96, "{mean}");
 }

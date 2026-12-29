@@ -389,7 +389,7 @@ use crate::components::kinds::radio::{RadioKey, RadioSpec};
 use crate::components::kinds::slider::Slider;
 use crate::components::kinds::split::{SplitAxis, SplitSpec};
 use crate::components::kinds::virtual_list::VirtualList;
-use crate::components::{ElementKind, KeyCapture, StyleProps};
+use crate::components::{Element, ElementKind, KeyCapture, StyleProps};
 use crate::engine::Error;
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::input::{
@@ -405,7 +405,7 @@ use crate::layouts::dock::DockFrame;
 use crate::layouts::rich::RichLayout;
 use crate::layouts::split::SplitFrame;
 use crate::layouts::{LayoutTree, ScrollInfo};
-use crate::runtime::{OverlayEntry, ResolvedTree, UiRuntime, elements};
+use crate::runtime::{OverlayEntry, ResolvedTree, ResolvedWidget, UiRuntime, elements};
 use crate::shortcuts::KeyChord;
 use crate::text_edit::{Preedit, TextEditState};
 use crate::themes::Theme;
@@ -421,8 +421,10 @@ use crate::widgets::text_input::{
 };
 use crate::widgets::virtual_list::VirtualRows;
 
+pub(crate) mod accessibility;
 mod context_menu;
 pub(crate) mod dock;
+mod patch;
 pub(crate) mod rich_text;
 mod sent;
 mod slider;
@@ -709,214 +711,239 @@ impl<Msg> Default for InputIndex<Msg> {
 impl<Msg: Clone> InputIndex<Msg> {
     /// Dựng chỉ mục từ cây đã gán id, layout và runtime (đã áp cây này) của cùng một khung. Không gán lại id.
     pub fn build(tree: &ResolvedTree<'_, Msg>, layout: &LayoutTree, runtime: &UiRuntime) -> Self {
-        let ids = tree.widgets().iter().map(|widget| widget.id.clone());
-        let mut nodes: Vec<InputNode<Msg>> = Vec::with_capacity(ids.len());
-        let viewport = layout.nodes().first().map(|root| root.rect);
-        let mut open: Vec<usize> = Vec::new();
-        // `voids[i]`: `Some(vùng rỗng)` nếu nút `i` là hậu duệ của một modal **không có vùng với tới được** (rect rỗng sau
-        // layout, rộng hoặc cao 0, hay nằm ngoài cửa sổ, bị clip hết). Hậu duệ như thế bị cắt theo vùng rỗng đó (clip của
-        // chỉ mục input), nên có vùng rỗng: không focus được, không trúng hit-test. Layout của modal không
-        // cắt con (`clips: false`), nên không có bước này thì nội dung `Fixed` vẫn có thể tràn vào cửa sổ dù modal không có
-        // vùng nào. Modal vẫn là phạm vi input và vẫn chặn nền.
-        // Kèm `true` nếu modal đó rỗng chỉ vì đã cuộn khỏi vùng nhìn của `ScrollView` chứa nó: bàn phím vẫn vào được nội dung
-        // của nó và cuộn nó ra.
-        let mut voids: Vec<Option<(Rect, bool)>> = Vec::with_capacity(nodes.capacity());
-        let mut list_rows = Vec::new();
-        let mut end_reports = Vec::new();
-        // `kids[p]`: số con của nút `p` đã gặp (thứ tự của con kế tiếp).
-        let mut kids: Vec<usize> = Vec::with_capacity(nodes.capacity());
-        let mut ordinals: Vec<usize> = Vec::with_capacity(nodes.capacity());
-        for (i, (id, element)) in ids.zip(elements(tree.root())).enumerate() {
-            let depth = id.depth();
-            while let Some(&top) = open.last()
-                && nodes[top].depth >= depth
-            {
-                nodes[top].end = i;
-                open.pop();
-            }
-            let parent = open.last().copied();
-            open.push(i);
-            ordinals.push(parent.map_or(0, |p| {
-                kids[p] += 1;
-                kids[p] - 1
-            }));
-            kids.push(0);
-            let void = parent.and_then(|p| {
-                let up = &nodes[p];
-                voids[p].or_else(|| {
-                    (matches!(up.behavior, Behavior::Modal { .. }) && up.empty).then(|| {
-                        // Rect cỡ 0 tại góc vùng của modal (gốc toạ độ nếu không hữu hạn): giao với nó luôn rỗng.
-                        let at = up.effective_hit_rect().origin;
-                        let at = if at.x.is_finite() && at.y.is_finite() {
-                            at
-                        } else {
-                            Point::new(0.0, 0.0)
-                        };
-                        let scrolled_out = viewport
-                            .is_some_and(|view| scroll::can_reveal(layout.nodes(), p, view));
-                        (Rect::new(at, Size::new(0.0, 0.0)), scrolled_out)
-                    })
-                })
-            });
-            voids.push(void);
-            let ((rect, content), clip, empty, scroll, (divided, dock, rich), painted) =
-                layout.get(&id).map_or(
-                    (
-                        Default::default(),
-                        None,
-                        false,
-                        None,
-                        (None, None, None),
-                        false,
-                    ),
-                    |node| {
-                        // Vùng nhìn của MỌI widget bị cắt theo viewport (rect của gốc): widget nằm hoàn toàn ngoài
-                        // cửa sổ có vùng rỗng, trong modal hay không (mục "Widget có vùng rỗng" ở `//!`); hậu duệ của
-                        // modal không có vùng với tới được bị cắt hết (`voids`).
-                        let clip = match (viewport, void) {
-                            (_, Some((cut, _))) => Some(cut),
-                            (Some(view), None) => {
-                                Some(node.clip.map_or(view, |c| intersect(c, view)))
-                            }
-                            (None, None) => node.clip,
-                        };
-                        // Định nghĩa duy nhất (`hit_rect`), trên đúng `rect` và `clip` mà nút này sẽ lưu.
-                        let visible = hit_rect(node.rect, clip).size;
-                        // `!(rộng > 0 && cao > 0)` chứ không phải `rộng <= 0 || cao <= 0`: NaN cũng là rỗng.
-                        // `rect` kích thước 0 mà không bị cắt cũng là vùng rỗng.
-                        let empty = !(visible.width > 0.0 && visible.height > 0.0);
-                        (
-                            (node.rect, node.content),
-                            clip,
-                            empty,
-                            node.scroll,
-                            (node.split.clone(), node.dock, node.rich.clone()),
-                            crate::painter::visible(node),
-                        )
-                    },
-                );
-            let behavior = behavior_of(element.kind(), element.style_props());
-            if painted && matches!(behavior, Behavior::ListEntry(_)) {
-                list_rows.push(i);
-            }
-            if scroll.is_some()
-                && let Some(report) = element.end_change()
-            {
-                end_reports.push((i, report.clone()));
-            }
-            // Hậu duệ của modal không có vùng (`void`) chỉ cuộn ra được khi chính modal cuộn ra được. `layout` cùng thứ tự
-            // duyệt trước với cây.
-            let reachable = !empty
-                || (void.is_none_or(|(_, scrolled_out)| scrolled_out)
-                    && element.is_focusable()
-                    && layout.nodes().get(i).is_some_and(|node| node.id == id)
-                    && viewport.is_some_and(|view| scroll::can_reveal(layout.nodes(), i, view)));
-            let focusable = element.is_focusable() && reachable;
-            let props = element.interaction_props();
-            let is_modal = matches!(behavior, Behavior::Modal { .. });
-            let block = parent.is_some_and(|p| matches!(nodes[p].behavior, Behavior::Modal { .. }));
-            // Nhận nút chính và phát gì đó: nút bấm, thanh tab, và canvas có bộ nhận (kể cả `focusable(false)`).
-            // Canvas chỉ có hình con trỏ thì không, như nhãn chỉ có `cursor_icon`.
-            let clickable = match &behavior {
-                Behavior::Button { .. }
-                | Behavior::Checkbox { .. }
-                | Behavior::Slider(_)
-                | Behavior::RichText
-                | Behavior::Radio
-                | Behavior::TabBar(_)
-                | Behavior::TextInput { .. }
-                | Behavior::TextArea { .. }
-                | Behavior::ListEntry(_)
-                | Behavior::Splitter(_) => true,
-                Behavior::Canvas(canvas) => canvas.on_event.is_some(),
-                // Nút `modal` là đích con trỏ (scrim, `target` dưới đây) nhưng không phải widget tương tác. Danh sách tự nó
-                // chỉ tương tác khi focus được (các hàng của nó là đích nhấp); nhóm chọn một cũng vậy.
-                Behavior::Inert
-                | Behavior::Scroll(_)
-                | Behavior::Modal { .. }
-                | Behavior::List(_)
-                | Behavior::RadioGroup(_)
-                | Behavior::SplitPane(_)
-                | Behavior::Dock(_) => false,
-            };
-            let interactive = clickable || focusable;
-            // Mặc định của loại widget: nút và thanh tab là bàn tay; canvas theo `Canvas::cursor`, giữ thêm phím của
-            // `Canvas::key_capture`, và là đích con trỏ khi có bộ nhận hoặc hình con trỏ riêng.
-            let (default_cursor, kind_capture, kind_target) = match &behavior {
-                Behavior::Button { .. }
-                | Behavior::Checkbox { .. }
-                | Behavior::Slider(_)
-                | Behavior::Radio
-                | Behavior::TabBar(_)
-                | Behavior::ListEntry(_) => {
-                    let inert =
-                        matches!(&behavior, Behavior::ListEntry(facts) if facts.is_content());
-                    let cursor = if inert {
-                        CursorIcon::Default
-                    } else {
-                        CursorIcon::Pointer
-                    };
-                    (cursor, KeyCapture::NONE, false)
-                }
-                Behavior::RichText => (CursorIcon::Text, KeyCapture::NONE, false),
-                Behavior::Splitter(axis) => (split::cursor_for(*axis), KeyCapture::NONE, false),
-                Behavior::Canvas(canvas) => (
-                    canvas.cursor,
-                    canvas.key_capture,
-                    canvas.on_event.is_some() || canvas.cursor != CursorIcon::Default,
-                ),
-                // Ô nhập: con trỏ chữ; giữ mũi tên, Home/End (Enter, Esc khi có thông điệp: `TextInput::key_capture`).
-                Behavior::TextInput { spec, .. } => (CursorIcon::Text, spec.key_capture(), false),
-                // Ô nhiều dòng: con trỏ chữ; giữ mũi tên, Home/End, PageUp/PageDown, Enter (`TextArea::key_capture`).
-                Behavior::TextArea { spec, .. } => (CursorIcon::Text, spec.key_capture(), false),
-                Behavior::Inert
-                | Behavior::Scroll(_)
-                | Behavior::Modal { .. }
-                | Behavior::List(_)
-                | Behavior::RadioGroup(_)
-                | Behavior::SplitPane(_)
-                | Behavior::Dock(_) => (CursorIcon::Default, KeyCapture::NONE, false),
-            };
-            nodes.push(InputNode {
-                generation: runtime.generation(&id).unwrap_or(0),
-                id,
-                parent,
-                end: 0,
-                depth,
-                rect,
-                content,
-                clip,
-                behavior,
-                block,
-                disabled: element.is_disabled(),
-                focusable,
-                capture: props.key_capture.union(kind_capture),
-                cursor: props.cursor.unwrap_or(default_cursor),
-                // Nút `modal` là đích của con trỏ (scrim): nhận hover, nhấn, nhấp để phát `on_dismiss`.
-                target: interactive || props.cursor.is_some() || kind_target || is_modal,
-                interactive,
-                empty,
-                reachable,
-                scroll,
-                split: divided,
-                dock,
-                rich,
-                down_activates: element.down_activates(),
-                on_context_menu: element.context_menu().cloned(),
-                tooltip: element.tooltip_text().cloned(),
-            });
-        }
-        let len = nodes.len();
-        for top in open {
-            nodes[top].end = len;
-        }
-        let scope = focus_scope_root(&nodes).map(|root| root..nodes[root].end);
+        let part = scan((tree.root(), tree.widgets()), 0, layout, runtime);
+        let scope = focus_scope_root(&part.nodes).map(|root| root..part.nodes[root].end);
         Self {
-            list_rows,
-            ordinals,
-            end_reports,
-            ..Self::with_scope(nodes, scope)
+            list_rows: part.list_rows,
+            ordinals: part.ordinals,
+            end_reports: part.end_reports,
+            ..Self::with_scope(part.nodes, scope)
         }
+    }
+}
+
+/// Kết quả của [`scan`]: như các trường cùng tên của [`InputIndex`], với chỉ số tính từ gốc của cây con.
+struct Scanned<Msg> {
+    nodes: Vec<InputNode<Msg>>,
+    list_rows: Vec<usize>,
+    ordinals: Vec<usize>,
+    end_reports: Vec<(usize, Callback<bool, Msg>)>,
+}
+
+/// Các nút của cây con `root`, có id `widgets` và là nút thứ `first` của `layout` (layout của cả cây).
+fn scan<Msg: Clone>(
+    (root, widgets): (&Element<Msg>, &[ResolvedWidget]),
+    first: usize,
+    layout: &LayoutTree,
+    runtime: &UiRuntime,
+) -> Scanned<Msg> {
+    let ids = widgets.iter().map(|widget| widget.id.clone());
+    let mut nodes: Vec<InputNode<Msg>> = Vec::with_capacity(ids.len());
+    let viewport = layout.nodes().first().map(|root| root.rect);
+    let mut open: Vec<usize> = Vec::new();
+    // `voids[i]`: `Some(vùng rỗng)` nếu nút `i` là hậu duệ của một modal **không có vùng với tới được** (rect rỗng sau
+    // layout, rộng hoặc cao 0, hay nằm ngoài cửa sổ, bị clip hết). Hậu duệ như thế bị cắt theo vùng rỗng đó (clip của
+    // chỉ mục input), nên có vùng rỗng: không focus được, không trúng hit-test. Layout của modal không
+    // cắt con (`clips: false`), nên không có bước này thì nội dung `Fixed` vẫn có thể tràn vào cửa sổ dù modal không có
+    // vùng nào. Modal vẫn là phạm vi input và vẫn chặn nền.
+    // Kèm `true` nếu modal đó rỗng chỉ vì đã cuộn khỏi vùng nhìn của `ScrollView` chứa nó: bàn phím vẫn vào được nội dung
+    // của nó và cuộn nó ra.
+    let mut voids: Vec<Option<(Rect, bool)>> = Vec::with_capacity(nodes.capacity());
+    let mut list_rows = Vec::new();
+    let mut end_reports = Vec::new();
+    // `kids[p]`: số con của nút `p` đã gặp (thứ tự của con kế tiếp).
+    let mut kids: Vec<usize> = Vec::with_capacity(nodes.capacity());
+    let mut ordinals: Vec<usize> = Vec::with_capacity(nodes.capacity());
+    for (i, (id, element)) in ids.zip(elements(root)).enumerate() {
+        let depth = id.depth();
+        while let Some(&top) = open.last()
+            && nodes[top].depth >= depth
+        {
+            nodes[top].end = i;
+            open.pop();
+        }
+        let parent = open.last().copied();
+        open.push(i);
+        ordinals.push(parent.map_or(0, |p| {
+            kids[p] += 1;
+            kids[p] - 1
+        }));
+        kids.push(0);
+        let void = parent.and_then(|p| {
+            let up = &nodes[p];
+            voids[p].or_else(|| {
+                (matches!(up.behavior, Behavior::Modal { .. }) && up.empty).then(|| {
+                    // Rect cỡ 0 tại góc vùng của modal (gốc toạ độ nếu không hữu hạn): giao với nó luôn rỗng.
+                    let at = up.effective_hit_rect().origin;
+                    let at = if at.x.is_finite() && at.y.is_finite() {
+                        at
+                    } else {
+                        Point::new(0.0, 0.0)
+                    };
+                    let scrolled_out = viewport
+                        .is_some_and(|view| scroll::can_reveal(layout.nodes(), first + p, view));
+                    (Rect::new(at, Size::new(0.0, 0.0)), scrolled_out)
+                })
+            })
+        });
+        voids.push(void);
+        let ((rect, content), clip, empty, scroll, (divided, dock, rich), painted) =
+            layout.get(&id).map_or(
+                (
+                    Default::default(),
+                    None,
+                    false,
+                    None,
+                    (None, None, None),
+                    false,
+                ),
+                |node| {
+                    // Vùng nhìn của MỌI widget bị cắt theo viewport (rect của gốc): widget nằm hoàn toàn ngoài
+                    // cửa sổ có vùng rỗng, trong modal hay không (mục "Widget có vùng rỗng" ở `//!`); hậu duệ của
+                    // modal không có vùng với tới được bị cắt hết (`voids`).
+                    let clip = match (viewport, void) {
+                        (_, Some((cut, _))) => Some(cut),
+                        (Some(view), None) => Some(node.clip.map_or(view, |c| intersect(c, view))),
+                        (None, None) => node.clip,
+                    };
+                    // Định nghĩa duy nhất (`hit_rect`), trên đúng `rect` và `clip` mà nút này sẽ lưu.
+                    let visible = hit_rect(node.rect, clip).size;
+                    // `!(rộng > 0 && cao > 0)` chứ không phải `rộng <= 0 || cao <= 0`: NaN cũng là rỗng.
+                    // `rect` kích thước 0 mà không bị cắt cũng là vùng rỗng.
+                    let empty = !(visible.width > 0.0 && visible.height > 0.0);
+                    (
+                        (node.rect, node.content),
+                        clip,
+                        empty,
+                        node.scroll,
+                        (node.split.clone(), node.dock, node.rich.clone()),
+                        crate::painter::visible(node),
+                    )
+                },
+            );
+        let behavior = behavior_of(element.kind(), element.style_props());
+        if painted && matches!(behavior, Behavior::ListEntry(_)) {
+            list_rows.push(i);
+        }
+        if scroll.is_some()
+            && let Some(report) = element.end_change()
+        {
+            end_reports.push((i, report.clone()));
+        }
+        // Hậu duệ của modal không có vùng (`void`) chỉ cuộn ra được khi chính modal cuộn ra được. `layout` cùng thứ tự
+        // duyệt trước với cây.
+        let reachable = !empty
+            || (void.is_none_or(|(_, scrolled_out)| scrolled_out)
+                && element.is_focusable()
+                && layout
+                    .nodes()
+                    .get(first + i)
+                    .is_some_and(|node| node.id == id)
+                && viewport
+                    .is_some_and(|view| scroll::can_reveal(layout.nodes(), first + i, view)));
+        let focusable = element.is_focusable() && reachable;
+        let props = element.interaction_props();
+        let is_modal = matches!(behavior, Behavior::Modal { .. });
+        let block = parent.is_some_and(|p| matches!(nodes[p].behavior, Behavior::Modal { .. }));
+        // Nhận nút chính và phát gì đó: nút bấm, thanh tab, và canvas có bộ nhận (kể cả `focusable(false)`).
+        // Canvas chỉ có hình con trỏ thì không, như nhãn chỉ có `cursor_icon`.
+        let clickable = match &behavior {
+            Behavior::Button { .. }
+            | Behavior::Checkbox { .. }
+            | Behavior::Slider(_)
+            | Behavior::RichText
+            | Behavior::Radio
+            | Behavior::TabBar(_)
+            | Behavior::TextInput { .. }
+            | Behavior::TextArea { .. }
+            | Behavior::ListEntry(_)
+            | Behavior::Splitter(_) => true,
+            Behavior::Canvas(canvas) => canvas.on_event.is_some(),
+            // Nút `modal` là đích con trỏ (scrim, `target` dưới đây) nhưng không phải widget tương tác. Danh sách tự nó
+            // chỉ tương tác khi focus được (các hàng của nó là đích nhấp); nhóm chọn một cũng vậy.
+            Behavior::Inert
+            | Behavior::Scroll(_)
+            | Behavior::Modal { .. }
+            | Behavior::List(_)
+            | Behavior::RadioGroup(_)
+            | Behavior::SplitPane(_)
+            | Behavior::Dock(_) => false,
+        };
+        let interactive = clickable || focusable;
+        // Mặc định của loại widget: nút và thanh tab là bàn tay; canvas theo `Canvas::cursor`, giữ thêm phím của
+        // `Canvas::key_capture`, và là đích con trỏ khi có bộ nhận hoặc hình con trỏ riêng.
+        let (default_cursor, kind_capture, kind_target) = match &behavior {
+            Behavior::Button { .. }
+            | Behavior::Checkbox { .. }
+            | Behavior::Slider(_)
+            | Behavior::Radio
+            | Behavior::TabBar(_)
+            | Behavior::ListEntry(_) => {
+                let inert = matches!(&behavior, Behavior::ListEntry(facts) if facts.is_content());
+                let cursor = if inert {
+                    CursorIcon::Default
+                } else {
+                    CursorIcon::Pointer
+                };
+                (cursor, KeyCapture::NONE, false)
+            }
+            Behavior::RichText => (CursorIcon::Text, KeyCapture::NONE, false),
+            Behavior::Splitter(axis) => (split::cursor_for(*axis), KeyCapture::NONE, false),
+            Behavior::Canvas(canvas) => (
+                canvas.cursor,
+                canvas.key_capture,
+                canvas.on_event.is_some() || canvas.cursor != CursorIcon::Default,
+            ),
+            // Ô nhập: con trỏ chữ; giữ mũi tên, Home/End (Enter, Esc khi có thông điệp: `TextInput::key_capture`).
+            Behavior::TextInput { spec, .. } => (CursorIcon::Text, spec.key_capture(), false),
+            // Ô nhiều dòng: con trỏ chữ; giữ mũi tên, Home/End, PageUp/PageDown, Enter (`TextArea::key_capture`).
+            Behavior::TextArea { spec, .. } => (CursorIcon::Text, spec.key_capture(), false),
+            Behavior::Inert
+            | Behavior::Scroll(_)
+            | Behavior::Modal { .. }
+            | Behavior::List(_)
+            | Behavior::RadioGroup(_)
+            | Behavior::SplitPane(_)
+            | Behavior::Dock(_) => (CursorIcon::Default, KeyCapture::NONE, false),
+        };
+        nodes.push(InputNode {
+            generation: runtime.generation(&id).unwrap_or(0),
+            id,
+            parent,
+            end: 0,
+            depth,
+            rect,
+            content,
+            clip,
+            behavior,
+            block,
+            disabled: element.is_disabled(),
+            focusable,
+            capture: props.key_capture.union(kind_capture),
+            cursor: props.cursor.unwrap_or(default_cursor),
+            // Nút `modal` là đích của con trỏ (scrim): nhận hover, nhấn, nhấp để phát `on_dismiss`.
+            target: interactive || props.cursor.is_some() || kind_target || is_modal,
+            interactive,
+            empty,
+            reachable,
+            scroll,
+            split: divided,
+            dock,
+            rich,
+            down_activates: element.down_activates(),
+            on_context_menu: element.context_menu().cloned(),
+            tooltip: element.tooltip_text().cloned(),
+        });
+    }
+    let len = nodes.len();
+    for top in open {
+        nodes[top].end = len;
+    }
+    Scanned {
+        nodes,
+        list_rows,
+        ordinals,
+        end_reports,
     }
 }
 
@@ -1011,7 +1038,7 @@ impl<Msg> InputIndex<Msg> {
     }
 
     /// Chỉ số của nút `id` trong `nodes`.
-    fn position(&self, id: &WidgetId) -> Option<usize> {
+    pub fn position(&self, id: &WidgetId) -> Option<usize> {
         self.by_id.get(id).copied()
     }
 
@@ -1077,7 +1104,8 @@ impl<Msg> InputIndex<Msg> {
             .collect()
     }
 
-    fn range(&self) -> Range<usize> {
+    /// Các nút tới được: cây con của lớp phủ trên cùng, hay cả cây.
+    pub fn range(&self) -> Range<usize> {
         self.scope.clone().unwrap_or(0..self.nodes.len())
     }
 
@@ -1145,6 +1173,26 @@ impl<Msg> InputIndex<Msg> {
             .as_ref()
             .map(|range| &self.nodes[range.start])
             .filter(|node| matches!(node.behavior, Behavior::Modal { .. }))
+    }
+
+    /// Test: mọi trường của chỉ mục, thứ tự ổn định, để so hai chỉ mục.
+    #[cfg(test)]
+    pub(crate) fn dump(&self) -> Vec<String>
+    where
+        Msg: std::fmt::Debug,
+    {
+        let mut by_id: Vec<_> = self.by_id.iter().map(|(id, at)| (at, id)).collect();
+        by_id.sort_unstable_by_key(|&(at, _)| at);
+        let nodes = self.nodes.iter().map(|node| format!("{node:?}"));
+        nodes
+            .chain([
+                format!("{by_id:?}"),
+                format!("{:?}", self.focus),
+                format!("{:?} {}", self.scope, self.has_tooltips),
+                format!("{:?} {:?}", self.list_rows, self.ordinals),
+                format!("{:?}", self.end_reports),
+            ])
+            .collect()
     }
 
     /// Widget `id` nằm trong phạm vi focus và hit-test hiện tại (cả cây nếu không có modal).
@@ -4484,7 +4532,13 @@ pub(crate) fn sync_text_values<Msg>(index: &InputIndex<Msg>, runtime: &mut UiRun
 /// (`UiApp::relayout`). Ô đã có state thì giữ nguyên: cây của khung đó có thể cũ hơn chữ đang có trong ô.
 pub(crate) fn init_text_values<Msg>(index: &InputIndex<Msg>, runtime: &mut UiRuntime) {
     for node in &index.nodes {
-        if runtime.state(&node.id).is_some_and(|s| s.edit.is_none())
+        // Xét loại trước: tra state của mọi nút ở mỗi khung cuộn tốn theo cỡ cả cây.
+        let field = matches!(
+            node.behavior,
+            Behavior::TextInput { .. } | Behavior::TextArea { .. }
+        );
+        if field
+            && runtime.state(&node.id).is_some_and(|s| s.edit.is_none())
             && let Some(edit) = synced_text(&node.behavior, || None)
         {
             runtime.set_edit(&node.id, Some(edit));

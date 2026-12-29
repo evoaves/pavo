@@ -2,8 +2,8 @@
 //! phát `PlatformEvent::TextureStatus` trên `Gpu` đó.
 
 use super::context::Gpu;
-use super::textures::{Fault, FaultPoint, arm_fault};
 use super::window_texture_tests::{frame, gpu_done, image, texture_fields, window};
+use super::{Fault, FaultPoint, arm_fault};
 use crate::error::Error;
 use crate::graphics::texture::{TextureFailure, TextureHandle, TextureStatus};
 use crate::runtime::event::PlatformEvent;
@@ -110,7 +110,7 @@ fn texture_call_matrix_matches_the_contract() {
             let own = setup(&mut gpu, state);
             let texture = if state == "X" { foreign } else { own };
             let before = gpu.textures.observe(texture);
-            let (result, target) = with_context(Some(&mut gpu), |ctx| {
+            let (result, target) = with_context(Some(&mut *gpu), |ctx| {
                 let service: &mut dyn ResourceService = ctx.service().expect("a renderer");
                 let unit = |r: Result<(), Error>| r.map_or_else(|e| error(&e), |()| "Ok".into());
                 let new = |r: Result<TextureHandle, Error>| {
@@ -143,7 +143,7 @@ fn texture_call_matrix_matches_the_contract() {
             };
             let (revision, damage, live, pending, noted, waits) =
                 gpu.textures.observe(target).since(before);
-            let after = with_context(Some(&mut gpu), |ctx| {
+            let after = with_context(Some(&mut *gpu), |ctx| {
                 label(ctx.service().and_then(|s| s.texture_status(target)))
             });
             let events = gpu.textures.flush().expect("flush");

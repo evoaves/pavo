@@ -87,6 +87,8 @@
 //! bị nuốt và mục nằm lại tới lần nhấn cùng khóa kế tiếp hoặc mất focus cửa sổ. Hai phím `Unidentified(0)` cùng
 //! phím logic dùng chung một mục. Mất focus cửa sổ luôn dọn sạch bảng (hệ điều hành có thể không gửi lần nhả).
 
+use std::ops::Range;
+
 use crate::engine::input::{Key, Modifiers, NamedKey, PhysicalKey};
 use crate::id::{Key as WidgetKey, WidgetId};
 
@@ -391,6 +393,29 @@ impl FocusIndex {
     pub fn with_hidden(self, hidden: Vec<bool>) -> Self {
         debug_assert!(hidden.is_empty() || hidden.len() == self.order.len());
         Self { hidden, ..self }
+    }
+
+    /// Thay các widget ở đoạn `at` của thứ tự focus bằng những widget của `part`, là thứ tự focus của riêng phần cây đó.
+    pub fn splice(&mut self, at: Range<usize>, part: Self) {
+        let (old, new) = (self.order.len(), part.order.len());
+        if !(self.hidden.is_empty() && part.hidden.is_empty()) {
+            self.hidden.resize(old, false);
+            let mut hidden = part.hidden;
+            hidden.resize(new, false);
+            drop(self.hidden.splice(at.clone(), hidden));
+            if !self.hidden.contains(&true) {
+                self.hidden = Vec::new();
+            }
+        }
+        let first = self.rows.partition_point(|row| row.0 < at.start);
+        let last = self.rows.partition_point(|row| row.0 < at.end);
+        for row in &mut self.rows[last..] {
+            row.0 = row.0 - at.len() + new;
+        }
+        let rows = part.rows.into_iter();
+        let rows = rows.map(|(i, list, row)| (at.start + i, list, row));
+        drop(self.rows.splice(first..last, rows));
+        drop(self.order.splice(at, part.order));
     }
 
     /// `id` focus được nhưng đã cuộn khuất: phải cuộn thì mới thấy.

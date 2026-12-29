@@ -201,6 +201,44 @@ const MINIMAL: [[f64; 2]; 3] = [
 /// Pixel mà hai mô hình khác nhau ở [`MINIMAL`] (`X4`).
 const MINIMAL_PIXEL: (u32, u32) = (64, 56);
 
+/// Mô hình cắt mà ảnh `gpu` của [`MINIMAL`] chứng minh, theo `frames` và `images` của [`MODELS`]; `None`: không mô hình nào, hay cả
+/// hai. Một mô hình khớp khi không pixel nào ngoài dung sai VÀ [`MINIMAL_PIXEL`] đúng giá trị của nó. Phải xem riêng pixel đó:
+/// mẫu quyết định cách cạnh của `Exact` có 0,07 nút nên `Exact` coi là không chắc, và [`Frame::compare`] bỏ qua nó; chỉ đếm pixel
+/// ngoài dung sai thì ảnh của adapter không cắt khớp cả hai mô hình.
+fn minimal_verdict(
+    frames: &[Frame; 3],
+    images: &[Vec<[u8; 4]>; 3],
+    gpu: &[[u8; 4]],
+) -> Option<Clipping> {
+    let i = (MINIMAL_PIXEL.1 * SIDE as u32 + MINIMAL_PIXEL.0) as usize;
+    let [none, exact, float] = [0, 1, 2].map(|k| {
+        frames[k].compare(gpu).failures.is_empty()
+            && max_diff(gpu[i], images[k][i]) <= path_ref::PIXEL_TOLERANCE
+    });
+    match (none, exact, float) {
+        (true, false, false) => Some(Clipping::None),
+        (false, true, true) => Some(Clipping::Exact),
+        _ => None,
+    }
+}
+
+/// Ảnh tham chiếu của mỗi mô hình, coi như ảnh của một adapter lý tưởng, phải được nhận đúng mô hình đó. Ảnh có pixel quyết định
+/// không giống mô hình nào thì không chứng minh gì.
+#[test]
+fn minimal_case_tells_the_ideal_adapters_apart() {
+    let target = Target::new(SIDE as u32, SIDE as u32);
+    let list = triangle_list(MINIMAL);
+    let frames = MODELS.map(|c| frame_of(&list, 1.0, target, Mode::Msaa4, c));
+    let images = frames.each_ref().map(Frame::image);
+    let verdict = |gpu: &[[u8; 4]]| minimal_verdict(&frames, &images, gpu);
+    assert_eq!(verdict(&images[0]), Some(Clipping::None));
+    assert_eq!(verdict(&images[1]), Some(Clipping::Exact));
+    assert_eq!(verdict(&images[2]), Some(Clipping::Exact));
+    let mut strange = images[0].clone();
+    strange[(MINIMAL_PIXEL.1 * target.width + MINIMAL_PIXEL.0) as usize] = [0, 0, 0, 255];
+    assert_eq!(verdict(&strange), None);
+}
+
 /// Chuỗi biến đổi của một đỉnh pixel `p`: NDC `f32` (bit), pixel `f64` của tham chiếu và nút snap, pixel `f32` kiểu viewport
 /// (`ndc × s + s`, hai phép làm tròn) và kiểu FMA (một phép làm tròn) cùng nút snap.
 fn vertex_chain(p: [f64; 2], target: Target) -> String {
@@ -226,7 +264,7 @@ fn vertex_chain(p: [f64; 2], target: Target) -> String {
 /// Ca tối giản, một render `X4`: in giá trị GPU và tham chiếu của từng mô hình ở [`MINIMAL_PIXEL`], 4 vị trí mẫu, độ phủ
 /// từng mẫu, khoảng cách mẫu tới cạnh biên gần nhất (nút) của từng mô hình, và chuỗi biến đổi đỉnh. Trước đó, trên cùng
 /// device, tiền đề 1 (vị trí 4 mẫu) và phép dò [`clipping_on`] như Oracle 1. Khẳng định: hai mô
-/// hình khác nhau ở pixel đó (CPU, mọi adapter), và ảnh GPU khớp (0 pixel ngoài dung sai) đúng mô hình mà phép dò chọn:
+/// hình khác nhau ở pixel đó (CPU, mọi adapter), và ảnh GPU khớp đúng mô hình mà phép dò chọn ([`minimal_verdict`]):
 /// "không cắt" (`None` khớp, `Exact` và `Float` lệch) hay "cắt" (`Exact` và `Float` cùng khớp, `None` lệch). Ca tối giản
 /// là bằng chứng thứ hai, độc lập với tam giác của phép dò: hai kết luận khác nhau là đỏ.
 #[test]
@@ -319,16 +357,10 @@ fn leaving_edge_minimal_case() {
         max_diff(images[0][i], images[1][i]) > path_ref::PIXEL_TOLERANCE,
         "ca tối giản phải phân biệt hai mô hình ở ({x}, {y})"
     );
-    let clipped = fails[1] == 0 && fails[2] == 0 && fails[0] > 0;
-    let unclipped = fails[0] == 0 && fails[1] > 0 && fails[2] > 0;
-    let agrees = match probed {
-        Clipping::Exact => clipped,
-        Clipping::None => unclipped,
-        _ => false,
-    };
+    let shown = minimal_verdict(&frames, &images, &gpu);
     assert!(
-        agrees,
-        "\"{}\": phép dò chọn {probed:?} nhưng ảnh GPU của ca tối giản không khớp đúng mô hình đó: pixel ngoài dung sai \
+        shown == Some(probed),
+        "\"{}\": phép dò chọn {probed:?} nhưng ảnh GPU của ca tối giản cho {shown:?}: pixel ngoài dung sai \
          (none, exact, float) = {fails:?}",
         r.adapter_name()
     );

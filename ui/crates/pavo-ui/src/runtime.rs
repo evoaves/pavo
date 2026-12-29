@@ -293,11 +293,11 @@ impl ResolvedIds {
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RowSpan {
     /// Vị trí của danh sách trong cây **cũ**; các con cháu của nó nằm ngay sau.
-    list: usize,
+    pub list: usize,
     /// Số con cháu trước khi thay.
-    old: usize,
+    pub old: usize,
     /// Số con cháu sau khi thay.
-    new: usize,
+    pub new: usize,
 }
 
 /// Con cũ của các danh sách ảo vừa được thay hàng **ngay trên cây** (`virtual_list::fill`): để so với hàng mới lúc áp
@@ -676,6 +676,8 @@ pub struct UiRuntime {
     scroll_pending: PendingScroll,
     /// Có thay đổi cuộn chưa được layout phản ánh: khung kế tiếp phải layout lại (không dựng lại `view`).
     relayout: bool,
+    /// Đã đổi kể từ lượt layout gần nhất ([`Self::take_moved`]).
+    moved: Moved,
     /// Chỗ phải giữ yên của từng vùng cuộn, cho các lượt layout của khung đang dựng; rỗng giữa hai khung.
     holds: Vec<(WidgetId, Hold)>,
     /// Phần theo đời của các danh sách ảo đang sống (hàng nào có node, chỉ số hàng hoạt động). Mục chết cùng đời node.
@@ -684,6 +686,24 @@ pub struct UiRuntime {
     interrupted: Interrupted,
     /// Số lời gọi closure của các danh sách ảo chưa được đọc vào bộ đếm của một khung.
     virtual_calls: VirtualCalls,
+}
+
+/// Những gì layout đọc từ runtime đã đổi kể từ lượt layout gần nhất, trừ hàng của danh sách ảo ([`RowSpan`]): để khung cuộn chỉ
+/// tính lại các vùng có đổi (`layouts::region`).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Moved {
+    /// Vùng cuộn (hay dải tab) đổi độ lệch, hay đổi trạng thái bám cuối; mỗi cái một lần.
+    pub scrolled: Vec<WidgetId>,
+    /// Cỡ tạm của một `split_pane` hay `dock` đã đổi.
+    pub resized: bool,
+}
+
+impl Moved {
+    fn scrolled(&mut self, id: &WidgetId) {
+        if !self.scrolled.contains(id) {
+            self.scrolled.push(id.clone());
+        }
+    }
 }
 
 /// Các phiên soạn bị ngắt đang chờ chốt: ô (theo đời) và chữ dở. `Debug` chỉ in số mục: chữ có thể là của ô che
@@ -1561,6 +1581,7 @@ impl UiRuntime {
         }
         entry.state.scroll_offset = offset;
         self.relayout = true;
+        self.moved.scrolled(id);
         true
     }
 
@@ -1572,10 +1593,15 @@ impl UiRuntime {
 
     /// Đặt vị trí so với cuối của vùng cuộn `id`. Không xin layout: `away` chỉ đổi cùng độ lệch hay ngay trong một khung.
     pub(crate) fn set_end(&mut self, id: &WidgetId, end: EndState) {
-        if self.end(id) != end
+        let before = self.end(id);
+        if before != end
             && let Some(entry) = self.node_mut(id)
         {
             entry.state.end = end;
+            // Layout đọc `away`, không đọc `reported`.
+            if before.away != end.away {
+                self.moved.scrolled(id);
+            }
         }
     }
 
@@ -1623,6 +1649,12 @@ impl UiRuntime {
     /// Có đổi cuộn chưa được layout phản ánh không.
     pub(crate) fn needs_relayout(&self) -> bool {
         self.relayout
+    }
+
+    /// Lấy (và xoá) những gì đã đổi kể từ lượt layout gần nhất. Mọi lượt layout của `UiApp` gọi hàm này ngay trước khi đọc
+    /// runtime: đổi sau đó (kẹp độ lệch, chốt vị trí so với cuối) thuộc về lượt kế.
+    pub(crate) fn take_moved(&mut self) -> Moved {
+        std::mem::take(&mut self.moved)
     }
 
     /// Layout vừa được tính theo state hiện tại.
@@ -1741,6 +1773,7 @@ impl UiRuntime {
             Some(entry) if entry.state.split_sizes != sizes => {
                 entry.state.split_sizes = sizes;
                 self.relayout = true;
+                self.moved.resized = true;
                 true
             }
             _ => false,

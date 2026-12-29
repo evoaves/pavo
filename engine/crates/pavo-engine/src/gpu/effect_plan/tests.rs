@@ -425,7 +425,7 @@ fn effect_ladder_counts_uniform_bytes() {
             skipped: 1,
         })
     );
-    for (alignment, stride) in [(32, 640), (64, 640), (128, 640), (256, 768)] {
+    for (alignment, stride) in [(32, 672), (64, 704), (128, 768), (256, 768)] {
         assert_eq!(uniform_stride(alignment), stride);
         assert_eq!(blur_ref::slot_stride(u64::from(alignment)), stride);
     }

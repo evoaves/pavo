@@ -90,5 +90,5 @@ fn fs_quads_edges(in: QuadEdgesOut) -> @location(0) vec4<f32> {
     }
     let line = cover - inside;
     let ink = line * dashed(place, in.extent, low, high);
-    return in.color * (inside + (line - ink)) + in.edge * ink;
+    return inked(in.color, in.edge, cover, inside + (line - ink), ink);
 }

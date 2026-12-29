@@ -203,7 +203,15 @@ fn window_button(button: WindowButton, maximized: bool) -> Element<Msg> {
         })
         .focusable(false)
         .paint_key(u64::from(maximized));
+    // Biểu tượng tự vẽ không có chữ: trình đọc màn hình cần tên.
+    let name = match button {
+        WindowButton::Minimize => "Thu nhỏ",
+        WindowButton::Maximize if maximized => "Khôi phục",
+        WindowButton::Maximize => "Phóng to",
+        WindowButton::Close => "Đóng",
+    };
     Element::canvas(canvas)
+        .accessible_name(name)
         .with_key(format!("{button:?}"))
         .width(Length::Fixed(BUTTON))
         .height(Length::Fixed(BAR))

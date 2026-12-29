@@ -2,6 +2,24 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.1.0
+
+- **Screen readers on Windows**, experimental. They find the controls of a window with their names, states, texts and the
+  focus, and can press, set and select them. `Element::accessible_name` and `Element::accessible_description` give words to what
+  shows none. Checked by automated tests and through UI Automation; not yet by listening, see the
+  [steps](../engine/docs/CHECK-ACCESSIBILITY.md). Other systems have nothing yet.
+- A program for Windows now contains AccessKit, which has parts from Chromium: ship
+  [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) with it.
+- Known limit: while a screen reader or a similar program is on, a program in the same login session that sets the value of a
+  field to broken UTF-16 through UI Automation makes AccessKit panic, and the process ends. Found by reading the code, not
+  tried.
+- Known limits: a screen reader sees a `Canvas` as an image and cannot press it, and the table commands of Narrator do not
+  work on a `Table`.
+- File dialogs, pasting images, the tray icon, Mica and Acrylic are new in pavo-engine only. The SDK does not offer them yet.
+- Scrolling a long list lays out only what moved, not the whole window.
+- Dark text is drawn heavier and clearer in every application, so screenshots with dark text differ from 1.0.0. The SDK
+  cannot turn this off yet.
+
 ## 1.0.0
 
 The first release of Pavo: the engine, the UI framework and the SDK in one repository, with one version number. The SDK
@@ -185,7 +203,7 @@ The main limits that come from pavo-engine and pavo-ui. The full lists are in th
 [release notes of the engine](../engine/docs/RELEASE_NOTES.md), in Vietnamese, and in the
 [README of pavo-ui](../ui/README.md#known-limits).
 
-- **Screen readers cannot read an application.**
+- **Screen readers cannot read an application** in 1.0.0. See 1.1.0 above for Windows.
 - **AMD and Intel GPUs were not tried on Windows.** The engine was checked in real windows on one Windows 11 machine with an
   NVIDIA GPU. On Linux it never opened a window on a real display, and macOS was never run.
 - **Memory grows by about 4 MiB an hour** when an application draws 60 frames a second without a pause, on Windows with
@@ -202,8 +220,9 @@ The main limits that come from pavo-engine and pavo-ui. The full lists are in th
   that `Application::on_close` leads to, in the task bar.
 - A path that is too complex is left out, for example a filled chart of 10,000 points.
 - A picture shown at less than half its size looks rough.
-- A font without a bold face draws bold text as regular. Emoji that a font has only as SVG stay blank, and so do COLR v1
-  emoji that are too complex or larger than 1024 pixels. Thai text does not break between words.
+- A font without a bold face draws bold text as regular. SVG emoji that use text, images, filters, masks, patterns, style
+  sheets or dashes stay blank (in 1.0.0 all SVG emoji do), and so do SVG and COLR v1 emoji that are too complex or larger
+  than 1024 pixels. Thai text does not break between words.
 - Load fonts only from sources you trust. The known ways in which a damaged font makes drawing text very slow are blocked,
   and the glyphs concerned stay blank.
 

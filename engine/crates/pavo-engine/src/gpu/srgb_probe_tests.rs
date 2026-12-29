@@ -1,18 +1,16 @@
-//! Đo sai số sRGB của adapter phần mềm bằng wgpu thuần: `δ` khi `textureLoad` giải mã
+//! Đo sai số sRGB của adapter bằng wgpu thuần: `δ` khi `textureLoad` giải mã
 //! một texel `*Srgb`, `ε_q` khi ghi target `*Srgb` không trộn và có trộn. Đây là đầu vào của các mô hình khoảng 8 bit; test nào
 //! so ảnh GPU với một mô hình lấy bộ số của adapter đang chạy ở [`adapter_errors`]. Cách vẽ có target mờ `Rgba16Float`
-//! thêm sai số ghi của định dạng đó ([`half_errors`]).
+//! thêm sai số ghi của định dạng đó ([`half_errors`]). Test so ảnh 4 mẫu với ảnh 1 mẫu lấy màu nền qua [`off_the_tie`].
 //!
 //! Xem số đo: `cargo test -p pavo-engine --lib software_adapter -- --nocapture`.
 //! `adapter_srgb_error_within_model` (`offscreen/layer_tests/effect_tests.rs`) đo cùng cách trên adapter của cổng G-B2.
 
 use super::format_tests::software_device;
 use super::lock::lock_gpu;
+use crate::geometry::Color;
 use crate::graphics::backdrop_ref::{HalfErrors, SrgbErrors};
 use crate::graphics::{blur_ref, layer_ref};
-
-/// `ε_q` khi ghi kênh alpha (lưu tuyến tính) không trộn; đo 0 trên cả llvmpipe lẫn WARP, trần là một bước quét.
-const STORE_EPS_ALPHA: f64 = 0.001;
 
 /// Số điểm thử trong mỗi khoảng giữa hai mã liền nhau; bước `1/STEPS` mã là độ phân giải của `ε_q`.
 const STEPS: u32 = 1024;
@@ -46,30 +44,60 @@ pub(crate) struct AdapterLimits {
     pub(crate) backdrop: SrgbErrors,
     /// Cổng G-B2.
     pub(crate) blur: blur_ref::AdapterErrors,
+    /// Ghi `Rgba16Float`.
+    half: HalfErrors,
+    /// `ε_q` khi ghi kênh alpha (lưu tuyến tính) không trộn.
+    alpha: f64,
+    /// `LoadOp::Clear` ở 1 mẫu và ở 4 mẫu (rồi resolve) chỉ được lưu hai mã khác nhau khi giá trị cách điểm giữa hai mã không quá
+    /// chừng này; 0: luôn cùng mã.
+    clear: f64,
 }
 
 impl AdapterLimits {
     const LLVMPIPE: Self = Self {
         backdrop: SrgbErrors::LLVMPIPE,
         blur: blur_ref::AdapterErrors::LLVMPIPE,
+        half: HalfErrors::LLVMPIPE,
+        // Đo 0; trần là một bước quét.
+        alpha: 0.001,
+        clear: 0.0,
     };
 
     const WARP: Self = Self {
         backdrop: SrgbErrors::WARP,
         blur: blur_ref::AdapterErrors::WARP,
+        half: HalfErrors::WARP,
+        alpha: 0.001,
+        clear: 0.0,
+    };
+
+    /// Radeon RX 580, driver RADV của Mesa 26.2.4, Linux. Card thật: bộ test chỉ chạy trên nó khi có người ép chọn.
+    const RADV_POLARIS: Self = Self {
+        backdrop: SrgbErrors::RADV_POLARIS,
+        blur: blur_ref::AdapterErrors::RADV_POLARIS,
+        half: HalfErrors::RADV_POLARIS,
+        alpha: 0.125,
+        clear: CLEAR_RADV,
     };
 }
 
+/// Đo ở `clears_at_one_and_four_samples_differ_only_near_a_tie`, bước 1/64 mã: hai lần xoá khác mã khi giá trị cách điểm giữa tới
+/// 0,07812 mã ở màu và 0,10938 mã ở alpha. Trần là bước đo kế tiếp.
+const CLEAR_RADV: f64 = 0.125;
+
 /// Trần của adapter đã đo; `None` khi chưa đo.
 fn measured_errors(info: &wgpu::AdapterInfo) -> Option<AdapterLimits> {
-    if info.device_type != wgpu::DeviceType::Cpu {
-        return None;
-    }
-    match (info.backend, info.name.as_str()) {
-        (wgpu::Backend::Vulkan, name) if name.starts_with("llvmpipe") => {
+    use wgpu::{Backend, DeviceType};
+    match (info.device_type, info.backend, info.name.as_str()) {
+        (DeviceType::Cpu, Backend::Vulkan, name) if name.starts_with("llvmpipe") => {
             Some(AdapterLimits::LLVMPIPE)
         }
-        (wgpu::Backend::Dx12, "Microsoft Basic Render Driver") => Some(AdapterLimits::WARP),
+        (DeviceType::Cpu, Backend::Dx12, "Microsoft Basic Render Driver") => {
+            Some(AdapterLimits::WARP)
+        }
+        (DeviceType::DiscreteGpu, Backend::Vulkan, RADV_POLARIS_NAME) => {
+            Some(AdapterLimits::RADV_POLARIS)
+        }
         _ => None,
     }
 }
@@ -88,11 +116,39 @@ pub(crate) fn adapter_errors(info: &wgpu::AdapterInfo) -> AdapterLimits {
 
 /// Trần sai số ghi `Rgba16Float` của adapter đang chạy; nhận diện như [`adapter_errors`].
 pub(in crate::gpu) fn half_errors(info: &wgpu::AdapterInfo) -> HalfErrors {
-    if adapter_errors(info) == AdapterLimits::WARP {
-        HalfErrors::WARP
-    } else {
-        HalfErrors::LLVMPIPE
+    adapter_errors(info).half
+}
+
+/// `color` làm màu nền cho phép so ảnh 4 mẫu với ảnh 1 mẫu trên adapter `info`: kênh (đã nhân alpha) nằm trong khoảng mà hai lần
+/// xoá được lưu khác mã thì hạ xuống đúng mã dưới. Nhờ vậy adapter đó vẫn chịu nguyên luật so của test; adapter xoá giống nhau
+/// (`clear` 0) hay chưa đo thì màu giữ nguyên.
+pub(crate) fn off_the_tie(info: &wgpu::AdapterInfo, color: Color) -> Color {
+    off_the_tie_by(
+        measured_errors(info).map_or(0.0, |limits| limits.clear),
+        color,
+    )
+}
+
+fn off_the_tie_by(eps: f64, color: Color) -> Color {
+    let near = |v: f64| eps > 0.0 && (v - v.floor() - 0.5).abs() <= eps;
+    let mut alpha = f64::from(color.a);
+    if near(255.0 * alpha) {
+        alpha = (255.0 * alpha).floor() / 255.0;
     }
+    let channel = |v: f32| {
+        let code = 255.0 * layer_ref::encode(layer_ref::decode(f64::from(v)) * alpha);
+        if near(code) {
+            layer_ref::encode(layer_ref::decode(code.floor() / 255.0) / alpha) as f32
+        } else {
+            v
+        }
+    };
+    Color::new(
+        channel(color.r),
+        channel(color.g),
+        channel(color.b),
+        alpha as f32,
+    )
 }
 
 /// Giá trị của một `f16` hữu hạn không âm.
@@ -124,6 +180,7 @@ fn adapter(name: &str, backend: wgpu::Backend, device_type: wgpu::DeviceType) ->
 }
 
 const WARP_NAME: &str = "Microsoft Basic Render Driver";
+const RADV_POLARIS_NAME: &str = "AMD Radeon RX 580 Series (RADV POLARIS10)";
 
 /// Chỉ đúng tổ hợp backend, loại và tên đã đo mới có cặp số.
 #[test]
@@ -132,16 +189,21 @@ fn srgb_errors_only_for_measured_adapters() {
     use wgpu::DeviceType::{Cpu, DiscreteGpu, Other};
     let llvmpipe = Some(AdapterLimits::LLVMPIPE);
     let warp = Some(AdapterLimits::WARP);
+    let radv = Some(AdapterLimits::RADV_POLARIS);
     for (name, backend, device_type, want) in [
         ("llvmpipe (LLVM 20.1.2, 256 bits)", Vulkan, Cpu, llvmpipe),
         ("llvmpipe (LLVM 22.1.2, 256 bits)", Vulkan, Cpu, llvmpipe),
         (WARP_NAME, Dx12, Cpu, warp),
+        (RADV_POLARIS_NAME, Vulkan, DiscreteGpu, radv),
         // Đúng tên, sai backend hoặc loại.
         ("llvmpipe (LLVM 20.1.2, 256 bits)", Gl, Cpu, None),
         ("llvmpipe (LLVM 20.1.2, 256 bits)", Dx12, Cpu, None),
         ("llvmpipe (LLVM 20.1.2, 256 bits)", Vulkan, Other, None),
         (WARP_NAME, Vulkan, Cpu, None),
         (WARP_NAME, Dx12, DiscreteGpu, None),
+        (RADV_POLARIS_NAME, Dx12, DiscreteGpu, None),
+        (RADV_POLARIS_NAME, Vulkan, Cpu, None),
+        ("AMD Radeon RX 580 Series", Vulkan, DiscreteGpu, None),
         // Tên khác.
         ("Mesa llvmpipe", Vulkan, Cpu, None),
         ("SwiftShader Device (LLVM 10.0.0)", Vulkan, Cpu, None),
@@ -180,6 +242,51 @@ fn srgb_errors_of_one_adapter_do_not_cover_the_other() {
     assert!(!warp.cover(0.0, on_llvmpipe.0, 0.0));
     assert!(!llvmpipe.cover(on_warp.1, 0.0, 0.0));
     assert!(!llvmpipe.cover(0.0, 0.0, on_warp.1));
+}
+
+/// Số đo của Radeon RX 580 nằm trong trần của nó; trần của hai adapter phần mềm không nhận số đó.
+#[test]
+fn radv_limits_cover_the_measured_numbers() {
+    let radv = AdapterLimits::RADV_POLARIS;
+    assert!(radv.backdrop.cover(0.30376, 0.08643));
+    assert!(radv.blur.cover(0.08643, 0.30376, 0.08695));
+    assert!(0.123537 <= radv.alpha.min(radv.blur.store).min(radv.backdrop.eps));
+    assert!(!AdapterLimits::WARP.backdrop.cover(0.30376, 0.08643));
+    const { assert!(AdapterLimits::LLVMPIPE.alpha < 0.123537) };
+}
+
+/// [`off_the_tie`]: chỉ kênh sát điểm giữa đổi, tính trên giá trị đã nhân alpha; `eps` 0 không đổi bit nào.
+#[test]
+fn background_moves_only_when_it_is_near_a_tie() {
+    let codes = |c: Color| {
+        let alpha = f64::from(c.a);
+        let [r, g, b] = [c.r, c.g, c.b]
+            .map(|v| 255.0 * layer_ref::encode(layer_ref::decode(f64::from(v)) * alpha));
+        [r, g, b, 255.0 * alpha]
+    };
+    let color = Color::rgb(0.2, 0.5, 100.3 / 255.0);
+    assert_eq!(off_the_tie_by(0.0, color), color);
+    let moved = off_the_tie_by(0.1, color);
+    assert_eq!((moved.r, moved.b, moved.a), (color.r, color.b, 1.0));
+    assert!((codes(moved)[1] - 127.0).abs() < 1e-3, "{moved:?}");
+    for i in 0..5_000_u32 {
+        let unit = |k: u32| (i.wrapping_mul(k) % 10_007) as f32 / 10_006.0;
+        let color = Color::new(unit(7), unit(4_003), unit(911), unit(6_133));
+        let moved = off_the_tie_by(0.1, color);
+        // Alpha dời thì màu đã nhân alpha dời theo; phần dời riêng của màu tính từ alpha mới.
+        assert!(
+            (color.a - moved.a).abs() < 1.0 / 255.0,
+            "{color:?} → {moved:?}"
+        );
+        let held = Color::new(color.r, color.g, color.b, moved.a);
+        for (from, to) in codes(held).into_iter().zip(codes(moved)) {
+            assert!(
+                (to - to.floor() - 0.5).abs() > 0.0999,
+                "{color:?} → {moved:?}"
+            );
+            assert!((from - to).abs() < 1.0, "{color:?} → {moved:?}");
+        }
+    }
 }
 
 /// Trần của G-B2 đúng số đã quyết (2026-12-25): ghi, đọc, ghi có trộn.
@@ -537,8 +644,9 @@ fn srgb_errors_of_the_software_adapter() {
     let limits = adapter_errors(&info);
     let limit = limits.backdrop;
     assert!(
-        limit.cover(decode, store) && alpha <= STORE_EPS_ALPHA,
-        "δ {decode:.5}, ε_q màu {store:.5} (trần {limit:?}), ε_q alpha {alpha:.6} (trần {STORE_EPS_ALPHA})"
+        limit.cover(decode, store) && alpha <= limits.alpha,
+        "δ {decode:.5}, ε_q màu {store:.5} (trần {limit:?}), ε_q alpha {alpha:.6} (trần {})",
+        limits.alpha
     );
     assert!(
         limits.blur.cover(store, decode, 0.0),
@@ -717,8 +825,19 @@ struct BlendError {
     fewest: u32,
 }
 
-/// So mã đã lưu với `v + (1 − a)·B` của từng texel, nền `under` (0 hoặc 255, đọc chính xác).
-fn blend_error(under: u8, straight: [u8; 3], texels: &[[f32; 4]], stored: &[u8]) -> BlendError {
+/// So mã đã lưu với `v + (1 − a)·B` của từng texel, nền `under` (0 hoặc 255, đọc chính xác). `source`: phần cắt của nguồn
+/// ([`blur_ref::AdapterErrors::source`]), không tính vào `ε_q`.
+fn blend_error(
+    under: u8,
+    straight: [u8; 3],
+    texels: &[[f32; 4]],
+    stored: &[u8],
+    source: f64,
+) -> BlendError {
+    let limits = blur_ref::AdapterErrors {
+        source,
+        ..blur_ref::AdapterErrors::LLVMPIPE
+    };
     let back = f64::from(under / 255);
     let mut out = BlendError {
         color: 0.0,
@@ -732,11 +851,17 @@ fn blend_error(under: u8, straight: [u8; 3], texels: &[[f32; 4]], stored: &[u8])
     for (texel, got) in texels.iter().zip(stored) {
         let texel = texel.map(f64::from);
         let sum = |c: usize| texel[c] + (1.0 - texel[3]) * back;
-        out.alpha = out.alpha.max(store_eps(255.0 * sum(3), got[3]));
+        let (lo, hi) = limits.blended(texel, [back; 4]);
+        // Giá trị gần mã đã lưu nhất trong khoảng mà phần cắt cho phép.
+        let nearest = |c: usize, code: fn(f64) -> f64| {
+            let (lo, hi) = (255.0 * code(lo[c]), 255.0 * code(hi[c]));
+            f64::from(got[c]).clamp(lo.min(hi), hi)
+        };
+        out.alpha = out.alpha.max(store_eps(nearest(3, |v| v), got[3]));
         for c in 0..3 {
             let want = 255.0 * layer_ref::encode(sum(c));
             hits[c][want as usize] += 1;
-            let eps = store_eps(want, got[c]);
+            let eps = store_eps(nearest(c, layer_ref::encode), got[c]);
             if eps > out.color {
                 (out.color, out.at) = (eps, (want, got[c]));
             }
@@ -756,6 +881,7 @@ pub(crate) fn measure_exact_blend(
     gpu: (&wgpu::Device, &wgpu::Queue),
     format: wgpu::TextureFormat,
 ) -> (f64, f64) {
+    let source = measured_errors(&gpu.0.adapter_info()).map_or(0.0, |limits| limits.blur.source);
     let (mut color, mut alpha) = (0.0_f64, 0.0_f64);
     for under in [0, 255] {
         for straight in exact_sources(under) {
@@ -779,7 +905,7 @@ pub(crate) fn measure_exact_blend(
                     .iter_mut()
                     .for_each(|p| p.swap(0, 2));
             }
-            let e = blend_error(under, straight, &texels, &stored);
+            let e = blend_error(under, straight, &texels, &stored, source);
             println!(
                 "MEASURED blend {format:?}, {straight:?} trên mã {under}: ε_q màu {:.5} (giá trị {:.4}, GPU {}), ε_q alpha \
                  {:.6}, ít nhất {} điểm mỗi cặp mã",
@@ -813,7 +939,7 @@ fn blend_error_detects_a_store_above_the_limit() {
                     })
                     .collect()
             };
-            let error = |shift| blend_error(under, straight, &texels, &stored(shift));
+            let error = |shift| blend_error(under, straight, &texels, &stored(shift), 0.0);
             let exact = error(0.0);
             assert!(exact.color < 1e-9 && exact.alpha < 1e-9, "{exact:?}");
             assert!(
@@ -854,4 +980,139 @@ fn blended_store_errors_on_exact_backgrounds_of_the_software_adapter() {
             "{format:?}: ε_q có trộn, màu {color:.5}, alpha {alpha:.6} (trần {limit:?})"
         );
     }
+}
+
+/// Texel mà `LoadOp::Clear` để lại ở 1 mẫu, và ở 4 mẫu sau khi resolve, cho từng màu của `colors`.
+fn clears(
+    (device, queue): (&wgpu::Device, &wgpu::Queue),
+    format: wgpu::TextureFormat,
+    colors: &[[f64; 4]],
+) -> [Vec<u8>; 2] {
+    let side = 64;
+    let target = texture(device, (side, side), format);
+    let samples = device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("clear probe"),
+        size: target.size(),
+        mip_level_count: 1,
+        sample_count: 4,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    });
+    let view = |t: &wgpu::Texture| t.create_view(&wgpu::TextureViewDescriptor::default());
+    let (one, four) = (view(&target), view(&samples));
+    [(&one, None), (&four, Some(&one))].map(|(view, resolve_target)| {
+        let readback = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("clear probe readback"),
+            size: 4 * colors.len() as u64,
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        for (i, &[r, g, b, a]) in colors.iter().enumerate() {
+            encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("clear probe"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view,
+                    depth_slice: None,
+                    resolve_target,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r, g, b, a }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            });
+            let mut texel = target.as_image_copy();
+            texel.origin = wgpu::Origin3d { x: 33, y: 17, z: 0 };
+            encoder.copy_texture_to_buffer(
+                texel,
+                wgpu::TexelCopyBufferInfo {
+                    buffer: &readback,
+                    layout: wgpu::TexelCopyBufferLayout {
+                        offset: 4 * i as u64,
+                        bytes_per_row: None,
+                        rows_per_image: None,
+                    },
+                },
+                wgpu::Extent3d {
+                    width: 1,
+                    height: 1,
+                    depth_or_array_layers: 1,
+                },
+            );
+        }
+        queue.submit([encoder.finish()]);
+        readback
+            .slice(..)
+            .map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        device
+            .poll(wgpu::PollType::wait_indefinitely())
+            .expect("poll");
+        let bytes = readback.slice(..).get_mapped_range().expect("mapped");
+        bytes.to_vec()
+    })
+}
+
+/// Màu xoá của khung là số thực, và GPU được làm tròn nó ở 1 mẫu khác ở 4 mẫu. Quét giữa mọi cặp mã kề: hai cách chỉ lệch nhau một
+/// mã, và chỉ khi giá trị cách điểm giữa không quá trần `clear` của adapter. Màu 8 bit nằm đúng mã nên không bao giờ dính.
+#[test]
+fn clears_at_one_and_four_samples_differ_only_near_a_tie() {
+    let _gpu = lock_gpu();
+    let Some((device, queue)) = software_device() else {
+        return;
+    };
+    let steps = 64;
+    // Mỗi màu thử ba mã ở RGB và một ở alpha, cùng vị trí `t` giữa hai mã.
+    let points: Vec<([u32; 4], f64)> = (0..255)
+        .step_by(3)
+        .flat_map(|k| (0..steps).map(move |i| ([k, k + 1, k + 2, 254 - k], f64::from(i) / 64.0)))
+        .collect();
+    let colors: Vec<[f64; 4]> = points
+        .iter()
+        .map(|(codes, t)| {
+            let at = codes.map(|k| (f64::from(k) + t) / 255.0);
+            // Engine đưa màu xoá qua `f32`.
+            [0, 1, 2, 3].map(|c| {
+                let v = if c == 3 {
+                    at[c]
+                } else {
+                    layer_ref::decode(at[c])
+                };
+                f64::from(v as f32)
+            })
+        })
+        .collect();
+    let mut furthest = [0.0_f64; 2];
+    for format in FORMATS {
+        let [one, four] = clears((&device, &queue), format, &colors);
+        let mut differ = 0;
+        let texels = one.as_chunks::<4>().0.iter().zip(four.as_chunks::<4>().0);
+        for ((_, t), (a, b)) in points.iter().zip(texels) {
+            for c in (0..4).filter(|&c| a[c] != b[c]) {
+                assert_eq!(a[c].abs_diff(b[c]), 1, "{format:?}: {a:?} và {b:?}");
+                differ += 1;
+                let worst = &mut furthest[usize::from(c == 3)];
+                *worst = worst.max((t - 0.5).abs());
+            }
+        }
+        println!(
+            "MEASURED clear {format:?}: {differ}/{} kênh khác mã giữa 1 và 4 mẫu; xa điểm giữa nhất: màu {:.5}, alpha {:.5}",
+            4 * points.len(),
+            furthest[0],
+            furthest[1]
+        );
+        if differ > 0 {
+            furthest = furthest.map(|v| v.max(1.0 / f64::from(2 * steps)));
+        }
+    }
+    let info = device.adapter_info();
+    let limit = adapter_errors(&info).clear;
+    assert!(
+        furthest.iter().all(|v| *v <= limit),
+        "{:?}: cách điểm giữa {furthest:?}, trần {limit}",
+        info.name
+    );
 }

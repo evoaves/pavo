@@ -5,6 +5,7 @@
 //! Thuần CPU: không `wgpu`, không đọc đồng hồ. Target tạm là ô của sổ pool (`targets::book`), được khai vào kế
 //! hoạch kèm mô tả và chỉ số ô; phép kiểm đọc sổ qua `PoolState` (K11).
 
+use super::backdrop_plan::ReadRule;
 use super::clip::PixelRect;
 use super::effect_passes::NodeEffects;
 use super::effect_plan::StepPx;
@@ -82,6 +83,9 @@ pub(crate) struct EffectPass {
     pub(crate) divisor: u32,
     /// Ô uniform trong khung, đánh liên tiếp theo thứ tự pass.
     pub(crate) uniform_slot: u32,
+    /// Pass đầu của chuỗi mờ `Backdrop` đọc thẳng target của gốc: luật đọc, toạ độ tính từ gốc vùng thu
+    /// ([`ReadRule::relative_to`]). `None`: nguồn là target của lớp, ngoài biên là 0.
+    pub(crate) root: Option<ReadRule>,
 }
 
 /// Một đoạn liền `[first, end)` các lượt vẽ của một lớp mà pass bị cắt: giữa hai đoạn, pass khác đọc được
@@ -374,9 +378,9 @@ pub(crate) enum PlanErrorKind {
     /// K6: resolve sai (số mẫu, cỡ, định dạng, usage: đích resolve thiếu `ATTACHMENT` hoặc có `TRANSIENT`; hoặc
     /// trên pass chép).
     ResolveMismatch,
-    /// K7: đích của pass `Draw` không hợp pipeline: thiếu `ATTACHMENT`, định dạng khác định dạng đích, số mẫu
-    /// ngoài {1, `MSAA_SAMPLES`}, `TRANSIENT` trên target 1 mẫu, hoặc target nhiều mẫu có usage ngoài
-    /// `ATTACHMENT | TRANSIENT`.
+    /// K7: đích của pass `Draw` không hợp pipeline: thiếu `ATTACHMENT`, định dạng khác định dạng đích (pass hiệu ứng được ghi
+    /// thêm `Rgba16Float` 1 mẫu, target mờ của `Backdrop`), số mẫu ngoài {1, `MSAA_SAMPLES`}, `TRANSIENT` trên target 1 mẫu,
+    /// hoặc target nhiều mẫu có usage ngoài `ATTACHMENT | TRANSIENT`.
     AttachmentMismatch,
     /// K8: pass chép sai usage, định dạng, số mẫu hay vùng. Chép vùng con không làm đích có nội dung (K2).
     CopyMismatch,
@@ -969,9 +973,13 @@ impl FramePlan {
                     .contains(target.usage),
                 _ => false,
             };
+            // Chỉ pass hiệu ứng có pipeline cho target mờ của `Backdrop` (ADR 0019 mục 12), và chỉ ở 1 mẫu.
+            let blurs_backdrop = matches!(pass.work, PassWork::Effect(_))
+                && target.format == TargetFormat::Rgba16Float
+                && target.samples == 1;
             if is_draw
                 && !(target.usage.contains(TargetUsage::ATTACHMENT)
-                    && target.format == env.surface.format
+                    && (target.format == env.surface.format || blurs_backdrop)
                     && usage_fits)
             {
                 return fail(PlanErrorKind::AttachmentMismatch);

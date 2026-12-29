@@ -649,6 +649,7 @@ mod color_glyphs {
     const SBIX: &[u8] = include_bytes!("../../tests/fonts/PavoTestSbix.ttf");
     const HYBRID: &[u8] = include_bytes!("../../tests/fonts/PavoTestColrHybrid.ttf");
     const SVG: &[u8] = include_bytes!("../../tests/fonts/PavoTestSvg.ttf");
+    const SVG_REFUSED: &[u8] = include_bytes!("../../tests/fonts/PavoTestSvgRefused.ttf");
     const MULTI: &[u8] = include_bytes!("../../tests/fonts/PavoTestMulti.ttf");
     const EMOJI: &[u8] = include_bytes!("../../tests/fonts/PavoTestEmoji.ttf");
     const BOX: &str = "\u{E000}";
@@ -755,11 +756,15 @@ mod color_glyphs {
         }
     }
 
-    /// SVG: swash chỉ trả hình đơn sắc của glyph nền (ở đây là hình vuông đặc 29x29). Phải được nhận ra
-    /// là "không hỗ trợ" để đếm, KHÔNG vẽ hình sai im lặng.
+    /// SVG: swash chỉ trả hình đơn sắc của glyph nền (ở đây là hình vuông đặc 29x29). Phải vẽ tài liệu SVG (ô đỏ);
+    /// tài liệu có thứ engine không vẽ được (chữ) thì là "không hỗ trợ" để đếm, KHÔNG vẽ hình sai im lặng.
     #[test]
-    fn an_svg_glyph_is_unsupported_not_a_silent_mono_box() {
-        assert!(matches!(raster(SVG, BOX), Raster::Unsupported));
+    fn an_svg_glyph_is_drawn_from_its_document_never_as_a_silent_mono_box() {
+        let Raster::Color(bitmap) = raster(SVG, BOX) else {
+            panic!("tài liệu SVG phải ra ảnh màu");
+        };
+        assert!(pixels(&bitmap).contains(&[255, 0, 0, 255]));
+        assert!(matches!(raster(SVG_REFUSED, BOX), Raster::Unsupported));
     }
 
     /// Bảng COLR phiên bản 1 mà glyph có cả bản ghi v0 (cấu trúc của Segoe UI Emoji trên Windows 11):

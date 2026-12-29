@@ -72,7 +72,7 @@ impl Ui for Meter {
         let canvas =
             Canvas::new(move |canvas| paint(percent, canvas)).paint_key(u64::from(percent));
         column([
-            // Also as text: a screen reader gets nothing from a canvas.
+            // Also as text: a canvas gives a screen reader no words of its own.
             label(format!("The disk is {percent} % full"))
                 .title()
                 .wrap(true),

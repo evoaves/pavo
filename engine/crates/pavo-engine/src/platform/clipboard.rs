@@ -1,4 +1,4 @@
-//! Clipboard văn bản và danh sách tệp của hệ điều hành qua `arboard` (ADR 0016 QĐ-9, phương án A). Chỉ đường cửa sổ dùng;
+//! Clipboard văn bản, danh sách tệp (qua `arboard`) và ảnh (Windows, qua `clipboard-win`; ADR 0026) của hệ điều hành (ADR 0016 QĐ-9, phương án A). Chỉ đường cửa sổ dùng;
 //! quy tắc (cử chỉ, focus, giới hạn byte, chuẩn hoá kết quả) nằm ở `runtime::clipboard`, ở đây chỉ gọi OS và
 //! đổi lỗi.
 //!
@@ -9,7 +9,8 @@
 
 use std::path::PathBuf;
 
-use crate::runtime::clipboard::{ClipboardBackend, ClipboardError};
+use crate::graphics::image::DecodeLimits;
+use crate::runtime::clipboard::{ClipboardBackend, ClipboardError, ImageJob};
 
 /// Backend clipboard của đường cửa sổ trên nền đang biên dịch.
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
@@ -35,6 +36,10 @@ impl ClipboardBackend for UnavailableClipboard {
     }
 
     fn get_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
+        Err(ClipboardError::Unavailable)
+    }
+
+    fn get_image(&mut self, _limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
         Err(ClipboardError::Unavailable)
     }
 }
@@ -75,6 +80,107 @@ impl ClipboardBackend for ArboardBackend {
     fn get_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
         let files = self.clipboard()?.get().file_list();
         files.map(absolute).map_err(map_files_error)
+    }
+
+    /// Không qua `arboard`: nó giải mã trọn ảnh trước khi engine kiểm được cỡ, và kéo thêm bốn crate (ADR 0026).
+    #[cfg(windows)]
+    fn get_image(&mut self, limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
+        windows_image::read(limits)
+    }
+
+    /// Linux và macOS: chưa làm.
+    #[cfg(not(windows))]
+    fn get_image(&mut self, _limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
+        Err(ClipboardError::Unavailable)
+    }
+}
+
+/// Ảnh trên clipboard của Windows. Mọi hàm của `clipboard-win` dùng ở đây đều an toàn.
+#[cfg(windows)]
+mod windows_image {
+    use clipboard_win::formats::CF_DIBV5;
+    use clipboard_win::{Clipboard, raw, register_format, size};
+
+    use super::super::clipboard_image::{Format, Formats, image_job};
+    use super::{ClipboardError, DecodeLimits, ImageJob};
+
+    /// Số lần thử mở lại, cách nhau 5 ms, khi tiến trình khác đang giữ clipboard.
+    const ATTEMPTS: usize = 10;
+
+    pub(super) fn read(limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
+        // Giữ mở suốt lúc hỏi cỡ và chép, nên không ai đổi được nội dung ở giữa.
+        let _open = Clipboard::new_attempts(ATTEMPTS)
+            .map_err(|error| ClipboardError::Os(error.to_string()))?;
+        image_job(&Open, limits)
+    }
+
+    struct Open;
+
+    fn code(format: Format) -> Option<u32> {
+        match format {
+            Format::Png => register_format("PNG").map(|code| code.get()),
+            Format::DibV5 => Some(CF_DIBV5),
+        }
+    }
+
+    impl Formats for Open {
+        fn size(&self, format: Format) -> Option<usize> {
+            size(code(format)?).map(|len| len.get())
+        }
+
+        fn read(&self, format: Format, out: &mut Vec<u8>) -> Result<(), String> {
+            let code = code(format).ok_or("the format is not registered")?;
+            raw::get_vec(code, out)
+                .map(drop)
+                .map_err(|error| error.to_string())
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+        use crate::graphics::image::DecodedImage;
+        use crate::platform::dib::tests::dib;
+
+        fn png(pixel: [u8; 4]) -> Vec<u8> {
+            let mut out = Vec::new();
+            let mut encoder = png::Encoder::new(&mut out, 1, 1);
+            encoder.set_color(png::ColorType::Rgba);
+            encoder.set_depth(png::BitDepth::Eight);
+            let mut writer = encoder.write_header().unwrap();
+            writer.write_image_data(&pixel).unwrap();
+            writer.finish().unwrap();
+            out
+        }
+
+        fn pasted() -> Result<DecodedImage, ClipboardError> {
+            read(DecodeLimits::default())?()
+        }
+
+        /// Ghi đè clipboard của người đang dùng máy, nên chỉ chạy khi được gọi tên (`docs/CHECK-DESKTOP.md`).
+        #[test]
+        #[ignore = "replaces the content of the real clipboard"]
+        fn real_clipboard_image() {
+            let write = |format, data: &[u8], clear: bool| {
+                let _open = Clipboard::new_attempts(ATTEMPTS).unwrap();
+                let code = code(format).unwrap();
+                if clear {
+                    raw::set(code, data).unwrap();
+                } else {
+                    raw::set_without_clear(code, data).unwrap();
+                }
+            };
+            write(
+                Format::DibV5,
+                &dib((1, 1), 24, 0, [0; 4], &[3, 2, 1, 0]),
+                true,
+            );
+            assert_eq!(pasted().unwrap().rgba(), [1, 2, 3, 255]);
+            write(Format::Png, &png([9, 8, 7, 6]), false);
+            assert_eq!(pasted().unwrap().rgba(), [9, 8, 7, 6]);
+            clipboard_win::set_clipboard_string("chữ").unwrap();
+            assert_eq!(pasted().err(), Some(ClipboardError::NoImage));
+        }
     }
 }
 

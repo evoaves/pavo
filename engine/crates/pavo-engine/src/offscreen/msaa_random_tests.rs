@@ -7,6 +7,9 @@
 //! thẳng và bỏ `R` (`N_LARGE_STREAK`), nên không có ca 6.5 nào nếu không lặp. Cỡ chữ lấy từ một tập nhỏ để atlas glyph
 //! không đầy (khung vẽ lại thì `instance_bytes` cộng cả lần vẽ bỏ dở).
 //!
+//! Màu nền ngẫu nhiên của khung và viewport qua `gpu::off_the_tie`: adapter đã đo là làm tròn phép xoá khác nhau ở hai số mẫu thì
+//! màu sát điểm giữa hai mã dời về đúng mã, còn mọi luật dưới đây giữ nguyên.
+//!
 //! Mỗi ca đòi:
 //!
 //! - **4 mẫu**: mỗi pixel lệch `Off` tối đa MỘT mã ở texel của đích, theo quy tắc nền của 6.3: nền đục ⇒ ảnh lệch ≤ 1/255
@@ -39,7 +42,7 @@ use super::*;
 use crate::display_list::{ClipGroup, ClipShape, RectPrimitive, TextPrimitive, ViewportPrimitive};
 use crate::geometry::{Point, Rect};
 use crate::gpu::msaa_probe_tests::scissor_probe::Verdict;
-use crate::gpu::{MSAA_SAMPLES, admit_log};
+use crate::gpu::{MSAA_SAMPLES, admit_log, off_the_tie};
 use crate::graphics::effect::BoxShadow;
 use crate::graphics::gradient::{GradientStop, LinearGradient, Paint, RadialGradient, Spread};
 use crate::profile::SceneTargetState;
@@ -130,6 +133,7 @@ struct Builder<'a> {
     /// Số viewport mà cảnh nhắm tới (0–4).
     wanted: u32,
     text: bool,
+    adapter: &'a wgpu::AdapterInfo,
 }
 
 impl Builder<'_> {
@@ -277,7 +281,7 @@ impl Builder<'_> {
         } else {
             self.rng.unit()
         };
-        let background = self.rng.color(alpha);
+        let background = off_the_tie(self.adapter, self.rng.color(alpha));
         ViewportPrimitive::new(area, background, content)
     }
 
@@ -312,8 +316,8 @@ impl Builder<'_> {
     }
 }
 
-/// Cảnh ngẫu nhiên trên đích `area`.
-fn random_scene(rng: &mut Rng, area: Size) -> Scene {
+/// Cảnh ngẫu nhiên trên đích `area`, cho phép so trên `adapter`.
+fn random_scene(rng: &mut Rng, area: Size, adapter: &wgpu::AdapterInfo) -> Scene {
     let wanted = rng.below(u64::from(MAX_VIEWPORTS) + 1) as u32;
     let mut builder = Builder {
         rng,
@@ -322,6 +326,7 @@ fn random_scene(rng: &mut Rng, area: Size) -> Scene {
         viewports: 0,
         wanted,
         text: false,
+        adapter,
     };
     let mut list = builder.content(0, &[]);
     while builder.viewports < wanted {
@@ -614,12 +619,31 @@ impl Tally {
     }
 }
 
+/// Bỏ luật gieo phí của `R` trên luồng này tới khi huỷ.
+struct AlwaysSeed;
+
+impl AlwaysSeed {
+    fn new() -> Self {
+        crate::gpu::MUTATION.with(|c| c.set(crate::gpu::Mutation::SeedForever));
+        Self
+    }
+}
+
+impl Drop for AlwaysSeed {
+    fn drop(&mut self) {
+        crate::gpu::MUTATION.with(|c| c.set(crate::gpu::Mutation::None));
+    }
+}
+
 /// 6.3, 6.5: 2.000 ca ngẫu nhiên ở `Off` và `X4` (xem tài liệu module). In hạt giống, số ca, phân bố, số pixel lệch, số pixel
 /// bị trừ trên adapter lọt và thời gian chạy.
 #[test]
 fn random_cases_match_off_within_one_texel_code() {
     let _watchdog = crate::gpu::test_watchdog();
     let started = Instant::now();
+    // Luật gieo phí phụ thuộc lịch sử của TỪNG bộ vẽ (4 mẫu không đi P nên gieo phí nhiều hơn): bỏ nó để so đường của hai bên
+    // theo ngân sách.
+    let _always = AlwaysSeed::new();
     let mut rng = Rng(SEED);
     let mut tally = Tally::default();
     let mut adapter = String::new();
@@ -638,6 +662,7 @@ fn random_cases_match_off_within_one_texel_code() {
         };
         let mut texts = [text_system(), text_system(), text_system()];
         adapter = x4.adapter_name().to_owned();
+        let info = x4.gpu.core.device.adapter_info();
         let (verdict, _) = probe(&x4);
         let leaking = match &verdict {
             Verdict::Clean => false,
@@ -673,7 +698,11 @@ fn random_cases_match_off_within_one_texel_code() {
                     } else {
                         rng.tint(0.1, 0.9)
                     };
-                    (opaque, clear, random_scene(&mut rng, area))
+                    (
+                        opaque,
+                        off_the_tie(&info, clear),
+                        random_scene(&mut rng, area, &info),
+                    )
                 }
             };
             previous = Some((opaque, clear, scene.clone()));

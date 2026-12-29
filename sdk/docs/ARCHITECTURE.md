@@ -88,7 +88,7 @@ The package is `pavo-sdk`. The library target is named `pavo`, because that is w
 | `crates/pavo-sdk/src/app.rs` | The `Ui` contract, its context, `run`, window configuration |
 | `crates/pavo-sdk/src/app/application.rs` | `Application`, with the shell and the runner behind it |
 | `crates/pavo-sdk/src/app/error.rs` | `Error` |
-| `crates/pavo-sdk/src/app/tests.rs` | Unit tests of the facade, whose parts are private |
+| `crates/pavo-sdk/src/app/tests/` | Unit tests of the facade, whose parts are private |
 | `crates/pavo-sdk/src/constructors.rs` | `column`, `row`, `label` and the other free constructors, and `screen` |
 | `crates/pavo-sdk/src/drawing.rs` | What the painter of a `Canvas` draws with |
 | `crates/pavo-sdk/src/fluent.rs` | `ElementExt`, the fluent methods of `Element` |

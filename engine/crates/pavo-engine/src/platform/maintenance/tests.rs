@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use winit::event_loop::ControlFlow;
 
-use super::super::control_flow;
+use super::super::events::control_flow;
 use super::{Maintained, deadline, serve};
 use crate::gpu::pool_harness::{PoolWindow, VIEWPORT_BYTES};
 use crate::gpu::{Fault, FaultPoint, arm_fault};

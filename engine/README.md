@@ -26,7 +26,7 @@ Geometry is in dp (device-independent pixels); the renderer multiplies dp by the
 
 ## Status
 
-Version `1.0.0`; the [release notes](../RELEASE_NOTES.md) list the known limits, and the [full list for the engine](docs/RELEASE_NOTES.md) is in Vietnamese. The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). It is **not published to crates.io**, and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.1.0` (tag `v1.1.0`); the [release notes](../RELEASE_NOTES.md) list the known limits, and the [full list for the engine](docs/RELEASE_NOTES.md) is in Vietnamese. The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). It is **not published to crates.io**, and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 
@@ -39,7 +39,7 @@ Platforms checked as of 2026-12-27, and how far:
 - Windows: one Windows 11 machine only (NVIDIA RTX 5060, Vulkan, plus the WARP software adapter). Checked by hand on real windows on 2026-12-23 and 2026-12-24: resizing, including dragging the edge, minimizing, closing, DPI 100/125/150/200%, lock and sleep, the Windows Telex input method, clipboard, window title, one physical-key case (Shift+1 with Shift released first), GPU timestamps with the window covered and minimized, and one 8-hour run. With DirectX 12, `texture_window` was checked by hand and 21 examples were driven by a script (no keys, no mouse). **Not** checked: a real surface or device loss, turning the input method off during composition, and some system-menu cases. These checks ran on development builds; the hand checks and the 8-hour run have **not** been repeated on this version.
 - Linux: CI (lavapipe, headless and offscreen paths) and one 90-second window run on a virtual display (Xvfb). No window has been opened on a physical display.
 - macOS: CI checks that the code and the tests compile. Never run.
-- Intel and AMD GPUs: **not** checked on Windows (no hardware was available). On Linux, without a window: the test suite passed on an AMD Radeon RX 580 (Mesa, Vulkan), without the two real out-of-memory tests, and one short test run used an Intel integrated GPU.
+- Intel and AMD GPUs: **not** checked on Windows (no hardware was available). On Linux, without a window: the test suite was run on an AMD Radeon RX 580 itself (Mesa RADV, Vulkan), without the real out-of-memory tests; see the AMD section of [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md), and one short test run used an Intel integrated GPU.
 
 Opening a real window is not exercised in CI.
 
@@ -142,7 +142,7 @@ Run the commands below in the directory `engine`. The headless example that CI r
 cargo run -p pavo-engine --example runtime_headless -- --software --check
 ```
 
-Before you build on it, read the known limits in the [release notes](../RELEASE_NOTES.md): among others, there is no accessibility tree, 3D and the web are experimental, and AMD and Intel GPUs have not been tried on Windows.
+Before you build on it, read the known limits in the [release notes](../RELEASE_NOTES.md): among others, screen readers are supported on Windows only and no one has listened to it yet, 3D and the web are experimental, and AMD and Intel GPUs have not been tried on Windows.
 
 ## Documentation
 

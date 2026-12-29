@@ -651,7 +651,7 @@ fn x4_random_layers_match_off_within_one_texel_code() {
 
 /// Như trên khi có hai lần resolve nối nhau: mỗi viewport vẽ 25 ô ngẫu nhiên ở 4 mẫu, resolve vào texture của nó, rồi
 /// được ghép (tint `1` và `0,5`) vào lớp chính 4 mẫu cùng các hình khác, resolve vào `R` rồi chép ra đích. Nền viewport đục
-/// hay trong suốt. Mỗi pixel vẫn lệch `Off` tối đa một mã ở texel.
+/// hay trong suốt. Mỗi pixel vẫn lệch `Off` tối đa một mã ở texel. Màu nền của viewport qua `off_the_tie`.
 #[test]
 fn x4_random_viewports_match_off_within_one_texel_code() {
     const SIDE: f32 = TILE * 5.0;
@@ -659,6 +659,7 @@ fn x4_random_viewports_match_off_within_one_texel_code() {
     let Some((mut off, mut x4)) = pair(true) else {
         return;
     };
+    let info = x4.gpu.core.device.adapter_info();
     let mut rng = Rng(0x5eed_0b05_4a4a_0001);
     for scale in SCALES {
         let mut list = DisplayList::new();
@@ -673,7 +674,8 @@ fn x4_random_viewports_match_off_within_one_texel_code() {
             let alpha = if v % 2 == 0 { 1.0 } else { rng.unit() };
             let (x, y) = ((v % 5) as f32 * SIDE, (v / 5) as f32 * SIDE);
             let area = rect(x, y, SIDE, SIDE);
-            list.push_viewport(ViewportPrimitive::new(area, rng.color(alpha), content));
+            let background = crate::gpu::off_the_tie(&info, rng.color(alpha));
+            list.push_viewport(ViewportPrimitive::new(area, background, content));
         }
         for i in 0..TILES / 2 {
             let (x, y) = ((i % TILE_COLS) as f32 * TILE, (i / TILE_COLS) as f32 * TILE);

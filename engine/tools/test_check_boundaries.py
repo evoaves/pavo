@@ -14,6 +14,12 @@ import check_boundaries as cb
 CLI_TIMEOUT = 60
 
 
+# Cấu hình `unsafe` (ADR 0024 QĐ-3) mà mọi workspace giả phải có để script thật thoát 0.
+ROOT_LINTS = '[workspace.lints.rust]\nunsafe_code = "deny"\n'
+CRATE_LINTS = "[lints]\nworkspace = true\n"
+FORBID = '#![cfg_attr(not(all(windows, feature = "tray")), forbid(unsafe_code))]\n'
+
+
 def pkg(name, deps=(), manifest="/x/crates/c/Cargo.toml"):
     return {"name": name, "dependencies": [{"name": d} for d in deps], "manifest_path": manifest}
 
@@ -61,9 +67,13 @@ class OsApi(unittest.TestCase):
             "let _ = winapi::um::winuser::GetDC;",
             "use windows_sys::Win32::X;",
             "use objc2::rc::Id;",
+            "impl zbus::object_server::Interface for T {}",
+            "use zbus::Connection;",
             "use ndk::native_window::NativeWindow;",
             "use jni::JNIEnv;",
             "use web_sys::Window;",
+            "use accesskit::Node;",
+            "use accesskit_windows::SubclassingAdapter;",
         ):
             errs = self.run_check({"render.rs": stmt})
             self.assertEqual(len(errs), 1, stmt)
@@ -104,14 +114,14 @@ class EndToEnd(unittest.TestCase):
     def make(self, d, src_files, extra_dep=""):
         d = Path(d)
         (d / "crates/pavo-engine/src").mkdir(parents=True)
-        (d / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n', encoding="utf-8")
+        (d / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' + ROOT_LINTS, encoding="utf-8")
         (d / "crates/pavo-engine/Cargo.toml").write_text(
-            f'[package]\nname = "pavo-engine"\nversion = "0.0.1"\nedition = "2024"\n[dependencies]\n{extra_dep}\n', encoding="utf-8"
+            f'[package]\nname = "pavo-engine"\nversion = "0.0.1"\nedition = "2024"\n[dependencies]\n{extra_dep}\n' + CRATE_LINTS, encoding="utf-8"
         )
         for rel, content in src_files.items():
             p = d / "crates/pavo-engine/src" / rel
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_text(content, encoding="utf-8")
+            p.write_text((FORBID if rel == "lib.rs" else "") + content, encoding="utf-8")
 
     def run_script(self, d):
         script = Path(cb.__file__).resolve()
@@ -408,6 +418,39 @@ class PublicApiLeaks(unittest.TestCase):
             errs = self.check({"lib.rs": self.LIB + stmt})
             self.assertEqual(len(errs), 1, (stmt, errs))
 
+    def test_tray_crates_are_a_leak_too(self):
+        for crate, ty in (
+            ("windows_sys", "HWND"), ("zbus", "Connection"),
+        ):
+            for text in (
+                f"pub fn f(m: {crate}::{ty}) {{}}",
+                f"use {crate}::{ty};\npub struct S {{ pub m: {ty} }}",
+                f"pub use {crate}::{ty};",
+            ):
+                errs = self.check({"api.rs": text})
+                self.assertEqual(len(errs), 1, f"{text!r}: {errs}")
+                self.assertIn(crate, errs[0])
+            self.assertEqual(self.check({"api.rs": f"use {crate}::{ty};\npub struct S {{ m: {ty} }}"}), [])
+
+    def test_accesskit_types_are_a_leak(self):
+        for crate, ty in (("accesskit", "Node"), ("accesskit_windows", "SubclassingAdapter")):
+            errs = self.check({"api.rs": f"use {crate}::{ty};\npub fn f(value: {ty}) {{}}"})
+            self.assertEqual(len(errs), 1, crate)
+            self.assertIn(ty, errs[0])
+
+    def test_the_file_dialog_and_clipboard_crates_stay_in_platform(self):
+        errs = self.check({"api.rs": "pub fn f(d: rfd::FileDialog) {}"})
+        self.assertEqual(len(errs), 1, errs)
+        self.assertIn("rfd", errs[0])
+        for crate in ("rfd", "clipboard_win"):
+            with tempfile.TemporaryDirectory() as tmp:
+                src = Path(tmp)
+                (src / "platform").mkdir()
+                (src / "platform" / "a.rs").write_text(f"use {crate}::X;", encoding="utf-8")
+                self.assertEqual(cb.check_os_api(src), [])
+                (src / "runtime.rs").write_text(f"use {crate}::X;", encoding="utf-8")
+                self.assertEqual(len(cb.check_os_api(src)), 1, crate)
+
     def test_glam_inside_the_engine_is_not_a_leak(self):
         text = "use glam::Mat4;\npub struct S { m: Mat4, pub n: u8 }\npub(crate) fn f(m: Mat4) {}\npub fn g() { let _ = Mat4::IDENTITY; }"
         self.assertEqual(self.check({"api.rs": text}), [])
@@ -700,9 +743,9 @@ class ModulesEndToEnd(unittest.TestCase):
     def run_on(self, files):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d)
-            (root / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n', encoding="utf-8")
-            write_tree(root / "crates/pavo-engine", {"Cargo.toml": '[package]\nname = "pavo-engine"\nversion = "0.0.1"\nedition = "2024"\n'})
-            write_tree(root / "crates/pavo-engine/src", files)
+            (root / "Cargo.toml").write_text('[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n' + ROOT_LINTS, encoding="utf-8")
+            write_tree(root / "crates/pavo-engine", {"Cargo.toml": '[package]\nname = "pavo-engine"\nversion = "0.0.1"\nedition = "2024"\n' + CRATE_LINTS})
+            write_tree(root / "crates/pavo-engine/src", {**files, "lib.rs": FORBID + files["lib.rs"]})
             script = Path(cb.__file__).resolve()
             return subprocess.run(
                 [sys.executable, str(script), "--root", str(root), "--no-cycle-allow"], capture_output=True, text=True, encoding="utf-8", timeout=CLI_TIMEOUT,
@@ -1115,6 +1158,146 @@ class LayersEndToEnd(unittest.TestCase):
     def test_clean_layering_passes_script(self):
         r = self.run_on({"lib.rs": "mod runtime;\nmod platform;", "runtime/mod.rs": "", "platform.rs": "use crate::runtime::C;\nuse winit::X;"})
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+
+class UnsafeCode(unittest.TestCase):
+    """ADR 0024 QĐ-3: `unsafe` chỉ ở `platform/tray/windows/win32.rs`, và cấu hình lint canh nó còn nguyên."""
+
+    WIN32 = "src/platform/tray/windows/win32.rs"
+    PARENT = "src/platform/tray/windows.rs"
+    BLOCK = "pub fn f() { unsafe { g() } }"
+
+    def check(self, files=None, root_toml=ROOT_LINTS, crate_toml=CRATE_LINTS, lib=FORBID):
+        with tempfile.TemporaryDirectory() as d:
+            crate = Path(d) / "crates/pavo-engine"
+            write_tree(d, {"Cargo.toml": root_toml})
+            write_tree(crate, {"Cargo.toml": crate_toml, "src/lib.rs": lib, **(files or {})})
+            return cb.check_unsafe(d, crate)
+
+    def assert_one(self, errs, *words):
+        self.assertEqual(len(errs), 1, errs)
+        for word in words:
+            self.assertIn(word, errs[0])
+
+    def test_tree_without_unsafe_is_clean(self):
+        self.assertEqual(self.check(), [])
+
+    def test_the_one_module_may_use_unsafe(self):
+        for decl in (
+            "#[allow(unsafe_code)]\nmod win32;",
+            "#[allow(unsafe_code)] // Win32\n#[deny(clippy::undocumented_unsafe_blocks)]\npub(super) mod win32;",
+        ):
+            self.assertEqual(self.check({self.PARENT: decl, self.WIN32: self.BLOCK}), [], decl)
+
+    def test_unsafe_anywhere_else_in_the_crate_is_an_error(self):
+        for rel in (
+            self.PARENT, "src/platform/tray/linux.rs", "src/platform/win32.rs", "src/gpu/mod.rs", "src/undeclared.rs",
+            "tests/a.rs", "tests/common/mod.rs", "examples/b/main.rs", "benches/c.rs", "build.rs",
+        ):
+            self.assert_one(self.check({rel: "\n" + self.BLOCK}), f"{rel}:2:", "unsafe")
+
+    def test_every_form_of_unsafe_counts_even_in_tests(self):
+        for text in (
+            "unsafe fn f() {}", "unsafe impl Send for S {}", 'unsafe extern "C" {}', "#[unsafe(no_mangle)]\npub fn f() {}",
+            "#[cfg(test)]\nmod tests { fn f() { unsafe { g() } } }", "macro_rules! m { () => { unsafe { g() } } }",
+        ):
+            self.assert_one(self.check({"src/a.rs": text}), "a.rs:")
+
+    def test_comments_strings_and_similar_names_are_ignored(self):
+        text = (
+            '// unsafe\n/* unsafe /* unsafe */ */\n/// #[unsafe(no_mangle)]\n//! allow(unsafe_code)\n'
+            'const A: &str = "unsafe allow(unsafe_code)";\nconst B: &str = r#"unsafe"#;\nfn unsafe_free() {}\n'
+        )
+        self.assertEqual(self.check({"src/a.rs": text}), [])
+
+    def test_lowering_the_lint_elsewhere_is_an_error(self):
+        for attr in (
+            "#[allow(unsafe_code)]", "#![allow(unsafe_code)]", "#[allow(dead_code, unsafe_code)]", "#[expect(unsafe_code)]",
+            "#[warn(unsafe_code)]", "#[cfg_attr(windows, allow(unsafe_code))]", '#[allow ( unsafe_code , reason = "x" )]',
+        ):
+            for rel in ("src/a.rs", "tests/a.rs", "examples/a.rs", self.WIN32):
+                self.assert_one(self.check({rel: attr + "\nmod win32;"}), f"{rel}:1:", "unsafe_code")
+
+    def test_the_allow_must_sit_on_the_declaration_of_the_module(self):
+        for text in (
+            "#![allow(unsafe_code)]\nmod win32;", "#[allow(unsafe_code)]\nmod other;", "#[allow(unsafe_code)]\nmod win32 {}",
+            "#[allow(unsafe_code)]\nfn f() {}\nmod win32;", "#[expect(unsafe_code)]\nmod win32;",
+            "#[cfg_attr(windows, allow(unsafe_code))]\nmod win32;",
+        ):
+            self.assert_one(self.check({self.PARENT: text}), "windows.rs:1:", "unsafe_code")
+
+    def test_the_allow_appears_at_most_once(self):
+        once = "#[allow(unsafe_code)]\nmod win32;\n"
+        self.assert_one(self.check({self.PARENT: once + once}), "windows.rs:3:", "một lần")
+
+    def test_a_module_outside_the_crate_is_an_error(self):
+        # Tệp ở ngoài crate không được quét, nên `unsafe` trong đó sẽ lọt.
+        allow = "#[allow(unsafe_code)]"
+        for rel, text in (
+            (self.PARENT, allow + '\n#[path = "../../../../../outside.rs"]\nmod win32;'),
+            (self.PARENT, '#[path = "../../../../../outside.rs"]\n' + allow + "\nmod win32;"),
+            (self.PARENT, allow + '\n#[cfg_attr(windows, path = r"../../../../../outside.rs")]\nmod win32;'),
+            ("src/platform/tray.rs", '#[path = "/outside/windows.rs"]\nmod windows;'),
+            ("src/platform/tray.rs", '#[path = "..\\\\windows.rs"]\nmod windows;'),
+            ("tests/a.rs", '#[path = "../../pavo-engine-2/b.rs"]\nmod b;'),
+        ):
+            self.assert_one(self.check({rel: text}), rel, "`path`")
+
+    def test_a_module_elsewhere_in_the_crate_is_fine(self):
+        files = {
+            "tests/a.rs": '#[path = "../examples/b/mod.rs"]\nmod b;\n#[path = "a/c.rs"]\nmod c;',
+            "src/a.rs": '// #[path = "../../../x.rs"]\nconst A: &str = "#[path = 1]";\nfn f() { let path = "/x"; }',
+        }
+        self.assertEqual(self.check(files), [])
+
+    def test_raising_the_lint_is_fine(self):
+        self.assertEqual(self.check({"src/a.rs": "#![forbid(unsafe_code)]\n#[deny(unsafe_code)]\nmod b;"}), [])
+
+    def test_workspace_lint_must_be_deny(self):
+        for toml in (
+            "", "[workspace.lints.rust]\n", ROOT_LINTS.replace("deny", "allow"), ROOT_LINTS.replace("deny", "warn"),
+            ROOT_LINTS.replace("deny", "forbid"), "# " + ROOT_LINTS.replace("\n", "\n# "),
+            '[workspace.lints.clippy]\nunsafe_code = "deny"\n',
+        ):
+            self.assert_one(self.check(root_toml=toml), "Cargo.toml", "unsafe_code")
+        self.assertEqual(self.check(root_toml='[ workspace.lints.rust ] # x\nunsafe_code="deny" # y\n'), [])
+
+    def test_crate_must_inherit_the_workspace_lints(self):
+        for toml in ("", "[lints]\nworkspace = false\n", "[package]\nworkspace = true\n", "[lints]\n# workspace = true\n"):
+            self.assert_one(self.check(crate_toml=toml), "pavo-engine/Cargo.toml", "[lints]")
+
+    def test_lib_rs_must_forbid_outside_windows_with_tray(self):
+        line = FORBID.strip()
+        for lib in (
+            "", "// " + line, f"/*\n{line}\n*/", f'const A: &str = r#"\n{line}\n"#;', f"mod a {{\n{line}\n}}",
+            line.replace("forbid", "deny"), line.replace("not(all(windows, ", "not(any(windows, "),
+        ):
+            self.assert_one(self.check(lib=lib), "lib.rs", "forbid(unsafe_code)")
+        self.assertEqual(self.check(lib="//! Doc.\n\n" + line + "\n\nmod a;\n"), [])
+
+    def test_real_tree_is_guarded(self):
+        root = Path(cb.__file__).resolve().parent.parent
+        self.assertEqual(cb.check_unsafe(root, root / "crates/pavo-engine"), [])
+
+
+class UnsafeCodeEndToEnd(unittest.TestCase):
+    make, run_script = EndToEnd.make, EndToEnd.run_script
+
+    def test_unsafe_in_an_integration_test_makes_script_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make(d, {"lib.rs": "", "../tests/a.rs": "fn f() { unsafe { g() } }"})
+            r = self.run_script(d)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("tests/a.rs:1", r.stdout)
+
+    def test_missing_workspace_lint_makes_script_fail(self):
+        with tempfile.TemporaryDirectory() as d:
+            self.make(d, {"lib.rs": ""})
+            manifest = Path(d) / "Cargo.toml"
+            manifest.write_text(manifest.read_text(encoding="utf-8").replace("deny", "warn"), encoding="utf-8")
+            r = self.run_script(d)
+            self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+            self.assertIn("unsafe_code", r.stdout)
 
 
 if __name__ == "__main__":

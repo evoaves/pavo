@@ -31,7 +31,7 @@ use crate::text::{Span, TextAlign, TextStyle, TextSystem};
 
 use super::clip::PixelRect;
 use super::clip::rounded::clip_px;
-use super::layer_bounds::{DRAW_NESTING, Nesting, content_bounds, layer_shape_box};
+use super::layer_bounds::{DRAW_NESTING, Nesting, content_bounds, effect_anchor, layer_shape_box};
 use super::layer_decide::{Ink, LayerFacts, OpacityClass, Step, decide};
 use super::plan::{FramePlan, LayerIndex, NodeKind, PassGroup, PlanEnv, PlanPath, TreeNode};
 use super::target::viewport_placement;
@@ -1660,37 +1660,50 @@ fn content_bounds_cost_report() {
         .expect("hợp lệ");
     assert_eq!(lifetimes.peak_bytes(), 21_600_000);
     assert_eq!(plan.passes().len(), 21);
-    // Đo: lượt biên của 20 lớp, `ROUNDS` vòng sau một vòng làm nóng (bố cục chữ trong bộ nhớ đệm, như
-    // khung thứ hai trở đi).
+    // Đo: lượt biên của 20 lớp và gốc neo của chúng (lượt biên thứ hai mà lớp có hiệu ứng, không hình, phải trả), xen kẽ
+    // `ROUNDS` vòng sau một vòng làm nóng (bố cục chữ trong bộ nhớ đệm, như khung thứ hai trở đi).
     let leaves_per_layer = 31u32;
-    let mut samples = Vec::new();
+    assert!(layers.iter().all(|layer| layer.shape().is_none()));
+    let mut samples = [Vec::new(), Vec::new()];
     for _ in 0..=ROUNDS {
         let started = std::time::Instant::now();
         for layer in &layers {
-            let bounds = content_bounds(
+            std::hint::black_box(content_bounds(
                 layer.content(),
                 SCALE,
                 d,
                 Some(&mut system),
                 UNLIMITED,
                 DRAW_NESTING,
-            );
-            std::hint::black_box(bounds);
+            ));
         }
-        samples.push(started.elapsed().as_nanos() as f64 / 1000.0);
+        samples[0].push(started.elapsed().as_nanos() as f64 / 1000.0);
+        let started = std::time::Instant::now();
+        for layer in &layers {
+            std::hint::black_box(effect_anchor(
+                layer,
+                SCALE,
+                Some(&mut system),
+                UNLIMITED,
+                DRAW_NESTING,
+            ));
+        }
+        samples[1].push(started.elapsed().as_nanos() as f64 / 1000.0);
     }
-    samples.remove(0);
-    samples.sort_by(f64::total_cmp);
-    let median = samples[samples.len() / 2];
-    let per_layer = median / layers.len() as f64;
-    println!(
-        "MEASURED content_bounds S20 (debug={}) rounds={ROUNDS} frame_us p50={median:.1} min={:.1} max={:.1} \
-         us_per_layer={per_layer:.2} us_per_leaf={:.3}",
-        cfg!(debug_assertions),
-        samples[0],
-        samples[samples.len() - 1],
-        per_layer / f64::from(leaves_per_layer),
-    );
+    for (name, mut samples) in ["content_bounds", "effect_anchor"].iter().zip(samples) {
+        samples.remove(0);
+        samples.sort_by(f64::total_cmp);
+        let median = samples[samples.len() / 2];
+        let per_layer = median / layers.len() as f64;
+        println!(
+            "MEASURED {name} S20 (debug={}) rounds={ROUNDS} frame_us p50={median:.1} min={:.1} max={:.1} \
+             us_per_layer={per_layer:.2} us_per_leaf={:.3}",
+            cfg!(debug_assertions),
+            samples[0],
+            samples[samples.len() - 1],
+            per_layer / f64::from(leaves_per_layer),
+        );
+    }
 }
 
 /// Như `Gpu::add_list`: viewport ngoài clip hay ngoài đích không có nút, ở cả bộ lái lẫn mô hình.

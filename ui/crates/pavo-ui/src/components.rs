@@ -217,6 +217,27 @@ pub enum ElementKind<Msg> {
     RichText(RichText),
 }
 
+/// Dữ liệu của phần tử mà chỉ trình đọc màn hình dùng.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub(crate) struct Accessible {
+    pub(crate) name: Option<String>,
+    pub(crate) description: Option<String>,
+    pub(crate) hint: Option<AccessibleHint>,
+}
+
+/// Vai của một phần tử trong widget ghép.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum AccessibleHint {
+    /// Chỉ để sắp chỗ: không có node, các con thuộc tổ tiên gần nhất có node.
+    Transparent,
+    /// Lớp phủ là một menu.
+    Menu,
+    /// Lớp phủ là danh sách lựa chọn của `Select`.
+    Choices,
+    /// Nút mở danh sách lựa chọn; giá trị là lựa chọn hiện tại (nhãn nút có thêm mũi tên).
+    Choice(String),
+}
+
 impl<Msg> ElementKind<Msg> {
     /// Experimental: Stable kind name (used to tell whether old state is still valid for the new widget).
     pub fn tag(&self) -> &'static str {
@@ -418,6 +439,8 @@ pub struct Element<Msg> {
     /// Nút: ↓ kích hoạt như Enter (`Select::button`).
     down_activates: bool,
     tooltip: Option<Arc<str>>,
+    /// Chỉ trình đọc màn hình dùng; đa số phần tử không có.
+    accessible: Option<Box<Accessible>>,
     /// Vùng cuộn: báo cho app khi vị trí "đang ở cuối" đổi.
     on_end_change: Option<Callback<bool, Msg>>,
 }
@@ -436,6 +459,7 @@ impl<Msg> Element<Msg> {
             on_context_menu: None,
             down_activates: false,
             tooltip: None,
+            accessible: None,
             on_end_change: None,
         }
     }
@@ -852,6 +876,40 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Experimental: What a screen reader calls the element, in place of the text it finds itself. Set it where the
+    /// element shows no words, such as an image, a [`Canvas`] or a text field whose label is a separate element. A
+    /// container that has a name becomes a group. An empty string means none. See [`crate::accessibility`].
+    #[must_use]
+    pub fn accessible_name(mut self, name: impl Into<String>) -> Self {
+        let name: String = name.into();
+        self.accessible_mut().name = (!name.is_empty()).then_some(name);
+        self
+    }
+
+    /// Experimental: A longer explanation that a screen reader says after the name. Without it the
+    /// [`tooltip`](Self::tooltip) is used. An empty string means none.
+    #[must_use]
+    pub fn accessible_description(mut self, text: impl Into<String>) -> Self {
+        let text: String = text.into();
+        self.accessible_mut().description = (!text.is_empty()).then_some(text);
+        self
+    }
+
+    /// Vai khác với loại phần tử, khi một widget được ghép từ phần tử có sẵn.
+    pub(crate) fn accessible_hint(mut self, hint: AccessibleHint) -> Self {
+        self.accessible_mut().hint = Some(hint);
+        self
+    }
+
+    fn accessible_mut(&mut self) -> &mut Accessible {
+        self.accessible.get_or_insert_default()
+    }
+
+    /// Dữ liệu riêng cho trình đọc màn hình, nếu có.
+    pub(crate) fn accessible(&self) -> Option<&Accessible> {
+        self.accessible.as_deref()
+    }
+
     /// Chữ của chú thích, nếu có.
     pub(crate) fn tooltip_text(&self) -> Option<&Arc<str>> {
         self.tooltip.as_ref()
@@ -1086,6 +1144,7 @@ mod tests {
             down_activates: _,
             tooltip: _,
             on_end_change: _,
+            accessible: _,
         } = Element::<Msg>::label("x");
     }
 

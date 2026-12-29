@@ -3,6 +3,9 @@
 use std::time::Duration;
 
 use crate::app::{EventScope, UiApp};
+use crate::engine::accessibility::{
+    AccessAction, AccessNode, AccessNodeId, AccessRole, AccessTree,
+};
 use crate::engine::display_list::DisplayList;
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::input::{ButtonState, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};
@@ -248,6 +251,39 @@ where
     pub fn set_clipboard_write(&mut self, mode: FakeClipboardWrite) -> &mut Self {
         self.host.set_clipboard_write(mode);
         self
+    }
+
+    /// Experimental: The tree a screen reader sees. Needs [`HarnessBuilder::accessibility`].
+    ///
+    /// # Panics
+    /// If the UI has sent no tree.
+    pub fn accessibility_tree(&self) -> &AccessTree {
+        self.host
+            .accessibility_tree()
+            .expect("UI chưa gửi cây trợ năng nào")
+    }
+
+    /// Experimental: The first node with `role` and `name` in reading order.
+    pub fn accessible(&self, role: AccessRole, name: &str) -> Option<(AccessNodeId, &AccessNode)> {
+        let tree = self.accessibility_tree();
+        let mut stack = vec![tree.root()];
+        while let Some(id) = stack.pop() {
+            let node = tree.node(id)?;
+            if node.role() == role && node.name() == Some(name) {
+                return Some((id, node));
+            }
+            stack.extend(node.children().iter().rev());
+        }
+        None
+    }
+
+    /// Experimental: Asks for `action` on `target`, as a screen reader does.
+    pub fn accessibility_action(
+        &mut self,
+        target: AccessNodeId,
+        action: AccessAction,
+    ) -> &mut Self {
+        self.send(PlatformEvent::accessibility_action(target, action))
     }
 
     /// Experimental: The window gains or loses focus.
@@ -520,6 +556,14 @@ where
         metrics: impl crate::widgets::text_input::CaretMetrics + 'static,
     ) -> Self {
         self.host.set_caret_metrics(metrics);
+        self
+    }
+
+    /// Experimental: Runs as if a screen reader were on (default off): the UI sends its tree with every frame that
+    /// changes it. Read it with [`Harness::accessibility_tree`].
+    #[must_use]
+    pub fn accessibility(mut self, on: bool) -> Self {
+        self.host.set_accessibility_active(on);
         self
     }
 

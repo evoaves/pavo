@@ -62,3 +62,23 @@ sau dòng cuối cùng được in. `Gpu` không tự lấy khoá, chỉ các ph
 Sửa: test dùng `OffscreenRenderer::create_mesh`/`destroy_mesh` (lấy khoá), và bản test của `Gpu::create_mesh`/`destroy_mesh` panic khi
 luồng không giữ khoá. **Chưa chứng minh** đây là nguyên nhân sập: không có core dump, và tạo lưới ngoài khoá song song với hai luồng tạo,
 vẽ, huỷ bộ vẽ (50 s mỗi máy) không sập trên hai máy Linux khác: 28 800 và 97 000 lần tạo. Nếu SIGSEGV còn quay lại thì nguyên nhân nằm ở chỗ khác.
+
+## Cập nhật 2026-12-28: test GPU báo treo khi máy tải nặng
+
+Hiện tượng: watchdog abort một test vì "chờ khoá GPU quá 300 s"; trên một card AMD (RX 580, RADV), bộ test lib đứng rất lâu, CPU và GPU gần 0 %.
+
+Đo bằng nhật ký ở từng lần lấy và nhả khoá, Linux, 32 luồng test: **không có deadlock**. Lúc nào cũng có một luồng giữ khoá và làm việc
+(797 trên 897 mẫu đang chạy CPU, phần còn lại chủ yếu chờ đĩa), 31 luồng khác xếp hàng. Phần lớn test vẽ khung nhỏ nên GPU rảnh. Hai nguyên nhân:
+
+1. **Khoá không theo thứ tự.** `std::sync::Mutex` cho luồng vừa nhả lấy lại ngay, luồng chờ thức dậy thì hụt và về cuối hàng. Bốn lõi cho mỗi
+   lượt, thêm tám tiến trình chiếm CPU, 10 phút:
+
+   | | Khoá cũ | Khoá theo thứ tự đến |
+   |---|---|---|
+   | Số lượt vượt trước một luồng chờ, tối đa (lavapipe / AMD) | 298 / 470 | 31 / 31 |
+   | Lần chờ dài nhất (lavapipe / AMD) | 83 s / 91 s | 23 s / 36 s |
+
+   Ứng dụng cũng gặp được: một luồng dùng `OffscreenRenderer` vẽ liên tục làm luồng khác, kể cả luồng đang mở cửa sổ, chờ lâu. Sửa:
+   `FairLock` trong `gpu/lock.rs`, phục vụ theo thứ tự đến.
+2. **Watchdog tính cả hàng.** Hơn 20 test cửa sổ liền nhau giữ khoá suốt test, mỗi test 20 tới 86 s khi có 8 lõi. Test cuối hàng chờ hơn 300 s
+   dù không ai kẹt; xảy ra với cả hai loại khoá. Sửa: vẫn 300 s, nhưng tính từ lần khoá đổi chủ gần nhất. Luồng giữ khoá bị kẹt vẫn bị báo, kèm tên.

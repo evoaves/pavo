@@ -23,6 +23,8 @@ under `crates/pavo-sdk/tests/` unless the path starts with `crates/`. A test tha
 library.
 
 The kit was not run again for 1.0.0: pavo-ui and some test files changed since that run, so the line numbers may be off.
+The unit tests in `src/app/tests.rs` have moved since then too, into the modules under `src/app/tests/`. The table keeps
+their old names; `run.py` has the new ones.
 
 | Mutant | What is wrong | Test | Verdict | Where |
 |---|---|---|---|---|

@@ -184,6 +184,11 @@ pub enum DirectReason {
     /// Damage lớn (`a ≥ T_partial`) kéo dài nhiều khung liên tiếp: vẽ thẳng, khỏi chép. `T_partial` và số
     /// khung là tham số nội bộ tạm, không cấu hình được và không thuộc API ổn định.
     LargeDamageStreak,
+    /// The last few times the retained target was redrawn in full, no later frame reused it: large and small
+    /// changes keep alternating, the main layer uses several samples, or every frame drops a primitive. Drawing
+    /// directly saves the copy. The target is tried again once enough later frames could have reused it, and that
+    /// number grows after each unused attempt. The exact numbers are internal and not part of the stable API.
+    UnusedTarget,
     /// Khung đổi cỡ: không cấp `R` cho cỡ có thể sắp đổi tiếp; khung đầu không đổi cỡ cấp lại.
     Resizing,
 }
@@ -387,7 +392,7 @@ pub(crate) struct FrameWork {
     pub(crate) batches: u64,
     pub(crate) passes: u32,
     /// Số lần gửi lệnh lên queue trong lần thử (`Gpu::submit_frame`). Nội bộ, không ra
-    /// `FrameStats` (Q-1). Không gồm `queue.submit([])` của thang thu hồi texture (`gpu/textures.rs`,
+    /// `FrameStats` (Q-1). Không gồm `queue.submit([])` của thang thu hồi texture (`gpu/progress.rs`,
     /// `wait_idle`): việc đó nằm ngoài lệnh vẽ của khung (RA-17).
     pub(crate) submits: u32,
     pub(crate) instance_bytes: u64,

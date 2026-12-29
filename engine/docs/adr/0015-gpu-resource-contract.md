@@ -329,10 +329,10 @@ pub(crate) enum PassWork {
     3. Target trung gian **luôn** dùng định dạng sRGB 8 bit (biến thể sRGB của định dạng đích, hoặc `Rgba8UnormSrgb`), không phụ thuộc surface. `R` chỉ chép thẳng được khi cùng định dạng; khác định dạng thì blit (ADR 0017 QĐ-9 đã có nhánh này).
   - **Surface — alpha mode.** Mã lấy alpha mode **đầu tiên** của capabilities, không có thì `Auto` (`gpu/surface.rs:73-77`), nên hành vi với màu xoá trong suốt phụ thuộc nền tảng. `WindowConfig` hôm nay không có tuỳ chọn cửa sổ trong suốt (đã `grep`), tức cửa sổ có ý định đục. Quy tắc chọn: `Opaque` nếu có; không thì `PreMultiplied`; không thì `PostMultiplied`; cuối cùng `Inherit`. Không dùng `Auto` (wgpu tự chọn giữa `Opaque` và `Inherit`). Hành vi từng mode:
     - `Opaque`: trình ghép bỏ alpha. Engine vẫn ghi premultiplied, nên pixel `α < 1` hiện như đã ghép lên nền đen. Ghi tài liệu.
-    - `PreMultiplied`: đúng sẵn.
+    - `PreMultiplied`: đúng sẵn khi nền đặc. Vùng bán trong suốt thì không, vì trình ghép của Windows trộn trên giá trị đã mã hoá sRGB: cần một pass cuối ([ADR 0025](0025-window-material.md) QĐ-4).
     - `PostMultiplied`: pass cuối chia RGB cho alpha **trong không gian tuyến tính, trước khi mã hoá sRGB**; `α = 0` ⇒ RGB = 0.
     - `Inherit`: nền tảng quyết; engine coi như `Opaque` và ghi rõ là chưa kiểm.
-    - Khi có tuỳ chọn cửa sổ trong suốt (ADR khác), thứ tự đổi thành `PreMultiplied` > `PostMultiplied` > `Inherit`, và `Opaque` nghĩa là không làm trong suốt được (đếm, log một lần).
+    - Khi có tuỳ chọn cửa sổ trong suốt (ADR khác), thứ tự đổi thành `PreMultiplied` > `PostMultiplied` > `Inherit`, và `Opaque` nghĩa là không làm trong suốt được (đếm, log một lần). **Đã thay cho vật liệu cửa sổ trên Windows** ([ADR 0025](0025-window-material.md) QĐ-3): chỉ nhận `PreMultiplied`, không có thì nền đặc.
   - Logic chọn định dạng và alpha mode là hàm thuần trên capabilities, test được không cần GPU (T-surface). Hành vi thật trên từng nền tảng chưa kiểm.
 - **Thứ tự:** T-α (mục 7) chứng minh lỗi `a²` bằng pixel **trước**; phần sửa alpha áp hợp đồng **trước** mọi shader mới (gradient, shadow, ảnh) để chúng chỉ viết một lần.
 - **Golden:** với nền đục, `Cs·a + Cd(1−a)` của hai cách là một phép tính nên golden hiện có phải giữ nguyên trong dung sai 3/255 (`docs/research/offscreen-golden.md`). Golden viewport bán trong suốt **đổi có chủ đích**. Mọi golden đổi phải xem lại từng ảnh và ghi lý do.

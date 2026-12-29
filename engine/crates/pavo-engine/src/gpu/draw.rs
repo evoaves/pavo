@@ -1079,6 +1079,11 @@ impl Gpu {
             (damaged, &culled),
         );
         let partial = partial.filter(|_| decision.path == RenderPath::RetainedPartial);
+        if partial.is_some() {
+            self.redrawn = regions;
+        } else {
+            self.redrawn.clear();
+        }
         // Màu xoá, đúng giá trị mà pass của lớp chính ở D và F nhận.
         let partial = partial.map(|partial| (partial, load_op(Load::Clear(clear_rgba(color)))));
         // Khung lùi về D vẽ mọi nút: không nút nào còn được bỏ vì `R` đã có nó.

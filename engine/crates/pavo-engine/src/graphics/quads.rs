@@ -131,6 +131,35 @@ impl QuadGroupHandle {
     }
 }
 
+/// **Experimental.** What the GPU said about a quad group that has not been destroyed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum QuadGroupStatus {
+    /// A call that created or changed the group was accepted, and the answer of the GPU is not known yet. The group **can
+    /// already be drawn**. Native builds know the answer inside the call and never return this value.
+    ///
+    /// On the web the group has this value until the browser answers, after the event that made the call has returned. No
+    /// event reports the change. A frame that draws the group before a refusal is known can fail too.
+    Pending,
+    /// The GPU accepted the group and every change to it so far.
+    Ready,
+    /// The GPU refused the group or a change to it: draws of the group are skipped, and calls that change it give
+    /// `Error::InvalidHandle`. Its bytes still count until `destroy_quads`. Only on the web: elsewhere the call itself
+    /// returns the error.
+    Failed(QuadGroupFailure),
+}
+
+/// **Experimental.** Why the GPU refused a quad group. A lost GPU is not listed here: `quad_group_status` then returns
+/// `Error::DeviceLost`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum QuadGroupFailure {
+    /// The GPU ran out of memory.
+    OutOfMemory,
+    /// The graphics layer rejected the call. This is a bug in the engine.
+    Validation,
+}
+
 /// A 2D camera: which map point is in the middle of the view, how large the map is, and how it is turned.
 ///
 /// ```

@@ -145,6 +145,8 @@ pub(crate) struct Gpu {
     pub(super) partial: super::partial::ClearState,
     /// Blit `R` lên đích không nhận bản chép.
     pub(super) scene_output: super::scene_output::SceneOutput,
+    /// Vùng mà lần vẽ gần nhất vẽ lại trên `R` (đường P); rỗng ở mọi đường khác.
+    pub(super) redrawn: Vec<crate::damage::PixelBox>,
     /// Damage của lần vẽ gần nhất có ghi damage (mức đo khác `Off`): chỉ test đọc các hình chữ nhật ở
     /// đây (`FrameStats` chỉ có tổng).
     #[cfg(test)]
@@ -295,6 +297,7 @@ impl Gpu {
             retained: Retained::new(output),
             partial: super::partial::ClearState::new(format),
             scene_output: super::scene_output::SceneOutput::new(format),
+            redrawn: Vec::new(),
             #[cfg(test)]
             last_damage: Damage::default(),
             #[cfg(test)]
@@ -473,7 +476,7 @@ impl Gpu {
     /// của vòng profiler và của timer cũ, đều trong MỘT encoder và MỘT `queue.submit`, đếm
     /// `FrameWork::submits`. Sau submit: `map_async` của vòng profiler (không chờ), rồi `TargetPool::end_frame`
     /// nhả pin của khung. `now`: nguồn thời gian của host cho pool. Ngoài lệnh của khung chỉ còn
-    /// `queue.submit([])` của thang thu hồi texture (`textures.rs`, `wait_idle`) và của khung bị từ chối trước khi mở
+    /// `queue.submit([])` của thang thu hồi texture (`progress.rs`, `wait_idle`) và của khung bị từ chối trước khi mở
     /// (`submit_release`), không đếm (RA-17). Test
     /// `queue_submit_lives_only_in_submit_frame_and_wait_idle` quét nguồn giữ điều này.
     pub(crate) fn submit_frame(&mut self, now: &dyn Fn() -> Instant) {
@@ -726,11 +729,12 @@ impl Gpu {
         self.targets.drain_progress()
     }
 
-    /// `hook` chạy trong callback GPU xong của pool, ở luồng wgpu chọn, và khi trình duyệt trả lời một thao tác texture hay
-    /// lưới (web).
+    /// `hook` chạy trong callback GPU xong của pool, ở luồng wgpu chọn, và khi trình duyệt trả lời một thao tác texture, nhóm
+    /// tứ giác hay lưới (web).
     pub(crate) fn set_gpu_done_hook(&mut self, hook: GpuDoneHook) {
         let waker = Waker::from(Arc::new(HookWaker(Arc::clone(&hook))));
         self.textures.set_waker(waker.clone());
+        self.quads.set_waker(waker.clone());
         self.meshes.set_waker(waker);
         self.targets.set_gpu_done_hook(hook);
     }
@@ -1041,8 +1045,9 @@ impl Gpu {
     /// Phân giải, lấy damage của kho và báo từng texture đổi cho `DamageTracker`. Điểm DUY NHẤT lấy damage của kho: dấu nằm
     /// trên bản ghi của khung trước tới khi một khung khép xong, nên lần thử lỗi trước khi vẽ không làm mất nó.
     /// `draw_frame` gọi lại ở đầu (S1): kết quả tới sau khi lần thử mở không đưa texture hỏng tới lệnh vẽ, và khung bỏ ảnh
-    /// có ngay damage của nó. Lưới 3D được phân giải ở cùng chỗ, vì cùng lý do.
+    /// có ngay damage của nó. Nhóm tứ giác và lưới 3D được phân giải ở cùng chỗ, vì cùng lý do.
     pub(super) fn take_texture_damage(&mut self) -> Vec<ResourceDamage> {
+        self.settle_quads();
         self.settle_meshes();
         self.settle_textures();
         let damage = self.textures.take_damage();
@@ -1296,6 +1301,12 @@ impl Gpu {
         self.text.stale_glyphs()
     }
 
+    /// Số pixel mà ảnh glyph đang chiếm trong hai atlas, và số mục cache có ảnh (chỉ test).
+    #[cfg(test)]
+    pub(crate) fn atlas_use(&self) -> (u64, usize) {
+        self.text.atlas_use()
+    }
+
     /// Số path đã bỏ vì chỗ của lớp, cộng dồn (chỉ test).
     #[cfg(test)]
     pub(crate) fn path_room_drops(&self) -> u64 {
@@ -1445,7 +1456,7 @@ mod tests {
     use super::*;
 
     /// S-1: mã không test chỉ gửi lệnh lên queue ở ba chỗ: `Gpu::submit_frame` (lệnh vẽ của
-    /// khung, đếm `FrameWork::submits`), `wait_idle` của kho texture (`queue.submit([])` của thang thu hồi) và
+    /// khung, đếm `FrameWork::submits`), `wait_idle` của các kho (`queue.submit([])` của thang thu hồi) và
     /// `submit_release` (submit rỗng của khung bị từ chối).
     /// Quét MỌI tệp `.rs` dưới `src/` (tệp mới cũng bị quét), bỏ tệp chỉ có test (`tests.rs`, `*_tests.rs`) và
     /// module test cuối tệp.
@@ -1505,10 +1516,8 @@ mod tests {
             found,
             [
                 "gpu/context.rs::submit_frame",
-                "gpu/meshes.rs::submit_release",
-                "gpu/quads.rs::submit_release",
-                "gpu/textures.rs::submit_release",
-                "gpu/textures.rs::wait_idle"
+                "gpu/progress.rs::wait_idle",
+                "gpu/store.rs::submit_release",
             ],
             "queue.submit ngoài Gpu::submit_frame, submit_release và wait_idle"
         );

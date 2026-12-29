@@ -222,7 +222,7 @@ class EndToEnd(unittest.TestCase):
     def test_module_cycle_exit_1(self):
         code, out, err = self.run_tree({"callback.rs": "\nuse crate::app::UiApp;\n"})
         self.assertEqual(code, 1, out + err)
-        self.assertIn("vòng phụ thuộc giữa module app, callback,", out)
+        self.assertIn("vòng phụ thuộc giữa module accessibility, app, callback,", out)
         self.assertIn("callback->app (", out)
         self.assertIn("/callback.rs:2)", out)
 

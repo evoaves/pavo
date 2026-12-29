@@ -5,6 +5,15 @@
 
 pub use pavo_engine::{Diagnostics, Error, FrameOutcome, RetryReason};
 
+/// What a screen reader sees of the window.
+pub mod accessibility {
+    pub use pavo_engine::accessibility::{
+        AccessAction, AccessActionKind, AccessNode, AccessNodeId, AccessRole, AccessTextPosition,
+        AccessTextRun, AccessTextSelection, AccessToggle, AccessTree, MAX_ACCESS_DEPTH,
+        MAX_ACCESS_NODES, MAX_ACCESS_RUN_CHARACTERS, MAX_ACCESS_TEXT_BYTES,
+    };
+}
+
 /// The clipboard of the system.
 pub mod clipboard {
     pub use pavo_engine::clipboard::{ClipboardError, MAX_CLIPBOARD_TEXT_BYTES};
@@ -112,7 +121,7 @@ pub mod scheduler {
 pub mod text {
     pub use pavo_engine::text::{
         FontConfig, FontFamily, FontId, FontStyle, FontWeight, MAX_FONT_DP, Span, TextAlign,
-        TextLayoutError, TextStyle, TextSystem,
+        TextContrast, TextLayoutError, TextStyle, TextSystem,
     };
 }
 

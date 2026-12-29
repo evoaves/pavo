@@ -10,24 +10,22 @@
 //! Một kho nằm trong `Gpu` (`Gpu::create_mesh`), dùng chung ngân sách với texture và khung.
 
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
 use std::task::Waker;
 
 use crate::error::Error;
 use crate::graphics::scene3d::{
     INDEX_BYTES, MeshData, MeshFailure, MeshHandle, MeshStatus, VERTEX_BYTES,
 };
-use crate::resource::ledger::{
-    NoPins, ReserveRequest, ResourceId, ResourceKind, ResourceLedger, Retention,
-};
+use crate::resource::ledger::{NoPins, ReserveRequest, ResourceId, ResourceKind, Retention};
 use crate::resource::table::{ResourceTable, next_renderer_id};
 use crate::resource::{Demand, GpuHealth, ResourceBudget};
 
 use super::admit::Item;
 use super::context::Gpu;
+use super::progress::{lost, make_room_for_upload, wait_idle};
 use super::reclaim::Store;
 use super::scope::{OpErrors, ScopeErrors, with_op_scopes};
-use super::textures::{SubmitMarks, lost, make_room_for_upload, poll_checked, wait_idle};
+use super::store::StoreLedger;
 use super::web;
 
 #[cfg(test)]
@@ -103,15 +101,9 @@ struct MeshEntry {
 /// Kho lưới của một bộ vẽ.
 pub(super) struct MeshStore {
     table: ResourceTable<MeshEntry>,
-    ledger: ResourceLedger,
-    health: Arc<GpuHealth>,
-    /// Đã báo mất device cho sổ.
-    lost_noted: bool,
-    marks: SubmitMarks,
+    store: StoreLedger,
     /// `max_buffer_size` của device.
     max_buffer: u64,
-    /// Bản chép của `ledger.used()`. Mọi hàm đổi sổ kết thúc bằng [`settle`](Self::settle).
-    held: u64,
     /// Lưới chờ trình duyệt trả lời lần tạo của nó. Native: luôn rỗng.
     asked: Vec<(MeshHandle, OpErrors)>,
     /// Đánh thức vòng lặp khi có câu trả lời.
@@ -134,12 +126,8 @@ impl MeshStore {
     pub(super) fn new(device: &wgpu::Device, health: Arc<GpuHealth>) -> Self {
         Self {
             table: ResourceTable::new(next_renderer_id()),
-            ledger: ResourceLedger::new(ResourceBudget::default()),
-            health,
-            lost_noted: false,
-            marks: SubmitMarks::default(),
+            store: StoreLedger::new(health),
             max_buffer: device.limits().max_buffer_size,
-            held: 0,
             asked: Vec::new(),
             waker: Waker::noop().clone(),
         }
@@ -168,21 +156,9 @@ impl MeshStore {
     }
 
     /// Byte GPU: lưới còn sống và lưới đã huỷ mà GPU có thể chưa xong.
-    ///
-    /// Mỗi hình của khung 2D xin chỗ một lần và đọc số này, nên ở đây chỉ đọc một trường, không khoá sổ.
     #[inline]
     pub(super) fn bytes(&self) -> u64 {
-        debug_assert_eq!(
-            self.held,
-            self.ledger.snapshot().used,
-            "quên `settle` sau khi đổi sổ"
-        );
-        self.held
-    }
-
-    /// Sổ vừa đổi: chép lại tổng byte cho [`bytes`](Self::bytes).
-    fn settle(&mut self) {
-        self.held = self.ledger.used();
+        self.store.bytes()
     }
 
     /// Tạo lưới. `budget`: phần ngân sách của bộ vẽ chưa dùng bởi tài nguyên khác. Lỗi CPU (ngân sách, giới hạn buffer,
@@ -198,8 +174,7 @@ impl MeshStore {
         mesh: &MeshData,
     ) -> Result<MeshHandle, Error> {
         self.check_health()?;
-        self.ledger.set_budget(budget);
-        self.ledger.apply_budget();
+        self.store.fit_budget(budget);
         let largest = largest_buffer(mesh);
         if largest > self.max_buffer {
             return Err(Error::Budget(format!(
@@ -208,29 +183,26 @@ impl MeshStore {
             )));
         }
         let bytes = mesh.gpu_bytes();
-        if self.marks.over_cap(bytes) || !self.fits(self.ledger.used(), bytes) {
+        if self.store.marks.over_cap(bytes) || !self.fits(self.store.ledger.used(), bytes) {
             self.poll_progress(device);
             self.check_health()?;
         }
-        let pending = self.ledger.pending_release();
+        let pending = self.store.ledger.pending_release();
         if pending > 0
-            && !self.fits(self.ledger.used(), bytes)
-            && self.fits(self.ledger.used() - pending, bytes)
+            && !self.fits(self.store.ledger.used(), bytes)
+            && self.fits(self.store.ledger.used() - pending, bytes)
         {
-            wait_idle(device, queue, &self.health)?;
+            wait_idle(device, queue, &self.store.health)?;
             self.gpu_idle();
         }
         let made = self.try_create(device, queue, mesh);
-        self.settle();
+        self.store.copy_used();
         made
     }
 
     /// Hỏi GPU mà không chờ, rồi [`drain_progress`](Self::drain_progress). Không còn byte chờ thì không `poll`.
     pub(super) fn poll_progress(&mut self, device: &wgpu::Device) {
-        if !self.health.is_lost() && self.marks.waiting(&self.ledger) {
-            // Lỗi duy nhất đáng kể là mất device; `drain_progress` đọc nó ngay sau đây.
-            let _ = poll_checked(device, &self.health, wgpu::PollType::Poll);
-        }
+        self.store.poll_progress(device);
         self.drain_progress();
     }
 
@@ -242,7 +214,7 @@ impl MeshStore {
     /// `bytes` byte nữa có vừa ngân sách của sổ khi đang dùng `used` không.
     fn fits(&self, used: u64, bytes: u64) -> bool {
         used.checked_add(bytes)
-            .is_some_and(|total| total <= self.ledger.budget().max_gpu_bytes)
+            .is_some_and(|total| total <= self.store.ledger.budget().max_gpu_bytes)
     }
 
     fn try_create(
@@ -261,17 +233,18 @@ impl MeshStore {
         let request = ReserveRequest::new(kind, Retention::Explicit, bytes)
             .with_cpu_scratch(upload_scratch(mesh));
         let grant = self
+            .store
             .ledger
             .try_reserve(request, &NoPins)
             .map_err(|refusal| refusal.to_error(kind, bytes))?;
-        if make_room_for_upload(device, queue, &self.health, &self.marks, bytes)? {
-            let mark = self.marks.issue();
-            self.marks.finish(mark, &mut self.ledger);
+        if make_room_for_upload(device, queue, &self.store.health, &self.store.marks, bytes)? {
+            let mark = self.store.marks.issue();
+            self.store.marks.finish(mark, &mut self.store.ledger);
         }
         let (gpu, errors) =
             with_op_scopes(device, &self.waker, || GpuMesh::make(device, queue, mesh));
         let held = grant.object_created();
-        self.marks.add_upload(bytes);
+        self.store.marks.add_upload(bytes);
         let status = match &errors {
             OpErrors::Known(errors) => status_of(errors),
             OpErrors::Waiting(_) => MeshStatus::Pending,
@@ -289,7 +262,7 @@ impl MeshStore {
 
     /// Trạng thái của `mesh`; mất device ⇒ `Error::DeviceLost`, kể cả với tay cầm chết (như texture).
     pub(super) fn status(&self, mesh: MeshHandle) -> Result<MeshStatus, Error> {
-        if let Some(message) = self.health.lost_message() {
+        if let Some(message) = self.store.health.lost_message() {
             return Err(lost(&message));
         }
         Ok(self.table.get(mesh.raw())?.status)
@@ -298,7 +271,7 @@ impl MeshStore {
     /// Buffer của `mesh` nếu vẽ được: tay cầm sống, của kho này, GPU không từ chối, device còn.
     /// Lưới `Pending` vẫn vẽ được.
     pub(super) fn drawable(&self, mesh: MeshHandle) -> Option<&GpuMesh> {
-        if self.health.is_lost() {
+        if self.store.health.is_lost() {
             return None;
         }
         let entry = self.table.get(mesh.raw()).ok()?;
@@ -312,86 +285,80 @@ impl MeshStore {
     /// ngay nếu device đã mất.
     pub(super) fn destroy(&mut self, mesh: MeshHandle) -> Result<(), Error> {
         let id = self.table.get(mesh.raw())?.id;
-        let ticket = self.ledger.begin_release(id, self.marks.next())?;
+        let ticket = self
+            .store
+            .ledger
+            .begin_release(id, self.store.marks.next())?;
         drop(self.table.remove(mesh.raw())?);
         self.asked.retain(|(asked, _)| *asked != mesh);
-        self.ledger
+        self.store
+            .ledger
             .confirm_released(ticket)
             .map_err(|rejected| rejected.error)?;
-        if self.health.is_lost() {
+        if self.store.health.is_lost() {
             self.note_lost();
-            self.ledger.maintain();
+            self.store.ledger.maintain();
         }
-        self.settle();
+        self.store.copy_used();
         Ok(())
     }
 
-    /// Khung vừa được submit: cấp mốc, và nếu còn byte chờ thì để GPU báo mốc khi xong.
+    /// Khung vừa được submit (xem [`StoreLedger::note_submit`]).
     pub(super) fn note_submit(&mut self, queue: &wgpu::Queue) {
-        let mark = self.marks.issue();
-        if self.health.is_lost() || !self.marks.waiting(&self.ledger) {
-            return;
-        }
-        let cell = self.marks.cell();
-        queue.on_submitted_work_done(move || {
-            cell.fetch_max(mark, Ordering::Release);
-        });
+        self.store.note_submit(queue);
     }
 
     /// Byte của lưới đã huỷ mà GPU có thể chưa xong.
     pub(super) fn pending_release(&self) -> u64 {
-        self.ledger.pending_release()
+        self.store.pending_release()
     }
 
-    /// Khung bị bỏ trước submit vì ngân sách: còn byte chờ thì gửi một submit rỗng để chúng có mốc, rồi rút tiến độ. Không
-    /// chờ, không `poll` (như `TextureStore::submit_release`).
+    /// Khung bị bỏ trước submit vì ngân sách (xem [`StoreLedger::submit_release`]): rút tiến độ ngay.
     pub(super) fn submit_release(&mut self, queue: &wgpu::Queue) {
-        if self.health.is_lost() || self.pending_release() == 0 {
-            return;
+        if self.store.submit_release(queue) {
+            self.drain_progress();
         }
-        queue.submit([]);
-        self.note_submit(queue);
-        self.drain_progress();
     }
 
     /// Trả về sổ mọi byte mà GPU đã báo xong. Không gọi wgpu.
     pub(super) fn drain_progress(&mut self) {
-        if self.health.is_lost() {
+        if self.store.health.is_lost() {
             self.note_lost();
         } else {
-            self.marks.drain(&mut self.ledger);
+            self.store.marks.drain(&mut self.store.ledger);
             // Rút tiến độ chỉ trả byte: sổ rỗng thì vẫn rỗng, và khung không có lưới khỏi khoá sổ thêm lần nữa.
-            if self.held > 0 {
-                self.settle();
+            if self.store.held > 0 {
+                self.store.copy_used();
             }
         }
     }
 
     /// Bộ vẽ vừa submit rồi chờ GPU xong: mọi việc trước lần submit đó đã xong.
     pub(super) fn gpu_idle(&mut self) {
-        let mark = self.marks.issue();
-        self.marks.finish(mark, &mut self.ledger);
-        self.settle();
+        let mark = self.store.marks.issue();
+        self.store.marks.finish(mark, &mut self.store.ledger);
+        self.store.copy_used();
     }
 
+    /// Như [`StoreLedger::check_health`], kèm phần của [`note_lost`](Self::note_lost).
     fn check_health(&mut self) -> Result<(), Error> {
-        match self.health.lost_message() {
-            None => Ok(()),
-            Some(message) => {
-                self.note_lost();
-                Err(lost(&message))
-            }
-        }
+        let noted = self.store.lost_noted;
+        let checked = self.store.check_health();
+        self.forget_asked(noted);
+        checked
     }
 
     fn note_lost(&mut self) {
-        if !self.lost_noted {
-            self.lost_noted = true;
-            self.marks.device_lost();
-            self.ledger.device_lost();
-            // `status` báo mất device, không đọc trạng thái của lưới nữa.
+        let noted = self.store.lost_noted;
+        self.store.note_lost();
+        self.forget_asked(noted);
+    }
+
+    /// Lần đầu ghi nhận mất device (`noted`: đã ghi nhận trước đó chưa): `status` báo mất device, không đọc trạng thái của lưới
+    /// nữa, nên bỏ các lưới còn chờ trả lời.
+    fn forget_asked(&mut self, noted: bool) {
+        if self.store.lost_noted && !noted {
             self.asked.clear();
-            self.settle();
         }
     }
 }

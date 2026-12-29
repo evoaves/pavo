@@ -21,6 +21,21 @@ test = true
 name = "cube"
 test = true
 
+# Icon khay hệ thống (ADR 0024). Cần crate riêng của hệ điều hành mà đa số ứng dụng không dùng, nên tắt mặc định.
+[features]
+tray = ["dep:windows-sys", "dep:zbus"]
+# Hộp thoại chọn tệp và thư mục của hệ điều hành (ADR 0026). Tắt mặc định: ứng dụng không dùng thì không kéo `rfd`.
+file-dialog = ["dep:rfd"]
+
+[[example]]
+name = "tray"
+required-features = ["tray"]
+
+# Ví dụ kiểm tay (`docs/CHECK-DESKTOP.md`).
+[[example]]
+name = "desktop_check"
+required-features = ["file-dialog"]
+
 [dependencies]
 cosmic-text = "0.19"
 # Trực tiếp chỉ để `match` kiểu thật trên `swash::scale::Source` (cosmic-text không re-export); cùng bản 0.2.x mà cosmic-text kéo.
@@ -47,6 +62,45 @@ gltf = { version = "1.4.1", default-features = false }
 # Clipboard văn bản (ADR 0016 QĐ-9, phương án A). Tắt `image-data` (kéo `image`); KHÔNG bật `wayland-data-control`.
 # Trên Windows kéo `clipboard-win` và `error-code` (BSL-1.0): ngoại lệ theo tên crate trong `deny.toml`.
 arboard = { version = "3.7", default-features = false }
+# Chỉ khi bật `file-dialog`. Kiểu của nó không lộ ra API công khai (`tools/check_boundaries.py` kiểm). Hai feature chỉ có tác dụng
+# trên Linux: portal của desktop, và gắn cửa sổ cha trên Wayland.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
+
+# Ảnh trên clipboard của Windows (ADR 0026). `arboard` ở trên đã kéo crate này; khai trực tiếp để gọi các hàm an toàn của nó.
+[target.'cfg(windows)'.dependencies]
+clipboard-win = "5.5"
+# Hỏi số bản dựng bằng hàm WinRT an toàn (ADR 0025 QĐ-5). Phải là bản mà wgpu đã kéo, để `Cargo.lock` không có hai bản.
+windows = { version = "0.62", default-features = false, features = ["System_Profile"] }
+# Khay trên Windows (cờ `tray`): chỉ là khai báo hàm Win32, dùng trong `platform/tray/windows/win32.rs` (ADR 0024 QĐ-1). Giữ 0.61: cùng bản
+# mà `arboard` đã kéo, nên không thêm crate nào.
+windows-sys = { version = "0.61", optional = true, features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+# Cầu nối với trình đọc màn hình qua UI Automation (ADR 0021 QĐ-1, QĐ-2). Kéo thêm đúng `accesskit_consumer` và `uuid`.
+# Kiểu của chúng không lộ ra API công khai, và chỉ `platform/` được dùng (`tools/check_boundaries.py` kiểm). Cả ba crate
+# `accesskit*` có phần lấy từ Chromium: ghi công ở `THIRD_PARTY_NOTICES.md`.
+accesskit = "0.25.2"
+accesskit_windows = "0.35.3"
+
+[target.'cfg(windows)'.dev-dependencies]
+# Đếm handle GDI và USER của tiến trình (`GetGuiResources`).
+windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
+# Đọc lại cây như trình đọc thấy, trong test của `platform/accessibility`; đã có sẵn trong khoá qua `accesskit_windows`.
+accesskit_consumer = "0.39.3"
+
+# Khay trên Linux (cờ `tray`): `platform/tray/linux.rs` tự viết giao thức khay và menu trên D-Bus (ADR 0024 QĐ-2).
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"], optional = true }
+
+# Khay giả trên D-Bus của `tests/tray_dbus.rs`; cùng bản với khay thật. Dev-dependency không theo cờ được, nên test engine trên Linux luôn
+# biên dịch nó; ứng dụng dùng engine thì không.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 # Chỉ Android: winit bắt chọn một loại Activity, thiếu thì `android-activity` dừng bằng `compile_error!`.
 # NativeActivity không cần Java hay Kotlin. Cargo gộp feature này với khai báo `winit` ở trên.

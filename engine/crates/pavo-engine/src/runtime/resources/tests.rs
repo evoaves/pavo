@@ -5,7 +5,7 @@ use super::{LostGpu, ResourceService, TextureTurns, texture_turn};
 use crate::error::Error;
 use crate::geometry::Color;
 use crate::graphics::image::DecodedImage;
-use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle};
+use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::tests::{cube, handle};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
 use crate::graphics::texture::{TextureHandle, TextureInfo, TextureOp, TextureStatus, Textures};
@@ -60,6 +60,7 @@ pub(crate) fn pixel() -> DecodedImage {
 fn context_without_renderer_refuses_every_resource_call() {
     let (img, texture) = (pixel(), foreign_handle());
     let (data, mesh) = (cube(1.0), handle(0));
+    let group = QuadGroupHandle::from_raw(mesh.raw());
     with_context(None, |ctx| {
         let results = [
             ctx.create_texture(&img).map(drop),
@@ -74,6 +75,7 @@ fn context_without_renderer_refuses_every_resource_call() {
             ctx.create_mesh(&data).map(drop),
             ctx.destroy_mesh(mesh),
             ctx.mesh_status(mesh).map(drop),
+            ctx.quad_group_status(group).map(drop),
         ];
         for (i, result) in results.into_iter().enumerate() {
             assert!(matches!(result, Err(Error::Device(_))), "{i}: {result:?}");
@@ -135,6 +137,7 @@ fn context_keeps_its_auto_traits() {
 fn a_lost_gpu_answers_like_a_lost_device() {
     let (img, texture) = (pixel(), foreign_handle());
     let (data, mesh) = (cube(1.0), handle(0));
+    let group = QuadGroupHandle::from_raw(mesh.raw());
     let mut lost = LostGpu {
         reason: "gone".into(),
     };
@@ -150,6 +153,7 @@ fn a_lost_gpu_answers_like_a_lost_device() {
             ctx.texture_status(texture).map(drop),
             ctx.create_mesh(&data).map(drop),
             ctx.mesh_status(mesh).map(drop),
+            ctx.quad_group_status(group).map(drop),
         ];
         for (i, result) in results.into_iter().enumerate() {
             assert_eq!(result, Err(Error::DeviceLost("gone".into())), "{i}");
@@ -251,6 +255,10 @@ impl ResourceService for CpuTextures {
     }
 
     fn destroy_quads(&mut self, _: QuadGroupHandle) -> Result<(), Error> {
+        unimplemented!()
+    }
+
+    fn quad_group_status(&self, _: QuadGroupHandle) -> Result<QuadGroupStatus, Error> {
         unimplemented!()
     }
 

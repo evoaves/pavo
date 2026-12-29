@@ -115,6 +115,21 @@ impl<Msg> Slider<Msg> {
         }
     }
 
+    /// Giá trị chọn được gần `value` nhất.
+    pub(crate) fn pick(&self, value: f64) -> f64 {
+        let length = self.max - self.min;
+        if length > 0.0 && self.grid().is_some() {
+            self.at((value - self.min) / length)
+        } else {
+            value.clamp(self.min, self.max)
+        }
+    }
+
+    /// Quãng mà một phím mũi tên đi, khi không ở sát một đầu.
+    pub(crate) fn arrow(&self) -> f64 {
+        self.grid().unwrap_or((self.max - self.min) * 0.01)
+    }
+
     /// Nấc thứ `n`, kẹp vào khoảng. Sát `max` thì là đúng `max`, để mười bước 0,1 tới 1,0 chứ không phải 0,999….
     fn notch(&self, n: f64, step: f64) -> f64 {
         let value = self.min + n.max(0.0) * step;

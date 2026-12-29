@@ -5,6 +5,7 @@
 //!   `unpremultiply`: pass cuối chia alpha cho bề mặt `PostMultiplied`.
 //! - `release`: thả device của một GPU đã mất mà không làm sập hay treo tiến trình.
 //! - `backend`: backend đồ hoạ xin của wgpu (`WGPU_BACKEND`).
+//! - `see_through`: bề mặt của cửa sổ có vật liệu nền (ADR 0025), và ba lần thử mở bộ vẽ cho nó.
 //! - `scope`: error scope đồng bộ (hết bộ nhớ, validation) quanh một khung.
 //! - `pipeline`, `batch`, `instance`, `target`, `clip`: pipeline dùng chung, gộp lượt vẽ, mã hoá instance, kích thước đích, vùng clip (scissor).
 //!   Clip bo góc: `clip::rounded` là số học, luật bỏ hình thừa và bản ghi; `clip::pipelines` là biến thể có
@@ -27,6 +28,8 @@
 //! - `text_render`, `timer`: atlas glyph, đo thời gian GPU đồng bộ (benchmark offscreen); `frame_timer`: vòng
 //!   timestamp không chặn của profiler (ADR 0017 QĐ-15).
 //! - `textures`: kho texture của ứng dụng (ADR 0013), byte qua sổ của chính kho.
+//! - `store`: sổ byte, mốc submit và ghi nhận mất device chung của các kho; `progress`: mốc submit, trần upload chờ và các lần `poll` hay chờ GPU có hạn mà các kho dùng chung; `fault`: chỗ tiêm lỗi
+//!   GPU của test trong các đường đó (ngoài test là hàm rỗng).
 //! - `meshes` (ADR 0020): kho lưới 3D của ứng dụng, byte qua sổ của chính kho;
 //!   `scene3d`: pass 3D có depth, vẽ các lưới đó vào target tạm (`scene3d.wgsl`).
 //! - `quads` (ADR 0023): kho nhóm tứ giác của ứng dụng và pipeline của chúng (`quads.wgsl`, `quads_edges.wgsl`); lệnh vẽ ở `draw/quads.rs`.
@@ -37,6 +40,7 @@
 //! - `partial`: lượt vẽ của đường P (chỉ vùng hỏng của `R`: xoá rồi vẽ lại các lượt cắt vùng, `clear.wgsl`).
 //! - `scene_output`: đưa `R` lên đích của khung (chép, hoặc blit `scene_blit.wgsl`) và đường cửa sổ có `R`, sau cờ
 //!   nội bộ; `window_scene_tests` (chỉ test): ảnh của nó so từng byte với vẽ thẳng.
+//! - `present_damage`: vùng đổi báo cho trình ghép khi trình khung cửa sổ.
 //! - `plan`, `targets`: kế hoạch khung kiểm trên CPU trước khi encode (`FramePlan`, luật K1–K13) và
 //!   pool target (`TargetPool`: texture viewport, attachment nhiều mẫu, pipeline ghép) dựng trên sổ thuần CPU `targets::book`.
 //! - `samples`: chọn số mẫu của khung theo ngân sách (nhánh N1–N4, thuần CPU) và thời gian chờ sau khi cấp
@@ -46,7 +50,7 @@
 //!   test): cây target hậu tố của kế hoạch so với mô hình CPU độc lập và số đo lượt biên.
 //! - `retry` (thuần CPU, chưa nối vào khung): lịch thử lại chất lượng của lớp bị lùi hay hạ (bảng R-L);
 //!   `retry::book`: lịch theo từng phần tử (bảng R-E).
-//! - `effect_budget` (thuần CPU, chưa nối vào khung): ngân sách hiệu dụng của target hiệu ứng sau OOM thật
+//! - `effect_budget` (chỉ test, chưa nối vào khung): ngân sách hiệu dụng của target hiệu ứng sau OOM thật
 //!   (`B_eff`, ADR 0019 8.2).
 //! - `web`: hai luật mà các kho theo khi chạy trên WebGPU của trình duyệt (không chờ GPU, huỷ đối tượng ngay).
 //! - `lock`: khoá toàn cục tuần tự hoá vòng đời device (offscreen và test đơn vị tạo device).
@@ -86,10 +90,12 @@ mod context;
 pub(crate) mod damage_tests;
 mod draw;
 mod effect_bounds;
+#[cfg(test)]
 mod effect_budget;
 mod effect_draw;
 mod effect_passes;
 mod effect_plan;
+mod fault;
 #[cfg(test)]
 mod format_tests;
 mod frame;
@@ -122,6 +128,8 @@ mod pipeline_tests;
 mod plan;
 #[cfg(test)]
 pub(crate) mod pool_harness;
+mod present_damage;
+mod progress;
 mod quads;
 mod reclaim;
 mod recovery;
@@ -133,12 +141,14 @@ mod scene3d;
 mod scene_output;
 mod scene_reads;
 mod scope;
+mod see_through;
 mod service;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod service_tests;
 mod shadow;
 #[cfg(test)]
 mod srgb_probe_tests;
+mod store;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod submit_index_tests;
 mod surface;
@@ -174,6 +184,8 @@ pub(crate) use draw::{
 };
 #[cfg(test)]
 pub(crate) use effect_draw::hooks as effect_hooks;
+#[cfg(test)]
+pub(crate) use fault::{Fault, Point as FaultPoint, arm as arm_fault};
 pub(crate) use frame::{drawn_outcome, offscreen_result};
 #[cfg(test)]
 pub(crate) use frame::{
@@ -184,7 +196,9 @@ pub(crate) use layer_decide::Row as LayerRow;
 pub(crate) use lock::lock_gpu;
 #[cfg(test)]
 #[cfg_attr(target_arch = "wasm32", allow(unused_imports))]
-pub(crate) use lock::{set_destroy_hook, set_lock_hook, test_gpu, test_watchdog};
+pub(crate) use lock::{
+    recv_behind_the_gpu_lock, set_destroy_hook, set_lock_hook, test_gpu, test_watchdog,
+};
 #[cfg(test)]
 pub(crate) use paint::PaintFallback;
 #[cfg(test)]
@@ -196,6 +210,8 @@ pub(crate) use path::{
 };
 #[cfg(test)]
 pub(crate) use plan::{FramePlan, PassWork, TargetRef};
+#[cfg(test)]
+pub(crate) use progress::MAX_PENDING_UPLOAD_BYTES;
 #[cfg(test)]
 pub(crate) use scene_reads::tests::{panel, plain_layer};
 // Chỉ test của `platform` dùng hai tên này (logic phục hồi nằm trong `Renderer`).
@@ -218,11 +234,17 @@ pub(crate) use retained::{
     set_reserve_first,
 };
 pub(crate) use scene_reads::scene_readers;
+#[cfg(test)]
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) use see_through::OPAQUE_SURFACES;
+pub(crate) use see_through::log_material;
 // Mô hình CPU của bóng: test ngẫu nhiên GPU của `offscreen` dùng làm tham chiếu (số đoạn lớn).
 #[cfg(test)]
 pub(crate) use shadow::model as shadow_model;
 #[cfg(test)]
-pub(crate) use srgb_probe_tests::{adapter_errors, measure_errors, measure_exact_blend};
+pub(crate) use srgb_probe_tests::{
+    adapter_errors, measure_errors, measure_exact_blend, off_the_tie,
+};
 pub(crate) use surface::{Card, CreateError, Renderer, check_card};
 pub(crate) use target::checked_target_size;
 #[cfg(test)]
@@ -246,5 +268,18 @@ pub(crate) fn non_test_lines(source: &str) -> Vec<&str> {
         .unwrap_or(lines.len());
     lines[..end].to_vec()
 }
+
+/// Phần mã không test của vòng lặp cửa sổ (`platform`), ghép theo thứ tự cố định để test quét nguồn cắt được từng hàm.
 #[cfg(test)]
-pub(crate) use textures::{Fault, FaultPoint, MAX_PENDING_UPLOAD_BYTES, arm_fault};
+pub(crate) fn window_loop_lines() -> Vec<&'static str> {
+    [
+        include_str!("../platform/dispatch.rs"),
+        include_str!("../platform/runner.rs"),
+        include_str!("../platform/host.rs"),
+        include_str!("../platform/mod.rs"),
+        include_str!("../platform/events.rs"),
+    ]
+    .into_iter()
+    .flat_map(non_test_lines)
+    .collect()
+}

@@ -5,12 +5,13 @@
 //!
 //! # Trạng thái
 //!
-//! Phiên bản 1.0.0. Từ 1.0 API theo Semantic Versioning; chưa phát hành lên crates.io (`publish = false`).
+//! Phiên bản 1.1.0. Từ 1.0 API theo Semantic Versioning; chưa phát hành lên crates.io (`publish = false`).
 //! Giới hạn đã biết và mức đã kiểm: `docs/RELEASE_NOTES.md`.
 //!
 //! # Bản đồ module
 //!
-//! - [`platform`]: cửa sổ và vòng lặp sự kiện (`App`, `Context`, `PlatformEvent`, `platform::run`).
+//! - [`platform`]: cửa sổ và vòng lặp sự kiện (`App`, `Context`, `PlatformEvent`, `platform::run`); icon khay ở
+//!   `platform::tray` (cờ `tray`).
 //! - [`headless`]: chạy cùng một `App` không cửa sổ, có thể bằng thời gian ảo.
 //! - [`offscreen`]: vẽ display list ra ảnh RGBA (`OffscreenRenderer`, `Image`).
 //! - [`display_list`]: dữ liệu mô tả những gì cần vẽ (rect, chữ, viewport, clip).
@@ -27,8 +28,10 @@
 //! - [`time`]: đồng hồ của vòng lặp và kiểu [`time::Instant`] dùng chung cho mọi host (native là
 //!   `std::time::Instant`, wasm32 là `web_time::Instant`; ADR 0018 QĐ-2).
 //! - [`input`]: kiểu input thô (phím, chuột, cuộn).
-//! - [`clipboard`]: lỗi và giới hạn của clipboard văn bản (`Context::set_clipboard_text`,
-//!   `Context::request_clipboard_text`).
+//! - [`accessibility`]: cây trợ năng cho trình đọc màn hình (`AccessTree`, `Context::set_accessibility_tree`; ADR 0021).
+//! - [`clipboard`]: lỗi và giới hạn của clipboard (`Context::set_clipboard_text`, `Context::request_clipboard_text`,
+//!   `Context::request_clipboard_files`, `Context::request_clipboard_image`).
+//! - `file_dialog` (Cargo feature `file-dialog`): hộp thoại chọn tệp của hệ điều hành (`Context::open_file_dialog`).
 //! - [`Error`]: lỗi chung của engine.
 //!
 //! # Bắt đầu nhanh
@@ -147,6 +150,11 @@
 //! - `runtime_animation.rs`: ô vuông chạy ngang trong 3 giây ở chế độ `OnDemand`, hết thời lượng thì
 //!   dừng hẹn khung (`cargo run -p pavo-engine --example runtime_animation`; cần màn hình).
 
+// `unsafe` (ADR 0024 QĐ-3): chỉ bản Windows bật cờ `tray` ở mức `deny` của workspace, để một module được nới; mọi bản khác
+// cấm tuyệt đối. `tools/check_boundaries.py` so nguyên văn dòng này.
+#![cfg_attr(not(all(windows, feature = "tray")), forbid(unsafe_code))]
+
+pub mod accessibility;
 mod damage;
 pub mod display_list;
 pub mod error;
@@ -160,6 +168,8 @@ pub mod offscreen;
 pub mod platform;
 pub mod profile;
 mod runtime;
+#[cfg(feature = "file-dialog")]
+pub use runtime::file_dialog;
 pub use runtime::{clipboard, input, scheduler};
 pub mod time;
 

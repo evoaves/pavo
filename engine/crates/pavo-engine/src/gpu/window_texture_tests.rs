@@ -7,11 +7,12 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
 use super::context::Gpu;
+use super::progress::SubmitMarks;
 use super::surface::{
     WindowGpu, acquire_within_budget, hard_failures_stalled, next_hard_failures, window_gpu,
 };
-use super::textures::{Fault, FaultPoint, SubmitMarks, arm_fault};
 use super::unpremultiply::{FORMAT, frame as post_frame, rgba_bytes, surface_stand_in};
+use super::{Fault, FaultPoint, arm_fault};
 use crate::display_list::DisplayList;
 use crate::error::Error;
 use crate::geometry::Color;
@@ -32,7 +33,7 @@ use crate::time::Instant;
 const SIZE: (u32, u32) = (16, 16);
 
 /// Bộ vẽ của cửa sổ trên adapter phần mềm; `None` (in `SKIPPED`) nếu máy không có, trừ khi `PAVO_REQUIRE_GPU`.
-pub(super) fn window() -> Option<Gpu> {
+pub(super) fn window() -> Option<Box<Gpu>> {
     window_for(wgpu::CompositeAlphaMode::Opaque).map(|window| window.gpu)
 }
 
@@ -961,7 +962,7 @@ fn window_uploads_without_a_destroy_never_wait() {
     let img = image(1024, [1, 2, 3, 255]);
     let texture = gpu.create_texture(&img).expect("accepted");
     let one = gpu.textures.upload_pending();
-    let writes = 2 * super::textures::MAX_PENDING_UPLOAD_BYTES / one + 1;
+    let writes = 2 * super::progress::MAX_PENDING_UPLOAD_BYTES / one + 1;
     for write in 0..writes {
         frame(&mut gpu);
         gpu_done(&gpu);
@@ -971,7 +972,7 @@ fn window_uploads_without_a_destroy_never_wait() {
         assert!(uploads <= 2 * one && waits == 0, "write {write}: {uploads}");
     }
     // Khung không rút tiến độ (GPU xong, chưa có lần thử mới) thì chính lần ghi rút: vẫn không chờ.
-    let fill = super::textures::MAX_PENDING_UPLOAD_BYTES / one;
+    let fill = super::progress::MAX_PENDING_UPLOAD_BYTES / one;
     for _ in 1..fill {
         gpu.update_texture(texture, (0, 0), &img).expect("accepted");
         let _ = gpu.open_texture_attempt();

@@ -1,5 +1,5 @@
 //! The examples work: their widgets change the state and the picture. What is in their `main` (title, shortcuts, close)
-//! needs the private runner of `Application`, so `src/app/tests.rs` tests it.
+//! needs the private runner of `Application`, so `src/app/tests/` tests it.
 
 use std::time::Duration;
 
@@ -280,7 +280,8 @@ fn the_settings_are_changed_one_by_one_and_together() {
     assert_eq!(ui.app().on, [false; 3]);
 }
 
-/// The host of the harness has no renderer, so it refuses every texture. `src/app/tests.rs` shows the picture with one.
+/// The host of the harness has no renderer, so it refuses every texture. `src/app/tests/engine.rs` shows the picture
+/// with one.
 #[test]
 fn the_settings_keep_the_place_of_a_picture_that_cannot_be_created() {
     use settings::{Msg, Picture, Settings};

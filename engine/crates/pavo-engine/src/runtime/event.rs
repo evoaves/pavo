@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::accessibility::{AccessAction, AccessNodeId};
 use crate::error::Error;
 use crate::geometry::{EdgeInsets, Point, Size};
 use crate::graphics::image::DecodedImage;
@@ -10,12 +11,14 @@ use crate::graphics::texture::{TextureHandle, TextureStatus};
 use crate::memory::MemoryPressure;
 use crate::runtime::clipboard::ClipboardError;
 use crate::runtime::context::Context;
+#[cfg(feature = "file-dialog")]
+use crate::runtime::file_dialog::FileDialogError;
 use crate::runtime::frame::FrameOutcome;
 use crate::runtime::input::{
     ButtonState, Key, Modifiers, PhysicalKey, PinchPhase, PointerButton, ScrollDelta,
 };
 use crate::runtime::scheduler::TimerId;
-use crate::runtime::window::{SystemTheme, WindowFrame};
+use crate::runtime::window::{SystemTheme, WindowFrame, WindowMaterial};
 
 /// `true` nếu `cursor` là `None` hoặc khoảng byte hợp lệ trong `text` (đầu ≤ cuối ≤ độ dài, cả hai
 /// ở ranh giới ký tự): điều kiện hợp đồng của [`PlatformEvent::ImePreedit`].
@@ -56,6 +59,29 @@ fn app_id_is_valid(id: &str) -> bool {
     id.len() <= APP_ID_MAX && id.split('.').all(part)
 }
 
+/// Vì sao `icon` không dùng làm biểu tượng được; `None` nếu được. Dùng chung cho cửa sổ và icon khay.
+pub(crate) fn icon_problem(icon: &DecodedImage) -> Option<String> {
+    (icon.width() != icon.height() || !ICON_EDGE.contains(&icon.width())).then(|| {
+        format!(
+            "icon must be square, {} to {} pixels on each side (got {}x{})",
+            ICON_EDGE.start(),
+            ICON_EDGE.end(),
+            icon.width(),
+            icon.height()
+        )
+    })
+}
+
+/// Vì sao `id` không dùng làm mã ứng dụng được; `None` nếu được.
+pub(crate) fn app_id_problem(id: &str) -> Option<String> {
+    (!app_id_is_valid(id)).then(|| {
+        format!(
+            "invalid app id {id:?}: use dot-separated parts of ASCII letters, digits, '-' and '_', none starting with a \
+             digit, at most {APP_ID_MAX} bytes"
+        )
+    })
+}
+
 /// Cấu hình cửa sổ.
 ///
 /// `#[non_exhaustive]`: bên ngoài crate không dựng bằng struct literal (kể cả `..mặc định`); dùng
@@ -89,6 +115,8 @@ pub struct WindowConfig {
     pub pinch: bool,
     /// Application id on Linux. Default `None`. See [`WindowConfig::with_app_id`].
     pub app_id: Option<String>,
+    /// Material behind the window. Default `None`. See [`WindowConfig::with_material`].
+    pub material: Option<WindowMaterial>,
     /// Vẽ một phần qua `R`. Cờ nội bộ, mặc định tắt: API công khai chờ số đo (ADR 0017 QĐ-9.2, QĐ-11).
     pub(crate) damage_rendering: bool,
 }
@@ -117,6 +145,7 @@ impl WindowConfig {
             icon: None,
             pinch: false,
             app_id: None,
+            material: None,
             damage_rendering: false,
         }
     }
@@ -294,6 +323,58 @@ impl WindowConfig {
         self
     }
 
+    /// **Experimental.** Asks Windows 11 to draw a material (Mica or Acrylic) behind the window.
+    ///
+    /// The material shows where the frame is transparent, so clear the frame with a colour whose alpha is 0:
+    ///
+    /// ```no_run
+    /// use pavo_engine::geometry::{Color, Size};
+    /// use pavo_engine::platform::{self, App, Context, PlatformEvent, WindowConfig, WindowMaterial};
+    ///
+    /// struct Hello;
+    ///
+    /// impl App for Hello {
+    ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
+    ///         if event == PlatformEvent::RedrawRequested {
+    ///             // Light grey where there is no material; alpha 0 lets the material through.
+    ///             ctx.clear(Color::new(0.95, 0.95, 0.95, 0.0));
+    ///         }
+    ///     }
+    /// }
+    ///
+    /// # fn main() -> Result<(), pavo_engine::Error> {
+    /// let config = WindowConfig::new("Hello", Size::new(800.0, 600.0));
+    /// assert_eq!(config.material, None);
+    /// platform::run(config.with_material(WindowMaterial::Mica), Hello)
+    /// # }
+    /// ```
+    ///
+    /// **Where there is no material** (other systems, Windows before 11 22H2, a graphics driver without see-through windows) this
+    /// is not an error: the engine draws the clear colour as if its alpha were 1. Choose its red, green and blue as the plain
+    /// background of the window, and do not leave them at 0, which is black. Without
+    /// [`Context::clear`](crate::platform::Context::clear) the frame is opaque black and hides the material. Off Windows the
+    /// option does nothing else; headless and offscreen rendering do not have it.
+    ///
+    /// [`Context::window_material`](crate::platform::Context::window_material) tells whether the material can show.
+    ///
+    /// - Windows itself shows a plain colour instead while the window is inactive, in battery saver, or when the user turned
+    ///   transparency effects off.
+    /// - The material follows the light or dark mode of the system. Use it only if the application follows that mode too
+    ///   ([`Context::system_theme`](crate::platform::Context::system_theme)); a dark application on a light system would put
+    ///   light text on a light material.
+    /// - Windows blends the frame with the material, so half-transparent shapes and the edges of text look different there
+    ///   than on an opaque card: light text is thinner on dark Mica, dark text is heavier on light Mica.
+    /// - A frame that is not cleared with an opaque colour needs one more image of the size of the window and one more pass over
+    ///   it. An opaque frame costs the same as without a material, except on a few old cards, where it needs them too.
+    /// - The material cannot be changed while the window is open.
+    ///
+    /// Tried on one computer with an NVIDIA card. Not yet tried on Intel or AMD cards, nor on an HDR display.
+    #[must_use]
+    pub const fn with_material(mut self, material: WindowMaterial) -> Self {
+        self.material = Some(material);
+        self
+    }
+
     /// Lỗi nếu cấu hình có giá trị mà cửa sổ không dùng được. Gọi trước khi tạo vòng lặp sự kiện, trên mọi nền tảng.
     pub(crate) fn check(&self) -> Result<(), Error> {
         for (what, size) in [
@@ -310,24 +391,11 @@ impl WindowConfig {
                 )));
             }
         }
-        if let Some(icon) = &self.icon
-            && (icon.width() != icon.height() || !ICON_EDGE.contains(&icon.width()))
-        {
-            return Err(Error::InvalidSize(format!(
-                "window icon must be square, {} to {} pixels on each side (got {}x{})",
-                ICON_EDGE.start(),
-                ICON_EDGE.end(),
-                icon.width(),
-                icon.height()
-            )));
+        if let Some(problem) = self.icon.as_ref().and_then(icon_problem) {
+            return Err(Error::InvalidSize(format!("window {problem}")));
         }
-        if let Some(id) = &self.app_id
-            && !app_id_is_valid(id)
-        {
-            return Err(Error::Window(format!(
-                "invalid app id {id:?}: use dot-separated parts of ASCII letters, digits, '-' and '_', none starting with a \
-                 digit, at most {APP_ID_MAX} bytes"
-            )));
+        if let Some(problem) = self.app_id.as_deref().and_then(app_id_problem) {
+            return Err(Error::Window(problem));
         }
         Ok(())
     }
@@ -866,6 +934,15 @@ pub enum PlatformEvent {
     /// there are none. A path may no longer exist, and on Linux the list can be incomplete without an error (see the request).
     /// Sent by the engine only, so headless scripts cannot contain it. `Debug` prints the paths: do not log the event.
     ClipboardFiles(Result<Vec<PathBuf>, ClipboardError>),
+    /// **Experimental.** Answer to [`Context::request_clipboard_image`]: the image, or why there is none. An image arrives some time
+    /// after the request, a refusal right after it. Pass the image to [`Context::create_texture`] to draw it. Sent by the engine
+    /// only, so headless scripts cannot contain it. `Debug` prints the size of the image, not its pixels.
+    ClipboardImage(Result<DecodedImage, ClipboardError>),
+    /// **Experimental.** The dialog opened with [`Context::open_file_dialog`] has closed, or could not be opened: the
+    /// chosen paths, never empty, or why there are none. See [`Context::open_file_dialog`] for how sure the reason is. Headless
+    /// never sends it, but a script can contain it. `Debug` prints the paths: do not log the event.
+    #[cfg(feature = "file-dialog")]
+    FileDialogClosed(Result<Vec<PathBuf>, FileDialogError>),
     /// Cửa sổ vừa được phóng to (`true`) hoặc thôi phóng to (`false`). **Experimental.**
     ///
     /// Cửa sổ mở ra coi như `false`; sự kiện chỉ phát khi giá trị đổi, ngay trước `Resized` của lần đổi cỡ đó.
@@ -961,6 +1038,34 @@ pub enum PlatformEvent {
     /// bằng chính lỗi này (xem [`HeadlessRunner`](crate::headless::HeadlessRunner), "Mất GPU"). Do engine sở hữu: không đưa được
     /// vào kịch bản headless.
     GpuUnavailable(Error),
+    /// **Experimental.** A screen reader or another assistive program has asked for the content of the window. Answer with
+    /// [`Context::set_accessibility_tree`], and from now on send a new tree whenever the content changes.
+    ///
+    /// Sent once in the life of a window, and only on Windows. The engine owns it: a headless script cannot contain it. A headless
+    /// run sends it when [`HeadlessConfig::with_accessibility`](crate::headless::HeadlessConfig::with_accessibility) is on.
+    AccessibilityRequested,
+    /// **Experimental.** The user has asked for something through the screen reader.
+    ///
+    /// Treat it like the click or the key it stands for. The interface can have changed since the reader saw it, so check again
+    /// that `target` still exists, is enabled, and declares this action. It does not count as a gesture that allows reading the
+    /// clipboard.
+    ///
+    /// The variant is `#[non_exhaustive]`: outside the crate, build it with [`PlatformEvent::accessibility_action`] and end patterns
+    /// with `..`, so that a later field does not break your code.
+    ///
+    /// ```compile_fail,E0639
+    /// use pavo_engine::accessibility::{AccessAction, AccessNodeId};
+    /// use pavo_engine::platform::PlatformEvent;
+    ///
+    /// let _ = PlatformEvent::AccessibilityAction { target: AccessNodeId(1), action: AccessAction::Press };
+    /// ```
+    #[non_exhaustive]
+    AccessibilityAction {
+        /// The node, by the id it has in the tree.
+        target: AccessNodeId,
+        /// What to do with it.
+        action: AccessAction,
+    },
 }
 
 impl PlatformEvent {
@@ -1238,6 +1343,20 @@ impl PlatformEvent {
     #[must_use]
     pub const fn files_dropped(paths: Vec<PathBuf>) -> Self {
         Self::FilesDropped { paths }
+    }
+
+    /// Builds a [`PlatformEvent::AccessibilityAction`] outside the crate, for tests and headless scripts.
+    ///
+    /// ```
+    /// use pavo_engine::accessibility::{AccessAction, AccessNodeId};
+    /// use pavo_engine::platform::PlatformEvent;
+    ///
+    /// let event = PlatformEvent::accessibility_action(AccessNodeId(7), AccessAction::Press);
+    /// assert!(matches!(event, PlatformEvent::AccessibilityAction { target: AccessNodeId(7), .. }));
+    /// ```
+    #[must_use]
+    pub const fn accessibility_action(target: AccessNodeId, action: AccessAction) -> Self {
+        Self::AccessibilityAction { target, action }
     }
 
     /// Đặt `text` của sự kiện [`PlatformEvent::Key`] (văn bản mà lần nhấn sinh ra, xem trường đó)

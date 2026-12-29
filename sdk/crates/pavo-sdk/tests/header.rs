@@ -1,6 +1,6 @@
 //! The example `header`: what the user does in the title bar becomes the right commands for the window. The host of the
 //! test records them, so no window opens; what the system makes of a command is not tested here. The window itself and
-//! `on_close` belong to `Application`: `src/app/tests.rs` tests them with this example.
+//! `on_close` belong to `Application`: `src/app/tests/` tests them with this example.
 
 use std::time::Duration;
 
@@ -8,6 +8,7 @@ use pavo::app::{ButtonState, PlatformEvent, PointerButton, WidgetId, WindowComma
 use pavo::prelude::Size;
 use pavo_ui::app::{UiApp, UiHost};
 use pavo_ui::engine::Error;
+use pavo_ui::engine::accessibility::AccessTree;
 use pavo_ui::engine::display_list::{ClipShape, DisplayList, Primitive};
 use pavo_ui::engine::geometry::{Point, Rect};
 use pavo_ui::engine::input::CursorIcon;
@@ -34,6 +35,12 @@ struct WindowHost {
 }
 
 impl UiHost for WindowHost {
+    fn accessibility_active(&self) -> bool {
+        self.inner.accessibility_active()
+    }
+    fn set_accessibility_tree(&mut self, tree: AccessTree) -> Result<(), Error> {
+        self.inner.set_accessibility_tree(tree)
+    }
     fn measure_text(&mut self, text: &str, style: &TextStyle) -> Size {
         self.inner.measure_text(text, style)
     }

@@ -7,7 +7,7 @@
 use super::super::effect_plan::effect_target;
 use super::*;
 
-/// Kết cục độc lập của test (không dùng `Outcome` của module).
+/// Kết cục của một lớp.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Kind {
     Cull,
@@ -16,7 +16,7 @@ enum Kind {
     Acquire,
 }
 
-/// Cỡ target độc lập của test.
+/// Cỡ target cuối.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Size {
     No,
@@ -120,20 +120,17 @@ fn inputs(c: &Combo, fx: bool) -> Inputs {
     }
 }
 
-fn kind_of(outcome: Outcome) -> Kind {
-    match outcome {
-        Outcome::Cull => Kind::Cull,
-        Outcome::Flatten => Kind::Flatten,
-        Outcome::Fallback => Kind::Fallback,
-        Outcome::Acquire => Kind::Acquire,
-    }
-}
-
-fn size_of(target: TargetSize) -> Size {
-    match target {
-        TargetSize::None => Size::No,
-        TargetSize::V => Size::V,
-        TargetSize::Rebuilt => Size::VPrime,
+/// Các cột kết quả của bảng D-L: kết cục, số lần dựng nội dung (vào target, hoặc vào cha khi làm phẳng hay lùi), cỡ target
+/// cuối.
+fn columns(row: Row) -> (Kind, u8, Size) {
+    match row {
+        Row::L1 | Row::L2 | Row::L3 => (Kind::Cull, 0, Size::No),
+        Row::L4 => (Kind::Flatten, 1, Size::No),
+        Row::L5 | Row::L8 => (Kind::Fallback, 1, Size::No),
+        Row::L6 => (Kind::Cull, 1, Size::No),
+        Row::L7 => (Kind::Acquire, 1, Size::V),
+        Row::L9 => (Kind::Acquire, 2, Size::VPrime),
+        Row::L10 => (Kind::Fallback, 2, Size::No),
     }
 }
 
@@ -463,7 +460,7 @@ fn layer_decision_table_exhaustive() {
         let spec = row(&i);
         assert_eq!(spec.row, hits[0]);
         assert_eq!(
-            (kind_of(spec.outcome), spec.builds, size_of(spec.target)),
+            columns(spec.row),
             procedure(c, false),
             "tổ hợp {c:?}, dòng {:?}",
             spec.row
@@ -490,24 +487,6 @@ fn layer_decision_table_exhaustive() {
         (Row::L10, 80),
     ];
     assert_eq!(per_row.into_iter().collect::<Vec<_>>(), expected);
-    // Mỗi dòng có giai đoạn đúng với cột "Giai đoạn" của D-L.
-    let phases: Vec<Phase> = ROWS.iter().map(|r| r.phase).collect();
-    assert_eq!(
-        phases,
-        [
-            Phase::A,
-            Phase::A,
-            Phase::A,
-            Phase::A,
-            Phase::A,
-            Phase::B,
-            Phase::B,
-            Phase::B,
-            Phase::C,
-            Phase::C
-        ]
-    );
-
     // Phần 2: 100.000 ca hình học, `decide` qua các giai đoạn so với cài đặt thủ tục trên hình học.
     let mut rng = Rng(20_261_220);
     let mut seen = std::collections::BTreeMap::<(Kind, u8), usize>::new();
@@ -586,7 +565,7 @@ fn effect_decision_table_exhaustive() {
         assert_ne!(hits[0], Row::L4, "tổ hợp {c:?}");
         let spec = row(&i);
         assert_eq!(
-            (kind_of(spec.outcome), spec.builds, size_of(spec.target)),
+            columns(spec.row),
             procedure(c, true),
             "tổ hợp {c:?}, dòng {:?}",
             spec.row

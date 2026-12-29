@@ -1,0 +1,230 @@
+//! The default report, which goes to the standard error of a process of its own.
+
+use std::io::Read;
+use std::process::{Child, Command, Stdio};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use pavo_ui::engine::platform::PlatformEvent;
+use pavo_ui::engine::{self, FrameOutcome};
+
+use super::support::{DUPLICATE_K, Stage, form};
+
+/// What a child process may need on a busy machine.
+const CHILD_LIMIT: Duration = Duration::from_secs(60);
+
+/// Reads `pipe` to its end while the process at the other end runs: one that fills a pipe waits for a reader.
+fn read(mut pipe: impl Read + Send + 'static) -> JoinHandle<String> {
+    thread::spawn(move || {
+        let mut bytes = Vec::new();
+        pipe.read_to_end(&mut bytes).expect("a readable pipe");
+        String::from_utf8_lossy(&bytes).into_owned()
+    })
+}
+
+/// A process that runs one test of this binary, where [`in_child`] does the work. Its standard input stays open and
+/// empty until it ended.
+struct TestProcess {
+    child: Child,
+    marker: String,
+    stdout: Option<JoinHandle<String>>,
+    /// None when standard error goes somewhere else.
+    stderr: Option<JoinHandle<String>>,
+}
+
+impl TestProcess {
+    fn start(name: &str, stderr: Stdio) -> Self {
+        let marker = format!("{CHILD}{}", std::process::id());
+        let binary = std::env::current_exe().expect("the path of the test binary");
+        let mut child = Command::new(binary)
+            // The marker is a second filter, which no test matches.
+            .args(["--exact", &format!("app::tests::process::{name}"), &marker])
+            .arg("--nocapture")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(stderr)
+            .spawn()
+            .expect("the test binary starts");
+        Self {
+            stdout: child.stdout.take().map(read),
+            stderr: child.stderr.take().map(read),
+            child,
+            marker,
+        }
+    }
+
+    /// What the process wrote to standard error. An error when it had to be stopped, or when not exactly the one test
+    /// ran, did its work and passed.
+    ///
+    /// The state of the process decides, not the clock: one that ended was in time, even when this thread sees it only
+    /// after `limit`. One that still runs after `limit` is stopped.
+    fn finish(mut self, limit: Duration) -> Result<String, String> {
+        let deadline = Instant::now() + limit;
+        let stopped = loop {
+            // Read before the state, so a process that is stopped was still running after `limit`.
+            let late = Instant::now() >= deadline;
+            let state = self.child.try_wait().expect("the state of the child");
+            if state.is_some() {
+                break false;
+            }
+            if late {
+                self.child.kill().expect("the child can be stopped");
+                break true;
+            }
+            thread::sleep(Duration::from_millis(5));
+        };
+
+        let status = self.child.wait().expect("the end of the child");
+        let [stdout, stderr] = [self.stdout, self.stderr].map(|reader| {
+            reader.map_or_else(String::new, |reader| reader.join().expect("the output"))
+        });
+        let one_test_worked = stdout.lines().any(|line| line == "running 1 test")
+            && stdout.contains("test result: ok. 1 passed; 0 failed;")
+            && stdout.contains(&self.marker);
+        if !stopped && status.success() && one_test_worked {
+            return Ok(stderr);
+        }
+        let end = if stopped { "stopped" } else { "ended" };
+        Err(format!("{end}, {status}\n{stdout}\n{stderr}"))
+    }
+}
+
+/// Runs the test `name` of this module in a [`TestProcess`] that gets as much time as it may need.
+fn run_child(name: &str, stderr: Stdio) -> Result<String, String> {
+    TestProcess::start(name, stderr).finish(CHILD_LIMIT)
+}
+
+/// With the id of the parent, the argument that tells a process that it is a child. Not an environment variable: one
+/// that is set already would turn the tests themselves into children, which check nothing.
+const CHILD: &str = "child-of-process-";
+
+/// Does the work of a child, if this process is one, and confirms it to the parent.
+fn in_child(work: fn()) -> bool {
+    let marker = std::env::args().find(|argument| argument.starts_with(CHILD));
+    if let Some(marker) = &marker {
+        work();
+        println!("{marker}");
+    }
+    marker.is_some()
+}
+
+/// Waits for input, which never comes: a parent that works stops this process. `CHILD_LIMIT` is for one that does not,
+/// so that its test fails instead of running for ever.
+fn wait_for_input() {
+    thread::spawn(|| {
+        thread::sleep(CHILD_LIMIT);
+        std::process::exit(1);
+    });
+    let _ = std::io::stdin().read_line(&mut String::new());
+}
+
+#[test]
+fn a_child_that_does_not_finish_its_work_is_an_error() {
+    if in_child(wait_for_input) {
+        return;
+    }
+    let name = "a_child_that_does_not_finish_its_work_is_an_error";
+    let child = TestProcess::start(name, Stdio::piped());
+    let late = child.finish(Duration::from_millis(100));
+    // Without the marker: the process did not get to the end of its work before it was stopped.
+    assert!(
+        late.as_ref()
+            .is_err_and(|e| e.starts_with("stopped") && !e.contains(CHILD)),
+        "{late:?}"
+    );
+    // The test binary ends with success when no test has the name.
+    let missing = run_child("no_such_test", Stdio::piped());
+    assert!(
+        missing.as_ref().is_err_and(|e| e.starts_with("ended")),
+        "{missing:?}"
+    );
+}
+
+/// The parent may get no time to look at the child until the limit is over.
+#[test]
+fn a_child_that_ended_is_in_time_however_late_it_is_seen() {
+    if in_child(|| {}) {
+        return;
+    }
+    let name = "a_child_that_ended_is_in_time_however_late_it_is_seen";
+    let mut process = TestProcess::start(name, Stdio::piped());
+    process.child.wait().expect("the end of the child");
+    // With a limit of zero, the first look at the child comes after the limit.
+    assert_eq!(process.finish(Duration::ZERO), Ok(String::new()));
+}
+
+/// More than a pipe holds. Without privileges that is at most 1 MiB on Linux, and less on Windows.
+const MUCH: usize = 2 << 20;
+
+#[test]
+fn a_child_that_fills_its_pipes_finishes() {
+    let much = || {
+        println!("{}", "x".repeat(MUCH));
+        eprint!("{}", "x".repeat(MUCH));
+    };
+    if in_child(much) {
+        return;
+    }
+    let name = "a_child_that_fills_its_pipes_finishes";
+    let stderr = run_child(name, Stdio::piped());
+    let start = |error: String| error.chars().take(100).collect::<String>();
+    assert_eq!(stderr.map(|text| text.len()).map_err(start), Ok(MUCH));
+}
+
+/// Two failures of an application that does not call `on_error`.
+fn fail_twice() {
+    let mut stage = Stage::of(form());
+    stage.open();
+    for duplicate in [Some("k"), None, Some("k")] {
+        stage.state().duplicate = duplicate;
+        stage.rebuild().rebuild();
+    }
+}
+
+#[test]
+fn failures_go_to_standard_error_by_default() {
+    if in_child(fail_twice) {
+        return;
+    }
+    let name = "failures_go_to_standard_error_by_default";
+    let stderr = run_child(name, Stdio::piped());
+    let lines = format!("pavo: {DUPLICATE_K}\n").repeat(2);
+    assert_eq!(stderr, Ok(lines));
+}
+
+/// Failures with line breaks in their texts, one from the application and one from the engine.
+fn fail_with_line_breaks() {
+    let mut stage = Stage::of(form());
+    stage.open();
+    stage.state().duplicate = Some("a\r\nb");
+    stage.send(PlatformEvent::RedrawRequested);
+    let error = engine::Error::Surface("timeout\nlost\r".to_owned());
+    stage.send(PlatformEvent::Frame(FrameOutcome::GpuError(error)));
+}
+
+#[test]
+fn a_default_report_is_one_line() {
+    if in_child(fail_with_line_breaks) {
+        return;
+    }
+    let stderr = run_child("a_default_report_is_one_line", Stdio::piped());
+    let view = DUPLICATE_K.replace("`k`", r"`a\r\nb`");
+    let lines = format!("pavo: {view}\npavo: surface: timeout\\nlost\\r\n");
+    assert_eq!(stderr, Ok(lines));
+}
+
+/// A windowed program may have no usable standard error.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_standard_error_that_cannot_be_written_is_ignored() {
+    if in_child(fail_twice) {
+        return;
+    }
+    let full = std::fs::File::options()
+        .write(true)
+        .open("/dev/full")
+        .expect("/dev/full");
+    let name = "a_standard_error_that_cannot_be_written_is_ignored";
+    let ended = run_child(name, full.into());
+    assert_eq!(ended, Ok(String::new()));
+}

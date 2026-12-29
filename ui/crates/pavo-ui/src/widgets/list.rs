@@ -619,6 +619,17 @@ pub(crate) fn click<Msg: Clone>(facts: &EntryFacts<Msg>, count: u32) -> Vec<Msg>
     }
 }
 
+/// Thông điệp thu (`collapse`) hay mở nhóm mà `facts` là tiêu đề; nhóm đã ở trạng thái đó thì không có.
+pub(crate) fn fold_messages<Msg: Clone>(facts: &EntryFacts<Msg>, collapse: bool) -> Vec<Msg> {
+    match &facts.kind {
+        FactKind::Header {
+            collapsed,
+            on_toggle,
+        } if *collapsed != collapse => on_toggle.iter().cloned().collect(),
+        _ => Vec::new(),
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Hộp của hàng hoạt động
 // ---------------------------------------------------------------------------------------------

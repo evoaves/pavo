@@ -602,6 +602,8 @@ pub(crate) enum Store {
         load: f64,
         /// `ε_q` của lần ghép có trộn ([`composite`]) lên nền mã 0 hoặc 255.
         blend: f64,
+        /// Xem [`AdapterErrors::source`].
+        source: f64,
     },
 }
 
@@ -615,6 +617,9 @@ pub(crate) struct AdapterErrors {
     pub(crate) load: f64,
     /// Ghi có trộn lên nền mã 0 hoặc 255.
     pub(crate) blend: f64,
+    /// Màu và alpha của shader bị cắt xuống tối đa mấy ulp `f16` trước khi trộn; 0: trộn bằng đúng số của shader. Số từ 1 trở lên
+    /// không bị cắt, nên hình đục vẫn phải che hết nền. Không gộp được vào `blend`: ở mã tối trên nền trắng phần này tới 1,6 mã.
+    pub(crate) source: f64,
 }
 
 impl AdapterErrors {
@@ -623,6 +628,7 @@ impl AdapterErrors {
         store: 0.2,
         load: 0.35,
         blend: 0.2,
+        source: 0.0,
     };
 
     /// WARP. Đo trong CI: ghi 0,34326; đọc 0,00004; ghi có trộn trên nền 0 0,34326.
@@ -630,6 +636,16 @@ impl AdapterErrors {
         store: 0.35,
         load: 0.001,
         blend: 0.35,
+        source: 0.0,
+    };
+
+    /// RADV trên Radeon RX 580 (Mesa 26.2.4). Đo: ghi 0,0864 (alpha 0,1235); đọc 0,3038. Ghi có trộn lệch tới 1,6733 mã so với
+    /// trộn chính xác, vì nguồn bị cắt về `f16`; tính phần cắt vào `source` thì còn dưới 0,1.
+    pub(crate) const RADV_POLARIS: Self = Self {
+        store: 0.125,
+        load: 0.31,
+        blend: 0.1,
+        source: 1.0,
     };
 
     /// Mô hình 8 bit của cổng G-B2 trên adapter này.
@@ -638,12 +654,38 @@ impl AdapterErrors {
             eps: self.store,
             load: self.load,
             blend: self.blend,
+            source: self.source,
         }
+    }
+
+    /// Hai cận tuyến tính của `src` trộn src-over lên nền `bg` trên adapter này, trước khi làm tròn.
+    pub(crate) fn blended(self, src: Lin, bg: Lin) -> (Lin, Lin) {
+        let end =
+            |upper| [0, 1, 2, 3].map(|c| blended(src[c], src[3], bg[c], c, upper, self.source));
+        (end(false), end(true))
     }
 
     /// Ba số đo có nằm trong trần này không.
     pub(crate) fn cover(self, store: f64, load: f64, blend: f64) -> bool {
         store <= self.store && load <= self.load && blend <= self.blend
+    }
+}
+
+/// Một cận của `v + (1 − a)·b` ở kênh `c` khi `v` và `a` bị cắt xuống tới `source` ulp `f16` ([`AdapterErrors::source`]). Kênh màu
+/// giảm theo `a` nên cận trên lấy `a` đã cắt; alpha tăng theo `a`.
+fn blended(v: f64, a: f64, b: f64, c: usize, upper: bool, source: f64) -> f64 {
+    let cut = |v: f64| {
+        if source > 0.0 && v > 0.0 && v < 1.0 {
+            (v - source * 2_f64.powf(v.log2().floor() - 10.0)).max(0.0)
+        } else {
+            v
+        }
+    };
+    match (c == 3, upper) {
+        (false, true) => v + (1.0 - cut(a)) * b,
+        (false, false) => cut(v) + (1.0 - a) * b,
+        (true, true) => v + (1.0 - a) * b,
+        (true, false) => cut(v) + (1.0 - cut(a)) * b,
     }
 }
 
@@ -960,7 +1002,7 @@ fn ordered(lo: &Plane, hi: &Plane) -> bool {
 /// mô hình vượt [`MAX_MODEL_BYTES`] ([`size_ok`], chỉ tính trên cỡ, trước khi đọc kênh); một kênh hay mặt nạ khác cỡ,
 /// `v.len() ≠ w·h` hoặc có giá trị ngoài miền của loại kênh ([`domain`]: màu, alpha, mặt nạ; NaN, `±∞` cũng ngoài);
 /// cận trên dưới cận dưới ở một texel-kênh; bước ngoài miền ([`step_ok`]); bậc ngoài {1, 2, 4, 8} hay bóng sắc ở bậc
-/// khác 1; `ε_q` ngoài `[0, 0,5]`; opacity ngoài `[0, 1]`. Không cấp bộ nhớ theo đầu vào và không có phép số học tràn
+/// khác 1; `ε_q` ngoài `[0, 0,5]`, phần cắt của nguồn ngoài `[0, 2]`; opacity ngoài `[0, 1]`. Không cấp bộ nhớ theo đầu vào và không có phép số học tràn
 /// được.
 fn check(input: &Input<'_>) -> Result<(usize, usize), RefError> {
     let (w, h) = (input.lo[0].w, input.lo[0].h);
@@ -970,8 +1012,14 @@ fn check(input: &Input<'_>) -> Result<(usize, usize), RefError> {
     let store_ok = match input.store {
         Store::Exact => true,
         Store::Quantize { eps } => (0.0..=0.5).contains(&eps),
-        Store::Adapter { eps, load, blend } => {
+        Store::Adapter {
+            eps,
+            load,
+            blend,
+            source,
+        } => {
             [eps, load, blend].iter().all(|e| (0.0..=0.5).contains(e))
+                && (0.0..=2.0).contains(&source)
         }
     };
     let content_ok = || {
@@ -1127,8 +1175,13 @@ pub(crate) fn composite(
         return Err(RefError::InvalidInput);
     }
     let b = layer_ref::load(bg);
+    let source = match store {
+        Store::Adapter { source, .. } => source,
+        Store::Exact | Store::Quantize { .. } => 0.0,
+    };
     let code = |c: &Rgba, a: &Rgba, i: usize, ch: usize, upper: bool| {
-        let v = opacity * c[ch].v[i] + (1.0 - opacity * a[3].v[i]) * b[ch];
+        let (color, alpha) = (opacity * c[ch].v[i], opacity * a[3].v[i]);
+        let v = blended(color, alpha, b[ch], ch, upper, source);
         let pre = pre_code(v, ch == 3);
         match store {
             Store::Exact => layer_ref::round_exact(pre),
@@ -1376,7 +1429,7 @@ enum Wgsl {
 
 /// Trường của `EffectParams` theo thứ tự bảng: `weights`, `color`, `mask_rect`, `mask_radii`, `origin`,
 /// `offset`, `dir`, `k`, `d`, `flags`.
-const EFFECT_PARAMS: [Wgsl; 10] = [
+const EFFECT_PARAMS: [Wgsl; 12] = [
     Wgsl::Vec4Array(33),
     Wgsl::Vec4,
     Wgsl::Vec4,
@@ -1387,6 +1440,8 @@ const EFFECT_PARAMS: [Wgsl; 10] = [
     Wgsl::Scalar,
     Wgsl::Scalar,
     Wgsl::Scalar,
+    Wgsl::Vec4,
+    Wgsl::Vec4,
 ];
 
 fn round_up(k: u64, n: u64) -> u64 {

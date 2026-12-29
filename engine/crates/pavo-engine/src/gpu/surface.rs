@@ -17,15 +17,17 @@ use super::frame::{
     surface_failure_outcome,
 };
 use super::lock::lock_gpu;
+use super::present_damage::PresentDamage;
 use super::recovery::{
     FrameFailures, MAX_FRAME_RETRIES, Recovery, SuboptimalSurface, recovery_after, should_retry,
 };
 use super::release::{Retired, Running, may_leave_thread};
 use super::scene_output::surface_usage;
 use super::scope::{ScopeErrors, frame_scopes_async, with_frame_scopes};
+use super::see_through::{Attempt, log_material, open_see_through, see_through_formats};
 use super::target::is_drawable;
 use super::targets::require_msaa;
-use super::unpremultiply::PostMultipliedOutput;
+use super::unpremultiply::{FinalPass, PostMultipliedOutput};
 use crate::runtime::frame::FrameOutcome;
 use crate::runtime::loop_state::Refusal;
 use crate::runtime::resources::{ResourceService, TextureTurns};
@@ -83,13 +85,18 @@ pub(crate) struct Renderer {
     /// Tạo bề mặt mới cho cùng cửa sổ: khi bề mặt đang dùng bị `Lost` (W-9), hoặc khi ứng dụng chạy lại sau lúc bị treo.
     create_surface: Box<dyn Fn() -> Result<wgpu::Surface<'static>, String>>,
     config: wgpu::SurfaceConfiguration,
-    /// Định dạng của view vẽ khi khác định dạng bề mặt (chỉ web, `canvas_config`); `None`: view theo bề mặt.
+    /// Định dạng của view vẽ thẳng khi khác định dạng bề mặt (web, `canvas_config`; cửa sổ có vật liệu, `see_through_formats`);
+    /// `None`: view theo bề mặt.
     view_format: Option<wgpu::TextureFormat>,
     /// Để hỏi khả năng của bề mặt vừa tạo lại.
     adapter: wgpu::Adapter,
     /// Bề mặt hỏng mà tạo lại nó không cứu được, dù device còn sống: phải thay cả bộ vẽ (`rebuild_reason`,
     /// `restore_surface`).
     surface_broken: Option<String>,
+    /// Vật liệu nền của cửa sổ lộ ra ở vùng trong suốt.
+    see_through: bool,
+    /// Bề mặt trong suốt được nhận khi cửa sổ đang thu nhỏ, chưa `configure` lần nào: lần đầu hỏng thì phải thay bộ vẽ.
+    unproven: bool,
     /// Kích thước bề mặt đã cấu hình; `None` nếu chưa từng cấu hình (vd. tạo lúc đang minimized).
     configured: Option<(u32, u32)>,
     /// Lần cấu hình lại vì bề mặt báo `Suboptimal`.
@@ -111,18 +118,22 @@ pub(crate) struct Renderer {
     loss: LossReport,
     /// Mất device và lỗi không bị scope bắt (callback của wgpu ghi vào đây).
     health: Arc<GpuHealth>,
-    /// Chỉ bề mặt `PostMultiplied`: khung vẽ vào đích trung gian rồi pass cuối chia alpha lên bề mặt.
+    /// Bề mặt `PostMultiplied` và cửa sổ có vật liệu nền: khung vẽ vào đích trung gian rồi pass cuối ghi lên bề mặt.
     post: Option<PostMultipliedOutput>,
     /// Khung cuối bị từ chối trước khi lấy texture của bề mặt (xem `acquire_within_budget`).
     refused: Option<Refusal>,
+    /// Vùng đổi báo khi trình khung.
+    damage: PresentDamage,
     card: Card,
-    gpu: Gpu,
+    /// Trong `Box`: xem [`WindowGpu::gpu`].
+    gpu: Box<Gpu>,
 }
 
 impl Renderer {
     /// `window` là đích của bề mặt (cửa sổ do `platform` sở hữu); `size` là kích thước vật lý hiện tại của nó; `msaa`
     /// là số mẫu của mọi khung (`WindowConfig::msaa`). `Error::Unsupported` nếu `msaa` là `Msaa::X4` mà adapter không vẽ
-    /// được 4 mẫu ở định dạng mà bề mặt chọn (`window_gpu_async`). `accept_software`: xem `check_card`.
+    /// được 4 mẫu ở định dạng mà bề mặt chọn (`window_gpu_async`). `accept_software`: xem `check_card`. `material`: cửa sổ có vật liệu
+    /// nền, nên thử bề mặt trong suốt trước (`open_see_through`); được hay không thì hỏi `see_through`.
     ///
     /// Chỉ native: chặn luồng gọi tới khi [`open`](Self::open) xong. Web gọi thẳng `open`.
     pub(crate) fn new(
@@ -130,6 +141,7 @@ impl Renderer {
         size: (u32, u32),
         msaa: Msaa,
         accept_software: bool,
+        material: bool,
     ) -> Result<Self, CreateError> {
         // `block_on` không chạy được trên web (ADR 0018 QĐ-3): báo lỗi thay vì panic.
         if cfg!(target_arch = "wasm32") {
@@ -137,7 +149,7 @@ impl Renderer {
         }
         // Một `OffscreenRenderer` ở luồng khác có thể đang tạo hay huỷ device (`gpu/lock.rs`).
         let _creating = lock_gpu();
-        pollster::block_on(Self::open(window, size, msaa, accept_software))
+        pollster::block_on(Self::open(window, size, msaa, accept_software, material))
     }
 
     /// `Retired` của bộ vẽ này thả được ở luồng khác không.
@@ -162,8 +174,40 @@ impl Renderer {
         size: (u32, u32),
         msaa: Msaa,
         accept_software: bool,
+        material: bool,
     ) -> Result<Self, CreateError> {
-        let instance = super::backend::wgpu_instance()?;
+        let open = async |attempt, accept_software| {
+            Self::open_once(window.clone(), size, msaa, accept_software, attempt).await
+        };
+        if !material {
+            return open(Attempt::Opaque, accept_software).await;
+        }
+        let (renderer, attempt) = open_see_through(accept_software, open, log_material).await?;
+        let card = &renderer.card;
+        match attempt {
+            Attempt::SeeThrough => {}
+            Attempt::SeeThroughVisual => {
+                log_material(&format!(
+                    "window material: the second attempt runs on {card}"
+                ));
+            }
+            Attempt::Opaque => log_material(&format!(
+                "window material: not available on {card}, the window is opaque"
+            )),
+        }
+        Ok(renderer)
+    }
+
+    /// Một lần thử của [`open`](Self::open). `Err` thì mọi thứ tạo trong lần này đã bị thả. Lần thử trong suốt hỏng cả khi
+    /// `configure` lỗi: wgpu có thể báo đủ khả năng rồi mới lỗi ở đó.
+    async fn open_once(
+        window: impl Into<wgpu::SurfaceTarget<'static>> + Clone + 'static,
+        size: (u32, u32),
+        msaa: Msaa,
+        accept_software: bool,
+        attempt: Attempt,
+    ) -> Result<Self, CreateError> {
+        let instance = super::backend::window_instance(attempt)?;
         let surfaces = instance.clone();
         let create_surface = Box::new(move || {
             surfaces
@@ -189,15 +233,39 @@ impl Renderer {
         if cfg!(target_arch = "wasm32") {
             caps.formats = canvas_draw_formats(&caps.formats);
         }
+        #[cfg(test)]
+        if super::see_through::forced_opaque(attempt) {
+            caps.alpha_modes = vec![wgpu::CompositeAlphaMode::Opaque];
+        }
+        let see_through = if attempt.see_through() {
+            let flags = adapter.get_downlevel_capabilities().flags;
+            let views = flags.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS);
+            let formats = see_through_formats(&caps.formats, &caps.alpha_modes, views)
+                .map_err(|why| on_card(Error::Surface(why)))?;
+            caps.formats = vec![formats.draw];
+            caps.alpha_modes = vec![wgpu::CompositeAlphaMode::PreMultiplied];
+            Some(formats)
+        } else {
+            None
+        };
         let WindowGpu {
             gpu,
             format,
             alpha_mode,
             post,
-        } = window_gpu_async(&adapter, &caps.formats, &caps.alpha_modes, msaa, &health)
-            .await
-            .map_err(on_card)?;
-        let (format, view_format) = if cfg!(target_arch = "wasm32") {
+        } = window_gpu_async(
+            &adapter,
+            &caps.formats,
+            &caps.alpha_modes,
+            see_through.is_some(),
+            msaa,
+            &health,
+        )
+        .await
+        .map_err(on_card)?;
+        let (format, view_format) = if let Some(formats) = see_through {
+            (formats.surface, formats.view)
+        } else if cfg!(target_arch = "wasm32") {
             canvas_config(format)
         } else {
             (format, None)
@@ -230,12 +298,26 @@ impl Renderer {
             health,
             post,
             refused: None,
-            card,
+            damage: PresentDamage::default(),
+            card: card.clone(),
             adapter,
             surface_broken: None,
+            see_through: see_through.is_some(),
+            unproven: false,
             gpu,
         };
         renderer.resize(size.0, size.1);
+        if renderer.see_through && renderer.configured.is_none() {
+            if is_drawable(size) {
+                if let Some(why) = renderer.health.lost_message() {
+                    return Err(on_card(Error::Device(why)));
+                }
+                let why = format!("{:?}", renderer.deferred.take());
+                let why = format!("the see-through surface cannot be configured: {why}");
+                return Err(on_card(Error::Surface(why)));
+            }
+            renderer.unproven = true;
+        }
         Ok(renderer)
     }
 
@@ -276,6 +358,14 @@ impl Renderer {
         let ((), errors) =
             with_counted_scopes(&device, &health, || self.apply_config(width, height));
         record_configure(&mut self.configured, &mut self.deferred, &errors);
+        if std::mem::take(&mut self.unproven) && self.configured.is_none() {
+            self.surface_broken = Some("the see-through surface cannot be configured".into());
+        }
+    }
+
+    /// Vùng trong suốt của khung lộ vật liệu nền của cửa sổ. `false`: bề mặt đục, khung phải có nền đặc.
+    pub(crate) fn see_through(&self) -> bool {
+        self.see_through
     }
 
     /// Ghi kích thước mới và gọi `configure` (KHÔNG có scope: người gọi phải bao trong `with_counted_scopes`).
@@ -285,7 +375,8 @@ impl Renderer {
         };
         self.config.width = width;
         self.config.height = height;
-        // `PostMultiplied`: đích trung gian cỡ cũ thả ngay (byte của nó ra khỏi sổ cùng lúc).
+        self.damage.forget();
+        // Đích trung gian cỡ cũ thả ngay (byte của nó ra khỏi sổ cùng lúc).
         if let Some(post) = &mut self.post {
             post.resized((width, height), &mut self.gpu.acct);
         }
@@ -357,12 +448,12 @@ impl Renderer {
 
     /// Bộ vẽ cho các lời gọi texture của `Context`.
     pub(crate) fn resources(&mut self) -> &mut (dyn ResourceService + 'static) {
-        &mut self.gpu
+        &mut *self.gpu
     }
 
     /// Nguồn sự kiện texture của lượt phát.
     pub(crate) fn texture_turns(&mut self) -> &mut dyn TextureTurns {
-        &mut self.gpu
+        &mut *self.gpu
     }
 
     /// Bật `R` (cờ nội bộ `WindowConfig::damage_rendering`), ngay sau khi tạo bộ vẽ và gắn sổ. Bề mặt nhận bản chép thì được
@@ -390,6 +481,20 @@ impl Renderer {
         let (copied, blitted) = self.gpu.scene_output.outputs;
         let bytes = self.gpu.targets.scene_bytes();
         (self.gpu.retained.enabled(), bytes, copied, blitted)
+    }
+
+    /// Số khung đã trình kèm vùng đổi (test với cửa sổ thật).
+    #[cfg(test)]
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn hinted_frames(&self) -> u64 {
+        self.damage.hinted
+    }
+
+    /// Device của bộ vẽ (test với cửa sổ thật chờ GPU xong bằng nó; tệp này không được chờ).
+    #[cfg(test)]
+    #[cfg(any(windows, target_os = "linux"))]
+    pub(crate) fn device(&self) -> &wgpu::Device {
+        &self.gpu.core.device
     }
 
     /// Số liệu tài nguyên hiện tại.
@@ -549,10 +654,11 @@ impl Renderer {
                     out_of_memory: errors.out_of_memory,
                     validation,
                 };
+                let regions = self.damage.regions(&self.gpu.redrawn);
                 let queue = &self.gpu.core.queue;
                 let started = self.gpu.times().then(Instant::now);
                 let (errors, failed) = present_checked(&device, &health, frame_errors, || {
-                    queue.present(drawn.frame);
+                    queue.present_with_damage(drawn.frame, &regions);
                 });
                 present_failed = failed;
                 suboptimal = drawn.suboptimal;
@@ -580,6 +686,7 @@ impl Renderer {
         };
         // `present` lỗi: khung có thể không hiện, và bề mặt được cấu hình lại ở khung sau.
         let frame_failed = scope_failed || present_failed;
+        self.damage.presented(presented && !frame_failed);
         self.configured = configured_after_scope(self.configured, frame_failed);
         self.configured = self.suboptimal.after_present(self.configured, suboptimal);
         // Khung bị bỏ sớm thì `early_hard` đã quyết: phần giữ có thể vượt trần chỉ vì byte đang chờ GPU.
@@ -631,7 +738,10 @@ impl Renderer {
             )
         };
         let size = (self.config.width, self.config.height);
-        let acquired = acquire_within_budget(&mut self.gpu, self.post.as_mut(), size, || {
+        let direct = self.view_format.is_some();
+        let acct = &mut self.gpu.acct;
+        let mut post = PostMultipliedOutput::for_frame(self.post.as_mut(), color, direct, acct);
+        let acquired = acquire_within_budget(&mut self.gpu, post.as_deref_mut(), size, || {
             surface.get_current_texture()
         })
         .map_err(refused)?;
@@ -664,11 +774,12 @@ impl Renderer {
         };
         self.failed_frames = FrameFailures::default();
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor {
-            format: self.view_format,
+            // Pass cuối của cửa sổ có vật liệu tự mã hoá sRGB: nó ghi vào chính định dạng của bề mặt.
+            format: self.view_format.filter(|_| post.is_none()),
             ..Default::default()
         });
         let over_before = self.gpu.acct.diagnostics.over_budget;
-        let overflowed = match &mut self.post {
+        let overflowed = match post {
             None => self.gpu.draw_to_surface(
                 &view,
                 &frame.texture,
@@ -678,7 +789,7 @@ impl Renderer {
                 scale,
                 physical,
             ),
-            // `PostMultiplied`: vẽ premultiplied vào đích trung gian cỡ bề mặt, rồi pass cuối chia alpha.
+            // Vẽ premultiplied vào đích trung gian cỡ bề mặt, rồi pass cuối ghi lên bề mặt.
             Some(post) => {
                 let drawn = post.draw(
                     &mut self.gpu,
@@ -740,11 +851,13 @@ pub(super) fn acquire_within_budget<T>(
 
 /// Bộ vẽ của một cửa sổ và cách bề mặt sẽ được cấu hình, trước khi có cấu hình bề mặt.
 pub(super) struct WindowGpu {
-    pub(super) gpu: Gpu,
+    /// Trong `Box` từ lúc tạo: `Gpu` nặng vài KB, và ở bản debug mỗi tầng `async` của đường mở chép nó hàng chục lần trên ngăn xếp.
+    /// Để theo giá trị thì cửa sổ có vật liệu nền làm tràn luồng chính của Windows (1 MB).
+    pub(super) gpu: Box<Gpu>,
     /// Định dạng của bề mặt, cũng là định dạng đích của `gpu`.
     pub(super) format: wgpu::TextureFormat,
     pub(super) alpha_mode: wgpu::CompositeAlphaMode,
-    /// Chỉ bề mặt `PostMultiplied` (`needs_unpremultiply`).
+    /// Chỉ bề mặt cần pass cuối (`final_pass`).
     pub(super) post: Option<PostMultipliedOutput>,
 }
 
@@ -818,11 +931,12 @@ thread_local! {
 /// định dạng khác của offscreen) TRƯỚC khi xin device, không hỗ trợ thì `Error::Unsupported` nêu tên adapter và định
 /// dạng; `Msaa::Off` không hỏi gì. Rồi xin device, gắn `health`, tạo `Gpu` (định dạng không có số byte mỗi pixel bị
 /// từ chối ở đó, trước texture nào: 7.1, không có đường tính byte riêng cho cửa sổ), đặt số mẫu, và tạo pass chia
-/// alpha nếu bề mặt là `PostMultiplied`. Lỗi GPU lúc tạo hai thứ sau là `Err` (`build_checked`).
+/// alpha nếu bề mặt cần (`final_pass`; `see_through`: cửa sổ có vật liệu nền). Lỗi GPU lúc tạo hai thứ sau là `Err` (`build_checked`).
 pub(super) async fn window_gpu_async(
     adapter: &wgpu::Adapter,
     formats: &[wgpu::TextureFormat],
     alpha_modes: &[wgpu::CompositeAlphaMode],
+    see_through: bool,
     msaa: Msaa,
     health: &Arc<GpuHealth>,
 ) -> Result<WindowGpu, Error> {
@@ -857,10 +971,10 @@ pub(super) async fn window_gpu_async(
     // `Gpu` nhận quyền sở hữu `device`; error scope cần một tay cầm riêng của cùng device.
     let scope_device = device.clone();
     let built = build_checked_async(&scope_device, health, || {
-        let mut gpu = Gpu::with_health(device, queue, format, Arc::clone(health))?;
+        let mut gpu = Box::new(Gpu::with_health(device, queue, format, Arc::clone(health))?);
         gpu.set_msaa(msaa);
-        let post = needs_unpremultiply(alpha_mode)
-            .then(|| PostMultipliedOutput::new(&gpu.core.device, format))
+        let post = final_pass(alpha_mode, see_through)
+            .map(|pass| PostMultipliedOutput::new(&gpu.core.device, format, pass))
             .transpose()?;
         Ok((gpu, post))
     })
@@ -899,6 +1013,7 @@ pub(super) fn window_gpu(
         adapter,
         formats,
         alpha_modes,
+        false,
         msaa,
         health,
     ))
@@ -1311,9 +1426,14 @@ fn choose_alpha_mode(modes: &[wgpu::CompositeAlphaMode]) -> wgpu::CompositeAlpha
 }
 
 /// Bề mặt mode `mode` cần khung alpha THẲNG (trình ghép tự nhân alpha), tức vẽ qua đích trung gian và pass
-/// chia alpha. `Opaque`/`Inherit` (trình ghép bỏ alpha) và `PreMultiplied` dùng thẳng giá trị premultiplied.
-fn needs_unpremultiply(mode: wgpu::CompositeAlphaMode) -> bool {
-    mode == wgpu::CompositeAlphaMode::PostMultiplied
+/// chia alpha. `Opaque`/`Inherit` (trình ghép bỏ alpha) và `PreMultiplied` dùng thẳng giá trị premultiplied, trừ cửa sổ có vật
+/// liệu nền (`see_through`): Windows ghép nó với thứ phía sau trên giá trị đã mã hoá (ADR 0025 QĐ-4).
+fn final_pass(mode: wgpu::CompositeAlphaMode, see_through: bool) -> Option<FinalPass> {
+    if see_through {
+        Some(FinalPass::Encoded)
+    } else {
+        (mode == wgpu::CompositeAlphaMode::PostMultiplied).then_some(FinalPass::Straight)
+    }
 }
 
 /// Có cần cấu hình lại bề mặt để vẽ ở kích thước `target` không: chỉ khi `target` vẽ được và khác
@@ -1399,7 +1519,7 @@ mod tests {
                 Err(rwh::HandleError::Unavailable)
             }
         }
-        let created = Renderer::new(NoWindow(note), (8, 8), Msaa::Off, true);
+        let created = Renderer::new(NoWindow(note), (8, 8), Msaa::Off, true, false);
         assert!(matches!(
             created.map(drop).map_err(|e| e.error),
             Err(Error::Surface(_))
@@ -1489,7 +1609,9 @@ mod tests {
                 want,
                 "tập {mask} ngược: {modes:?}"
             );
-            assert_eq!(needs_unpremultiply(want), want == PostMultiplied);
+            let straight = (want == PostMultiplied).then_some(FinalPass::Straight);
+            assert_eq!(final_pass(want, false), straight);
+            assert_eq!(final_pass(want, true), Some(FinalPass::Encoded));
         }
     }
 
@@ -1956,15 +2078,18 @@ mod tests {
                     .split_whitespace()
             })
             .collect();
-        assert_eq!(code.matches("queue.present(").count(), 1);
+        assert_eq!(code.matches("queue.present_with_damage(").count(), 1);
         let call = code
             .find("=present_checked(&device,&health,")
             .expect("lời gọi");
-        let present = code.find("queue.present(").expect("present");
+        let present = code.find("queue.present_with_damage(").expect("present");
         let after = code.find("letframe_failed=scope_failed||present_failed;");
         assert!(call < present && Some(present) < after);
         assert!(code.contains("configured_after_scope(self.configured,frame_failed)"));
         assert!(code.contains("lethard=frame_failed||early_hard"));
+        // Vùng đổi: khung lỗi hay không ra khung thì khung sau báo cả bề mặt; mọi lần cấu hình lại đi qua `apply_config`.
+        assert!(code.contains("self.damage.presented(presented&&!frame_failed);"));
+        assert!(code.contains("self.config.height=height;self.damage.forget();"));
     }
 
     /// W-9: bề mặt `Lost` được tạo lại từ cửa sổ rồi mới cấu hình, và bề mặt cũ được thả TRƯỚC lần cấu hình đó (một cửa sổ
@@ -2071,7 +2196,7 @@ mod tests {
     /// `platform/suspend.rs`, nơi thứ tự các bước được test, và Android thả bề mặt.
     #[test]
     fn the_window_loop_suspends_and_resumes_through_the_tested_steps() {
-        let code: String = super::super::non_test_lines(include_str!("../platform/mod.rs"))
+        let code: String = super::super::window_loop_lines()
             .iter()
             .flat_map(|line| {
                 line.split("//")

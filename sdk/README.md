@@ -6,7 +6,7 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.0.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.1.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
@@ -29,7 +29,7 @@ Add the SDK from the repository. It is the only dependency that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.0.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.0" }
 ```
 
 The package is called `pavo-sdk`. The library inside it is called `pavo`, so that is the name you write in code:
@@ -446,7 +446,7 @@ others. Dragging was checked in a real window on Windows 11, moving tabs with th
 ### Status badges
 
 A tab of a tab bar or of a dock can show its state: an icon, an optional short text and a colour of the theme. The last
-argument of `StatusBadge::new` is the name of the state. It is not drawn, and screen readers do not get it yet. Give
+argument of `StatusBadge::new` is the name of the state. It is not drawn; a screen reader says it after the title of the tab. Give
 different states different icons, because colour alone does not tell them apart:
 
 ```rust
@@ -676,8 +676,34 @@ fn chart(values: [u8; 4]) -> Element<()> {
 - To zoom or move the picture with the wheel, match on the `pavo::app::ScrollDelta` (experimental) in
   `CanvasEvent::Scroll`: `Lines { x, y }` from a mouse wheel, `Points { x, y }` from a touchpad.
 - `canvas.text_size(text, &style)` measures a text, to centre it or align it to the right.
-- Nothing in a canvas reaches a screen reader. Say what matters in a label too, as the example
+- A screen reader does not find what a canvas draws, only the name that `accessible_name` gives it. Say what matters in a
+  label too, as the example
   [`meter`](crates/pavo-sdk/examples/meter.rs) does.
+
+### Screen readers
+
+On Windows, a screen reader finds the controls of the window with their state, their text and the focus, without any code of
+yours. Give a name to what shows no words of its own, because the label beside it is another element:
+
+```rust
+use pavo::prelude::*;
+
+fn name_field(name: &str) -> Element<String> {
+    column([
+        label("Name"),
+        input(name, |text| text).accessible_name("Name"),
+    ])
+}
+```
+
+- Name text fields, select boxes, sliders, progress bars, lists, tables and dialogs, and an image or a canvas that says something.
+  A button has its label as its name; one with only a symbol takes it from `accessible_name`, or from its tooltip.
+- `accessible_description` adds a sentence that is read after the name.
+- **No one has listened to it with a real screen reader yet**, except to a trial version for a short time with Narrator. The
+  [steps](../engine/docs/CHECK-ACCESSIBILITY.md) say what to try. On other systems a screen reader finds nothing.
+- Other programs of the user can read what a screen reader can read. A masked text field gives them dots only.
+- A program for Windows contains parts of AccessKit and Chromium: ship
+  [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) with it.
 
 ## Fluent API
 

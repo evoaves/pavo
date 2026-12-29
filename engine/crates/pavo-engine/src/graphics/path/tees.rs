@@ -10,7 +10,11 @@
 
 use lyon_tessellation::math::{Point, point};
 
-use super::{MAX_SEPARATION_EDGES, MAX_WELD, Mesh, Piece, SNAP_NODES, cross, snap_node};
+use super::fill::{SNAP_NODES, snap_node};
+use super::mesh::Mesh;
+use super::prepare::Piece;
+use super::split::cross;
+use super::work::{MAX_SEPARATION_EDGES, MAX_WELD};
 
 /// Khoảng cách (pixel vật lý) mà một đỉnh không phải chỗ chạm phải cách mọi cạnh của đa giác kia: 4 nút snap.
 const CLEARANCE: f64 = 4.0 / SNAP_NODES;
@@ -23,7 +27,7 @@ pub(super) struct Convex<'a> {
     /// Chỉ số của đường con.
     pub(super) contour: usize,
     pub(super) edges: &'a [Piece],
-    /// [`super::convex_turn`], khác 0.
+    /// [`super::split::convex_turn`], khác 0.
     pub(super) turn: i128,
 }
 

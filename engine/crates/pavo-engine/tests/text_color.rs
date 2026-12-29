@@ -1,5 +1,5 @@
-//! Glyph màu (emoji CBDT, COLR v0 và v1, sbix) vẽ bằng atlas RGBA; SVG được ĐẾM (không im
-//! lặng). Cần adapter GPU (thiếu thì `skip_required`; CI đặt `PAVO_REQUIRE_GPU`). Font test trong
+//! Glyph màu (emoji CBDT, COLR v0 và v1, sbix, SVG) vẽ bằng atlas RGBA; tài liệu SVG không vẽ đúng được thì
+//! được ĐẾM (không im lặng). Cần adapter GPU (thiếu thì `skip_required`; CI đặt `PAVO_REQUIRE_GPU`). Font test trong
 //! `tests/fonts/README.md`.
 
 mod common;
@@ -9,13 +9,15 @@ use pavo_engine::ResourceBudget;
 use pavo_engine::display_list::{ClipGroup, ClipShape, DisplayList, RectPrimitive, TextPrimitive};
 use pavo_engine::geometry::{Color, Point, Rect, Size};
 use pavo_engine::offscreen::{Image, OffscreenRenderer};
-use pavo_engine::text::{FontConfig, FontFamily, TextStyle, TextSystem};
+use pavo_engine::text::{FontConfig, FontFamily, TextContrast, TextStyle, TextSystem};
 
 const EMOJI: &[u8] = include_bytes!("fonts/PavoTestEmoji.ttf");
 const COLR_V0: &[u8] = include_bytes!("fonts/PavoTestColrV0.ttf");
 const COLR_V1: &[u8] = include_bytes!("fonts/PavoTestColrV1.ttf");
 const SBIX: &[u8] = include_bytes!("fonts/PavoTestSbix.ttf");
 const SVG: &[u8] = include_bytes!("fonts/PavoTestSvg.ttf");
+/// Tài liệu SVG có chữ: engine không vẽ.
+const SVG_REFUSED: &[u8] = include_bytes!("fonts/PavoTestSvgRefused.ttf");
 const LATIN: &[u8] = include_bytes!("fonts/BeVietnamPro-Regular.ttf");
 const WHITE: Color = Color::rgb(1.0, 1.0, 1.0);
 const BOX: &str = "\u{E000}";
@@ -167,15 +169,29 @@ fn colr_and_sbix_glyphs_are_drawn() {
     assert_eq!(r.resource_stats().diagnostics.glyphs_unsupported, 0);
 }
 
-/// Định dạng không vẽ được (SVG): KHÔNG vẽ hình đơn sắc sai, và phải được đếm.
+/// Glyph SVG ra đúng màu của tài liệu, không theo màu chữ, và không bị đếm là không vẽ được.
 #[test]
-fn svg_glyphs_are_counted_not_silently_drawn() {
+fn svg_glyphs_are_drawn_in_their_own_colours() {
+    let _watchdog = common::watchdog!();
+    let Some(mut r) = common::renderer(true) else {
+        return;
+    };
+    let mut system = only_font(SVG);
+    let img = render(&mut r, &mut system, &scene(BOX, 24.0, Color::BLACK), 1.0);
+    assert!(count(&img, reddish) > 300, "ô đỏ 21x21");
+    assert_eq!(count(&img, |p| p[0] < 200), 0, "không có mực màu chữ");
+    assert_eq!(r.resource_stats().diagnostics.glyphs_unsupported, 0);
+}
+
+/// Tài liệu SVG không vẽ được: KHÔNG vẽ hình đơn sắc sai, và phải được đếm.
+#[test]
+fn refused_svg_glyphs_are_counted_not_silently_drawn() {
     let _watchdog = common::watchdog!();
     let Some(mut r) = common::renderer(true) else {
         return;
     };
     let before = r.resource_stats().diagnostics.glyphs_unsupported;
-    let mut system = only_font(SVG);
+    let mut system = only_font(SVG_REFUSED);
     let img = render(
         &mut r,
         &mut system,
@@ -258,7 +274,7 @@ fn text_systems_sharing_a_renderer_never_draw_each_others_glyphs() {
 #[test]
 fn a_glyph_refused_in_one_text_system_is_still_drawn_in_another() {
     let _watchdog = common::watchdog!();
-    check_systems_sharing_a_renderer(&[("SVG", SVG, BOX), ("Latin", LATIN, "A")], 1);
+    check_systems_sharing_a_renderer(&[("SVG", SVG_REFUSED, BOX), ("Latin", LATIN, "A")], 1);
 }
 
 /// Chữ thường (Latin) và emoji dự phòng cùng một primitive: chữ vẫn theo màu chữ, emoji theo màu của nó.
@@ -287,6 +303,80 @@ fn latin_text_keeps_its_colour_next_to_a_fallback_emoji() {
     assert!(count(&img, bluish) > 40, "chữ Latin xanh");
     assert!(count(&img, yellowish) > 300, "emoji vàng");
     assert_eq!(r.resource_stats().diagnostics.glyphs_unsupported, 0);
+}
+
+/// Chữ "Hamburg" 14 dp màu `color` trên nền `background`, vẽ hai lần bằng MỘT bộ vẽ và MỘT hệ thống chữ: `Linear` rồi
+/// `Enhanced`.
+fn both_contrasts(r: &mut OffscreenRenderer, color: Color, background: Color) -> [Image; 2] {
+    let mut system = only_font(LATIN);
+    let list = scene("Hamburg", 14.0, color);
+    [TextContrast::Linear, TextContrast::Enhanced].map(|contrast| {
+        system
+            .set_font_config(FontConfig::default().with_contrast(contrast))
+            .expect("config");
+        r.render(&list, SIZE, 1.0, background, Some(&mut system))
+            .expect("render")
+    })
+}
+
+/// Độ phủ (tuyến tính) của chữ đen trên nền trắng, suy từ kênh đỏ.
+fn black_coverage(p: &[u8; 4]) -> f32 {
+    let c = f32::from(p[0]) / 255.0;
+    let linear = if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    };
+    1.0 - linear
+}
+
+/// Trộn tuyến tính làm mép chữ tối trên nền sáng quá nhạt: mặc định tăng độ phủ theo `c(1 + k)/(1 + kc)`, `k` = 1,8 với chữ
+/// đen. Nền và lõi nét (phủ 0 và 1) không đổi.
+#[test]
+fn black_text_gets_more_edge_coverage_by_default() {
+    let _watchdog = common::watchdog!();
+    assert_eq!(FontConfig::default().contrast, TextContrast::Enhanced);
+    let Some(mut r) = common::renderer(true) else {
+        return;
+    };
+    let [linear, enhanced] = both_contrasts(&mut r, Color::BLACK, WHITE);
+    let mut edges = 0;
+    for (a, b) in linear
+        .rgba
+        .as_chunks::<4>()
+        .0
+        .iter()
+        .zip(enhanced.rgba.as_chunks::<4>().0)
+    {
+        let (from, to) = (black_coverage(a), black_coverage(b));
+        let expected = from * 2.8 / (1.0 + 1.8 * from);
+        assert!(
+            (to - expected).abs() < 0.02,
+            "phủ {from}: {to}, phải là {expected}"
+        );
+        edges += usize::from(from > 0.1 && from < 0.9);
+    }
+    assert!(edges > 50, "chỉ {edges} pixel mép");
+}
+
+/// Chữ sáng, và chữ màu vừa như trên nền tối, vẽ y như không tăng.
+#[test]
+fn light_and_medium_text_is_not_thickened() {
+    let _watchdog = common::watchdog!();
+    let Some(mut r) = common::renderer(true) else {
+        return;
+    };
+    let dark = Color::rgb(0.12, 0.12, 0.12);
+    for color in [
+        WHITE,
+        Color::rgb(0.6, 0.6, 0.6),
+        Color::rgb(0.94, 0.31, 0.31),
+        Color::rgb(0.43, 0.66, 1.0),
+    ] {
+        let [linear, enhanced] = both_contrasts(&mut r, color, dark);
+        assert!(count(&linear, |p| p[0] > 60) > 50, "có chữ");
+        assert!(linear.rgba == enhanced.rgba, "{color:?}");
+    }
 }
 
 /// Atlas màu 4 MiB tính vào `ResourceBudget`: không vừa thì bỏ glyph, đếm (`glyphs_dropped` và

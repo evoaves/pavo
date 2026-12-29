@@ -4,7 +4,7 @@
 use crate::error::Error;
 use crate::geometry::Color;
 use crate::graphics::image::DecodedImage;
-use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle};
+use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
 use crate::graphics::texture::{TextureHandle, TextureInfo, TextureStatus};
 use crate::runtime::event::PlatformEvent;
@@ -99,6 +99,8 @@ pub(crate) trait ResourceService: Shareable {
 
     fn destroy_quads(&mut self, group: QuadGroupHandle) -> Result<(), Error>;
 
+    fn quad_group_status(&self, group: QuadGroupHandle) -> Result<QuadGroupStatus, Error>;
+
     #[cfg(not(target_arch = "wasm32"))]
     fn create_texture_blocking(&mut self, image: &DecodedImage) -> Result<TextureHandle, Error>;
 
@@ -184,6 +186,10 @@ impl ResourceService for LostGpu {
 
     fn destroy_quads(&mut self, _: QuadGroupHandle) -> Result<(), Error> {
         Ok(())
+    }
+
+    fn quad_group_status(&self, _: QuadGroupHandle) -> Result<QuadGroupStatus, Error> {
+        self.error()
     }
 
     #[cfg(not(target_arch = "wasm32"))]

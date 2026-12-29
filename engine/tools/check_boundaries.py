@@ -2,17 +2,18 @@
 """Kiểm tra ranh giới kiến trúc của pavo-engine.
 
 Bản của workspace `engine/`; workspace `ui/` có bản riêng (cùng cách chạy).
-Sáu kiểm tra:
+Bảy kiểm tra:
   1. Engine không phụ thuộc crate Pavo nào (đặc biệt `pavo-ui`, `pavo-inspector`): phụ thuộc một chiều UI -> Engine.
   2. API riêng của OS (kể cả raw window handle và phần mở rộng theo nền tảng của winit) chỉ được dùng trong
      module `platform`; các module khác (render, geometry, input, ...) không dùng trực tiếp.
   3. Không có vòng phụ thuộc giữa các module cấp cao của `crates/pavo-engine/src` (đồ thị `crate::x`). Vòng đã biết
      nằm trong `CYCLE_ALLOW`, mỗi mục có lý do và hạn; quá hạn hoặc vòng lớn thêm đều là lỗi.
-  4. Kiểu `wgpu`/`winit`/`glam` không lộ trong chữ ký `pub` của API công khai (kiểm bằng văn bản, xem giới hạn ở `check_public_api`).
+  4. Kiểu `wgpu`/`winit`/`glam`/`accesskit`/`rfd` (và crate của khay, `_EXTERNAL_CRATES`) không lộ trong chữ ký `pub` của API công khai (kiểm bằng văn bản, xem giới hạn ở `check_public_api`).
   5. Khoá hướng phụ thuộc của lớp runtime (`LAYER_RULES`): `runtime/` và `headless` không import `platform`, `render`/GPU,
      `winit`, `wgpu`; `platform` và `gpu` phụ thuộc runtime, không ngược lại (xem `check_layers`).
   6. Seam thời gian (ADR 0018 QĐ-2): `std::time::Instant` chỉ được nêu trong `src/time.rs`; mã khác (trừ test) lấy
      `crate::time::Instant` (xem `check_std_instant`).
+  7. `unsafe` chỉ nằm trong một module (ADR 0024 QĐ-3): từ khoá, `allow(unsafe_code)` và cấu hình lint (xem `check_unsafe`).
 
 Đồ thị module (kiểm tra 3 và 5) lấy từ `tools/rust_scan.py`; `tools/generate_codemap.py` dùng chung bộ quét nhưng ở
 chế độ thường, nên CODEMAP có thể ít cạnh hơn đồ thị bảo thủ ở đây (xem dưới). Cây module
@@ -43,6 +44,7 @@ Thoát 0 nếu sạch, 1 nếu có vi phạm, 2 nếu không chạy được `ca
 """
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -57,7 +59,15 @@ ENGINE = "pavo-engine"
 PLATFORM_MODULE = "platform"
 # Đường dẫn Rust (đứng trước `::`) coi là API OS. `winit::platform::` là phần mở rộng theo nền tảng của winit;
 # `raw_window_handle::` (kể cả `winit::raw_window_handle::`) là handle thô của cửa sổ/display.
-OS_PATHS = ("windows", "windows_sys", "winapi", "objc2", "ndk", "jni", "web_sys", "raw_window_handle")
+OS_PATHS = (
+    "windows", "windows_sys", "winapi", "objc2", "ndk", "jni", "web_sys", "raw_window_handle",
+    # Icon khay (ADR 0024): Win32 và D-Bus.
+    "zbus",
+    # Trình đọc màn hình (ADR 0021 QĐ-4).
+    "accesskit", "accesskit_windows",
+    # Ảnh trên clipboard và hộp thoại chọn tệp (ADR 0026).
+    "clipboard_win", "rfd",
+)
 
 # Giới hạn chờ `cargo metadata --no-deps` (giây): không đọc mạng, bình thường xong trong vài giây.
 CARGO_METADATA_TIMEOUT = 120
@@ -212,15 +222,17 @@ def check_module_cycles(src, today=None, allow=None):
 _PUB_DECL = re.compile(
     r"^[ \t]*pub[ \t]+(?:(?:async|const|unsafe)[ \t]+)*(fn|struct|enum|trait|type|const|static|use)[ \t]+(\w+)", re.M
 )
-# Crate ngoài mà kiểu của nó không được lộ ở API công khai. `glam`: ADR 0020 QĐ-10 (ma trận là `[[f32; 4]; 4]`).
-_EXTERNAL_CRATES = ("wgpu", "winit", "glam")
+# Crate ngoài mà kiểu của nó không được lộ ở API công khai. `glam`: ADR 0020 QĐ-10 (ma trận là `[[f32; 4]; 4]`). `windows_sys`,
+# `zbus`: icon khay, ADR 0024 QĐ-3 và QĐ-6. `rfd`: ADR 0026. `accesskit*`: ADR 0021 QĐ-4 (mỗi bản 0.x của nó phá API).
+_EXTERNAL_CRATES = ("wgpu", "winit", "glam", "windows_sys", "zbus", "accesskit", "accesskit_windows", "rfd")
+_EXTERNAL_LABEL = "/".join(_EXTERNAL_CRATES)
 _EXTERNAL = "(?:" + "|".join(_EXTERNAL_CRATES) + ")"
 _EXTERNAL_PATH = re.compile(rf"\b{_EXTERNAL}::|\buse\s+{_EXTERNAL}\b")
 _EXTERN_CRATE = re.compile(r"(?:\b(pub)\s+)?\bextern\s+crate\s+(?:r#)?(\w+)(?:\s+as\s+(\w+))?\s*;")
 
 
 def _external_imports(text):
-    """Những gì `text` (đã che) nhập từ `wgpu`/`winit`/`glam`: (tên, imports, globs).
+    """Những gì `text` (đã che) nhập từ `wgpu`/`winit`/`glam`/`accesskit`/`rfd`: (tên, imports, globs).
 
     `tên`: tên hoặc bí danh đưa vào phạm vi (kể cả bí danh của chính crate, và `use` đi tiếp qua bí danh đó).
     `imports`: [(vị trí, có `pub` trần, tên gắn, đường dẫn)] của `use`/`extern crate`. `globs`: [(vị trí, đường dẫn)]."""
@@ -333,7 +345,7 @@ _ANY_PATH = re.compile(r"(?:r#)?[^\W\d]\w*(?:\s*::\s*(?:r#)?[^\W\d]\w*)*")
 
 
 class _Names:
-    """Tên ở cấp module của cả crate, để thấy kiểu wgpu/winit/glam đi qua `use`, `pub use` hay `type` khai ở tệp khác.
+    """Tên ở cấp module của cả crate, để thấy kiểu của crate ngoài đi qua `use`, `pub use` hay `type` khai ở tệp khác.
 
     `walk(scope, segments)` lần theo đường dẫn viết ở module `scope`: trả None nếu nó dẫn tới crate ngoài, ngược lại
     trả đường dẫn module tuyệt đối (tuple). `type` trong `impl`/`fn` không tính (kiểu liên kết, kiểu cục bộ)."""
@@ -499,7 +511,7 @@ def _impl_items(text):
 
 
 def check_public_api(src, allow=None):
-    """Chữ ký/trường `pub` của API công khai không được nhắc kiểu `wgpu::`/`winit::`/`glam::` (hoặc tên đã nhập từ chúng),
+    """Chữ ký/trường `pub` của API công khai không được nhắc kiểu `wgpu::`/`winit::`/`glam::`/`rfd::` (hoặc tên đã nhập từ chúng),
     gồm chữ ký trong `pub trait`; không `pub use`/`pub extern crate` chúng. Glob (`use glam::*`) bị cấm ở mọi tệp không
     phải test-only, vì không biết nó đưa tên nào vào phạm vi.
 
@@ -542,7 +554,7 @@ def check_public_api(src, allow=None):
             line = text.count("\n", 0, start) + 1
             errors.append(
                 f"{paths[rel].as_posix()}:{line}: API công khai `{kind} {name}` lộ kiểu `{hit}` "
-                "của wgpu/winit/glam trong chữ ký"
+                f"của {_EXTERNAL_LABEL} trong chữ ký"
             )
 
     for rel, path in paths.items():
@@ -567,14 +579,14 @@ def check_public_api(src, allow=None):
         scope_at = lambda pos: None if test_only else table.scope(crate, rel, pos)
         if not test_only:
             for pos, target in globs:
-                errors.append(f"{at(pos)}: glob `{target}` của wgpu/winit/glam không kiểm được: nhập từng tên")
+                errors.append(f"{at(pos)}: glob `{target}` của {_EXTERNAL_LABEL} không kiểm được: nhập từng tên")
         reported = set()
         for pos, public, bound, target in imports:
             if not public or pos in reported or f"{path.name}:{bound}" in allow:
                 continue
             if mod == "lib" or mod in public_mods or bound in lib_names or scope_at(pos) in exposed:
                 reported.add(pos)
-                errors.append(f"{at(pos)}: `pub` re-export `{target}` của wgpu/winit/glam")
+                errors.append(f"{at(pos)}: `pub` re-export `{target}` của {_EXTERNAL_LABEL}")
         name_pat = _name_pattern(external)
         if not test_only:
             per_file.append((rel, text, allowed_names, name_pat))
@@ -760,6 +772,117 @@ def check_std_instant(src):
     return errors
 
 
+# `unsafe` (ADR 0024 QĐ-3): tệp DUY NHẤT được có từ khoá đó, và tệp khai báo module ấy, nơi duy nhất được có
+# `#[allow(unsafe_code)]` (tương đối thư mục crate).
+UNSAFE_MODULE = "src/platform/tray/windows/win32.rs"
+UNSAFE_PARENT = "src/platform/tray/windows.rs"
+# Dòng ở `lib.rs` cấm tuyệt đối `unsafe` trong thư viện ở mọi bản không phải Windows + `tray`; so nguyên văn.
+UNSAFE_FORBID = '#![cfg_attr(not(all(windows, feature = "tray")), forbid(unsafe_code))]'
+_UNSAFE = re.compile(r"(?<!r#)\bunsafe\b")
+_UNSAFE_LINT = re.compile(r"\bunsafe_code\b")
+_LINT_LEVEL = re.compile(r"(\w+)\s*\([^()]*$")
+_ALLOW_ON_MODULE = re.compile(
+    r"#\[allow\(unsafe_code\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s*(?:\([^)]*\)\s*)?)?mod\s+win32\s*;"
+)
+
+
+_PATH_ATTR = re.compile(r"#\s*!?\s*\[[^\]]*?\bpath\s*=\s*")
+_PATH_VALUE = re.compile(r'r?(#*)"([^"\\]*)"\1')
+
+
+def _modules_outside(path, crate_dir):
+    """Vị trí các thuộc tính `path` của tệp `path` trỏ ra ngoài crate, hay viết theo cách không đọc được (có dấu chéo
+    ngược). Trong `mod { }` thì rustc tính từ thư mục sâu hơn, nên kiểm ở đây chỉ có thể chặt hơn."""
+    text = rs.read_source(path)
+    root = os.path.abspath(crate_dir)
+    for m in _PATH_ATTR.finditer(rs.mask(text)):
+        value = _PATH_VALUE.match(text, m.end())
+        target = value and os.path.abspath(os.path.join(path.parent, value.group(2)))
+        if not target or not target.startswith(root + os.sep):
+            yield m.start()
+
+
+def _toml_value(text, table, key):
+    """Giá trị (nguyên văn) của `key = ...` viết trên một dòng trong bảng `[table]`, None nếu không thấy. Không phải bộ
+    đọc TOML (`tomllib` cần Python 3.11): cách viết khác (khoá có dấu chấm, bảng nội tuyến) coi như không thấy, nên
+    kiểm tra đỏ chứ không bỏ lọt."""
+    current = None
+    for line in text.splitlines():
+        line = line.partition("#")[0].strip()
+        if line.startswith("["):
+            current = line.strip("[] \t")
+        elif current == table and line.partition("=")[0].strip() == key:
+            return line.partition("=")[2].strip()
+    return None
+
+
+def _has_forbid_line(text):
+    """`UNSAFE_FORBID` có ở cấp crate của `text` (nội dung `lib.rs`), không phải trong comment, chuỗi hay `mod { }`."""
+    masked = rs.mask(text)
+    depth = rs._Depth(masked)
+    return any(
+        masked.startswith("#![cfg_attr(", m.start()) and depth.at(m.start()) == 0
+        for m in re.finditer(re.escape(UNSAFE_FORBID), text)
+    )
+
+
+def check_unsafe(root, crate_dir):
+    """`unsafe` chỉ ở `UNSAFE_MODULE` (ADR 0024 QĐ-3). Quét mọi tệp `.rs` của crate (`src`, `tests`, `examples`,
+    `benches`, `build.rs`), kể cả mã test, bỏ comment và chuỗi:
+      - từ khoá `unsafe` ngoài `UNSAFE_MODULE` là lỗi;
+      - nhắc `unsafe_code` mà không phải để `deny`/`forbid` là lỗi, trừ đúng MỘT `#[allow(unsafe_code)]` ở câu
+        `mod win32;` của `UNSAFE_PARENT`;
+      - thuộc tính `path` trỏ ra ngoài crate là lỗi: tệp ở đó không được quét;
+      - cấu hình lint phải còn nguyên: `deny` ở `Cargo.toml` gốc, `[lints] workspace = true` ở crate, `UNSAFE_FORBID`
+        ở `lib.rs`.
+    Giới hạn: không thấy `unsafe` do macro của crate khác sinh ra hay trong tệp không phải `.rs`; trình biên dịch canh
+    phần đó. Cũng không thấy tệp mà `include!` lấy từ ngoài crate."""
+    root, crate_dir = Path(root), Path(crate_dir)
+    errors = []
+    manifest = root / "Cargo.toml"
+    if _toml_value(rs.read_source(manifest), "workspace.lints.rust", "unsafe_code") != '"deny"':
+        errors.append(f'{manifest.as_posix()}: `[workspace.lints.rust]` phải có `unsafe_code = "deny"` (ADR 0024 QĐ-3)')
+    manifest = crate_dir / "Cargo.toml"
+    if _toml_value(rs.read_source(manifest), "lints", "workspace") != "true":
+        errors.append(f"{manifest.as_posix()}: phải có `[lints]` với `workspace = true` (ADR 0024 QĐ-3)")
+    lib = crate_dir / "src/lib.rs"
+    if not lib.is_file() or not _has_forbid_line(rs.read_source(lib)):
+        errors.append(f"{lib.as_posix()}: thiếu dòng `{UNSAFE_FORBID}` ở cấp crate (ADR 0024 QĐ-3)")
+    allowed = 0
+    for path in sorted(crate_dir.rglob("*.rs")):
+        rel = path.relative_to(crate_dir).as_posix()
+        text = rs.mask(rs.read_source(path))
+        at = lambda pos: f"{path.as_posix()}:{text.count(chr(10), 0, pos) + 1}"
+        if rel != UNSAFE_MODULE:
+            for m in _UNSAFE.finditer(text):
+                errors.append(f"{at(m.start())}: `unsafe` chỉ được có trong `{UNSAFE_MODULE}` (ADR 0024 QĐ-3)")
+        for pos in _modules_outside(path, crate_dir):
+            errors.append(f"{at(pos)}: `path` không được trỏ ra ngoài crate: tệp đó không được quét `unsafe` (ADR 0024 QĐ-3)")
+        exempt = {m.start() + len("#[allow(") for m in _ALLOW_ON_MODULE.finditer(text)} if rel == UNSAFE_PARENT else set()
+        for m in _UNSAFE_LINT.finditer(text):
+            level = _LINT_LEVEL.search(text, 0, m.start())
+            if level and level.group(1) in ("deny", "forbid"):
+                continue
+            if m.start() not in exempt:
+                errors.append(
+                    f"{at(m.start())}: chỉ `#[allow(unsafe_code)]` ở câu `mod win32;` của `{UNSAFE_PARENT}` được nới lint "
+                    "`unsafe_code` (ADR 0024 QĐ-3)"
+                )
+                continue
+            allowed += 1
+            if allowed > 1:
+                errors.append(f"{at(m.start())}: `allow(unsafe_code)` chỉ được có một lần (ADR 0024 QĐ-3)")
+    return errors
+
+
+def check_workspace_unsafe(metadata):
+    errors = []
+    for pkg in metadata["packages"]:
+        if pkg["name"] == ENGINE:
+            errors += check_unsafe(metadata["workspace_root"], Path(pkg["manifest_path"]).parent)
+    return errors
+
+
 def check_workspace_modules(metadata, today=None, allow=None):
     errors = []
     for pkg in metadata["packages"]:
@@ -800,6 +923,7 @@ def main(argv=None):
         print(f"Không thấy crate `{ENGINE}` trong workspace tại {args.root}: sai --root?", file=sys.stderr)
         return 2
     errors = check_crate_dag(metadata) + check_workspace_os_api(metadata) + check_workspace_modules(metadata, allow=[] if args.no_cycle_allow else None)
+    errors += check_workspace_unsafe(metadata)
     if errors:
         print("Vi phạm ranh giới kiến trúc:")
         for e in errors:

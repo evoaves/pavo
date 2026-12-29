@@ -979,7 +979,8 @@ fn varied_scene(opaque: TextureHandle, alpha: TextureHandle) -> DisplayList {
     list
 }
 
-/// M1: `Msaa::X4` cho ảnh bằng `Off` từng byte; `Msaa::Auto` vẽ khung chỉ có ảnh ở 1 mẫu.
+/// M1: `Msaa::X4` cho ảnh bằng `Off` từng byte; `Msaa::Auto` vẽ khung chỉ có ảnh ở 1 mẫu. Kênh lục 0,5 của nền là điểm giữa hai
+/// mã: adapter làm tròn phép xoá khác nhau ở hai số mẫu thì nền đó dời về đúng mã (`off_the_tie`).
 #[test]
 fn image_msaa_equals_one_sample() {
     let _watchdog = crate::gpu::test_watchdog();
@@ -995,6 +996,7 @@ fn image_msaa_equals_one_sample() {
         for scale in [1.0, 1.25, 1.5, 2.0] {
             for clear in [Color::rgb(0.2, 0.5, 0.8), TRANSPARENT] {
                 let size = Size::new(48.0, 36.0);
+                let clear = crate::gpu::off_the_tie(&r.gpu.core.device.adapter_info(), clear);
                 images.push(r.render(&list, size, scale, clear, None).expect("render"));
                 assert_eq!(r.gpu.drawn_samples, [samples], "{msaa:?}");
             }

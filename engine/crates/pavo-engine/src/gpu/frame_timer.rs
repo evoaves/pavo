@@ -455,7 +455,7 @@ mod tests {
     /// `#[cfg(test)]` đầu tiên (vd. `draw.rs` có mục chỉ test ở đầu tệp).
     ///
     /// Cũng không được gọi `Device::poll` dạng nào (W-7): fence báo mất device thì wgpu panic trong `poll`. Kho texture
-    /// (`textures.rs`) có `poll`, nhưng chỉ trong lời gọi tạo hay cập nhật thiếu chỗ và trong các hàm chờ của offscreen: danh
+    /// (`textures.rs`, `progress.rs`) có `poll`, nhưng chỉ trong lời gọi tạo hay cập nhật thiếu chỗ và trong các hàm chờ của offscreen: danh
     /// sách hàm chạm tới `poll` phải đúng bằng danh sách dưới đây, nên đầu khung và lượt phát không có mặt.
     #[test]
     fn window_path_sources_never_wait_for_the_gpu() {
@@ -509,32 +509,45 @@ mod tests {
         assert_eq!(maintain.matches("poll_checked(").count(), 1);
         assert_eq!(maintain.matches("PollType::").count(), 1);
         assert!(maintain.contains("PollType::Poll)"), "bảo trì chờ GPU");
-        let polling = functions_with(
-            include_str!("textures.rs"),
-            &[
-                ".poll(",
-                "poll_checked(",
-                "poll_progress(",
-                "wait_idle(",
-                "wait_gpu(",
-                "make_room_for_upload(",
-                "reclaim(",
-            ],
-        );
-        let allowed = [
-            "create",
-            "hit", // Lỗi tiêm của test.
-            "make_room_for_upload",
-            "poll_checked",
-            "poll_progress",
-            "reclaim",
-            "try_create",
-            "update",
-            "wait_gpu",
-            "wait_idle",
-            "wait_submitted",
+        let polling = [
+            ".poll(",
+            "poll_checked(",
+            "poll_progress(",
+            "wait_idle(",
+            "wait_gpu(",
+            "make_room_for_upload(",
+            "reclaim(",
         ];
-        assert_eq!(polling, allowed, "textures.rs: hàm chạm tới Device::poll");
+        let allowed: [(&str, &str, &[&str]); 4] = [
+            // Lỗi tiêm của test.
+            ("fault.rs", include_str!("fault.rs"), &["hit"]),
+            (
+                "progress.rs",
+                include_str!("progress.rs"),
+                &["make_room_for_upload", "poll_checked", "wait_idle"],
+            ),
+            ("store.rs", include_str!("store.rs"), &["poll_progress"]),
+            (
+                "textures.rs",
+                include_str!("textures.rs"),
+                &[
+                    "create",
+                    "poll_progress",
+                    "reclaim",
+                    "try_create",
+                    "update",
+                    "wait_gpu",
+                    "wait_submitted",
+                ],
+            ),
+        ];
+        for (name, source, functions) in allowed {
+            assert_eq!(
+                functions_with(source, &polling),
+                functions,
+                "{name}: hàm chạm tới Device::poll"
+            );
+        }
         // Các kho đòi byte của nhau: cũng chỉ trong lời gọi tạo, và `reclaim_textures` của offscreen.
         let across = [
             "wait_gpu(",

@@ -14,7 +14,7 @@ use super::{FontFamily, FontStyle, FontWeight, Span, TextAlign, TextStyle, TextS
 
 /// Ký tự ngắt dòng cứng: mọi ký tự ngắt đoạn BiDi (lớp B). Phải gồm đủ lớp B, vì cosmic-text panic
 /// khi một dòng chứa hai đoạn khác hướng.
-fn is_break(c: char) -> bool {
+pub(super) fn is_break(c: char) -> bool {
     matches!(c, '\n' | '\r' | '\u{1c}'..='\u{1e}' | '\u{85}' | '\u{2029}')
 }
 

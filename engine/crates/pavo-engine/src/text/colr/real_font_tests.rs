@@ -96,7 +96,7 @@ fn usage(font: &FontRef<'_>, glyph: u16, size: f32) -> Usage {
         };
     };
     let (mut open, mut layers) = (0_usize, 0);
-    for op in &recorder.ops {
+    for op in &recorder.tape.ops {
         match op {
             Op::PushLayer { .. } => open += 1,
             Op::PopLayer => open -= 1,
@@ -104,18 +104,18 @@ fn usage(font: &FontRef<'_>, glyph: u16, size: f32) -> Usage {
         }
         layers = layers.max(open);
     }
-    let ink = recorder.ink;
+    let ink = recorder.tape.ink;
     let side = if ink.is_empty() {
         0
     } else {
         ink.width().max(ink.height())
     };
-    let work = recorder.ops.iter().map(|op| work(op, ink)).sum();
-    let refused = if recorder.commands > MAX_COMMANDS {
+    let work = recorder.tape.ops.iter().map(|op| work(op, ink)).sum();
+    let refused = if recorder.tape.commands > MAX_COMMANDS {
         Some("lệnh")
-    } else if recorder.layers > MAX_LAYERS {
+    } else if recorder.tape.layers > MAX_LAYERS {
         Some("lớp")
-    } else if recorder.failed {
+    } else if recorder.tape.failed {
         Some("hỏng hoặc không có biên")
     } else if side > MAX_SIDE {
         Some("cạnh")
@@ -126,7 +126,7 @@ fn usage(font: &FontRef<'_>, glyph: u16, size: f32) -> Usage {
     };
     Usage {
         work,
-        commands: recorder.commands,
+        commands: recorder.tape.commands,
         layers,
         side,
         nested: recorder.work.used(),

@@ -6,7 +6,7 @@ use crate::gpu::format_tests::software_device;
 use crate::gpu::scope::with_frame_scopes;
 
 /// Cỡ và offset của A.7 (1), viết lại độc lập với hằng của mã.
-const SIZE: usize = 624;
+const SIZE: usize = 656;
 const LAST_WEIGHT: usize = 128 * 4;
 
 fn word(bytes: &[u8], at: usize) -> [u8; 4] {
@@ -19,6 +19,7 @@ fn pass(kind: EffectPassKind, effect: StepPx, divisor: u32, uniform_slot: u32) -
         effect,
         divisor,
         uniform_slot,
+        root: None,
     }
 }
 
@@ -48,7 +49,7 @@ fn uniform_slots_do_not_overlap() {
             })
             .collect();
         for alignment in [32u32, 64, 128, 256] {
-            for max_buffer in [1u64 << 28, 2 * 768 + 624] {
+            for max_buffer in [1u64 << 28, 2 * 768 + 656] {
                 let slots = UniformSlots::new(alignment, max_buffer);
                 assert_eq!(slots.stride % u64::from(alignment), 0);
                 assert!(slots.stride >= SIZE as u64);
@@ -89,8 +90,8 @@ fn uniform_chunk_capacity() {
     assert_eq!((slots.stride, slots.per_chunk), (768, 349_525));
     assert_eq!(slots.locate(349_524).0, 0);
     assert_eq!(slots.locate(349_525), (1, 0));
-    assert_eq!(UniformSlots::new(256, 2 * 768 + 624).per_chunk, 3);
-    assert_eq!(UniformSlots::new(256, 2 * 768 + 623).per_chunk, 2);
+    assert_eq!(UniformSlots::new(256, 2 * 768 + 656).per_chunk, 3);
+    assert_eq!(UniformSlots::new(256, 2 * 768 + 655).per_chunk, 2);
 }
 
 /// Tham số `Merge`: màu tuyến tính premultiplied, offset, bậc; không trọng số.
@@ -149,7 +150,7 @@ fn a_failed_frame_drops_the_effect_pipelines() {
     assert_eq!(gpu.effects.built(), [false, false]);
 }
 
-/// Cỡ `EffectParams` của shader đúng bằng cửa sổ uniform: wgpu nhận 624 byte, từ chối 608.
+/// Cỡ `EffectParams` của shader đúng bằng cửa sổ uniform: wgpu nhận 656 byte, từ chối 640.
 #[test]
 fn effect_uniform_size_matches_wgsl() {
     let _gpu = crate::gpu::test_gpu();
@@ -163,8 +164,8 @@ fn effect_uniform_size_matches_wgsl() {
         });
         errors.validation
     };
-    assert_eq!(error(624), None);
-    assert!(error(608).is_some());
+    assert_eq!(error(656), None);
+    assert!(error(640).is_some());
 }
 
 /// Bóng bậc 1 có offset lẻ: `H` nhận phần lẻ của trục x, `V` của trục y, mỗi pass một nhân; trục có offset

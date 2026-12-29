@@ -37,7 +37,7 @@
 //! label is clipped at the row edge.
 
 use crate::components::kinds::list::ListEntry;
-use crate::components::{Element, ElementKind};
+use crate::components::{AccessibleHint, Element, ElementKind};
 use crate::engine::display_list::{RectPrimitive, TextPrimitive};
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::id::Key;
@@ -107,19 +107,23 @@ impl<Msg> Element<Msg> {
             separators: _,
             match_width,
         } = menu;
-        let mut items = Self::new(ElementKind::List).width(Length::Fill(1.0));
+        let mut items = Self::new(ElementKind::List)
+            .width(Length::Fill(1.0))
+            .accessible_hint(AccessibleHint::Transparent);
         for entry in entries {
             let enabled = matches!(&entry, ListEntry::Menu(item) if item.enabled);
             items = items.with_child(list::entry(entry).disabled(!enabled));
         }
         let content = Self::scroll_view(vec![items.with_key("pavo.menu.items")])
             .padding(Insets::all(PADDING))
-            .with_key("pavo.menu.scroll");
+            .with_key("pavo.menu.scroll")
+            .accessible_hint(AccessibleHint::Transparent);
         Self::popup(
             Popup::new(anchor, content)
                 .on_dismiss(on_dismiss)
                 .match_width(match_width),
         )
+        .accessible_hint(AccessibleHint::Menu)
     }
 }
 

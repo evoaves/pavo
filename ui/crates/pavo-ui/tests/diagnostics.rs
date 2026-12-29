@@ -1,5 +1,5 @@
 //! `UiCx::diagnostics`: ứng dụng đọc nguyên `Diagnostics` của engine trên vòng `headless` thật. Chỉ dùng hai ca
-//! không làm khung lỗi: path tràn toạ độ sau scale và glyph SVG. Test `offscreen_*` cần adapter và font hệ thống; thiếu thì
+//! không làm khung lỗi: path tràn toạ độ sau scale và glyph SVG mà engine không vẽ. Test `offscreen_*` cần adapter và font hệ thống; thiếu thì
 //! in `SKIPPED` (với `PAVO_REQUIRE_GPU` là lỗi).
 
 use std::sync::{Arc, Mutex};
@@ -18,8 +18,8 @@ use pavo_ui::runtime::{EventFlow, Ui};
 use pavo_ui::testing::FakeHost;
 use pavo_ui::widgets::canvas::Canvas;
 
-/// U+E000 chỉ có hình SVG, dạng engine không vẽ.
-const SVG_FONT: &[u8] = include_bytes!("fonts/PavoTestSvg.ttf");
+/// U+E000 chỉ có hình SVG chứa phần tử chữ, thứ engine không vẽ.
+const SVG_FONT: &[u8] = include_bytes!("fonts/PavoTestSvgRefused.ttf");
 /// 9e5 dp hợp lệ khi dựng path (trần 1e6), nhưng ở scale này thành 1,8e7 px, quá trần 1e7 px của engine.
 const SCALE: f32 = 20.0;
 
@@ -35,7 +35,7 @@ fn overflowing_path() -> Path {
     builder.finish().expect("path hợp lệ ở dp")
 }
 
-/// Vẽ một path tràn và một glyph SVG; đọc bộ đếm ở `Resized` (trước khung đầu) và ở `Timer` (sau khung đầu).
+/// Vẽ một path tràn và một glyph SVG không vẽ được; đọc bộ đếm ở `Resized` (trước khung đầu) và ở `Timer` (sau khung đầu).
 struct Counted {
     path: Path,
     font: Option<FontId>,

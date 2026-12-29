@@ -2,11 +2,13 @@
 //! không đổi một pixel nào ở mép.
 
 use super::*;
+use crate::display_list::layer::LayerPrimitive;
 use crate::display_list::{ClipGroup, ClipShape, RectPrimitive, TextPrimitive};
-use crate::geometry::{Point, Rect};
+use crate::geometry::{Point, Rect, Zoom};
+use crate::gpu::layer_hooks;
 use crate::graphics::gradient::{GradientStop, LinearGradient, Paint, Spread};
 use crate::resource::{BYTES_PER_QUAD, ResourceBudget};
-use crate::text::TextStyle;
+use crate::text::{FontStyle, Span, TextAlign, TextStyle, hidden_hooks::drawing_hidden};
 
 const LATIN: &[u8] = include_bytes!("../../tests/fonts/BeVietnamPro-Regular.ttf");
 const SIDE: f32 = 32.0;
@@ -302,4 +304,232 @@ fn culling_does_not_change_a_pixel_at_the_edges() {
             }
         }
     }
+}
+
+/// Chữ nằm hẳn ngoài khung nhưng sát mép, ở cả bốn phía: không rasterize và không vào atlas.
+#[test]
+fn text_just_outside_the_view_takes_no_atlas_space() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let Some(mut r) = renderer() else { return };
+    let mut system = TextSystem::with_font_data(LATIN.to_vec()).unwrap();
+    for (x, y) in [
+        (4.0, -20.0),
+        (4.0, SIDE + 4.0),
+        (-30.0, 4.0),
+        (SIDE + 4.0, 4.0),
+    ] {
+        let mut list = DisplayList::new();
+        let origin = Point::new(x, y);
+        list.push_text(TextPrimitive::new(
+            origin,
+            "Mg",
+            Color::BLACK,
+            TextStyle::new(12.0),
+        ));
+        r.render(&list, SIZE, 1.0, Color::WHITE, Some(&mut system))
+            .unwrap();
+        let used = r.gpu.atlas_use();
+        assert_eq!((system.rasterized, used), (0, (0, 0)), "{x} {y}");
+    }
+}
+
+/// Glyph màu ngoài khung phải rasterize một lần mới biết cỡ, nhưng không vào atlas và không rasterize lại.
+#[test]
+fn a_colour_glyph_outside_the_view_takes_no_atlas_space() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let Some(mut r) = renderer() else { return };
+    let mut system = TextSystem::with_font_data(EMOJI.to_vec()).unwrap();
+    let mut draw = |y: f32| {
+        let mut list = DisplayList::new();
+        let origin = Point::new(4.0, y);
+        let style = TextStyle::new(16.0);
+        list.push_text(TextPrimitive::new(origin, "\u{1F600}", Color::BLACK, style));
+        let image = r
+            .render(&list, SIZE, 1.0, Color::WHITE, Some(&mut system))
+            .unwrap();
+        let inked = image.rgba.iter().any(|v| *v != 255);
+        (system.rasterized, r.gpu.atlas_use().1, inked)
+    };
+    assert_eq!(draw(SIDE + 12.0), (1, 0, false));
+    assert_eq!(draw(SIDE + 12.0), (1, 0, false));
+    assert_eq!(draw(4.0), (2, 1, true));
+}
+
+const EMOJI: &[u8] = include_bytes!("../../tests/fonts/PavoTestEmoji.ttf");
+
+/// Số giả ngẫu nhiên trong `[0, 1)`.
+struct Random(u64);
+
+impl Random {
+    fn next(&mut self) -> f32 {
+        self.0 = self
+            .0
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        (self.0 >> 40) as f32 / (1_u64 << 24) as f32
+    }
+
+    fn pick<T: Copy>(&mut self, of: &[T]) -> T {
+        of[(self.next() * of.len() as f32) as usize]
+    }
+}
+
+fn random_text(random: &mut Random) -> TextPrimitive {
+    let text = random.pick(&[
+        "Ag",
+        "Tiếng Việt: ộ ễ ự",
+        "o\u{302}\u{301}\u{323}\u{302}\u{301}\u{302}\u{301}",
+        "một\nhai\n\nba bốn năm sáu",
+        "ok \u{1F600} fi",
+        "漢 thiếu",
+        "wide wide wide wide wide wide wide wide",
+    ]);
+    let first = text.chars().next().unwrap().len_utf8();
+    let mut style = TextStyle::new(random.pick(&[6.0, 11.0, 17.5]));
+    if random.next() < 0.3 {
+        style = style.with_style(FontStyle::Italic);
+    }
+    if random.next() < 0.3 {
+        style = style.with_max_width(random.pick(&[10.0, 40.0]));
+        style = style.with_align(random.pick(&[TextAlign::Center, TextAlign::Right]));
+    }
+    let reach = random.pick(&[24.0, 60.0, 4000.0]);
+    let mut at = || (random.next() * 2.0 - 1.0) * reach + SIDE / 2.0 + 0.1;
+    let origin = Point::new(at(), at());
+    let primitive = TextPrimitive::new(origin, text, INK, style);
+    match random.next() {
+        v if v < 0.15 => primitive.with_zoom(Zoom::new(1.7)),
+        v if v < 0.3 => primitive
+            .with_spans(vec![Span::new(0..first).with_size(25.0)])
+            .unwrap(),
+        _ => primitive,
+    }
+}
+
+/// Khung vẽ có bỏ chữ không thấy phải giống từng byte khung vẽ dàn và nạp tất cả, qua nhiều khung liền có `R`; damage, biên của
+/// lớp và mọi bộ đếm cũng vậy.
+#[test]
+fn skipping_hidden_text_changes_no_pixel_damage_or_counter() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let new = || {
+        let config = OffscreenConfig::new()
+            .with_prefer_software(true)
+            .with_retained_target(true)
+            .with_profile_level(ProfileLevel::Counters);
+        let mut system = TextSystem::with_font_data(LATIN.to_vec()).unwrap();
+        system.load_font(EMOJI.to_vec()).unwrap();
+        (OffscreenRenderer::new(config), system)
+    };
+    if renderer().is_none() {
+        return;
+    }
+    let mut random = Random(7);
+    let mut inked = 0;
+    let (mut skipping, mut drawing) = (0, 0);
+    for _ in 0..6 {
+        let ((a, mut a_text), (b, mut b_text)) = (new(), new());
+        let (mut a, mut b) = (a.unwrap(), b.unwrap());
+        let mut texts: Vec<_> = (0..14).map(|_| random_text(&mut random)).collect();
+        for frame in 0..12 {
+            // Mỗi khung đổi một đoạn, nên damage là biên cũ và mới của phần rời.
+            let changed = (random.next() * texts.len() as f32) as usize;
+            texts[changed] = random_text(&mut random);
+            let mut list = DisplayList::new();
+            for text in &texts[..6] {
+                list.push_text(text.clone());
+            }
+            let mut inner = DisplayList::new();
+            texts[6..10].iter().for_each(|t| inner.push_text(t.clone()));
+            let clip = ClipShape::Rect(Rect::new(Point::new(5.0, 5.0), Size::new(14.0, 9.0)));
+            list.push_clip(ClipGroup::new(clip, inner).unwrap());
+            let mut content = DisplayList::new();
+            texts[10..]
+                .iter()
+                .for_each(|t| content.push_text(t.clone()));
+            list.push_layer(LayerPrimitive::new(content).unwrap().with_opacity(0.5));
+            let scale = [1.0, 1.5][frame / 6];
+            let shot = |r: &mut OffscreenRenderer, system: &mut TextSystem| {
+                let image = r
+                    .render(&list, SIZE, scale, Color::WHITE, Some(system))
+                    .unwrap();
+                let s = r.last_frame_stats();
+                let layers: Vec<_> = layer_hooks::records()
+                    .into_iter()
+                    .map(|l| (l.row, l.v, l.builds, l.target, l.quad, l.out))
+                    .collect();
+                let text = system.stats();
+                let numbers = format!(
+                    "{:?} {:?} {:?} {:?} {:?}",
+                    (s.primitives, s.batches, s.passes, s.instance_bytes),
+                    (
+                        s.full_redraw,
+                        s.damage_rects,
+                        s.damage_px,
+                        s.damage_px_merged
+                    ),
+                    (text.glyphs_missing, text.glyphs_fallback),
+                    r.resource_stats().diagnostics,
+                    layers,
+                );
+                (image.rgba, numbers)
+            };
+            let (rgba, numbers) = shot(&mut a, &mut a_text);
+            let (want_rgba, want) = drawing_hidden(|| shot(&mut b, &mut b_text));
+            assert_eq!(numbers, want, "khung {frame}");
+            assert!(rgba == want_rgba, "khung {frame}");
+            inked += usize::from(rgba.iter().any(|v| *v != 255));
+        }
+        skipping += a_text.rasterized;
+        drawing += b_text.rasterized;
+        assert!(a_text.stats().shapes < b_text.stats().shapes);
+        assert!(a.gpu.atlas_use().0 <= b.gpu.atlas_use().0);
+    }
+    assert!(inked > 60, "{inked}");
+    assert!(skipping < drawing, "{skipping} {drawing}");
+}
+
+/// Danh sách 10.000 dòng thấy 30 dòng: số lần dàn, số glyph rasterize và chỗ atlas khi bỏ chữ không thấy, so với khi dàn và nạp
+/// tất cả. `cargo test ... -- --nocapture` in các con số.
+#[test]
+fn a_long_list_shapes_and_rasterizes_little_more_than_the_visible_rows() {
+    let _watchdog = crate::gpu::test_watchdog();
+    const ROWS: usize = 10_000;
+    const ROW: f32 = 20.0;
+    const SHOWN: usize = 30;
+    let mut list = DisplayList::new();
+    for i in 0..ROWS {
+        let y = (i as f32 - (ROWS / 2) as f32) * ROW + 3.0;
+        // Mỗi dòng một chữ cái có dấu riêng, để dòng ẩn nạp glyph mà dòng thấy không có.
+        let own = char::from_u32(0x1EA0 + (i % 90) as u32).unwrap();
+        list.push_text(TextPrimitive::new(
+            Point::new(8.0, y),
+            format!("Dòng {i} {own}"),
+            Color::BLACK,
+            TextStyle::new(13.0),
+        ));
+    }
+    let run = || {
+        let mut r = renderer()?;
+        let mut system = TextSystem::with_font_data(LATIN.to_vec()).unwrap();
+        let size = Size::new(300.0, SHOWN as f32 * ROW);
+        let image = r
+            .render(&list, size, 1.0, Color::WHITE, Some(&mut system))
+            .unwrap();
+        let (px, glyphs) = r.gpu.atlas_use();
+        let shapes = system.stats().shapes;
+        Some((image.rgba, shapes, system.rasterized, glyphs, px))
+    };
+    let Some((after, shapes, rasterized, glyphs, px)) = run() else {
+        return;
+    };
+    let Some((before, all_shapes, all_rasterized, all_glyphs, all_px)) = drawing_hidden(run) else {
+        return;
+    };
+    println!("dàn {all_shapes} -> {shapes}");
+    println!("glyph rasterize {all_rasterized} -> {rasterized}");
+    println!("glyph trong atlas {all_glyphs} -> {glyphs}, pixel atlas {all_px} -> {px}");
+    assert!(after == before);
+    assert_eq!(all_shapes, ROWS as u64);
+    assert!((SHOWN as u64..300).contains(&shapes), "{shapes}");
+    assert!(rasterized < all_rasterized && glyphs < all_glyphs && px < all_px);
 }

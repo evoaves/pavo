@@ -2,7 +2,7 @@
 
 A native graphics and application stack in Rust: a GPU engine, a declarative UI framework and an SDK for building applications, in one repository. It is built on [wgpu](https://wgpu.rs), [winit](https://github.com/rust-windowing/winit) and [cosmic-text](https://github.com/pop-os/cosmic-text).
 
-Version 1.0.0 is the first release of the three parts together. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
+Version 1.1.0 is the latest release. It adds screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
 
 ## Layout
 
@@ -26,7 +26,7 @@ Each directory is a Cargo workspace of its own, with its own `Cargo.lock`. There
 - Zooming text and paths without laying out or tessellating again, experimental.
 - Basic 3D, experimental: meshes, a camera and a light.
 - Event-driven windows, offscreen rendering to images, headless runs for tests.
-- Clipboard text, file drag and drop, window options.
+- Clipboard text and, on Windows, images; file dialogs behind a Cargo feature; file drag and drop, window options.
 
 **UI**
 
@@ -63,7 +63,7 @@ Create a project with `cargo new` and add the SDK to its `Cargo.toml`. It brings
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.0.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.0" }
 ```
 
 ```rust
@@ -112,8 +112,8 @@ fn main() -> Result<(), pavo::Error> {
 
 | Platform | State |
 |----------|-------|
-| Windows 11 (NVIDIA, Vulkan; WARP) | Main target. Checked by hand in real windows on development builds, only partly for some features; not repeated on 1.0.0. |
-| Linux | Automated tests on a software GPU, and one short window run on a virtual display. No window on a physical display. |
+| Windows 11 (NVIDIA, Vulkan; WARP) | Main target. What is new in 1.1 was checked on one machine, mostly by a script. Older features were checked by hand on development builds, only partly for some, and not repeated on 1.0.0 or 1.1.0. |
+| Linux | Automated tests on a software GPU, one run of the engine tests on an AMD Radeon RX 580, and one short window run on a virtual display. No window on a physical display. |
 | Web (`wasm32`) | Experimental, engine only. Earlier builds ran in Edge and once in Chrome, on one Windows machine. For `pavo-ui`, CI only checks that the library compiles. |
 | Android | Experimental. An earlier build of the engine ran on one phone; CI only checks that it compiles. |
 | iOS | Compile check only. Never run. |

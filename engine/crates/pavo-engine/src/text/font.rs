@@ -94,6 +94,23 @@ pub enum FontMode {
     Strict,
 }
 
+/// Experimental: how strongly the edges of glyphs are drawn. Set with [`FontConfig::with_contrast`].
+///
+/// The engine blends in linear light. There a half-covered pixel of black text on white is much lighter than half grey,
+/// so small dark text looks thin; light text on a dark background does not have this problem. Colour glyphs (emoji) and
+/// the layout of the text are the same with every value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum TextContrast {
+    /// Dark text gets more coverage at its edges, so that it looks about as dark as text drawn by DirectWrite in greyscale.
+    /// The darker the text colour, the more. Text of about medium brightness and lighter is drawn as with
+    /// [`TextContrast::Linear`].
+    #[default]
+    Enhanced,
+    /// The coverage of the glyph is used as it is, for every text colour.
+    Linear,
+}
+
 /// Cấu hình font. Thứ tự ưu tiên: font yêu cầu, rồi `fallback` theo thứ tự, rồi font hệ thống (chỉ
 /// khi hệ thống tạo bằng [`TextSystem::new`]), rồi placeholder (`.notdef`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -103,6 +120,8 @@ pub struct FontConfig {
     pub fallback: Vec<FontId>,
     /// Chế độ khi thiếu font/glyph.
     pub mode: FontMode,
+    /// Experimental: contrast of the glyph edges.
+    pub contrast: TextContrast,
 }
 
 impl FontConfig {
@@ -117,6 +136,13 @@ impl FontConfig {
     #[must_use]
     pub fn with_mode(mut self, mode: FontMode) -> Self {
         self.mode = mode;
+        self
+    }
+
+    /// Experimental: sets the contrast of the glyph edges.
+    #[must_use]
+    pub fn with_contrast(mut self, contrast: TextContrast) -> Self {
+        self.contrast = contrast;
         self
     }
 }

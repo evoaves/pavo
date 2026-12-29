@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use crate::resource::GpuHealth;
 
-/// Hạn chờ callback mất device sau `device.destroy()`, bằng hạn chờ GPU của `textures.rs` (`GPU_WAIT_LIMIT`).
+/// Hạn chờ callback mất device sau `device.destroy()`, bằng hạn chờ GPU của `progress.rs` (`GPU_WAIT_LIMIT`).
 const LOST_WAIT_LIMIT: Duration = Duration::from_secs(10);
 
 /// Chặng của lượt vẽ.

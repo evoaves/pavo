@@ -87,10 +87,10 @@ fn key_distinguishes_every_field() {
         (base, vec![], 1.0),
         (base, vec![], 2.0),
         (TextStyle::new(17.0), vec![], 1.0),
-        (base.family(FontFamily::Monospace), vec![], 1.0),
-        (base.family(FontFamily::Font(other)), vec![], 1.0),
-        (base.wrapped(40.0), vec![], 1.0),
-        (base.wrapped(41.0), vec![], 1.0),
+        (base.with_family(FontFamily::Monospace), vec![], 1.0),
+        (base.with_family(FontFamily::Font(other)), vec![], 1.0),
+        (base.with_max_width(40.0), vec![], 1.0),
+        (base.with_max_width(41.0), vec![], 1.0),
         (base.with_align(TextAlign::Left), vec![], 1.0),
         (base.with_align(TextAlign::Center), vec![], 1.0),
         (base.with_align(TextAlign::Right), vec![], 1.0),
@@ -347,8 +347,8 @@ fn old_cache_equivalence(force_hash: Option<fn(&str) -> u64>) {
     for text in ["a", "bb", "ccc", "dddd"] {
         specs.push((text, base, vec![], 1.0));
         specs.push((text, base, vec![], 1.5));
-        specs.push((text, base.wrapped(30.0), vec![], 1.0));
-        specs.push((text, base.family(FontFamily::Monospace), vec![], 1.0));
+        specs.push((text, base.with_max_width(30.0), vec![], 1.0));
+        specs.push((text, base.with_family(FontFamily::Monospace), vec![], 1.0));
         specs.push((text, base, vec![Span::new(0..1).with_color(red)], 1.0));
         specs.push((
             text,
@@ -435,8 +435,8 @@ fn font_ids_share_a_hash_but_never_share_an_entry() {
     let a = system.load_font(FONT.to_vec()).unwrap();
     let b = system.load_font(OTHER_FONT.to_vec()).unwrap();
     assert_ne!(a, b);
-    let style_a = TextStyle::new(16.0).family(FontFamily::Font(a));
-    let style_b = TextStyle::new(16.0).family(FontFamily::Font(b));
+    let style_a = TextStyle::new(16.0).with_family(FontFamily::Font(a));
+    let style_b = TextStyle::new(16.0).with_family(FontFamily::Font(b));
     // Băm tự nhiên (không ép) đã trùng: đây chính là lý do `matches` phải so `family`.
     assert_eq!(
         LayoutKey::new("abc", &style_a, &[], 1.0).hash_value(),
@@ -484,14 +484,14 @@ fn variants(font: FontId) -> (Variant, Vec<Variant>) {
         (
             "family",
             "abc def",
-            style.family(FontFamily::Font(font)),
+            style.with_family(FontFamily::Font(font)),
             base_spans.clone(),
             1.0,
         ),
         (
             "max_width",
             "abc def",
-            style.wrapped(40.0),
+            style.with_max_width(40.0),
             base_spans.clone(),
             1.0,
         ),

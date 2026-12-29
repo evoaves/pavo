@@ -1149,11 +1149,14 @@ fn ds_dp(offset: [f32; 2], sigma: f32, alpha: f64) -> EffectDp {
 /// A.6b, A.7 (1)(3)(6)(8)) và bảng.
 #[test]
 fn blur_ref_plan_bytes_fixed() {
-    // A.7 (1), (3): bố trí `EffectParams`, `SIZE` 624, stride.
+    // A.7 (1), (3): bố trí `EffectParams`, `SIZE` 656, stride.
     let (offsets, size) = effect_params_layout();
-    assert_eq!(offsets, [0, 528, 544, 560, 576, 584, 592, 600, 604, 608]);
-    assert_eq!(size, 624);
-    assert_eq!([32, 64, 128, 256].map(slot_stride), [640, 640, 640, 768]);
+    assert_eq!(
+        offsets,
+        [0, 528, 544, 560, 576, 584, 592, 600, 604, 608, 624, 640]
+    );
+    assert_eq!(size, 656);
+    assert_eq!([32, 64, 128, 256].map(slot_stride), [672, 704, 768, 768]);
     let stride = slot_stride(256);
 
     // A.1 (2): bảng reach; ca âm: 8·⌈3σ/8⌉ + 11 (cắt 3σ) khác ở σ 8 px.
@@ -2853,6 +2856,7 @@ fn adapter_composite_uses_the_blend_error() {
         eps,
         load: 0.0,
         blend,
+        source: 0.0,
     };
     // Trước làm tròn là mã 100,3: `ε_q` 0,25 cho cả 100 lẫn 101, `ε_q` 0 chỉ cho 100.
     let v = layer_ref::decode(100.3 / 255.0);
@@ -2869,6 +2873,32 @@ fn adapter_composite_uses_the_blend_error() {
     let image = |store| run(&content, None, &steps, store).expect("mô hình").image;
     assert_eq!(image(store(0.1, 0.0)), image(store(0.1, 0.5)));
     assert_ne!(image(store(0.0, 0.1)), image(store(0.5, 0.1)));
+}
+
+/// Nguồn bị cắt một ulp `f16` trước khi trộn: hình đen alpha 0,999 trên nền trắng là mã 3,29, hụt `2^-11` alpha thì 4,90. Nền đen chỉ
+/// lệch xuống. Alpha đúng 1 không bị cắt: nền không lọt.
+#[test]
+fn adapter_composite_cuts_the_source_before_blending() {
+    let store = |source| Store::Adapter {
+        eps: 0.0,
+        load: 0.0,
+        blend: 0.0,
+        source,
+    };
+    let ends = |bg: u8, v: f64, alpha: f64, source| {
+        let layer = Bounds::exact(filled(8, 8, [v, v, v, alpha]));
+        let image = composite([bg, bg, bg, 255], &layer, 1.0, store(source)).expect("ghép");
+        (image.lo[0][0], image.hi[0][0])
+    };
+    assert_eq!(ends(255, 0.0, 0.999, 0.0), (3, 3));
+    assert_eq!(ends(255, 0.0, 0.999, 1.0), (3, 5));
+    assert_eq!(ends(255, 0.0, 1.0, 1.0), (0, 0));
+    let v = layer_ref::decode(200.51 / 255.0);
+    assert_eq!(ends(0, v, 1.0, 0.0), (201, 201));
+    assert_eq!(ends(0, v, 1.0, 1.0), (200, 201));
+    let layer = Bounds::exact(filled(8, 8, [0.0; 4]));
+    let wrong = composite([0, 0, 0, 255], &layer, 1.0, store(2.5)).err();
+    assert_eq!(wrong, Some(RefError::InvalidInput));
 }
 
 /// Khoảng của mô hình adapter phủ khoảng cùng `ε_q` đọc chính xác, và rộng hơn thật.

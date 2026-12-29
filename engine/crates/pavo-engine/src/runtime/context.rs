@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
+use crate::accessibility::AccessTree;
 use crate::display_list::DisplayList;
 use crate::error::Error;
 use crate::geometry::{Color, EdgeInsets, Rect, Size};
-use crate::graphics::image::DecodedImage;
-use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle};
+use crate::graphics::image::{DecodeLimits, DecodedImage};
+use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
 use crate::graphics::texture::{TextureHandle, TextureInfo, TextureStatus};
 use crate::memory::{
@@ -22,7 +23,7 @@ use crate::runtime::loop_state::Commands;
 use crate::runtime::resources::ResourceService;
 use crate::runtime::scheduler::{Proxy, TimerId, TimerKind, Timers};
 use crate::runtime::title::sanitize_title;
-use crate::runtime::window::{SystemTheme, WindowCommand};
+use crate::runtime::window::{SystemTheme, WindowCommand, WindowMaterial};
 use crate::text::{
     FontConfig, FontFamily, FontId, Span, TextLayout, TextLayoutError, TextStyle, TextSystem,
 };
@@ -49,6 +50,15 @@ pub struct Context<'a> {
     pub(crate) safe_area: EdgeInsets,
     /// Theme của hệ thống lúc sự kiện bắt đầu; `None` là không biết.
     pub(crate) system_theme: Option<SystemTheme>,
+    /// Vật liệu nền đang lộ ra được qua vùng trong suốt của khung.
+    pub(crate) window_material: Option<WindowMaterial>,
+    /// Trình đọc màn hình đã hỏi cây trợ năng của cửa sổ này.
+    pub(crate) accessibility: bool,
+    /// Ảnh dán trước đó còn đang được giải mã.
+    pub(crate) image_pending: bool,
+    /// Có cửa sổ mở được hộp thoại, và chưa hộp thoại nào đang mở.
+    #[cfg(feature = "file-dialog")]
+    pub(crate) dialog_ready: bool,
     pub(crate) commands: Commands,
     /// Bộ vẽ giữ texture của ứng dụng; `None` khi `Context` không có bộ vẽ. `+ 'static` là bắt buộc: thiếu nó, giới hạn mặc
     /// định của `dyn` là `'a` và `Context<'a>` mất tính hiệp biến theo `'a`.
@@ -75,6 +85,11 @@ impl<'a> Context<'a> {
             frame_attempt: None,
             safe_area: EdgeInsets::ZERO,
             system_theme: None,
+            window_material: None,
+            accessibility: false,
+            image_pending: false,
+            #[cfg(feature = "file-dialog")]
+            dialog_ready: false,
             commands: Commands::default(),
             resources: None,
         }
@@ -166,6 +181,84 @@ impl Context<'_> {
     /// iOS luôn là `None`. Headless theo kịch bản, trước đó là `None`.
     pub fn system_theme(&self) -> Option<SystemTheme> {
         self.system_theme
+    }
+
+    /// **Experimental.** The material that shows through the transparent parts of this window. `None`: the application did not ask
+    /// for one ([`WindowConfig::with_material`](crate::platform::WindowConfig::with_material)), or this computer cannot show it
+    /// and the background is the clear colour, opaque.
+    ///
+    /// Most applications do not need it. Use it to draw differently on a plain background, for example without half-transparent
+    /// cards. It is known from the first event. It can change only when the GPU was lost and replaced, so read it again at
+    /// [`PlatformEvent::GpuRestored`](crate::platform::PlatformEvent::GpuRestored); while the GPU is lost it keeps its value.
+    ///
+    /// `Some` does not mean that the user sees the effect right now: Windows shows a plain colour instead while the window is
+    /// inactive, in battery saver, or when transparency effects are off. Headless and offscreen rendering always have `None`.
+    pub fn window_material(&self) -> Option<WindowMaterial> {
+        self.window_material
+    }
+
+    /// **Experimental.** Whether a screen reader or another assistive program has asked for the content of this window.
+    ///
+    /// It starts as `false` and then stays `true` until the window closes. While it is `false` there is no use in building an
+    /// [`AccessTree`]. The change is reported once with
+    /// [`PlatformEvent::AccessibilityRequested`](crate::platform::PlatformEvent::AccessibilityRequested).
+    ///
+    /// Only windows on Windows can become active. Headless follows
+    /// [`HeadlessConfig::with_accessibility`](crate::headless::HeadlessConfig::with_accessibility).
+    pub fn accessibility_active(&self) -> bool {
+        self.accessibility
+    }
+
+    /// **Experimental.** Sets what a screen reader sees in this window, replacing the previous tree.
+    ///
+    /// Send a tree after [`PlatformEvent::AccessibilityRequested`](crate::platform::PlatformEvent::AccessibilityRequested) and
+    /// again whenever something in it changes. Do not wait for a frame: a minimized window has none, but it can still be read.
+    /// The tree is applied after `event` returns, and the last call in one event wins. While
+    /// [`accessibility_active`](Self::accessibility_active) is `false` the tree is dropped and the result is `Ok`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::InvalidAccessibilityTree`]; the previous tree then stays. The rules are:
+    ///
+    /// - the root and the focus are in the tree, and no id is used twice;
+    /// - every child is in the tree and has one parent, and every node can be reached from the root;
+    /// - numbers are finite, sizes are not negative, a numeric range is ordered and its step is above zero;
+    /// - a [`MenuItem`](crate::accessibility::AccessRole::MenuItem) has no selected state;
+    /// - a [`TextRun`](crate::accessibility::AccessRole::TextRun) is a child of a text field, which has no other children. It has a
+    ///   value, bounds and characters that match the value, and a selection lies inside the runs of its field;
+    /// - a run is empty only if it is the only one of its field, see [`AccessTextRun`](crate::accessibility::AccessTextRun);
+    /// - the tree is within [`MAX_ACCESS_NODES`](crate::accessibility::MAX_ACCESS_NODES),
+    ///   [`MAX_ACCESS_TEXT_BYTES`](crate::accessibility::MAX_ACCESS_TEXT_BYTES),
+    ///   [`MAX_ACCESS_DEPTH`](crate::accessibility::MAX_ACCESS_DEPTH) and
+    ///   [`MAX_ACCESS_RUN_CHARACTERS`](crate::accessibility::MAX_ACCESS_RUN_CHARACTERS).
+    ///
+    /// The root may change from one tree to the next.
+    ///
+    /// ```
+    /// use pavo_engine::accessibility::{AccessNode, AccessNodeId, AccessRole, AccessTree};
+    /// use pavo_engine::platform::{App, Context, PlatformEvent};
+    ///
+    /// struct Hello;
+    /// impl App for Hello {
+    ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
+    ///         if event == PlatformEvent::AccessibilityRequested {
+    ///             let (window, label) = (AccessNodeId(1), AccessNodeId(2));
+    ///             let mut tree = AccessTree::new(window, window);
+    ///             tree.push(window, AccessNode::new(AccessRole::Window).with_children(vec![label]));
+    ///             tree.push(label, AccessNode::new(AccessRole::Label).with_name("Hello"));
+    ///             if let Err(error) = ctx.set_accessibility_tree(tree) {
+    ///                 eprintln!("{error}");
+    ///             }
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    pub fn set_accessibility_tree(&mut self, tree: AccessTree) -> Result<(), Error> {
+        if self.accessibility {
+            tree.check()?;
+            self.commands.accessibility_tree = Some(tree);
+        }
+        Ok(())
     }
 
     /// Số liệu tài nguyên GPU của bộ vẽ cửa sổ tại thời điểm bắt đầu sự kiện này (ảnh chụp, không cập
@@ -292,10 +385,10 @@ impl Context<'_> {
     /// When only the bytes of destroyed resources would make room, the call waits for the GPU, up to 10 seconds. On the web
     /// it cannot wait and returns `Error::Budget`: draw a frame, then try again in a later event.
     ///
-    /// On the web `Ok` does not mean that the GPU accepted the group. If it ran out of memory, the call still returns `Ok`,
-    /// and the failure is an error of a later frame ([`PlatformEvent::Frame`](crate::platform::PlatformEvent::Frame)) that
-    /// does not say which group caused it. The same holds for [`update_quads`](Self::update_quads) and
-    /// [`set_quad_colors`](Self::set_quad_colors).
+    /// On the web `Ok` does not mean that the GPU accepted the group: the browser answers after the event has returned. Read
+    /// the answer with [`quad_group_status`](Self::quad_group_status); a group that ran out of memory becomes
+    /// [`QuadGroupStatus::Failed`]. The same holds for [`update_quads`](Self::update_quads),
+    /// [`set_quad_colors`](Self::set_quad_colors) and [`set_quad_edges`](Self::set_quad_edges).
     pub fn create_quads(&mut self, quads: &[Quad]) -> Result<QuadGroupHandle, Error> {
         self.service()?.create_quads(quads)
     }
@@ -305,7 +398,8 @@ impl Context<'_> {
     /// Coordinates keep the precision of the area the group covered when it was created. Errors: `Error::InvalidSize` when
     /// the range does not fit the group or a quad is not valid, `Error::InvalidHandle` for a dead or foreign handle,
     /// `Error::Budget` when the GPU does not take earlier uploads in time (never on the web), `Error::DeviceLost`;
-    /// `Error::Device` when there is no renderer yet. Ask for a
+    /// `Error::Device` when there is no renderer yet. A group that the GPU refused ([`QuadGroupStatus::Failed`], only on the
+    /// web) also gives `Error::InvalidHandle`: destroy it and create it again. Ask for a
     /// frame with [`request_redraw`](Self::request_redraw) to see the change.
     pub fn update_quads(
         &mut self,
@@ -351,6 +445,32 @@ impl Context<'_> {
         self.service()?.destroy_quads(group)?;
         self.commands.freed = true;
         Ok(())
+    }
+
+    /// **Experimental.** What the GPU said about `group`. Read-only. On the web this is [`QuadGroupStatus::Pending`] until
+    /// the browser answers, after the event that created or changed the group has returned. No event reports the change:
+    /// ask when a frame fails, or before you draw.
+    ///
+    /// Errors: `Error::InvalidHandle` when the handle is dead or belongs to another renderer; `Error::DeviceLost` while the
+    /// GPU is lost, for any handle; `Error::Device` when this `Context` has no renderer.
+    ///
+    /// ```no_run
+    /// use pavo_engine::graphics::quads::{QuadGroupHandle, QuadGroupStatus};
+    /// use pavo_engine::platform::Context;
+    ///
+    /// /// Destroys the groups that the GPU refused.
+    /// fn drop_refused(ctx: &mut Context, groups: &mut Vec<QuadGroupHandle>) {
+    ///     groups.retain(|&group| {
+    ///         let refused = matches!(ctx.quad_group_status(group), Ok(QuadGroupStatus::Failed(_)));
+    ///         if refused {
+    ///             let _ = ctx.destroy_quads(group);
+    ///         }
+    ///         !refused
+    ///     });
+    /// }
+    /// ```
+    pub fn quad_group_status(&self, group: QuadGroupHandle) -> Result<QuadGroupStatus, Error> {
+        self.reader()?.quad_group_status(group)
     }
 
     /// Kích thước, byte và trạng thái của `texture`. Chỉ đọc, không phân giải gì. Lỗi như
@@ -748,7 +868,7 @@ impl Context<'_> {
     /// `Ok` is never empty; no files gives `Err(NoFiles)`. The clipboard does not tell a copy from a cut, so never delete the
     /// originals. The length of the list is not limited. Works on Windows, macOS and X11; a Wayland window reads through
     /// XWayland. The web, Android and iOS give `Err(Unavailable)`, headless `Err(NoFiles)`. Not yet checked with a real file
-    /// manager. Images on the clipboard are not supported.
+    /// manager.
     ///
     /// The read blocks the event loop. On X11 (and XWayland) it waits up to about 4 seconds when the application that owns the
     /// clipboard does not answer. Asking for the text in the same event adds the wait for the text, which can be longer because
@@ -779,6 +899,113 @@ impl Context<'_> {
     /// ```
     pub fn request_clipboard_files(&mut self) {
         self.commands.clipboard_files = true;
+    }
+
+    /// **Experimental.** Asks for the image on the clipboard, for example a screenshot. The answer is
+    /// [`PlatformEvent::ClipboardImage`](crate::platform::PlatformEvent::ClipboardImage). **Windows only for now:** Linux, macOS, the
+    /// web, Android and iOS give `Err(Unavailable)`, headless `Err(NoImage)`.
+    ///
+    /// The rules are those of [`request_clipboard_text`](Self::request_clipboard_text): the clipboard is only read while
+    /// handling a `Key` or `PointerButton` event of a focused window, otherwise the answer is `Err(NotAllowed)`. A request made
+    /// while handling an answer of the clipboard is ignored.
+    ///
+    /// **An image arrives later**, after other events, because it is decoded on another thread. A refusal (`NotAllowed`,
+    /// `NoImage`, `Unavailable`, too many bytes) comes right after the current event, after the text and the files if those were
+    /// asked for too. Until the answer to an accepted request has arrived, further requests are ignored, so a held Ctrl+V does
+    /// not pile up copies.
+    ///
+    /// The engine reads the registered format `PNG` first, then `CF_DIBV5`, which Windows makes from any other bitmap. A bitmap
+    /// must have 16, 24 or 32 bits per pixel without compression. If its alpha is zero everywhere, it is taken as opaque.
+    /// Colour profiles are ignored.
+    ///
+    /// `limits` bounds the image. The engine asks for the size of the data before it copies anything, and refuses data over
+    /// `max_decoded_bytes` (plus 64 KiB for headers) and images over the limits with `Err(Image(Error::Budget))`. While an
+    /// image is decoded, the copied data and the pixels are both in memory. A texture has its own limit: see
+    /// [`max_texture_dimension`](Self::max_texture_dimension).
+    ///
+    /// Copying blocks the event loop. If the application that owns the clipboard makes the image only when asked and does not
+    /// respond, Windows decides how long that takes.
+    ///
+    /// ```no_run
+    /// use pavo_engine::graphics::image::DecodeLimits;
+    /// use pavo_engine::input::{ButtonState, Key};
+    /// use pavo_engine::platform::{App, Context, PlatformEvent};
+    ///
+    /// struct Canvas;
+    /// impl App for Canvas {
+    ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
+    ///         match event {
+    ///             PlatformEvent::Key { key: Key::Character(c), state: ButtonState::Pressed, modifiers, .. }
+    ///                 if modifiers.ctrl && c.eq_ignore_ascii_case("v") =>
+    ///             {
+    ///                 ctx.request_clipboard_image(DecodeLimits::default());
+    ///             }
+    ///             PlatformEvent::ClipboardImage(Ok(image)) => match ctx.create_texture(&image) {
+    ///                 Ok(_texture) => ctx.request_redraw(),
+    ///                 Err(error) => eprintln!("cannot show the image: {error}"),
+    ///             },
+    ///             PlatformEvent::ClipboardImage(Err(error)) => eprintln!("cannot paste: {error}"),
+    ///             _ => {}
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    pub fn request_clipboard_image(&mut self, limits: DecodeLimits) {
+        if !self.image_pending {
+            self.commands.clipboard_image = Some(limits);
+        }
+    }
+
+    /// **Experimental.** Opens a file dialog of the operating system in front of this window, after the current event. Needs the
+    /// Cargo feature `file-dialog`.
+    ///
+    /// `true`: the dialog will open, and exactly one [`PlatformEvent::FileDialogClosed`](crate::platform::PlatformEvent::FileDialogClosed)
+    /// follows when it closes. `false`: nothing opens and no event follows, because a dialog is already open or requested, or
+    /// because there is no window that can show one (headless, web, Android, iOS). Calling [`exit`](Self::exit) in the same event
+    /// cancels the dialog.
+    ///
+    /// The event loop keeps running while the dialog is open: timers, frames and [`Proxy::wake`] still arrive. The system blocks
+    /// input to the window until the dialog closes. If the application exits first, the answer is lost.
+    ///
+    /// The answer is the chosen paths, [`FileDialogError::Cancelled`](crate::runtime::file_dialog::FileDialogError::Cancelled) or
+    /// [`FileDialogError::Failed`](crate::runtime::file_dialog::FileDialogError::Failed). The library behind the dialogs reports
+    /// both as "nothing chosen", so the engine tells them apart by time: an answer sooner than a user can give one, within a
+    /// tenth of a second, is a failure. A system that needs longer to refuse is still reported as `Cancelled`. On Linux the
+    /// dialog comes from the desktop portal, or from `zenity` if there is no portal; with neither, it fails. Not yet checked on
+    /// Linux or macOS.
+    ///
+    /// ```no_run
+    /// use pavo_engine::file_dialog::{FileDialog, FileDialogError};
+    /// use pavo_engine::input::{ButtonState, Key};
+    /// use pavo_engine::platform::{App, Context, PlatformEvent};
+    ///
+    /// struct Editor;
+    /// impl App for Editor {
+    ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
+    ///         match event {
+    ///             PlatformEvent::Key { key: Key::Character(c), state: ButtonState::Pressed, modifiers, .. }
+    ///                 if modifiers.ctrl && c.eq_ignore_ascii_case("o") =>
+    ///             {
+    ///                 let dialog = FileDialog::open_file().with_filter("Text", &["txt", "md"]);
+    ///                 if !ctx.open_file_dialog(dialog) {
+    ///                     eprintln!("a dialog is already open");
+    ///                 }
+    ///             }
+    ///             PlatformEvent::FileDialogClosed(Ok(paths)) => println!("open {}", paths[0].display()),
+    ///             PlatformEvent::FileDialogClosed(Err(FileDialogError::Cancelled)) => {}
+    ///             PlatformEvent::FileDialogClosed(Err(error)) => eprintln!("{error}"),
+    ///             _ => {}
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    #[cfg(feature = "file-dialog")]
+    pub fn open_file_dialog(&mut self, dialog: crate::runtime::file_dialog::FileDialog) -> bool {
+        let accepted = self.dialog_ready && self.commands.file_dialog.is_none();
+        if accepted {
+            self.commands.file_dialog = Some(dialog);
+        }
+        accepted
     }
 
     /// Kích thước (dp) của `text` khi dàn theo `style`.

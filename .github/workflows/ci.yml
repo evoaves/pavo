@@ -67,6 +67,11 @@ jobs:
       - run: rustup update stable --no-self-update && rustup show
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
+      # Các cờ tắt mặc định (`tray`, `file-dialog`): mã, ví dụ và test chỉ có khi bật.
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+      # Mỗi cờ còn phải biên dịch được khi bật một mình.
+      - run: cargo clippy -p pavo-engine --all-targets --features tray --locked -- -D warnings
+      - run: cargo clippy -p pavo-engine --all-targets --features file-dialog --locked -- -D warnings
       - run: cargo check --workspace --locked
       - run: cargo test --workspace --locked
         if: runner.os != 'Windows'
@@ -113,6 +118,20 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      - name: Test và rustdoc của các cờ tắt mặc định
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo test -p pavo-engine --all-features --locked --lib -- file_dialog one_dialog platform::background platform::tray
+          cargo test -p pavo-engine --all-features --locked --doc
+          cargo doc --workspace --no-deps --all-features --locked
+      # Khay trên Linux nói chuyện với một desktop giả trên D-Bus riêng; thiếu `dbus-run-session` thì test đỏ.
+      - name: Test khay với D-Bus thật
+        if: runner.os == 'Linux'
+        run: |
+          command -v dbus-run-session || { sudo apt-get update && sudo apt-get install -y dbus; }
+          cargo test -p pavo-engine --features tray --locked --test tray_dbus
 
   # ADR 0018: engine phải BIÊN DỊCH sạch cho web. Chỉ kiểm biên dịch,
   # không chạy gì trên trình duyệt (chưa có smoke test trình duyệt). RUSTFLAGS -D warnings: cảnh báo
@@ -132,6 +151,7 @@ jobs:
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo check -p pavo-engine --target wasm32-unknown-unknown --locked
       - run: cargo check -p pavo-engine --tests --target wasm32-unknown-unknown --locked
+      - run: cargo check -p pavo-engine --all-features --target wasm32-unknown-unknown --locked
 
   # Engine phải BIÊN DỊCH sạch cho Android và iOS. Chỉ `cargo check`: không link
   # (không cần NDK hay Xcode, nên iOS chạy được trên ubuntu), không chạy gì trên thiết bị hay giả lập.
@@ -154,6 +174,7 @@ jobs:
       - run: rustup target add ${{ matrix.target }}
       - run: cargo check -p pavo-engine --target ${{ matrix.target }} --locked
       - run: cargo check -p pavo-engine --tests --target ${{ matrix.target }} --locked
+      - run: cargo check -p pavo-engine --all-features --target ${{ matrix.target }} --locked
 
   engine-boundaries:
     name: engine / boundaries
@@ -612,6 +633,8 @@ jobs:
       - run: rustup show
       - run: rustup target add aarch64-apple-darwin
       - run: cargo check --workspace --tests --target aarch64-apple-darwin --locked
+      - if: matrix.part == 'engine'
+        run: cargo check --workspace --tests --all-features --target aarch64-apple-darwin --locked
 
   # Giấy phép, crate bị cấm, lỗ hổng và nguồn của từng workspace (deny.toml nằm cạnh Cargo.toml của nó).
   deny:

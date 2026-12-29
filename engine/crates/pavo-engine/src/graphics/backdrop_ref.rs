@@ -56,6 +56,13 @@ impl SrgbErrors {
         eps: 0.35,
     };
 
+    /// RADV trên Radeon RX 580 (Vulkan, Mesa 26.2.4). Đo: `δ` từ −0,2717 tới +0,3038; `ε_q` màu 0,0864, alpha 0,1235 (shader
+    /// xuất `f16` cắt về 0: tới `255·2^-11` = 0,1245 mã).
+    pub(crate) const RADV_POLARIS: Self = Self {
+        delta: 0.31,
+        eps: 0.125,
+    };
+
     /// Khoảng của cổng G-K2 trên adapter này.
     pub(crate) const fn precision(self) -> Precision {
         Precision::Interval {
@@ -101,6 +108,12 @@ impl HalfErrors {
     /// `f32`. Mới đo một bản, nhưng siết vẫn an toàn: trần hẹp chỉ làm cổng chặt hơn, và bản WARP ghi khác đi thì
     /// `half_store_errors_of_the_software_adapter` đỏ ngay trên máy đó. Khi ấy đo lại, đừng nới sẵn.
     pub(crate) const WARP: Self = Self {
+        down: 1.02,
+        up: 0.02,
+    };
+
+    /// RADV trên Radeon RX 580: cắt về 0, −0,99708 tới −0,00098 (Mesa 26.2.4), cộng cùng chỗ cho tổng `f32`.
+    pub(crate) const RADV_POLARIS: Self = Self {
         down: 1.02,
         up: 0.02,
     };

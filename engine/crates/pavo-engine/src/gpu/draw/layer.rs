@@ -98,13 +98,10 @@ pub(crate) enum Check {
     Rebuilt,
 }
 
-/// Nguyên nhân một lần kiểm kết luận thiếu: `B_eff` (bước 0; hiện vô hạn), `Demand` (bước 1–5), `TooLarge`
+/// Nguyên nhân một lần kiểm kết luận thiếu: `Demand` (bước 1–5; bước 0, `B_eff`, chưa nối vào khung), `TooLarge`
 /// (bước T, hoặc `acquire` trả `TooLarge`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Denial {
-    // Bước 0: `B_eff` hiện vô hạn nên chưa nơi nào dựng, giữ chỗ cho chỉ số của `layer_denials`.
-    #[allow(dead_code)]
-    EffectBudget,
     Demand,
     TooLarge,
 }
@@ -114,7 +111,6 @@ pub(crate) enum Denial {
 /// lại `pub(crate)` cho test (Q-L5). Bất biến đếm (I-L9): `layers + flattened + culled + fallbacks` = số lớp được gặp
 /// trong phần vẽ (không gồm lớp bị bỏ vì lồng, `nested_skipped`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct LayerCounters {
     /// Lớp ghép qua target (D-L L7, L9).
     pub(crate) layers: u32,
@@ -131,7 +127,7 @@ pub(crate) struct LayerCounters {
     /// Viewport hay lớp bị bỏ vì lồng (bộ vẽ vẽ một tầng).
     pub(crate) nested_skipped: u32,
     /// Lần kiểm kết luận thiếu: chỉ số `[lần kiểm][nguyên nhân]` theo thứ tự khai báo của [`Check`] và [`Denial`].
-    pub(crate) denials: [[u32; 3]; 3],
+    pub(crate) denials: [[u32; 2]; 3],
     /// Target lớp lấy lại từ ô rảnh của pool (không tạo mới).
     pub(crate) reused: u32,
     /// Pass hiệu ứng đã encode.

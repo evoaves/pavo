@@ -25,8 +25,8 @@
 //!
 //! Bits are stored in the arena node (`NodeId`) and counted in `UiFrameStats::bit_counts`. **No phase yet uses the
 //! bits to skip work** (external behavior is unchanged): each `RedrawRequested` still paints the whole tree; layout of
-//! the whole tree runs when `view` is rebuilt or when a relayout is requested (scrolling), as before. There are no
-//! dirty flags and no propagation yet.
+//! the whole tree runs when `view` is rebuilt, and a scroll lays out only the scroll areas that moved, found from the
+//! changed offsets and not from the bits. There are no dirty flags and no propagation yet.
 //!
 //! # The bits ([`Invalidation`])
 //!
@@ -86,6 +86,7 @@
 //! | `TextArea.on_change` (different closure), `on_submit`, `max_bytes` (only blocks user actions, does not truncate `value`) | no bit (only dispatch reads them) |
 //! | `WidgetState.text_scroll_y`, `WidgetState.area_caret` | `PAINT` (vertical scroll, desired column, soft-break side, the `TextArea`'s scrolling of the caret into view; layout does not read them) |
 //! | `ListEntry`: `Header.title`, `Header.collapsed`; `Item.primary`, `secondary`, `leading`, `trailing`, `selected`, `grouped`; switching between header and item | `PAINT` (rows have the fixed height `controls.list_row_height` and layout does not read the text, so never `LAYOUT`) |
+//! | `Element::accessible_name`, `Element::accessible_description` | no bit: only a screen reader reads them, and its tree is built on every frame while one is on |
 //! | `Element::tooltip` | no bit in `classify`: it is painted only while shown, and `UiApp::seal_invalidation` marks `PAINT` on the element when the painted tooltip box changes |
 //! | a `Select`'s button: the `Element`'s "↓ activates" flag | no bit (only dispatch reads it) |
 //! | `Element::on_end_change` | no bit (only read after a frame, to report the end of a scroll region) |

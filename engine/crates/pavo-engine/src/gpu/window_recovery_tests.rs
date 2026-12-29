@@ -40,7 +40,7 @@ const SIZE: (u32, u32) = (64, 48);
 struct Window {
     #[cfg(not(target_arch = "wasm32"))]
     adapter: wgpu::Adapter,
-    gpu: Gpu,
+    gpu: Box<Gpu>,
     health: Arc<GpuHealth>,
 }
 

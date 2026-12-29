@@ -13,8 +13,8 @@ use crate::damage::{PixelBox, add_glyph_ink, quad_misses};
 use crate::display_list::TextPrimitive;
 use crate::geometry::Zoom;
 use crate::resource::{BYTES_PER_QUAD, Demand, FLOATS_PER_QUAD};
-use crate::text::TextSystem;
-use crate::text::{ExactGlyph, GlyphBitmap, PlacedGlyph, Raster, Stretch, any_size};
+use crate::text::{ExactGlyph, GlyphBitmap, ImageBox, PlacedGlyph, Raster, Stretch, any_size};
+use crate::text::{TextContrast, TextSystem};
 
 /// Shader chữ mặt nạ và chữ màu, kèm phần lấy mẫu ảnh kéo giãn.
 pub(super) const TEXT_WGSL: &str = concat!(
@@ -28,6 +28,28 @@ pub(super) const TEXT_COLOR_WGSL: &str = concat!(
 
 /// Cỡ em (pixel) mà ảnh glyph của chữ có mức phóng không hạ xuống dưới khi ảnh lớn hơn không dựng được.
 const SMALLEST_RETRY_PX: f32 = 64.0;
+
+/// Độ tăng tương phản của chữ đen ([`contrast`]). Đo với DirectWrite (thang xám, tham số mặc định của Windows, Segoe UI
+/// 12–28 px, tỉ lệ 100–200 %): 1,8 cho lệch nhỏ nhất khi trộn tuyến tính.
+const DARK_CONTRAST: f32 = 1.8;
+
+/// Độ chói tuyến tính của màu chữ mà từ đó độ tăng bắt đầu giảm, và từ đó thì hết. Bộ vẽ không biết màu nền: chữ tối coi như
+/// trên nền sáng. Chữ từ xám vừa trở lên thường nằm trên nền tối, ở đó trộn tuyến tính đã đậm bằng hoặc hơn DirectWrite.
+const CONTRAST_FADE: [f32; 2] = [0.12, 0.24];
+
+/// Độ tăng tương phản `k` của glyph màu `color` (tuyến tính): `text.wgsl` đổi độ phủ `c` thành `c(1 + k)/(1 + kc)`, giữ
+/// nguyên 0 và 1. Số 0 là không đổi.
+fn contrast([r, g, b, _]: [f32; 4]) -> f32 {
+    let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    let [from, to] = CONTRAST_FADE;
+    let amount = ((to - luminance) / (to - from)).clamp(0.0, 1.0);
+    // Màu không hữu hạn (NaN) cũng về 0.
+    if amount > 0.0 {
+        DARK_CONTRAST * amount
+    } else {
+        0.0
+    }
+}
 
 /// Cạnh atlas (pixel). Đầy thì xoá atlas và dựng lại ở khung sau.
 const ATLAS_SIZE: u32 = 2048;
@@ -129,6 +151,15 @@ impl Slot {
     }
 }
 
+/// Chỗ vẽ của một glyph chưa nạp: ảnh rasterize xong mà nằm ngoài `clip` thì không vào atlas.
+struct Spot<'a> {
+    origin: (i32, i32),
+    glyph: &'a PlacedGlyph,
+    clip: PixelBox,
+    /// Quad của ảnh vừa bị bỏ vì nằm ngoài.
+    hidden: Option<[f32; 4]>,
+}
+
 /// Atlas màu RGBA8, chỉ tạo khi gặp glyph màu đầu tiên (và còn ngân sách).
 struct ColorAtlas {
     texture: wgpu::Texture,
@@ -190,6 +221,12 @@ pub(super) fn glyph_quad(
         width as f32,
         height as f32,
     ]
+}
+
+/// Bút ở ngoài `view` hay cách mép trong không quá một em: glyph có thể nằm ngoài, đáng đo trước khi rasterize.
+fn near_edge(key: &CacheKey, (x, y): (i64, i64), [x0, y0, x1, y1]: [i64; 4]) -> bool {
+    let em = f32::from_bits(key.font_size_bits).ceil() as i64;
+    x - em < x0 || x + em > x1 || y - em < y0 || y + em > y1
 }
 
 /// Chỗ đặt glyph trong target đang dựng: gốc pixel nguyên `origin` của target trong toạ độ khung
@@ -599,6 +636,14 @@ impl TextRenderer {
         self.stale.clear();
     }
 
+    /// Số pixel mà ảnh glyph đang chiếm trong hai atlas, và số mục cache có ảnh (chỉ test).
+    #[cfg(test)]
+    pub(crate) fn atlas_use(&self) -> (u64, usize) {
+        let slots = self.table.slots.values().filter_map(|cached| cached.slot);
+        let areas = slots.map(|slot| u64::from(slot.width) * u64::from(slot.height));
+        areas.fold((0, 0), |(px, count), area| (px + area, count + 1))
+    }
+
     /// Số mục của `stale` (chỉ test).
     #[cfg(test)]
     pub(crate) fn stale_glyphs(&self) -> usize {
@@ -789,10 +834,10 @@ impl TextRenderer {
     /// `R`) bị cắt TRƯỚC khi dàn/cấp phát, không phải sau. `record_ink`: có tính biên glyph không (khi bộ vẽ đang ghi
     /// damage, hay đang dựng nội dung một lớp). `place`: gốc và hệ số alpha của target (biên glyph vẫn
     /// tính ở toạ độ khung, trước khi trừ gốc). `clip` (toạ độ khung): glyph nằm hẳn ngoài không ghi quad, nhưng vẫn vào
-    /// biên. Glyph ở xa `clip` (`TextSystem::glyph_is_far`) bị bỏ hẳn, không vào biên: không rasterize, không
+    /// biên. Đoạn chữ chắc chắn chỉ có glyph ở xa thì không được dàn (`TextSystem::text_misses`). Glyph ở xa `clip` (`TextSystem::glyph_is_far`) bị bỏ hẳn, không vào biên: không rasterize, không
     /// đụng cache hay atlas; glyph của chữ có mức phóng cũng vậy khi nét của nó chắc chắn ngoài `clip`
-    /// (`TextSystem::outline_misses`). Glyph khác ngoài `clip` nhưng gần hơn mà chưa có trong atlas vẫn được nạp: cỡ ảnh thật
-    /// chỉ biết sau khi rasterize.
+    /// (`TextSystem::outline_misses`). Glyph khác ngoài `clip` nhưng gần hơn mà chưa có trong atlas thì đo từ nét, không rasterize
+    /// (`TextSystem::image_box`); glyph của font màu phải rasterize một lần mới biết cỡ, nhưng không vào atlas.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn queue_text<S: SceneHolder>(
         &mut self,
@@ -832,6 +877,7 @@ impl TextRenderer {
             return none;
         }
         let color = linear_rgba(text.color);
+        let enhanced = system.font_config().contrast == TextContrast::Enhanced;
         let atlas = ATLAS_SIZE as f32;
         let mut count = 0;
         let mut color_count = 0;
@@ -862,6 +908,22 @@ impl TextRenderer {
         let start = out.len() + color_out.len();
         let spans = crate::text::spans_for_draw(source, &text.spans);
         self.select(system.owner());
+        let view = [clip.x0, clip.y0, clip.x1, clip.y1];
+        // Sau khi cắt theo ngân sách, nên phần chữ bị cắt vẫn được đếm.
+        if system.text_misses(
+            source,
+            &text.style,
+            &spans,
+            (scale, text.zoom),
+            origin,
+            view,
+        ) {
+            self.glyphs_dropped += over_budget;
+            return Queued {
+                over_budget,
+                ..none
+            };
+        }
         let (placed, layout) = match zoom {
             None => (
                 Some(system.layout_spans(source, &text.style, &spans, scale)),
@@ -889,7 +951,6 @@ impl TextRenderer {
                 }),
         );
         let mut reach = None;
-        let view = [clip.x0, clip.y0, clip.x1, clip.y1];
         for (mut glyph, mut stretch, exact) in glyphs {
             // Trước mọi phép tra cache, nên kết quả (kể cả biên) như nhau dù glyph đã nạp hay chưa.
             let pen = match stretch {
@@ -924,6 +985,28 @@ impl TextRenderer {
                     continue;
                 }
             }
+            if cached.is_none()
+                && exact.is_none()
+                && near_edge(&glyph.key, pen, view)
+                && let Some(image) = system.image_box(glyph.key)
+                // Ảnh lớn hơn atlas đi tiếp: nó được đếm là không vẽ được ở mọi chỗ.
+                && image.size.0.max(image.size.1) <= ATLAS_SIZE
+            {
+                // Khoảng trắng không có ảnh nên xét theo bút; ở trong `clip` thì vào cache như thường.
+                let blank = image.is_empty();
+                let dst = glyph_quad(origin, &glyph, image.offset, image.size);
+                let misses = if blank {
+                    pen.0 < view[0] || pen.0 > view[2] || pen.1 < view[1] || pen.1 > view[3]
+                } else {
+                    quad_misses(dst, clip)
+                };
+                if misses {
+                    if record_ink && !blank {
+                        add_glyph_ink(&mut ink, dst);
+                    }
+                    continue;
+                }
+            }
             let queued_bytes = (out.len() + color_out.len() - start) as u64;
             let need = queued_bytes.saturating_add(BYTES_PER_QUAD as u64);
             if !admit.admit(Item::Glyph, Demand::instance(need)) {
@@ -933,7 +1016,26 @@ impl TextRenderer {
             let slot = match (cached, &exact) {
                 (Some(slot), _) => slot,
                 (None, None) => {
-                    self.slot(queue, device, system, glyph.key, admit, queued_bytes, None)
+                    let mut spot = Spot {
+                        origin,
+                        glyph: &glyph,
+                        clip,
+                        hidden: None,
+                    };
+                    let slot = self.slot(
+                        queue,
+                        device,
+                        system,
+                        glyph.key,
+                        admit,
+                        queued_bytes,
+                        None,
+                        Some(&mut spot),
+                    );
+                    if let Some(dst) = spot.hidden.filter(|_| record_ink) {
+                        add_glyph_ink(&mut ink, dst);
+                    }
+                    slot
                 }
                 (None, Some(exact)) => self
                     .zoomed_slot(queue, device, system, exact, text.zoom, admit, queued_bytes)
@@ -966,6 +1068,11 @@ impl TextRenderer {
             if stretch.is_some() && dst.iter().any(|v| !v.is_finite()) {
                 continue;
             }
+            let boost = if enhanced && !slot.color {
+                contrast(color)
+            } else {
+                0.0
+            };
             let (dst, color) = place.apply(dst, color);
             let (pad, texels) = stretch.map_or((0.0, 0.0), |s| (s.pad() as f32, s.texels() as f32));
             let quad: [f32; FLOATS_PER_QUAD] = [
@@ -984,7 +1091,7 @@ impl TextRenderer {
                 viewport.0 as f32,
                 viewport.1 as f32,
                 texels,
-                0.0,
+                boost,
             ];
             if slot.color {
                 write_quad(&quad, color_out);
@@ -1042,7 +1149,7 @@ impl TextRenderer {
                 self.atlas_full = true;
                 self.glyphs_dropped += 1;
             } else if let Some(slot) =
-                self.slot(queue, device, system, key, admit, queued_bytes, share)
+                self.slot(queue, device, system, key, admit, queued_bytes, share, None)
             {
                 self.shrinkable[usize::from(slot.color)] |= smaller;
                 if crowdings > 1 && self.cleared(slot.color) && !self.is_tight(slot.color) {
@@ -1102,7 +1209,7 @@ impl TextRenderer {
     }
 
     /// Nạp glyph `key` chưa có trong bảng; `None`: glyph rỗng hoặc bị bỏ (đã đếm). `share`: ảnh của chữ có mức phóng còn thu nhỏ
-    /// được, đã chia đôi chừng ấy lần ([`rows_for`]).
+    /// được, đã chia đôi chừng ấy lần ([`rows_for`]). `spot`: chỗ vẽ; ảnh nằm ngoài thì trả `None` mà không đếm và không xếp vào atlas.
     #[allow(clippy::too_many_arguments)]
     fn slot<S: SceneHolder>(
         &mut self,
@@ -1113,6 +1220,7 @@ impl TextRenderer {
         admit: &mut Admit<'_, S>,
         queued_bytes: u64,
         share: Option<u32>,
+        spot: Option<&mut Spot<'_>>,
     ) -> Option<Slot> {
         if self.table.unsupported.contains(&key) {
             self.glyphs_unsupported += 1;
@@ -1175,6 +1283,20 @@ impl TextRenderer {
                 return None;
             }
         };
+        #[cfg(test)]
+        let spot = spot.filter(|_| crate::text::hidden_hooks::skips_hidden());
+        if let Some(spot) = spot {
+            let image = ImageBox {
+                offset: (bitmap.left, bitmap.top),
+                size: (bitmap.width, bitmap.height),
+            };
+            let dst = glyph_quad(spot.origin, spot.glyph, image.offset, image.size);
+            if quad_misses(dst, spot.clip) {
+                system.remember_box(key, image);
+                spot.hidden = Some(dst);
+                return None;
+            }
+        }
         let slot = self.place(
             queue,
             device,
@@ -1397,6 +1519,17 @@ impl ColorAtlas {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn contrast_is_full_for_dark_text_fades_and_is_zero_for_light_text() {
+        let grey = |v: f32| contrast([v, v, v, 1.0]);
+        assert_eq!(grey(0.0), DARK_CONTRAST);
+        assert_eq!(grey(0.12), DARK_CONTRAST);
+        assert!((grey(0.18) - DARK_CONTRAST / 2.0).abs() < 1e-3);
+        assert_eq!([grey(0.25), grey(1.0), grey(f32::NAN)], [0.0; 3]);
+        // Xanh dương thuần tối dù kênh của nó là 1.
+        assert_eq!(contrast([0.0, 0.0, 1.0, 0.0]), DARK_CONTRAST);
+    }
 
     #[test]
     fn packs_left_to_right_on_one_shelf() {

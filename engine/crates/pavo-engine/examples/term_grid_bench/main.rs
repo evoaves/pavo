@@ -19,7 +19,7 @@
 //! đặt thì dùng mặc định của engine (`Counters`). Dùng để so chi phí profiler với bản trước khi có nó.
 //!
 //! Số đo là của máy chạy và bị nhiễu bởi tải nền; chạy lại vài lần. Cấp phát bộ nhớ không đo được
-//! ở đây (`unsafe_code = forbid` cấm cài bộ cấp phát đếm); số lần shape là chỉ số thay thế.
+//! ở đây (`unsafe_code = deny` cấm cài bộ cấp phát đếm); số lần shape là chỉ số thay thế.
 
 mod workload;
 
@@ -171,7 +171,7 @@ fn build_prims(mode: Mode, lines: &[String], cell_w: f32, row_h: f32) -> Vec<Pri
 }
 
 fn style() -> TextStyle {
-    TextStyle::new(FONT_DP).family(FontFamily::Monospace)
+    TextStyle::new(FONT_DP).with_family(FontFamily::Monospace)
 }
 
 fn text_system(system_font: bool) -> Result<TextSystem, String> {

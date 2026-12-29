@@ -9,15 +9,19 @@
 //!   ngay sau sự kiện hiện tại. Chỉ phục vụ khi yêu cầu được gửi trong lúc xử lý `Key` hoặc `PointerButton`
 //!   (nhấn hoặc nhả) VÀ cửa sổ đang focus; ngược lại `Err(ClipboardError::NotAllowed)` mà không chạm
 //!   clipboard.
-//! - Phản hồi đọc đến theo thứ tự yêu cầu (xem `platform::dispatch_follow_ups`): sau sự kiện đã xin và trước
+//! - Phản hồi đọc đến theo thứ tự yêu cầu (xem `platform::dispatch::dispatch_follow_ups`): sau sự kiện đã xin và trước
 //!   `Frame` của khung đó.
 //! - Danh sách tệp (`Context::request_clipboard_files`, `PlatformEvent::ClipboardFiles`) chỉ đọc, theo cùng cổng; xin cả hai trong một
 //!   sự kiện thì văn bản tới trước.
+//! - Ảnh (`Context::request_clipboard_image`, `PlatformEvent::ClipboardImage`) cũng theo cổng đó. Lời từ chối tới ngay như trên; ảnh
+//!   thì được chép tại chỗ, giải mã ở luồng khác (`ImageJob`) và tới sau.
 //! - Không log nội dung; `Debug` của lỗi và của lệnh đang chờ không chứa nội dung.
 
 use std::fmt;
 use std::path::PathBuf;
 
+use crate::error::Error;
+use crate::graphics::image::{DecodeLimits, DecodedImage};
 use crate::runtime::event::PlatformEvent;
 
 /// Số byte UTF-8 tối đa của văn bản clipboard, áp cho cả ghi lẫn đọc: 16 MiB (ADR 0016 QĐ-8).
@@ -44,6 +48,8 @@ pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 16 * 1024 * 1024;
 ///         ClipboardError::NotAllowed => "not allowed",
 ///         ClipboardError::NotText => "not text",
 ///         ClipboardError::NoFiles => "no files",
+///         ClipboardError::NoImage => "no image",
+///         ClipboardError::Image(_) => "image",
 ///         ClipboardError::TooLarge { .. } => "too large",
 ///         ClipboardError::Os(_) => "os",
 ///     }
@@ -74,6 +80,11 @@ pub enum ClipboardError {
     NotText,
     /// **Experimental.** The clipboard holds no files. Only for [`PlatformEvent::ClipboardFiles`].
     NoFiles,
+    /// **Experimental.** The clipboard holds no image that the engine reads. Only for [`PlatformEvent::ClipboardImage`].
+    NoImage,
+    /// **Experimental.** The clipboard holds an image that cannot be used: [`Error::Budget`] if it is over the limits of the
+    /// request, [`Error::Image`] if it is damaged or of an unknown kind. Only for [`PlatformEvent::ClipboardImage`].
+    Image(Error),
     /// Văn bản dài hơn [`MAX_CLIPBOARD_TEXT_BYTES`]. Khi đọc, nội dung đã được backend trả về trọn vẹn rồi mới
     /// bị bỏ: trần giới hạn dữ liệu trả cho ứng dụng, không giới hạn lượng backend đọc.
     TooLarge {
@@ -94,6 +105,8 @@ impl fmt::Display for ClipboardError {
             ),
             Self::NotText => f.write_str("clipboard has no text"),
             Self::NoFiles => f.write_str("clipboard has no files"),
+            Self::NoImage => f.write_str("clipboard has no image"),
+            Self::Image(error) => write!(f, "clipboard image cannot be used: {error}"),
             Self::TooLarge { len } => write!(
                 f,
                 "clipboard text is {len} bytes, more than the {MAX_CLIPBOARD_TEXT_BYTES}-byte limit"
@@ -113,6 +126,9 @@ pub(crate) fn check_text_len(len: usize) -> Result<(), ClipboardError> {
     Ok(())
 }
 
+/// Giải mã ảnh đã chép từ clipboard; chạy ở luồng khác vì ảnh lớn mất nhiều thời gian.
+pub(crate) type ImageJob = Box<dyn FnOnce() -> Result<DecodedImage, ClipboardError> + Send>;
+
 /// Clipboard thật (hệ điều hành, ở `platform`) hoặc giả (bộ nhớ, ở headless và test).
 pub(crate) trait ClipboardBackend {
     /// Đọc văn bản. Có thể trả chuỗi rỗng hoặc dài quá giới hạn: [`apply_clipboard`] chuẩn hoá. Trần
@@ -124,6 +140,10 @@ pub(crate) trait ClipboardBackend {
     /// Đọc danh sách tệp; có thể rỗng. Mặc định cho clipboard chỉ có văn bản.
     fn get_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
         Err(ClipboardError::NoFiles)
+    }
+    /// Chép ảnh, chưa giải mã. Mặc định cho clipboard chỉ có văn bản.
+    fn get_image(&mut self, _limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
+        Err(ClipboardError::NoImage)
     }
 }
 
@@ -161,7 +181,7 @@ impl fmt::Debug for PendingWrite {
 pub(crate) enum EventOrigin {
     /// Cử chỉ người dùng: `Key` hoặc `PointerButton`, cả nhấn lẫn nhả (menu "Dán" thường chạy khi nhả chuột).
     Gesture,
-    /// Chính `PlatformEvent::ClipboardText` hoặc `ClipboardFiles`: yêu cầu đọc trong lúc này bị bỏ qua (không phát sự kiện),
+    /// Chính `PlatformEvent::ClipboardText`, `ClipboardFiles` hoặc `ClipboardImage`: yêu cầu đọc trong lúc này bị bỏ qua (không phát sự kiện),
     /// để app đọc lại ở mỗi lần nhận kết quả không thành vòng lặp vô hạn.
     Response,
     /// Mọi sự kiện khác (hẹn giờ, `TextInput`, di chuột, cuộn, ...).
@@ -173,7 +193,9 @@ impl EventOrigin {
     pub(crate) fn of(event: &PlatformEvent) -> Self {
         match event {
             PlatformEvent::Key { .. } | PlatformEvent::PointerButton { .. } => Self::Gesture,
-            PlatformEvent::ClipboardText(_) | PlatformEvent::ClipboardFiles(_) => Self::Response,
+            PlatformEvent::ClipboardText(_)
+            | PlatformEvent::ClipboardFiles(_)
+            | PlatformEvent::ClipboardImage(_) => Self::Response,
             _ => Self::Other,
         }
     }
@@ -221,6 +243,17 @@ pub(crate) fn read_clipboard_files(
         Ok(files)
     };
     gated(read, origin, focused, files).map(PlatformEvent::ClipboardFiles)
+}
+
+/// Như [`read_clipboard_files`], cho ảnh: việc giải mã ảnh vừa chép, hoặc vì sao không có ảnh. `None` là không có gì để trả lời.
+pub(crate) fn read_clipboard_image(
+    backend: &mut impl ClipboardBackend,
+    request: Option<DecodeLimits>,
+    origin: EventOrigin,
+    focused: bool,
+) -> Option<Result<ImageJob, ClipboardError>> {
+    let limits = request?;
+    gated(true, origin, focused, || backend.get_image(limits))
 }
 
 /// Cổng đọc: chỉ gọi `get` trong một cử chỉ của cửa sổ có focus. `None` là không có gì để trả lời.
@@ -407,6 +440,52 @@ mod tests {
             );
         }
         assert_eq!(fake.gets, 0);
+    }
+
+    /// Clipboard giả chỉ có một ảnh, ghi giới hạn của từng lời gọi.
+    struct Picture(Vec<DecodeLimits>);
+
+    impl ClipboardBackend for Picture {
+        fn get_text(&mut self) -> Result<String, ClipboardError> {
+            Err(ClipboardError::NotText)
+        }
+
+        fn set_text(&mut self, _text: String) -> Result<(), ClipboardError> {
+            Ok(())
+        }
+
+        fn get_image(&mut self, limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
+            self.0.push(limits);
+            Ok(Box::new(|| {
+                DecodedImage::from_rgba8(1, 1, vec![7; 4]).map_err(ClipboardError::Image)
+            }))
+        }
+    }
+
+    #[test]
+    fn an_image_is_only_read_in_a_gesture_with_focus() {
+        let limits = DecodeLimits::new(1000, 20);
+        let mut picture = Picture(Vec::new());
+        for (origin, focused) in [(EventOrigin::Other, true), (EventOrigin::Gesture, false)] {
+            let answer = read_clipboard_image(&mut picture, Some(limits), origin, focused);
+            assert_eq!(
+                answer.expect("phải trả lời").err(),
+                Some(ClipboardError::NotAllowed)
+            );
+        }
+        let response = PlatformEvent::ClipboardImage(Err(ClipboardError::NoImage));
+        for (request, origin) in [
+            (Some(limits), EventOrigin::of(&response)),
+            (None, EventOrigin::Gesture),
+        ] {
+            assert!(read_clipboard_image(&mut picture, request, origin, true).is_none());
+        }
+        assert_eq!(picture.0, [], "không được đọc clipboard");
+
+        let answer = read_clipboard_image(&mut picture, Some(limits), EventOrigin::Gesture, true);
+        let job = answer.expect("phải trả lời").expect("có ảnh");
+        assert_eq!(picture.0, [limits]);
+        assert_eq!(job().unwrap().rgba(), [7; 4]);
     }
 
     /// Clipboard giả chỉ có danh sách tệp, đếm lời gọi.

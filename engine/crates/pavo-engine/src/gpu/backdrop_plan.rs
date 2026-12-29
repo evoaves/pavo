@@ -75,6 +75,20 @@ pub(crate) struct ReadRule {
 }
 
 impl ReadRule {
+    /// Cùng luật, toạ độ tính từ `origin` (gốc vùng thu của pass đọc gốc).
+    pub(crate) fn relative_to(self, origin: (i64, i64)) -> Self {
+        let local = |b: PixelBox| PixelBox {
+            x0: b.x0 - origin.0,
+            y0: b.y0 - origin.1,
+            x1: b.x1 - origin.0,
+            y1: b.y1 - origin.1,
+        };
+        Self {
+            target: local(self.target),
+            region: local(self.region),
+        }
+    }
+
     /// Texel của target gốc cho pixel khung `q`; `None`: trong suốt (trong `G_P` mà ngoài `T_P`).
     pub(crate) fn texel(&self, q: (i64, i64)) -> Option<(i64, i64)> {
         let (region, target) = (self.region, self.target);

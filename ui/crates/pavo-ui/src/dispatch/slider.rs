@@ -10,7 +10,7 @@
 //! | nhấn trên núm ([`press`]) | không |
 //! | nhấn trên rãnh ([`press`]) | ngay, nếu giá trị đổi |
 //! | rê ([`drag_to`]), nhả ([`release`]) | nếu khác giá trị đã phát sau cùng của lần kéo |
-//! | phím ([`key`]) | ngay, nếu giá trị đổi; không khi đang kéo |
+//! | phím ([`key`]), trình đọc màn hình ([`set`]) | ngay, nếu giá trị đổi; không khi đang kéo |
 //! | mất focus cửa sổ, nhấn mới, mất capture | không; lần kéo bị bỏ |
 
 use super::{Behavior, Env, InputNode};
@@ -136,7 +136,29 @@ pub(super) fn key<Msg>(
     spec: &Slider<Msg>,
     key: &Key,
 ) -> Vec<Msg> {
-    // Lần kéo đã mất capture (cuộn khuất, modal) mà chưa có lần rê hay nhả nào thì không còn chặn phím.
+    change(env, node, spec, |from| spec.after(from, key))
+}
+
+/// Trình đọc màn hình đặt giá trị của thanh trượt `node` (dữ liệu `spec`): về giá trị chọn được gần nhất.
+pub(super) fn set<Msg>(
+    env: &mut Env<'_, Msg>,
+    node: &InputNode<Msg>,
+    spec: &Slider<Msg>,
+    value: f64,
+) -> Vec<Msg> {
+    change(env, node, spec, |_| {
+        value.is_finite().then(|| spec.pick(value))
+    })
+}
+
+/// Đổi giá trị sang `next(giá trị lúc này)`.
+fn change<Msg>(
+    env: &mut Env<'_, Msg>,
+    node: &InputNode<Msg>,
+    spec: &Slider<Msg>,
+    next: impl FnOnce(f64) -> Option<f64>,
+) -> Vec<Msg> {
+    // Lần kéo đã mất capture (cuộn khuất, modal) mà chưa có lần rê hay nhả nào thì không còn chặn.
     let owner = env.runtime.capture().owner();
     if env
         .input
@@ -147,7 +169,7 @@ pub(super) fn key<Msg>(
         return Vec::new();
     }
     let from = latest(env, &node.id, spec);
-    let Some(value) = spec.after(from, key).filter(|&value| value != from) else {
+    let Some(value) = next(from).filter(|&value| value != from) else {
         return Vec::new();
     };
     env.input.slider_sent.set(&node.id, value);

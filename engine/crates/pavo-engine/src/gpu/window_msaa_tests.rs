@@ -7,7 +7,7 @@
 //! - Bề mặt `PostMultiplied`: ảnh `X4` so với `Off` theo quy tắc một mã texel của nền trong suốt, và đích trung gian
 //!   không bị từ chối khi chỉ attachment rảnh của khung trước làm thiếu chỗ.
 //!
-//! - Điểm nối `platform` → `Renderer::new`: quét nguồn `platform/mod.rs` (không mở cửa sổ), đối số số mẫu là
+//! - Điểm nối `platform` → `Renderer::new`: quét nguồn vòng lặp cửa sổ (không mở cửa sổ), đối số số mẫu là
 //!   `self.config.msaa`.
 //!
 //! Không có ở đây (cần cửa sổ thật): `Surface::configure`, `get_current_texture`, `present`, và việc chạy `platform::run`
@@ -20,7 +20,7 @@ use super::retained::policy::RETRY_AFTER_FRAMES;
 use super::scope::with_frame_scopes;
 use super::surface::{NO_MSAA_FORMAT, window_gpu};
 use super::unpremultiply::{
-    FORMAT, PostMultipliedOutput, assert_straight_pixels, frame, frame_with, half_green,
+    FORMAT, FinalPass, PostMultipliedOutput, assert_straight_pixels, frame, frame_with, half_green,
     pass_table, read_rgba, rgba_bytes, software_device, staging_bytes_per_pixel, surface_stand_in,
 };
 use crate::display_list::{DisplayList, RectPrimitive, ViewportPrimitive};
@@ -59,7 +59,8 @@ fn post_multiplied_gpu(
     let mut gpu = Gpu::new(device.clone(), queue.clone(), FORMAT).expect("bộ vẽ");
     gpu.set_samples(samples);
     gpu.attach_memory(&MemoryLedger::new()).expect("ledger");
-    let post = PostMultipliedOutput::new(device, FORMAT).expect("định dạng có số byte");
+    let post = PostMultipliedOutput::new(device, FORMAT, FinalPass::Straight)
+        .expect("định dạng có số byte");
     (gpu, post)
 }
 
@@ -107,18 +108,18 @@ fn call_arguments(rest: &str) -> Vec<String> {
 }
 
 /// Điểm nối `platform::run` → `Renderer::new`, kiểm bằng quét nguồn vì CI và máy đo không mở được cửa
-/// sổ: phần mã không test của `platform/mod.rs` (bỏ comment) gọi `Renderer::new` (native) và `Renderer::open` (web) mỗi hàm
+/// sổ: phần mã không test của vòng lặp cửa sổ (bỏ comment) gọi `Renderer::new` (native) và `Renderer::open` (web) mỗi hàm
 /// đúng MỘT lần, đối số số mẫu (thứ ba) là `self.config.msaa`, và `Runner` giữ nguyên `WindowConfig` mà `run` nhận (trường viết tắt `config,`). Không thay
 /// cho việc xem tay một cửa sổ thật.
 #[test]
 fn platform_passes_the_window_msaa_to_the_renderer() {
-    let lines = super::non_test_lines(include_str!("../platform/mod.rs"));
+    let lines = super::window_loop_lines();
     let code = lines
         .iter()
         .map(|line| line.split("//").next().unwrap_or_default())
         .collect::<Vec<_>>()
         .join("\n");
-    let what = "test=platform_passes_the_window_msaa_to_the_renderer tệp=platform/mod.rs";
+    let what = "test=platform_passes_the_window_msaa_to_the_renderer tệp=platform/";
     for call in ["Renderer::new(", "Renderer::open("] {
         let calls: Vec<Vec<String>> = code
             .match_indices(call)
@@ -131,8 +132,8 @@ fn platform_passes_the_window_msaa_to_the_renderer() {
         );
         assert_eq!(
             calls[0].len(),
-            4,
-            "{what}: `{call}cửa sổ, cỡ, msaa, nhận card phần mềm)`, được {:?}",
+            5,
+            "{what}: `{call}cửa sổ, cỡ, msaa, nhận card phần mềm, có vật liệu)`, được {:?}",
             calls[0]
         );
         assert_eq!(
@@ -466,7 +467,7 @@ fn post_multiplied_x4_matches_off() {
     };
     let (mut off, mut off_post) = post_multiplied_gpu(&device, &queue, 1);
     let (mut x4, mut x4_post) = post_multiplied_gpu(&device, &queue, 4);
-    let table = pass_table(&device, &queue, &off_post);
+    let table = pass_table(&device, &queue, &off_post, FORMAT);
     let size = (128, 96);
     let clear = Color::new(1.0, 0.5, 0.0, 0.4);
     let list = edges_scene();

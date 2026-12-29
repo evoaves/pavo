@@ -99,8 +99,9 @@ use crate::painter::{NodeCtx, Painter, corner_radius, has_area, scale_alpha};
 use crate::runtime::UiRuntime;
 use crate::text_edit::{EditCommand, TextEditState, clipboard_key, command_for_key};
 use crate::widget_state::RevealKey;
+use crate::widgets::text_input;
 use crate::widgets::text_input::{
-    CaretMetrics, CaretStops, FrameInput, Response, Splice, TextEvent, caret_width,
+    CaretMetrics, CaretStops, FrameInput, ReadLine, Response, Splice, TextEvent, caret_width,
     clipboard_request, committed_preedit_end, edit_splice, grapheme_boundaries, ime_area_of,
     ime_bounds, map_through, nearest, nearest_by, push_splice, unmap_through,
 };
@@ -661,6 +662,56 @@ impl AreaFrame {
             para.start + r.end,
             k + 1 < layout.lines(),
         ))
+    }
+
+    /// Chữ mà trình đọc màn hình đọc: chữ đã vẽ, không gồm chữ gợi ý.
+    pub(crate) fn read_text(&self) -> &str {
+        &self.shown
+    }
+
+    /// Số dòng của [`AreaFrame::read_line`].
+    pub(crate) fn read_lines(&self) -> usize {
+        self.total_lines()
+    }
+
+    /// Dòng chứa byte `byte` của chữ đã vẽ.
+    pub(crate) fn read_line_of(&self, byte: usize, upstream: bool) -> usize {
+        self.locate(byte, upstream).0
+    }
+
+    /// Vùng byte của dòng `line`, gồm `\n` ở cuối nếu có. Đoạn chưa đo là một dòng.
+    pub(crate) fn read_range(&self, line: usize) -> Range<usize> {
+        let para = &self.paras[self.para_of_line(line)];
+        let whole = (para.start, para.start + para.len, false);
+        let (start, end, soft) = self.line_bounds(line).unwrap_or(whole);
+        let hard = !soft && end < self.shown.len();
+        start..end + usize::from(hard)
+    }
+
+    /// Dòng `line` cho trình đọc màn hình. Đoạn chưa đo (ngoài vùng nhìn) thì mọi ký tự ở đầu dòng.
+    pub(crate) fn read_line(&self, line: usize) -> ReadLine {
+        let p = self.para_of_line(line);
+        let para = &self.paras[p];
+        let range = self.read_range(line);
+        let (bytes, xs) = match &para.layout {
+            Some(layout) => {
+                let (bytes, xs, left) = layout.line_stops(line - self.first_line[p]);
+                (bytes.to_vec(), xs.iter().map(|x| x - left).collect())
+            }
+            None => {
+                let bytes = grapheme_boundaries(&self.shown[para.start..para.start + para.len]);
+                let xs = vec![0.0; bytes.len()];
+                (bytes, xs)
+            }
+        };
+        let bytes: Vec<_> = bytes.into_iter().map(|byte| para.start + byte).collect();
+        ReadLine {
+            hard: bytes.last().is_some_and(|&end| end < range.end),
+            bytes,
+            xs,
+            origin: Point::new(self.left, self.line_y(line)),
+            height: self.line_h,
+        }
     }
 
     /// Đích gần `x` nhất trên dòng `line` của đoạn có preedit: chỉ số trong [`PreeditTargets::targets`] và cờ upstream.
@@ -1402,6 +1453,10 @@ pub(crate) fn respond<Msg: Clone>(
             },
             _ => (None, Placement::Plain),
         },
+        TextEvent::Select { anchor, caret } => {
+            let command = text_input::select(&mut edit, anchor, caret);
+            (Some(command), Placement::Plain)
+        }
     };
     let Some(command) = command else {
         return nothing();

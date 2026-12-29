@@ -36,14 +36,24 @@ CONSTRUCTORS = f"{SRC}/constructors.rs"
 FLUENT = f"{SRC}/fluent.rs"
 PRELUDE = f"{SRC}/prelude.rs"
 APPLICATION = f"{SRC}/app/application.rs"
-APP_TESTS = f"{SRC}/app/tests.rs"
+APP_TESTS = f"{SRC}/app/tests"
+PROCESS_TESTS = f"{APP_TESTS}/process.rs"
 COUNTER = "crates/pavo-sdk/examples/counter.rs"
 FORM = "crates/pavo-sdk/examples/form.rs"
 SCREENS = "crates/pavo-sdk/examples/screens.rs"
 
 # A failure counts only when it comes from an assertion in one of these files.
 TEST_FILES = {
-    APP_TESTS,
+    f"{APP_TESTS}/clipboard.rs",
+    f"{APP_TESTS}/contract.rs",
+    f"{APP_TESTS}/engine.rs",
+    f"{APP_TESTS}/examples.rs",
+    f"{APP_TESTS}/failures.rs",
+    PROCESS_TESTS,
+    f"{APP_TESTS}/shortcuts.rs",
+    f"{APP_TESTS}/support.rs",
+    f"{APP_TESTS}/title.rs",
+    f"{APP_TESTS}/window.rs",
     f"{TESTS}/equivalence/arguments.rs",
     f"{TESTS}/equivalence/builders.rs",
     f"{TESTS}/equivalence/constructors.rs",
@@ -89,67 +99,67 @@ SCREENS_APART = ("examples", "the_screens_are_reached_and_keep_their_focus_apart
 SCREENS_THEME = ("examples", "the_screens_change_their_theme")
 NAMES = ("prelude", "every_prelude_name_is_the_item_it_stands_for")
 REASONS = ("prelude", "every_group_of_the_prelude_states_its_reason")
-WINDOW_SIZE = (LIB, "app::tests::size_sets_the_size_of_the_window")
-FRAME = (LIB, "app::tests::frame_sets_who_draws_the_title_bar_and_nothing_else")
-OPTIONS = (LIB, "app::tests::each_window_option_sets_its_value_and_nothing_else")
-FORWARDS = (LIB, "app::tests::every_method_of_ui_is_forwarded")
-SAME_AS_UI = (LIB, "app::tests::a_plain_application_behaves_like_the_ui_alone")
-TITLE_FOLLOWS = (LIB, "app::tests::the_title_follows_the_state")
-TITLE_UNCHANGED = (LIB, "app::tests::an_unchanged_title_is_not_set_again")
-TITLE_COMPUTED = (LIB, "app::tests::the_title_is_computed_once_per_rebuild")
-TITLE_HIDDEN = (LIB, "app::tests::the_title_follows_the_state_while_the_window_draws_no_frames")
-TITLE_ASKS = (LIB, "app::tests::the_title_can_ask_before_closing_while_the_window_draws_no_frames")
-TITLE_INPUT = (LIB, "app::tests::input_does_not_compute_the_title_before_the_view")
-REPORT_ONCE = (LIB, "app::tests::a_rejected_view_is_reported_once")
-REPORT_AGAIN = (LIB, "app::tests::a_failure_after_a_good_frame_is_reported_again")
-REPORT_OTHER = (LIB, "app::tests::a_different_failure_is_reported_without_a_good_frame_between")
-REPORT_NAN = (LIB, "app::tests::an_invalid_window_size_is_reported_once")
-REPORT_LOOP = (LIB, "app::tests::a_focus_loop_is_reported_once")
-REPORT_GPU = (LIB, "app::tests::a_gpu_error_is_reported_once_and_the_application_keeps_running")
-REPORT_GPU_OUTCOMES = (LIB, "app::tests::only_a_good_frame_ends_a_gpu_error")
-REPORT_SURFACE = (LIB, "app::tests::an_unusable_surface_is_reported_once")
-REPORT_EXHAUSTED = (LIB, "app::tests::a_frame_with_exhausted_resources_is_reported_once")
-REPORT_GAVE_UP = (LIB, "app::tests::giving_up_on_the_gpu_is_reported_apart_from_the_loss")
-REPORT_NEW_DEVICE = (LIB, "app::tests::a_loss_of_the_new_device_is_reported_again")
-SAME_UNPRESSED = (LIB, "app::tests::shortcuts_that_are_not_pressed_change_nothing")
-CHORD = (LIB, "app::tests::a_shortcut_sends_its_message_for_its_chord_alone")
-CHORD_SCRIPT = (LIB, "app::tests::a_shortcut_with_a_letter_of_another_script_works")
-CHORD_FIELD = (LIB, "app::tests::a_shortcut_works_in_a_text_field_and_types_nothing")
-CHORD_ALT_GR = (LIB, "app::tests::a_character_typed_with_alt_gr_is_no_shortcut_unless_it_is_bound")
-CHORD_HELD = (LIB, "app::tests::a_held_shortcut_fires_once")
-CHORD_ORDER = (LIB, "app::tests::the_application_sees_a_key_before_the_shortcuts")
-CHORD_MODAL = (LIB, "app::tests::shortcuts_fire_while_a_modal_is_open_and_can_take_its_escape")
-CHORD_CONTEXT = (LIB, "app::tests::the_message_of_a_shortcut_can_use_the_context")
-CHORD_UNREAD = (LIB, "app::tests::a_chord_that_cannot_be_read_is_an_error")
-CHORD_TWICE = (LIB, "app::tests::a_chord_that_is_bound_twice_is_an_error")
-CHORD_PLAIN = (LIB, "app::tests::a_shortcut_of_one_plain_character_is_an_error")
-CHORD_FIRST = (LIB, "app::tests::run_returns_the_first_mistake_in_a_shortcut")
-ESCAPE = (LIB, "app::tests::focus_escape_changes_the_chord_that_leaves_a_widget")
-ESCAPE_ORDER = (LIB, "app::tests::a_shortcut_comes_before_the_focus_escape")
-ESCAPE_ERROR = (LIB, "app::tests::a_focus_escape_that_cannot_be_used_is_an_error_like_a_shortcut")
-START_ONCE = (LIB, "app::tests::the_start_message_is_sent_once_and_before_the_first_view")
-START_FOCUS = (LIB, "app::tests::the_start_message_can_give_the_focus")
-START_HANDLED = (LIB, "app::tests::the_start_message_is_sent_when_the_application_handles_the_event")
-START_ORDER = (LIB, "app::tests::the_application_sees_the_first_size_before_the_start_message")
-START_EXIT = (LIB, "app::tests::the_start_message_can_end_the_application")
-CLOSE = (LIB, "app::tests::the_close_message_is_sent_instead_of_closing_the_window")
-CLOSE_EXIT = (LIB, "app::tests::the_close_message_can_end_the_application")
-CLOSE_HANDLED = (LIB, "app::tests::a_close_request_that_the_application_handled_sends_no_message")
-COPIES = (LIB, "app::tests::a_message_is_copied_only_when_it_is_sent_and_can_come_again")
-STDERR = (LIB, "app::tests::failures_go_to_standard_error_by_default")
-STDERR_LINE = (LIB, "app::tests::a_default_report_is_one_line")
-STDERR_FULL = (LIB, "app::tests::a_standard_error_that_cannot_be_written_is_ignored")
-FORM_FACADE = (LIB, "app::tests::the_form_example_saves_with_ctrl_s_and_asks_when_the_window_closes")
-SCREENS_FACADE = (LIB, "app::tests::the_screens_example_has_a_shortcut_for_each_screen_and_for_the_theme")
-EXAMPLES_ENGINE = (LIB, "app::tests::the_examples_run_on_the_event_loop_of_the_engine")
-CLIP_FORM = (LIB, "app::tests::the_form_example_copies_cuts_and_pastes_through_the_facade")
-CLIP_CUT = (LIB, "app::tests::a_cut_in_the_form_example_deletes_only_what_the_clipboard_took")
-CLIP_TYPED = (LIB, "app::tests::text_pasted_into_the_form_example_is_what_typing_it_gives")
-CLIP_APP = (LIB, "app::tests::application_code_uses_the_clipboard_through_the_context")
-CLIP_ENGINE = (LIB, "app::tests::the_form_example_copies_cuts_and_pastes_on_the_event_loop_of_the_engine")
-CHILD = (LIB, "app::tests::a_child_that_does_not_finish_its_work_is_an_error")
-CHILD_ENDED = (LIB, "app::tests::a_child_that_ended_is_in_time_however_late_it_is_seen")
-CHILD_OUTPUT = (LIB, "app::tests::a_child_that_fills_its_pipes_finishes")
+WINDOW_SIZE = (LIB, "app::tests::window::size_sets_the_size_of_the_window")
+FRAME = (LIB, "app::tests::window::frame_sets_who_draws_the_title_bar_and_nothing_else")
+OPTIONS = (LIB, "app::tests::window::each_window_option_sets_its_value_and_nothing_else")
+FORWARDS = (LIB, "app::tests::contract::every_method_of_ui_is_forwarded")
+SAME_AS_UI = (LIB, "app::tests::contract::a_plain_application_behaves_like_the_ui_alone")
+TITLE_FOLLOWS = (LIB, "app::tests::title::the_title_follows_the_state")
+TITLE_UNCHANGED = (LIB, "app::tests::title::an_unchanged_title_is_not_set_again")
+TITLE_COMPUTED = (LIB, "app::tests::title::the_title_is_computed_once_per_rebuild")
+TITLE_HIDDEN = (LIB, "app::tests::title::the_title_follows_the_state_while_the_window_draws_no_frames")
+TITLE_ASKS = (LIB, "app::tests::title::the_title_can_ask_before_closing_while_the_window_draws_no_frames")
+TITLE_INPUT = (LIB, "app::tests::title::input_does_not_compute_the_title_before_the_view")
+REPORT_ONCE = (LIB, "app::tests::failures::a_rejected_view_is_reported_once")
+REPORT_AGAIN = (LIB, "app::tests::failures::a_failure_after_a_good_frame_is_reported_again")
+REPORT_OTHER = (LIB, "app::tests::failures::a_different_failure_is_reported_without_a_good_frame_between")
+REPORT_NAN = (LIB, "app::tests::failures::an_invalid_window_size_is_reported_once")
+REPORT_LOOP = (LIB, "app::tests::failures::a_focus_loop_is_reported_once")
+REPORT_GPU = (LIB, "app::tests::failures::a_gpu_error_is_reported_once_and_the_application_keeps_running")
+REPORT_GPU_OUTCOMES = (LIB, "app::tests::failures::only_a_good_frame_ends_a_gpu_error")
+REPORT_SURFACE = (LIB, "app::tests::failures::an_unusable_surface_is_reported_once")
+REPORT_EXHAUSTED = (LIB, "app::tests::failures::a_frame_with_exhausted_resources_is_reported_once")
+REPORT_GAVE_UP = (LIB, "app::tests::failures::giving_up_on_the_gpu_is_reported_apart_from_the_loss")
+REPORT_NEW_DEVICE = (LIB, "app::tests::failures::a_loss_of_the_new_device_is_reported_again")
+SAME_UNPRESSED = (LIB, "app::tests::contract::shortcuts_that_are_not_pressed_change_nothing")
+CHORD = (LIB, "app::tests::shortcuts::a_shortcut_sends_its_message_for_its_chord_alone")
+CHORD_SCRIPT = (LIB, "app::tests::shortcuts::a_shortcut_with_a_letter_of_another_script_works")
+CHORD_FIELD = (LIB, "app::tests::shortcuts::a_shortcut_works_in_a_text_field_and_types_nothing")
+CHORD_ALT_GR = (LIB, "app::tests::shortcuts::a_character_typed_with_alt_gr_is_no_shortcut_unless_it_is_bound")
+CHORD_HELD = (LIB, "app::tests::shortcuts::a_held_shortcut_fires_once")
+CHORD_ORDER = (LIB, "app::tests::shortcuts::the_application_sees_a_key_before_the_shortcuts")
+CHORD_MODAL = (LIB, "app::tests::shortcuts::shortcuts_fire_while_a_modal_is_open_and_can_take_its_escape")
+CHORD_CONTEXT = (LIB, "app::tests::shortcuts::the_message_of_a_shortcut_can_use_the_context")
+CHORD_UNREAD = (LIB, "app::tests::shortcuts::a_chord_that_cannot_be_read_is_an_error")
+CHORD_TWICE = (LIB, "app::tests::shortcuts::a_chord_that_is_bound_twice_is_an_error")
+CHORD_PLAIN = (LIB, "app::tests::shortcuts::a_shortcut_of_one_plain_character_is_an_error")
+CHORD_FIRST = (LIB, "app::tests::shortcuts::run_returns_the_first_mistake_in_a_shortcut")
+ESCAPE = (LIB, "app::tests::shortcuts::focus_escape_changes_the_chord_that_leaves_a_widget")
+ESCAPE_ORDER = (LIB, "app::tests::shortcuts::a_shortcut_comes_before_the_focus_escape")
+ESCAPE_ERROR = (LIB, "app::tests::shortcuts::a_focus_escape_that_cannot_be_used_is_an_error_like_a_shortcut")
+START_ONCE = (LIB, "app::tests::shortcuts::the_start_message_is_sent_once_and_before_the_first_view")
+START_FOCUS = (LIB, "app::tests::shortcuts::the_start_message_can_give_the_focus")
+START_HANDLED = (LIB, "app::tests::shortcuts::the_start_message_is_sent_when_the_application_handles_the_event")
+START_ORDER = (LIB, "app::tests::shortcuts::the_application_sees_the_first_size_before_the_start_message")
+START_EXIT = (LIB, "app::tests::shortcuts::the_start_message_can_end_the_application")
+CLOSE = (LIB, "app::tests::shortcuts::the_close_message_is_sent_instead_of_closing_the_window")
+CLOSE_EXIT = (LIB, "app::tests::shortcuts::the_close_message_can_end_the_application")
+CLOSE_HANDLED = (LIB, "app::tests::shortcuts::a_close_request_that_the_application_handled_sends_no_message")
+COPIES = (LIB, "app::tests::shortcuts::a_message_is_copied_only_when_it_is_sent_and_can_come_again")
+STDERR = (LIB, "app::tests::process::failures_go_to_standard_error_by_default")
+STDERR_LINE = (LIB, "app::tests::process::a_default_report_is_one_line")
+STDERR_FULL = (LIB, "app::tests::process::a_standard_error_that_cannot_be_written_is_ignored")
+FORM_FACADE = (LIB, "app::tests::examples::the_form_example_saves_with_ctrl_s_and_asks_when_the_window_closes")
+SCREENS_FACADE = (LIB, "app::tests::examples::the_screens_example_has_a_shortcut_for_each_screen_and_for_the_theme")
+EXAMPLES_ENGINE = (LIB, "app::tests::engine::the_examples_run_on_the_event_loop_of_the_engine")
+CLIP_FORM = (LIB, "app::tests::clipboard::the_form_example_copies_cuts_and_pastes_through_the_facade")
+CLIP_CUT = (LIB, "app::tests::clipboard::a_cut_in_the_form_example_deletes_only_what_the_clipboard_took")
+CLIP_TYPED = (LIB, "app::tests::clipboard::text_pasted_into_the_form_example_is_what_typing_it_gives")
+CLIP_APP = (LIB, "app::tests::clipboard::application_code_uses_the_clipboard_through_the_context")
+CLIP_ENGINE = (LIB, "app::tests::engine::the_form_example_copies_cuts_and_pastes_on_the_event_loop_of_the_engine")
+CHILD = (LIB, "app::tests::process::a_child_that_does_not_finish_its_work_is_an_error")
+CHILD_ENDED = (LIB, "app::tests::process::a_child_that_ended_is_in_time_however_late_it_is_seen")
+CHILD_OUTPUT = (LIB, "app::tests::process::a_child_that_fills_its_pipes_finishes")
 
 
 def children(container, wrong):
@@ -535,17 +545,17 @@ MUTANTS = [
      [(APPLICATION, "GpuRestored => {\n                self.gpu_error = None;\n", "GpuRestored => {\n")],
      [REPORT_NEW_DEVICE]),
     ("T1", "a child process that ran no test counts as a success",
-     [(APP_TESTS, "status.success() && one_test_worked", "status.success()")],
+     [(PROCESS_TESTS, "status.success() && one_test_worked", "status.success()")],
      [CHILD]),
     ("T2", "a child process may run for ever",
-     [(APP_TESTS, "let late = Instant::now() >= deadline;", "let late = Instant::now() >= deadline && false;")],
+     [(PROCESS_TESTS, "let late = Instant::now() >= deadline;", "let late = Instant::now() >= deadline && false;")],
      [CHILD]),
     ("T3", "a child process that is late is reported, but not stopped",
-     [(APP_TESTS, '                self.child.kill().expect("the child can be stopped");\n', "")], [CHILD]),
+     [(PROCESS_TESTS, '                self.child.kill().expect("the child can be stopped");\n', "")], [CHILD]),
     ("T4", "a child process that ended is late when it is seen after the limit",
-     [(APP_TESTS, "if state.is_some() {", "if state.is_some() && !late {")], [CHILD_ENDED]),
+     [(PROCESS_TESTS, "if state.is_some() {", "if state.is_some() && !late {")], [CHILD_ENDED]),
     ("T5", "the output of a child process is not read while it runs",
-     [(APP_TESTS, "        let mut bytes = Vec::new();",
+     [(PROCESS_TESTS, "        let mut bytes = Vec::new();",
        "        thread::sleep(CHILD_LIMIT * 2);\n        let mut bytes = Vec::new();")], [CHILD_OUTPUT]),
 ]
 

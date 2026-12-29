@@ -39,7 +39,8 @@
 //! - The place of a text is its upper left corner. To centre a text or to align it to the right, ask for its size with
 //!   [`CanvasPaint::text_size`](crate::widgets::CanvasPaint::text_size).
 //! - Take the colours from `canvas.theme.colors`, and they fit the light and the dark theme.
-//! - Nothing in a canvas reaches a screen reader. Say what matters in a label as well.
+//! - A screen reader does not find what a canvas draws, only the name that
+//!   [`Element::accessible_name`](crate::prelude::Element::accessible_name) gives it. Say what matters in a label as well.
 //!
 //! # Paths
 //!

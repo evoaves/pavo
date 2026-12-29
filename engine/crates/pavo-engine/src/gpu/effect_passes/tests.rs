@@ -111,6 +111,7 @@ fn frame(steps: &[StepPx], divisors: &[u32], first_slot: u32) -> (Vec<String>, S
             effect,
             divisor,
             uniform_slot,
+            root: None,
         }) = pass.work
         else {
             panic!("{pass:?}");

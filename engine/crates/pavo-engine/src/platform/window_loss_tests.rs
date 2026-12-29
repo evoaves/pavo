@@ -6,6 +6,8 @@
 //! máy có sẵn, không thì dùng màn hình đang có (Vulkan). Linux không có cả hai: test in `SKIPPED-CAPABILITY:` và chưa kiểm gì.
 #![cfg(test)]
 
+mod material_tests;
+
 use std::any::Any;
 use std::cell::{Cell, RefCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -19,7 +21,8 @@ use winit::event::{StartCause, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::{Window, WindowId};
 
-use super::{App, Context, PlatformEvent, Runner, TEST_CLOSE_LIMIT, WindowConfig};
+use super::runner::{Runner, TEST_CLOSE_LIMIT};
+use super::{App, Context, PlatformEvent, WindowConfig, WindowMaterial};
 use crate::display_list::{DisplayList, ImagePrimitive};
 use crate::error::Error;
 use crate::geometry::{Color, Point, Rect, Size};
@@ -37,6 +40,8 @@ use crate::time::Instant;
 /// Backend của tiến trình con: hai backend thả bộ vẽ cũ ở luồng riêng (`Retired::may_leave_thread`).
 const BACKEND: &str = if cfg!(windows) { "dx12" } else { "vulkan" };
 
+const MODULE: &str = "platform::window_loss_tests";
+
 /// Tiến trình con tự dừng sau chừng này. Ngắn hơn hạn của `test_gpu`, để test cha còn kịp in đầu ra của nó.
 const CHILD_LIMIT: Duration = Duration::from_secs(100);
 
@@ -47,8 +52,8 @@ const TICK: Duration = Duration::from_millis(10);
 const TICKS_WHILE_STUCK: u32 = 5;
 
 /// Dòng tiến trình con in khi máy không mở được cửa sổ, và khi không có adapter.
-const NO_WINDOW: &str = "NO-WINDOW:";
-const NO_ADAPTER: &str = "NO-ADAPTER:";
+pub(super) const NO_WINDOW: &str = "NO-WINDOW:";
+pub(super) const NO_ADAPTER: &str = "NO-ADAPTER:";
 const CLOSED: &str = "CLOSED";
 
 /// Panic của ứng dụng ở [`Ending::Panic`].
@@ -67,6 +72,10 @@ struct Photo {
     panics: bool,
     /// Device của cửa sổ, và nó còn sống không lúc ứng dụng bị huỷ.
     device: Option<Weak<GpuHealth>>,
+    /// Màu xoá; `None` là đen đặc.
+    clear: Option<Color>,
+    /// `window_material` ở sự kiện đầu tiên, và phải giữ nguyên từ đó.
+    material: Option<Option<WindowMaterial>>,
     alive_at_drop: Rc<Cell<Option<bool>>>,
 }
 
@@ -88,11 +97,13 @@ impl Photo {
 
 impl App for Photo {
     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
+        let material = ctx.window_material();
+        assert_eq!(*self.material.get_or_insert(material), material);
         match event {
             PlatformEvent::Resized { .. } if self.texture.is_none() => self.load(ctx),
             PlatformEvent::RedrawRequested => {
                 assert!(!self.panics, "{APP_PANIC}");
-                ctx.clear(Color::BLACK);
+                ctx.clear(self.clear.unwrap_or(Color::BLACK));
                 if let Some(texture) = self.texture {
                     let area = Rect::new(Point::new(8.0, 8.0), Size::new(64.0, 64.0));
                     let mut list = DisplayList::new();
@@ -291,7 +302,7 @@ impl ApplicationHandler<()> for Drill {
 }
 
 /// Vòng lặp sự kiện trên luồng test. `Err`: máy này không mở được cửa sổ.
-fn event_loop() -> Result<EventLoop<()>, String> {
+pub(super) fn event_loop() -> Result<EventLoop<()>, String> {
     #[cfg(windows)]
     use winit::platform::windows::EventLoopBuilderExtWindows;
     #[cfg(target_os = "linux")]
@@ -307,13 +318,18 @@ fn config() -> WindowConfig {
     WindowConfig::new("pavo-engine window_loss_tests", Size::new(160.0, 120.0))
 }
 
-/// Mở kịch bản trong tiến trình con, kèm hạn chạy của nó. `None`: máy không mở được cửa sổ.
-fn open(ending: Ending, config: WindowConfig) -> Option<(EventLoop<()>, Drill)> {
+/// Đặt hạn chạy cho tiến trình con này.
+pub(super) fn limit_child() {
     std::thread::spawn(|| {
         std::thread::sleep(CHILD_LIMIT);
         eprintln!("HANG: kịch bản cửa sổ quá {CHILD_LIMIT:?}, abort");
         std::process::abort();
     });
+}
+
+/// Mở kịch bản trong tiến trình con, kèm hạn chạy của nó. `None`: máy không mở được cửa sổ.
+fn open(ending: Ending, config: WindowConfig) -> Option<(EventLoop<()>, Drill)> {
+    limit_child();
     let event_loop = match event_loop() {
         Ok(event_loop) => event_loop,
         Err(why) => {
@@ -339,7 +355,7 @@ fn open(ending: Ending, config: WindowConfig) -> Option<(EventLoop<()>, Drill)> 
 #[test]
 #[ignore = "chỉ chạy trong tiến trình con có màn hình"]
 fn child_loses_the_gpu_twice() {
-    lose_twice(config());
+    lose_twice(config(), None);
 }
 
 /// Nửa con của `a_lost_gpu_is_replaced_with_damage_rendering_on`.
@@ -348,19 +364,20 @@ fn child_loses_the_gpu_twice() {
 fn child_loses_the_gpu_twice_with_damage_rendering() {
     let mut config = config();
     config.damage_rendering = true;
-    lose_twice(config);
+    lose_twice(config, None);
 }
 
-fn lose_twice(config: WindowConfig) {
-    let Some((event_loop, mut drill)) = open(Ending::TwoLosses, config) else {
-        return;
-    };
+/// Trả vật liệu mà ứng dụng thấy; `None` khi ứng dụng chưa nhận sự kiện nào (đã in lý do).
+fn lose_twice(config: WindowConfig, clear: Option<Color>) -> Option<Option<WindowMaterial>> {
+    let (event_loop, mut drill) = open(Ending::TwoLosses, config)?;
+    drill.runner.app.clear = clear;
     event_loop.run_app(&mut drill).expect("event loop");
     match drill.runner.error.take() {
         None => {}
         Some(Error::NoAdapter(why)) => println!("{NO_ADAPTER} {why}"),
         Some(e) => panic!("{e}"),
     }
+    drill.runner.app.material
 }
 
 /// Đóng ứng dụng như `run_on`: `Runner` bị huỷ sau khi vòng lặp dừng, hoặc lúc panic của ứng dụng đi qua. `stuck`: driver
@@ -469,20 +486,35 @@ impl Drop for Xvfb {
     }
 }
 
-/// Chạy test `name` trong tiến trình con có màn hình. Trả phần sau `mark` trong đầu ra của nó; `None`: máy không chạy được kịch
-/// bản (đã in lý do).
+/// [`run_child_of`] với test của module này.
 fn run_child(name: &str, mark: &str) -> Option<String> {
+    run_child_of(MODULE, name, mark)
+}
+
+/// Như [`run_child`], với backend chỉ định.
+fn run_child_on(backend: &str, name: &str, mark: &str) -> Option<String> {
+    run_child_with(backend, MODULE, name, mark)
+}
+
+/// Như [`run_child`], với test của `module`.
+pub(super) fn run_child_of(module: &str, name: &str, mark: &str) -> Option<String> {
+    run_child_with(BACKEND, module, name, mark)
+}
+
+/// Chạy test `name` của `module` trong tiến trình con có màn hình, với backend chỉ định. Trả phần sau `mark` trong đầu ra của nó;
+/// `None`: máy không chạy được kịch bản (đã in lý do).
+fn run_child_with(backend: &str, module: &str, name: &str, mark: &str) -> Option<String> {
     // Tiến trình con dùng GPU: giữ khoá để không test GPU nào của tiến trình này chạy cùng lúc.
     let _gpu = test_gpu();
     let mut child = Command::new(std::env::current_exe().expect("current_exe"));
     child
         .args([
             "--exact",
-            &format!("platform::window_loss_tests::{name}"),
+            &format!("{module}::{name}"),
             "--ignored",
             "--nocapture",
         ])
-        .env("WGPU_BACKEND", BACKEND);
+        .env("WGPU_BACKEND", backend);
     #[cfg(target_os = "linux")]
     let _screen = {
         let screen = Xvfb::start();

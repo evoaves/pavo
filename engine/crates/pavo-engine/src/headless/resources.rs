@@ -8,7 +8,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use crate::error::Error;
 use crate::geometry::Color;
 use crate::graphics::image::DecodedImage;
-use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle};
+use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
 use crate::graphics::texture::{TextureFailure, TextureHandle, TextureInfo, TextureStatus};
 use crate::memory::MemoryLedger;
@@ -433,6 +433,13 @@ impl ResourceService for HeadlessResources {
             return Ok(());
         }
         self.existing()?.destroy_quads(group)
+    }
+
+    fn quad_group_status(&self, group: QuadGroupHandle) -> Result<QuadGroupStatus, Error> {
+        self.renderer
+            .as_ref()
+            .ok_or_else(|| self.absent())?
+            .quad_group_status(group)
     }
 }
 

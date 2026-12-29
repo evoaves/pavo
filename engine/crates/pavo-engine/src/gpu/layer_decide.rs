@@ -18,10 +18,7 @@
 //! không làm phẳng, và `SKD` thành `SKD_fx = S ∩ (KD ⊕ swap(ins))`. Thay thế thứ ba thuộc người gọi: target là `T`
 //! (`effect_plan::effect_target`) của hộp mà bước trả, nên `pre_ok` và `fin_ok` là kết quả kiểm trên `T`.
 //!
-//! Bộ vẽ gọi `decide` ở `gpu/draw/layer.rs`. Các cột của bảng chỉ test đọc (số lần dựng, cỡ target, giai đoạn)
-//! không có người đọc ngoài test.
-
-#![cfg_attr(not(test), allow(dead_code))]
+//! Bộ vẽ gọi `decide` ở `gpu/draw/layer.rs`. Kết cục, số lần dựng và cỡ target của mỗi dòng: `columns` trong test.
 
 use crate::damage::{PixelBox, union_opt};
 
@@ -237,43 +234,11 @@ pub(crate) enum Row {
     L10,
 }
 
-/// Giai đoạn mà một dòng được quyết.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Phase {
-    A,
-    B,
-    C,
-}
-
-/// Kết cục của một dòng.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Outcome {
-    Cull,
-    Flatten,
-    Fallback,
-    Acquire,
-}
-
-/// Cỡ target cuối của một dòng.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum TargetSize {
-    None,
-    /// `V`.
-    V,
-    /// `V'`.
-    Rebuilt,
-}
-
-/// Một dòng của bảng D-L: điều kiện và các cột kết quả.
+/// Một dòng của bảng D-L và điều kiện của nó. [`decide`] đổi dòng sang bước kế tiếp.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct RowSpec {
     pub(crate) row: Row,
-    pub(crate) phase: Phase,
     pub(crate) when: fn(&Inputs) -> bool,
-    pub(crate) outcome: Outcome,
-    /// Số lần dựng nội dung (vào target hoặc vào cha khi làm phẳng/lùi).
-    pub(crate) builds: u8,
-    pub(crate) target: TargetSize,
 }
 
 /// `F`: làm phẳng được (`o == 1`, `E* = ∅`, và không hình hoặc rect lưới).
@@ -307,83 +272,43 @@ fn built_with_ink(i: &Inputs) -> bool {
 pub(crate) const ROWS: [RowSpec; 10] = [
     RowSpec {
         row: Row::L1,
-        phase: Phase::A,
         when: |i| i.opacity == OpacityClass::Zero,
-        outcome: Outcome::Cull,
-        builds: 0,
-        target: TargetSize::None,
     },
     RowSpec {
         row: Row::L2,
-        phase: Phase::A,
         when: |i| i.opacity != OpacityClass::Zero && !i.skd,
-        outcome: Outcome::Cull,
-        builds: 0,
-        target: TargetSize::None,
     },
     RowSpec {
         row: Row::L3,
-        phase: Phase::A,
         when: |i| i.opacity != OpacityClass::Zero && i.skd && !i.v_p && !i.text,
-        outcome: Outcome::Cull,
-        builds: 0,
-        target: TargetSize::None,
     },
     RowSpec {
         row: Row::L4,
-        phase: Phase::A,
         when: |i| i.opacity != OpacityClass::Zero && i.skd && (i.v_p || i.text) && flat(i),
-        outcome: Outcome::Flatten,
-        builds: 1,
-        target: TargetSize::None,
     },
     RowSpec {
         row: Row::L5,
-        phase: Phase::A,
         when: |i| needs_target(i) && has_v(i) && !i.pre_ok,
-        outcome: Outcome::Fallback,
-        builds: 1,
-        target: TargetSize::None,
     },
     RowSpec {
         row: Row::L6,
-        phase: Phase::B,
         when: |i| needs_target(i) && pre_pass(i) && i.ink_empty,
-        outcome: Outcome::Cull,
-        builds: 1,
-        target: TargetSize::None,
     },
     RowSpec {
         row: Row::L7,
-        phase: Phase::B,
         when: |i| built_with_ink(i) && i.ink_inside && i.fin_ok,
-        outcome: Outcome::Acquire,
-        builds: 1,
-        target: TargetSize::V,
     },
     RowSpec {
         row: Row::L8,
-        phase: Phase::B,
         when: |i| built_with_ink(i) && i.ink_inside && !i.fin_ok,
-        outcome: Outcome::Fallback,
-        builds: 1,
-        target: TargetSize::None,
     },
     RowSpec {
         row: Row::L9,
-        phase: Phase::C,
         when: |i| built_with_ink(i) && !i.ink_inside && i.fin_ok,
-        outcome: Outcome::Acquire,
-        builds: 2,
-        target: TargetSize::Rebuilt,
     },
     RowSpec {
         row: Row::L10,
-        phase: Phase::C,
         when: |i| built_with_ink(i) && !i.ink_inside && !i.fin_ok,
-        outcome: Outcome::Fallback,
-        builds: 2,
-        target: TargetSize::None,
     },
 ];
 

@@ -525,6 +525,7 @@ nếu cờ damage rendering tắt và không b         → D
 a ← tỷ lệ damage của nội dung (kích hoạt QĐ-8 ⇒ a = 1; b ∧ a > 0 ⇒ a = 1)
 nếu a ≥ T_partial: chuỗi_lớn += 1   ngược lại: chuỗi_lớn ← 0
 nếu chuỗi_lớn ≥ N và không b                   → D               (damage lớn kéo dài; khung có backdrop không đi D)
+nếu khung này sẽ đi F, không b, và gieo phí     → D               (xem "Gieo phí")
 nếu R Vắng:
     nếu khung này có đổi cỡ và không b         → D               (không cấp R cho cỡ sắp đổi tiếp)
     nếu b, đã lùi khỏi R và chưa được thử lại  → D               (ADR 0015 QĐ-4 bước 3; backdrop gốc R dùng phương án lùi)
@@ -547,6 +548,14 @@ nếu MSAA bật                                   → F               (QĐ-10, 
 Khung có backdrop không đi D, trừ phương án lùi khi không có `R`; cờ tắt và có backdrop ⇒ F. `R` được muốn cả khi cờ tắt mà có pass đọc cảnh. Đuổi LRU áp cho mọi loại target của pool. Cờ tắt và khung **không** có pass đọc cảnh vẫn đi D như trước; nếu `R` còn được giữ vì `K_SCENE` thì `R` thành Cũ (QĐ-9.1) và khung có backdrop kế tiếp đi F.
 
 **Khung đổi cỡ có pass đọc cảnh**: **thử** cấp `R` đúng cỡ mới theo thứ tự ở trên; được thì đi F, không đủ ngân sách thì D và backdrop dùng phương án lùi như mọi khung thiếu `R`. Không chờ GPU (không `poll`, không chờ hàng đợi thêm so với khung đổi cỡ hôm nay). Khung không có pass đọc cảnh giữ đường D.
+
+**Gieo phí** (bổ sung 2026-12-28). Mỗi khung F trả thêm một lần chép (đã đo: khoảng 10 % thời gian khung khi đổi 100 %), và chỉ có lợi nếu một khung sau đi P hay C. Chỉ có `chuỗi_lớn` thì chưa đủ: chuỗi 4 khung lớn rồi 1 khung nhỏ lặp lại, lớp chính nhiều mẫu có thay đổi ở mọi khung, hay khung luôn có primitive bị bỏ đều gieo mãi mà không khung nào dùng. Quy tắc:
+- Đếm số lần gieo (F, khung không có backdrop) kể từ khung P hay C gần nhất.
+- Tới 6 lần thì ngừng gieo: khung đáng ra đi F lại đi D (`DirectReason::UnusedTarget`). Một lần dùng tiết kiệm ít nhất 0,65 khung, bù được khoảng 6 lần chép.
+- Khi đã ngừng, đếm các khung bị lỡ: khung đáng ra đã đi P hay C nếu khung ngay trước nó được gieo (damage nhỏ hoặc rỗng, đúng số mẫu của khung trước, không đổi cỡ, khung trước không lỗi, không thiếu hình và không đi D vì lý do khác). Đủ 1 khung bị lỡ thì gieo lại, thêm một đợt 6 lần; các đợt sau cần 2, 4, ... nhiều nhất 64 khung bị lỡ.
+- Một khung P hay C, hoặc tắt cờ, đưa mọi bộ đếm về đầu.
+
+Hệ quả, tính với lần chép giá 0,1 khung: mọi chuỗi lặp dài tới 5 khung trung bình không đắt hơn vẽ thẳng quá 1 %; chuỗi dài hơn trộn đổi số mẫu với bỏ hình, ca xấu nhất tìm được bằng dò ngẫu nhiên, dưới 5 %. Cảnh phần nhiều là khung lớn, xen vài khung nhỏ hay không đổi rải ngẫu nhiên, vẫn giữ gần hết phần lợi (đã bỏ cách chờ một đoạn khung yên liền nhau vì nó làm mất phần lợi này). Phép tính không gồm ca lần chép đắt hơn cả việc vẽ (cảnh rất nhẹ ở độ phân giải lớn); ca đó chờ số đo trên GPU thật.
 
 **Quay lại dùng `R`:**
 - Sau chuỗi damage lớn: khung đầu tiên có `a < T_partial` đi F (gieo lại `R`), các khung sau đi P/C.
@@ -581,7 +590,7 @@ Khung có backdrop không đi D, trừ phương án lùi khi không có `R`; c�
 - **Chép sang swapchain (đường F, P, C):**
   - Nếu `SurfaceCapabilities::usages` có `COPY_DST` và cùng định dạng thì dùng `copy_texture_to_texture`;
   - ngược lại dùng một pass blit 1:1 toàn khung, cùng kiểu blit với viewport (`gpu/viewport.rs:28-37`).
-  - Rồi `present_with_damage(frame, vùng)` làm **gợi ý** (1.6). Swapchain luôn nhận **đủ** khung.
+  - Rồi `present_with_damage(frame, vùng)` làm **gợi ý** (1.6). Swapchain luôn nhận **đủ** khung. Đã có (`gpu/present_damage.rs`): chỉ khung P báo vùng, và chỉ khi khung vẽ liền trước đã hiện trên cùng swapchain. Mọi khung khác (F, D, C, khung đầu, sau khi cấu hình lại hay mất bề mặt, sau khung lỗi) báo cả bề mặt.
 - **VRAM:**
   - `R` chiếm `w × h × 4` byte. Tính toán: 1920×1080 → 7,9 MiB; 3840×2160 → 31,6 MiB. Đây là số tính, không phải số đo VRAM driver cấp.
   - Kiểm trần cứng `ResourceBudget` **rồi** đặt trước bằng `try_reserve` (`GpuLayer`) trước khi tạo; thứ tự và nhánh lùi ở QĐ-9.1 (QĐ-12). Byte của `R` cộng vào `gpu_bytes_held`. Hết chỗ thì đi D (không bỏ primitive vì `R`), nên app đặt ngân sách sát không bị bỏ primitive sớm hơn. Vẫn là **đổi hành vi** về VRAM, vì vậy opt-in (QĐ-11).

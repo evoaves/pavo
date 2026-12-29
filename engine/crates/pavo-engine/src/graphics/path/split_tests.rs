@@ -1,8 +1,20 @@
 //! Một path tô gộp nhiều hình nằm sát nhau. Ảnh đối chiếu là từng hình tô riêng trên tham chiếu
 //! CPU ([`Raster`]), so từng mẫu.
 
+use super::builder::Segment;
+use super::fill::{Node, Plan, snap_node};
+use super::mesh::MeshLimits;
+use super::split::{Parts, Tees, convex_turn, cross, meets_in_a_tee, separated};
+use super::work::weights;
 use super::*;
+use crate::error::Error;
+use crate::geometry::Point;
 use crate::graphics::path_ref::{Mode, Raster, Target};
+use lyon_tessellation as lyon;
+use lyon_tessellation::math::point;
+use lyon_tessellation::path::PathEvent;
+use lyon_tessellation::path::iterator::PathIterator;
+use std::collections::HashMap;
 
 /// Góc xoay của lưới: hộp bao của mọi cạnh có diện tích.
 const ANGLE: f32 = 0.4;

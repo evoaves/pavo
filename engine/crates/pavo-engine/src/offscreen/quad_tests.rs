@@ -6,7 +6,10 @@ use crate::display_list::{ClipGroup, ClipShape, RectPrimitive, TextPrimitive, Vi
 use crate::geometry::{Point, Rect};
 use crate::gpu::damage_tests::FONT;
 use crate::gpu::frame_fault::{FrameFault, Stage, arm, disarm};
-use crate::graphics::quads::{Camera2d, Quad, QuadEdges, QuadGroupHandle, QuadGroupPrimitive};
+use crate::graphics::quads::{
+    Camera2d, Quad, QuadEdges, QuadGroupFailure, QuadGroupHandle, QuadGroupPrimitive,
+    QuadGroupStatus,
+};
 use crate::graphics::texture::{linear_to_srgb, srgb_to_linear};
 use crate::profile::RenderPath;
 use crate::text::TextStyle;
@@ -647,6 +650,34 @@ fn a_changed_group_damages_only_its_view() {
     }
 }
 
+/// GPU từ chối nhóm sau khi nó đã được vẽ (chỉ web, nên test đưa câu trả lời vào): nhóm biến mất dưới danh sách không đổi, chỉ
+/// ô của nó được vẽ lại, và lệnh vẽ được đếm.
+#[test]
+fn a_group_refused_after_it_was_drawn_leaves_the_picture() {
+    let Some(mut r) = renderer_with(true, Msaa::Off) else {
+        return;
+    };
+    let group = r.create_quads(&lots(4, 4, [0.0, 0.0])).expect("create");
+    let view = rect(8.0, 8.0, 24.0, 16.0);
+    let camera = Camera2d::new([12.0, 9.0], 1.0);
+    let list = list_of(QuadGroupPrimitive::new(group, view, camera));
+    let mut before = draw(&mut r, &list);
+    for _ in 0..2 {
+        before = draw(&mut r, &list);
+    }
+    let skips = skipped(&r).0;
+    r.gpu.answer_out_of_memory(group);
+    let image = draw(&mut r, &list);
+    let failed = QuadGroupStatus::Failed(QuadGroupFailure::OutOfMemory);
+    assert_eq!(r.quad_group_status(group), Ok(failed));
+    assert_ne!(image.max_channel_diff(&before), Some(0));
+    assert_eq!(r.last_damage().px_merged, 24 * 16);
+    assert_eq!(skipped(&r).0, skips + 1);
+    r.set_retained_target(false);
+    let whole = draw(&mut r, &list);
+    assert_eq!(image.max_channel_diff(&whole), Some(0));
+}
+
 /// Tay cầm chết, tay cầm của bộ vẽ khác và camera sai: bỏ lệnh, đếm, khung vẫn vẽ. Ô không nhìn thấy: không đếm.
 #[test]
 fn groups_that_cannot_be_drawn_are_counted() {
@@ -766,6 +797,7 @@ fn a_lost_device_ends_the_groups() {
         r.update_quads(group, 0, &quads),
         r.set_quad_colors(group, 0, &[RED]),
         r.set_quad_edges(group, 0, &[QuadEdges::TOP]),
+        r.quad_group_status(group).map(drop),
     ] {
         assert!(matches!(result, Err(Error::DeviceLost(_))), "{result:?}");
     }

@@ -13,9 +13,8 @@ pub(crate) const DEFAULT_MAX_WIDTH: f32 = 220.0;
 /// Experimental: Status badge of a tab: an icon, optional short text and the text name of the status.
 ///
 /// Status is never color alone (WCAG 1.4.1): there is always an icon (the app should pick different status icons for
-/// different statuses). `label` is the text name of the status, for keys/testing/fallback: paint does not read it, and
-/// pavo-ui has no accessibility (screen reader) integration yet, so `label` is not yet announced to assistive
-/// technology. `color` must be a role that meets contrast on
+/// different statuses). `label` is the text name of the status: paint does not read it, and a screen reader says it after
+/// the label of the tab. `color` must be a role that meets contrast on
 /// `surface`/`surface_variant` (`Success`, `Warning`, `Error`, `Primary`, `OnSurface`, `TextSecondary`).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -26,7 +25,7 @@ pub struct StatusBadge {
     pub text: Option<String>,
     /// Color of the icon and text.
     pub color: ColorRole,
-    /// Text name of the status (keys/testing/fallback; not yet announced to accessibility, see [`StatusBadge`]).
+    /// Text name of the status (for a screen reader; not drawn, see [`StatusBadge`]).
     pub label: String,
 }
 

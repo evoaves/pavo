@@ -16,7 +16,7 @@
 //!
 //! A select's key must be unique in the whole tree: the menu finds the button by key.
 
-use crate::components::Element;
+use crate::components::{AccessibleHint, Element};
 use crate::id::Key;
 use crate::widgets::menu::{Menu, MenuItem};
 use crate::widgets::popup::Anchor;
@@ -78,6 +78,7 @@ impl<Msg: Clone> Select<Msg> {
         Element::button(format!("{value}  ▾"), self.on_open.clone())
             .disabled(self.disabled)
             .activate_on_down()
+            .accessible_hint(AccessibleHint::Choice(value.clone()))
             .with_key(self.key.clone())
     }
 
@@ -85,6 +86,6 @@ impl<Msg: Clone> Select<Msg> {
     pub fn menu(&self) -> Element<Msg> {
         let menu = Menu::new(Anchor::Widget(self.key.clone()), self.on_dismiss.clone());
         let menu = self.options.iter().cloned().fold(menu, Menu::item);
-        Element::menu(menu.match_width(true))
+        Element::menu(menu.match_width(true)).accessible_hint(AccessibleHint::Choices)
     }
 }

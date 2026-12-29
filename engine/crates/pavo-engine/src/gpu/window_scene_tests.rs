@@ -1,13 +1,14 @@
 //! Đường cửa sổ có `R` (`gpu/scene_output.rs`): mỗi khung phải bằng TỪNG BYTE khung của bộ vẽ cờ tắt.
 //!
 //! Không có cửa sổ: mỗi khung vẽ lên một texture đại diện cho texture của bề mặt, qua đúng các hàm mà `Renderer::render` gọi,
-//! theo đúng thứ tự (`begin_attempt`, `begin_window_scene`, `acquire_within_budget`, `draw_to_surface` hoặc
+//! theo đúng thứ tự (`begin_attempt`, `begin_window_scene`, `for_frame`, `acquire_within_budget`, `draw_to_surface` hoặc
 //! `PostMultipliedOutput::draw`, `submit_frame`, `settle_frame`, `end_attempt`). Ba kiểu bề mặt: nhận bản chép, không nhận
-//! (blit, như canvas WebGPU), và `PostMultiplied`. Cảnh ngẫu nhiên là cảnh của oracle offscreen (`Script`).
+//! (blit, như canvas WebGPU), và `PostMultiplied`; thêm cửa sổ có vật liệu nền ([`material_tests`]). Cảnh ngẫu nhiên là cảnh của oracle offscreen (`Script`).
 //!
-//! Cửa sổ thật có cờ bật: `platform::window_loss_tests`. Phép đo thời gian: [`timing_tests`] (chạy tay).
+//! Cửa sổ thật có cờ bật: `platform::window_loss_tests`, `platform::window_redraw_tests`. Phép đo thời gian: [`timing_tests`] (chạy tay).
 
 mod cut_tests;
+mod material_tests;
 mod panel_tests;
 mod timing_tests;
 mod zoom_tests;
@@ -15,21 +16,26 @@ mod zoom_tests;
 use super::context::Gpu;
 use super::frame_fault::{FrameFault, Stage, arm, disarm, lose};
 use super::partial::{MUTATION as PARTIAL_MUTATION, Mutation as PartialMutation};
+use super::present_damage::{
+    MUTATION as PRESENT_MUTATION, Mutation as PresentMutation, PresentDamage,
+};
 use super::retained::policy::RETRY_AFTER_FRAMES;
 use super::scene_output::{MUTATION, Mutation, surface_usage};
 use super::scope::with_frame_scopes;
 use super::surface::{acquire_within_budget, begin_attempt, settle_frame};
 use super::test_gpu;
-use super::unpremultiply::{PostMultipliedOutput, software_device};
+use super::unpremultiply::{FinalPass, PostMultipliedOutput, software_device};
+use super::window_texture_tests::image;
+use super::{Fault, FaultPoint, arm_fault};
 use crate::display_list::{
-    DisplayList, RectPrimitive, SegmentKey, SegmentPrimitive, ViewportPrimitive,
+    DisplayList, ImagePrimitive, RectPrimitive, SegmentKey, SegmentPrimitive, ViewportPrimitive,
 };
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::graphics::msaa::Msaa;
 use crate::graphics::quads::{Camera2d, Quad, QuadGroupHandle, QuadGroupPrimitive};
 use crate::graphics::scene3d::MeshHandle;
 use crate::graphics::scene3d::tests::cube;
-use crate::graphics::texture::TextureHandle;
+use crate::graphics::texture::{TextureFailure, TextureHandle, TextureStatus};
 use crate::offscreen::partial_tests::{Script, texels};
 use crate::offscreen::scene3d_tests::{scene3d, small_scene};
 use crate::profile::{
@@ -60,6 +66,8 @@ enum Kind {
     Blit,
     /// Chỉ là đích vẽ, alpha không nhân trước.
     Post,
+    /// Cửa sổ có vật liệu nền: không sRGB, có view sRGB để vẽ thẳng khung nền đặc. Chỉ định dạng 8 bit.
+    Material,
 }
 
 const KINDS: [Kind; 3] = [Kind::Copy, Kind::Blit, Kind::Post];
@@ -98,6 +106,10 @@ struct Shown {
     dropped: u64,
     /// Phần giữ vượt trần sau khung (`FrameOutcome::ResourceExhausted`).
     over: bool,
+    /// Khung được trình kèm vùng đổi.
+    hinted: bool,
+    /// Pixel khác khung hiện trước đó mà nằm ngoài vùng đổi đã báo.
+    unreported: Option<String>,
 }
 
 /// Bộ vẽ của một cửa sổ, không có cửa sổ.
@@ -107,8 +119,14 @@ struct Side {
     gpu: Gpu,
     post: Option<PostMultipliedOutput>,
     kind: Kind,
+    /// Bề mặt có view sRGB (chỉ `Kind::Material`).
+    views: bool,
     format: wgpu::TextureFormat,
     attempt: u64,
+    damage: PresentDamage,
+    /// Cỡ swapchain đã cấu hình, và ảnh đang hiện trên nó.
+    configured: (u32, u32),
+    screen: Option<Vec<u8>>,
 }
 
 impl Side {
@@ -120,16 +138,25 @@ impl Side {
     ) -> Self {
         let mut gpu = Gpu::new(device.clone(), queue.clone(), format).expect("bộ vẽ");
         gpu.retained.set_enabled(retained).expect("cờ");
-        let post = (kind == Kind::Post)
-            .then(|| PostMultipliedOutput::new(device, format).expect("PostMultiplied"));
+        let pass = match kind {
+            Kind::Copy | Kind::Blit => None,
+            Kind::Post => Some(FinalPass::Straight),
+            Kind::Material => Some(FinalPass::Encoded),
+        };
+        let post =
+            pass.map(|pass| PostMultipliedOutput::new(device, format, pass).expect("pass cuối"));
         Self {
             device: device.clone(),
             queue: queue.clone(),
             gpu,
             post,
             kind,
+            views: kind == Kind::Material,
             format,
             attempt: 0,
+            damage: PresentDamage::default(),
+            configured: (0, 0),
+            screen: None,
         }
     }
 
@@ -142,7 +169,11 @@ impl Side {
     fn surface(&self, size: (u32, u32)) -> wgpu::Texture {
         let supported = match self.kind {
             Kind::Copy => wgpu::TextureUsages::all(),
-            Kind::Blit | Kind::Post => wgpu::TextureUsages::RENDER_ATTACHMENT,
+            Kind::Blit | Kind::Post | Kind::Material => wgpu::TextureUsages::RENDER_ATTACHMENT,
+        };
+        let format = match self.kind {
+            Kind::Material => self.format.remove_srgb_suffix(),
+            _ => self.format,
         };
         // Như `Renderer`: cờ tắt thì bề mặt không xin thêm gì.
         let usage = if self.gpu.retained.enabled() {
@@ -150,6 +181,7 @@ impl Side {
         } else {
             wgpu::TextureUsages::RENDER_ATTACHMENT
         };
+        let views = [self.format];
         self.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("surface stand-in"),
             size: wgpu::Extent3d {
@@ -160,9 +192,9 @@ impl Side {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: self.format,
+            format,
             usage: usage | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
+            view_formats: if self.views { &views } else { &[] },
             texture_binding_view_dimension: None,
         })
     }
@@ -191,6 +223,8 @@ impl Side {
             error: None,
             dropped: 0,
             over: false,
+            hinted: false,
+            unreported: None,
         };
         if turn == Turn::Hidden {
             shown.work = self.gpu.end_attempt();
@@ -198,6 +232,11 @@ impl Side {
         }
         self.gpu.open_texture_attempt();
         // `Renderer::apply_config`.
+        if self.configured != shot.size {
+            self.configured = shot.size;
+            self.damage.forget();
+            self.screen = None;
+        }
         if let Some(post) = &mut self.post {
             post.resized(shot.size, &mut self.gpu.acct);
         }
@@ -216,12 +255,49 @@ impl Side {
         shown.over = self.gpu.acct.gpu_over_budget(self.gpu.gpu_bytes_held());
         shown.work = self.gpu.end_attempt();
         shown.error = errors.validation;
+        let presented = matches!(drawn, Ok(Some(_)));
         match drawn {
-            Ok(Some(target)) if !failed => shown.image = Some(self.read(&target)),
-            Ok(_) => {}
+            Ok(Some(target)) => {
+                let regions = self.damage.regions(&self.gpu.redrawn);
+                if !failed {
+                    let image = self.read(&target);
+                    shown.hinted = !regions.is_empty();
+                    shown.unreported = self.unreported(&image, &regions);
+                    self.screen = Some(image.clone());
+                    shown.image = Some(image);
+                }
+            }
+            // Bề mặt mất: khung sau hiện trên một swapchain mới, chưa có gì.
+            Ok(None) => self.screen = None,
             Err(()) => shown.refused = true,
         }
+        self.damage.presented(presented && !failed);
         shown
+    }
+
+    /// Trình ghép chỉ cập nhật `regions` (rỗng: cả bề mặt) có hiện đúng `image` không.
+    fn unreported(&self, image: &[u8], regions: &[wgpu::Rect<u32>]) -> Option<String> {
+        if regions.is_empty() {
+            return None;
+        }
+        let before = self.screen.as_ref().filter(|s| s.len() == image.len());
+        let Some(before) = before else {
+            return Some("báo vùng đổi khi chưa có khung cùng cỡ nào đang hiện".into());
+        };
+        let pixel = self.bytes((1, 1)) as usize;
+        let at = before
+            .chunks(pixel)
+            .zip(image.chunks(pixel))
+            .enumerate()
+            .filter(|(_, (a, b))| a != b)
+            .map(|(i, _)| (i as u32 % self.configured.0, i as u32 / self.configured.0))
+            .find(|&(x, y)| {
+                let inside = |r: &wgpu::Rect<u32>| {
+                    (r.x..r.x + r.w).contains(&x) && (r.y..r.y + r.h).contains(&y)
+                };
+                !regions.iter().any(inside)
+            })?;
+        Some(format!("pixel {at:?} đổi ngoài {regions:?}"))
     }
 
     /// `Renderer::prepare_and_draw`. `Err`: khung bị từ chối; `Ok(None)`: bề mặt không có texture.
@@ -238,13 +314,18 @@ impl Side {
             clear,
         } = shot;
         let target = self.surface(size);
-        acquire_within_budget(&mut self.gpu, self.post.as_mut(), size, || ()).map_err(|_| ())?;
+        let acct = &mut self.gpu.acct;
+        let mut post = PostMultipliedOutput::for_frame(self.post.as_mut(), clear, self.views, acct);
+        acquire_within_budget(&mut self.gpu, post.as_deref_mut(), size, || ()).map_err(|_| ())?;
         if turn == Turn::NoSurface {
             return Ok(None);
         }
-        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let view = target.create_view(&wgpu::TextureViewDescriptor {
+            format: (self.views && post.is_none()).then_some(self.format),
+            ..Default::default()
+        });
         let gpu = &mut self.gpu;
-        match &mut self.post {
+        match post {
             None => {
                 gpu.draw_to_surface(&view, &target, clear, list, text, scale, size);
             }
@@ -314,6 +395,8 @@ impl Pair {
         assert_eq!(on.error.is_some(), turn == Turn::Fails, "{:?}", on.error);
         assert!(!on.refused && !off.refused, "khung bị từ chối");
         assert!(on.image == off.image, "{turn:?}: khác ảnh vẽ thẳng");
+        assert_eq!(on.unreported, None, "{turn:?}");
+        assert!(!off.hinted, "cờ tắt mà báo vùng đổi");
         on.work
     }
 }
@@ -349,6 +432,7 @@ struct Paths {
     refused: u32,
     failed: u32,
     skipped: u32,
+    hinted: u32,
     outputs: (u64, u64),
 }
 
@@ -362,7 +446,12 @@ fn run(
     tight: bool,
     paths: &mut Paths,
 ) -> Result<(), String> {
-    let format = FORMATS[seed as usize % FORMATS.len()];
+    let formats = if kind == Kind::Material {
+        2
+    } else {
+        FORMATS.len()
+    };
+    let format = FORMATS[seed as usize % formats];
     let msaa = if seed % 5 == 4 { Msaa::Auto } else { Msaa::Off };
     let mut script = Script::new(seed);
     let mut sides = Pair::new(gpu, kind, format).sides.map(|mut side| {
@@ -399,6 +488,10 @@ fn run(
                     let rng = &mut script.rng;
                     let mut part = || rng.range(0.0, 1.0);
                     clear = Color::new(part(), part(), part(), part());
+                    // Nền đặc và nền trong suốt đi hai đường khác nhau.
+                    if kind == Kind::Material && script.rng.chance(1, 2) {
+                        clear.a = 1.0;
+                    }
                     change = "đổi nền, ";
                 }
                 _ => {}
@@ -472,6 +565,10 @@ fn run(
         if on.dropped > off.dropped {
             return Err(format!("{at}: `R` làm mất hình"));
         }
+        if let Some(what) = on.unreported {
+            return Err(format!("{at}: {what}"));
+        }
+        paths.hinted += u32::from(on.hinted);
         // Bộ vẽ thẳng bỏ hình vì ngân sách mà bộ vẽ kia giữ được thì hai ảnh không so được.
         if on.dropped == off.dropped && on.image != off.image {
             return Err(format!("{at}: khác ảnh vẽ thẳng"));
@@ -515,9 +612,16 @@ fn check_kind(kind: Kind) {
         "{paths:?}"
     );
     assert!(paths.failed > 3 && paths.skipped > 20, "{paths:?}");
+    assert!(
+        paths.hinted > 40 && paths.hinted <= paths.partial,
+        "{paths:?}"
+    );
     let (copied, blitted) = paths.outputs;
     if kind == Kind::Blit {
         assert!(copied == 0 && blitted > 100, "{paths:?}");
+    } else if kind == Kind::Material {
+        // Chép vào đích trung gian ở khung trong suốt, blit thẳng ở khung nền đặc.
+        assert!(copied > 20 && blitted > 20, "{paths:?}");
     } else {
         // `PostMultiplied`: chép vào đích trung gian.
         assert!(copied > 100 && blitted == 0, "{paths:?}");
@@ -537,6 +641,11 @@ fn frames_blitted_to_the_surface_equal_direct_frames() {
 #[test]
 fn frames_of_a_post_multiplied_surface_equal_direct_frames() {
     check_kind(Kind::Post);
+}
+
+#[test]
+fn frames_of_a_window_with_a_material_equal_direct_frames() {
+    check_kind(Kind::Material);
 }
 
 /// Ngân sách chật: `R` nhường chỗ, không khung nào bị từ chối, mất hình hay vượt trần vì nó.
@@ -927,6 +1036,91 @@ fn quad_groups_reach_the_window_on_every_path() {
     }
 }
 
+/// Ảnh tải xong giữa các khung của cửa sổ có `R`: ảnh hiện ngay khi còn `Pending`; kết quả GPU tới sau dưới danh sách không đổi
+/// thì `Ready` không vẽ lại gì, `Failed` trả chỗ đó về nền. Mọi thay đổi chỉ vẽ lại và chỉ báo vùng của ảnh.
+#[test]
+fn a_texture_that_arrives_between_frames_redraws_only_its_place() {
+    #[derive(Clone, Copy, Debug)]
+    enum Change {
+        Keep,
+        Load,
+        Update,
+        LoadBroken,
+    }
+    use Change::{Keep, Load, LoadBroken, Update};
+    use TextureStatus::{Pending, Ready};
+    let _gpu = test_gpu();
+    let Some(gpu) = software_device() else {
+        return;
+    };
+    let failed = TextureStatus::Failed(TextureFailure::OutOfMemory);
+    // (thay đổi, kết quả GPU chưa tới trong khung này, trạng thái sau khung, đường, ảnh có đổi so với khung trước).
+    let steps = [
+        (Keep, false, None, RetainedFull, true),
+        (Load, true, Some(Pending), RetainedPartial, true),
+        (Keep, false, Some(Ready), RetainedCopyOnly, false),
+        (Update, true, Some(Pending), RetainedPartial, true),
+        (Keep, false, Some(Ready), RetainedCopyOnly, false),
+        (LoadBroken, true, Some(Pending), RetainedPartial, true),
+        (Keep, false, Some(failed), RetainedPartial, true),
+        (Keep, false, Some(failed), RetainedCopyOnly, false),
+    ];
+    for kind in KINDS {
+        let mut sides = Pair::new(&gpu, kind, FORMATS[0])
+            .sides
+            .map(|side| (side, None::<TextureHandle>));
+        let mut before: Option<Vec<u8>> = None;
+        for (i, (change, late, status, path, moved)) in steps.into_iter().enumerate() {
+            let at = format!("{kind:?} bước {i} {change:?}");
+            let [on, off] = sides.each_mut().map(|(side, texture)| {
+                match change {
+                    Keep => {}
+                    Load => {
+                        let made = side.gpu.create_texture(&image(4, [200, 40, 40, 255]));
+                        *texture = Some(made.expect("tạo"));
+                    }
+                    Update => {
+                        let texels = image(4, [40, 200, 40, 255]);
+                        let texture = texture.expect("ảnh");
+                        side.gpu
+                            .update_texture(texture, (0, 0), &texels)
+                            .expect("cập nhật");
+                    }
+                    LoadBroken => {
+                        arm_fault(FaultPoint::Make, Fault::OutOfMemory);
+                        let made = side.gpu.create_texture(&image(4, [40, 40, 200, 255]));
+                        *texture = Some(made.expect("tạo"));
+                    }
+                }
+                let mut list = mark(40.0);
+                if let Some(texture) = *texture {
+                    list.push_image(ImagePrimitive::new(texture, rect(6.0, 20.0, 12.0, 12.0)));
+                }
+                side.gpu.textures.withhold_results(late);
+                let shot = Shot {
+                    size: (128, 96),
+                    ..shot(&list)
+                };
+                let shown = side.frame(Turn::Draw, shot, None);
+                side.gpu.textures.withhold_results(false);
+                let have = texture.map(|t| side.gpu.textures.status(t).expect("còn sống"));
+                assert_eq!(have, status, "{at}");
+                shown
+            });
+            assert_eq!((&on.error, &off.error), (&None, &None), "{at}");
+            assert_eq!(on.work.render_path, Some(path), "{at}");
+            assert!(
+                on.image.is_some() && on.image == off.image,
+                "{at}: khác ảnh vẽ thẳng"
+            );
+            assert_eq!(on.image != before, moved, "{at}: ảnh đổi");
+            assert_eq!(on.unreported, None, "{at}");
+            assert_eq!(on.hinted, path == RetainedPartial, "{at}: báo vùng");
+            before = on.image;
+        }
+    }
+}
+
 /// Khung có cả bản đồ và hai ô 3D trên cửa sổ có `R`: bản đồ nằm dưới ô A và lấn ra ngoài nó, ô B đứng riêng, mỗi thứ một
 /// segment. Mỗi khung bằng từng
 /// byte khung vẽ thẳng, đi đúng đường, và chỉ ô nằm trong vùng hỏng có pass 3D.
@@ -1262,6 +1456,16 @@ fn every_window_mutation_is_caught() {
         PARTIAL_MUTATION.with(|c| c.set(PartialMutation::None));
         assert!(result.is_err(), "{mutation:?}: không bắt được");
     }
+    PRESENT_MUTATION.with(|c| c.set(PresentMutation::OmitLastRegion));
+    let result = oracle(Kind::Blit);
+    PRESENT_MUTATION.with(|c| c.set(PresentMutation::None));
+    let error = result.expect_err("OmitLastRegion: không bắt được");
+    assert!(error.contains("đổi ngoài"), "{error}");
+    PRESENT_MUTATION.with(|c| c.set(PresentMutation::TrustEverySwapchain));
+    let result = oracle(Kind::Blit);
+    PRESENT_MUTATION.with(|c| c.set(PresentMutation::None));
+    let error = result.expect_err("TrustEverySwapchain: không bắt được");
+    assert!(error.contains("chưa có khung"), "{error}");
 }
 
 /// Vùng được xoá ở khung P có đúng byte mà `LoadOp::Clear` ghi, và blit giữ nguyên byte đó, ở mọi định dạng bề mặt.

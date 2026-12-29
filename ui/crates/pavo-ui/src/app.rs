@@ -11,7 +11,8 @@
 //! - when a scroll offset changes (wheel, scrollbar, keys, `UiCx::scroll_into_view`) the next frame only **relays out**
 //!   the already built tree (`UiRuntime::needs_relayout`), without calling `view`; virtual list rows
 //!   ([`crate::widgets::virtual_list`]) that scrolling brings into the viewport are built from its closure and applied
-//!   to that tree;
+//!   to that tree, and only the scroll areas that moved are laid out and indexed for input again
+//!   ([`UiFrameStats::nodes_laid_out`]);
 //! - `RedrawRequested` calls `draw` every frame when [`UiApp::with_draw`] is `true` (the default), even if the draw
 //!   list is unchanged from the previous frame (skipping `draw` is not implemented);
 //!   `with_draw(false)` removes that call (view, layout and paint still run);
@@ -29,13 +30,16 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use crate::accessibility::{Accessibility, Scene};
 use crate::components::Element;
 use crate::components::kinds::list::LIST_TAG;
 use crate::components::kinds::split::SplitAxis;
 use crate::components::kinds::virtual_list::VIRTUAL_TAG;
+use crate::dispatch::accessibility::AccessTarget;
 use crate::dispatch::{
-    self, CanvasInput, Env, InputIndex, InputState, PendingSizes, Routed, UiTimers,
+    self, CanvasInput, Env, InputIndex, InputNode, InputState, PendingSizes, Routed, UiTimers,
 };
+use crate::engine::accessibility::{AccessAction, AccessNodeId, AccessTextSelection};
 use crate::engine::clipboard::ClipboardError;
 use crate::engine::display_list::DisplayList;
 use crate::engine::geometry::{Point, Rect, Size};
@@ -55,7 +59,7 @@ use crate::invalidation::{EnvChange, FRESH, Invalidation, classify_env};
 use crate::layouts::rich::LayoutText;
 use crate::layouts::{
     CheckedLayoutInput, LayoutError, LayoutInput, LayoutTree, TextMeasure, check_layout_input,
-    layout_resolved,
+    layout_resolved, region,
 };
 #[doc(inline)]
 pub use crate::paint::PaintError;
@@ -595,14 +599,19 @@ pub struct UiFrameStats {
     ///
     /// With no paint to compare against (first frame, after a failed paint, or a frame painted on an old layout because
     /// the frame build failed), every node carries all bits. **Not yet** used to skip work: each `RedrawRequested`
-    /// still paints the whole tree, and whole-tree layout runs on rebuild or when there is a relayout request (scroll),
-    /// as before the invalidation bits existed.
+    /// still paints the whole tree, and layout runs on rebuild or when there is a relayout request (scroll), as before
+    /// the invalidation bits existed.
     pub bit_counts: InvalidationCounts,
-    /// Number of whole-tree layout passes in the frame: at most 2 (a second when a scroll-into-view request changes an
-    /// offset, or when a virtual list must build more rows after the first pass), but up to 33 when a virtual list
-    /// measures the height of its rows (`RowHeight::Estimated`), because each pass can show that more rows are needed;
-    /// 0 when the frame only repaints or the build failed.
+    /// Number of layout passes in the frame, over the whole tree or a part of it (`nodes_laid_out`): at most 2 (a second
+    /// when a scroll-into-view request changes an offset, or when a virtual list must build more rows after the first
+    /// pass), but up to 33 when a virtual list measures the height of its rows (`RowHeight::Estimated`), because each
+    /// pass can show that more rows are needed; 0 when the frame only repaints or the build failed.
     pub layout_passes: u64,
+    /// Number of tree nodes that the layout passes of the frame computed, summed over every pass. A pass covers the whole
+    /// tree on rebuild. When only scroll offsets changed, and the rows of virtual lists with them, it covers only the
+    /// outermost scroll areas (or whole tables) in which they did; but still the whole tree when a popup is open, when a
+    /// virtual list measures its rows, and in a second pass.
+    pub nodes_laid_out: u64,
     /// Number of times the tree, or only the new rows of its virtual lists, was applied to the runtime in the frame: at
     /// most 2, but up to 33 when a virtual list measures the height of its rows (`RowHeight::Estimated`). Without a
     /// virtual list it is 1 on rebuild, 0 otherwise; a virtual list adds one when it must build other rows (scroll, or a
@@ -813,12 +822,14 @@ struct TextSource<'a> {
 }
 
 /// Những gì một lần dựng khung ([`build_frame`]) cần biết về khung trước và về lần `reconcile` của nó.
-struct FrameDelta<'a> {
+struct FrameDelta<'a, Msg> {
     /// Khung đã vẽ của các thanh tab ở lần vẽ cuối (`UiApp::frames`): `settle_tabs` và `sync_pointer` đọc nó.
     painted: &'a TabFrames,
     /// Widget bị gỡ hoặc reset, và widget mới hoặc bị reset, ở lần áp vừa rồi (rỗng khi chỉ layout lại).
     lives: Lives,
     texts: TextSource<'a>,
+    /// Lượt đầu của khung đã xong: layout và chỉ mục của khung trước, đã được đưa theo cây và runtime ([`patch_frame`]).
+    first: Option<(LayoutTree, InputIndex<Msg>)>,
     /// Layout đang giữ, khi số đo chữ của nó còn đúng ([`LaidOutEnv::same_text`]): `RichText` không đổi thì không đo lại.
     previous: Option<&'a LayoutTree>,
 }
@@ -851,6 +862,8 @@ struct Built<Msg> {
     index: InputIndex<Msg>,
     /// Danh sách ảo phải dựng thêm hàng: cây đã đưa vào có hàng mới, và đã được áp thêm.
     grown: bool,
+    /// Chỉ mục mà lần áp thêm đó thay, khi nó là chỉ mục của khung trước ([`FrameDelta::first`]).
+    replaced: Option<InputIndex<Msg>>,
     /// Widget bị gỡ hoặc reset trong khung.
     gone: Vec<WidgetId>,
     /// Lỗi không huỷ khung: của lần áp thứ hai, khung chốt trên lần áp đầu (hợp đồng E3); hoặc có danh sách ảo lồng.
@@ -910,13 +923,38 @@ fn fill_rows<Msg>(
     }
 }
 
+/// Đưa `layout` và `index`, của khung trước, theo cây `resolved` và runtime khi từ đó chỉ có độ lệch cuộn và hàng của danh sách
+/// ảo (`spans`) đổi: chỉ các vùng cuộn có đổi được tính lại, kết quả bằng layout và chỉ mục của cả cây. Trả các nút cũ của chúng;
+/// `None` (và không đổi gì) khi phải tính cả cây.
+fn patch_frame<Msg: Clone>(
+    resolved: &ResolvedTree<'_, Msg>,
+    checked: &CheckedLayoutInput<'_>,
+    runtime: &mut UiRuntime,
+    measure: &mut HostText<'_>,
+    (layout, index): (&mut LayoutTree, &mut InputIndex<Msg>),
+    spans: &[RowSpan],
+    stats: &mut UiFrameStats,
+) -> Option<Vec<InputNode<Msg>>> {
+    let moved = runtime.take_moved();
+    let up = |at| index.parent_slot(at);
+    let changes = (&moved, spans);
+    let patch = region::plan(layout, resolved, checked, measure, runtime, changes, up)?;
+    if patch.roots().any(|at| index.in_empty_modal(at)) {
+        return None;
+    }
+    stats.layout_passes += 1;
+    stats.nodes_laid_out += patch.len() as u64;
+    let parts = patch.apply(layout);
+    Some(index.patch(&parts, resolved.widgets(), layout, runtime))
+}
+
 /// `tree` (với id `ids`) đã được áp; khi trả về nó là cây của lần áp cuối, có thể thêm hàng (`Built::grown`).
 fn build_frame<Msg: Clone>(
     (tree, ids): (&mut Element<Msg>, ResolvedIds),
     checked: &CheckedLayoutInput<'_>,
     runtime: &mut UiRuntime,
     input: &mut InputState,
-    delta: FrameDelta<'_>,
+    delta: FrameDelta<'_, Msg>,
     stats: &mut UiFrameStats,
     host: &mut dyn UiHost,
 ) -> Built<Msg> {
@@ -925,16 +963,23 @@ fn build_frame<Msg: Clone>(
     let scale = checked.get().scale_factor;
     let Lives { mut gone, fresh } = delta.lives;
     let (mut texts, previous) = (delta.texts, delta.previous);
-    let mut tree_layout = layout_pass(&resolved, checked, runtime, &mut texts, previous, host);
-    stats.layout_passes += 1;
+    let patched = delta.first.is_some();
+    let (mut tree_layout, mut index) = delta.first.unwrap_or_else(|| {
+        runtime.take_moved();
+        let laid = layout_pass(&resolved, checked, runtime, &mut texts, previous, host);
+        stats.layout_passes += 1;
+        stats.nodes_laid_out += laid.len() as u64;
+        // Chỉ mục đọc cây, layout và thế hệ của các đời; không bước nào dưới đây đổi chúng trước lượt layout kế.
+        let index = InputIndex::build(&resolved, &laid, runtime);
+        (laid, index)
+    });
     // Danh sách ảo đo chiều cao hàng: mỗi lượt layout có thể cho số đo mới, nên khung có thể cần thêm vài lượt.
     let measures = !tree_layout.row_grids().is_empty();
     commit_layout(runtime, &tree_layout, scale);
     if !measures {
         scroll::settle_ends(runtime, &tree_layout);
     }
-    // Chỉ mục input, focus đang chờ và hover được chốt cùng khung.
-    let mut index = InputIndex::build(&resolved, &tree_layout, runtime);
+    // Focus đang chờ và hover được chốt cùng khung.
     // Hàng hoạt động của mọi danh sách trỏ vào một hàng đang có (mục bị xoá, nhóm thu...) trước khi focus, cuộn và vẽ đọc nó.
     dispatch::settle_active(&index, runtime);
     // Tab chọn nằm trong dải đã vẽ (reset, chèn tab, tab chọn đổi...), trừ độ lệch người dùng đã chọn. Cuộn của
@@ -964,6 +1009,7 @@ fn build_frame<Msg: Clone>(
     // (`virtual_list::visible`). Còn thiếu hàng thì dựng ngay trên cây và áp lần hai; không có lần thứ ba, trừ khi có danh
     // sách đo chiều cao hàng: hàng vừa đo thấp hơn ước lượng thì vùng nhìn còn hở, và đích cuộn tới có thể đã dời.
     let mut grown = false;
+    let mut replaced = None;
     let mut error = None;
     for round in 0..MAX_MEASURE_ROUNDS {
         let windows = virtual_list::missing(&resolved, &tree_layout, runtime, checked.get(), round);
@@ -995,7 +1041,7 @@ fn build_frame<Msg: Clone>(
                         |runtime: &mut UiRuntime| runtime.apply_rows(&resolved, &rows, &spans);
                     let lives = apply_tree(runtime, &resolved, apply, &windows, stats);
                     gone.extend(lives.gone);
-                    (tree_layout, index) = layout_again(
+                    let (layout, next) = layout_again(
                         &resolved,
                         checked,
                         runtime,
@@ -1003,6 +1049,11 @@ fn build_frame<Msg: Clone>(
                         stats,
                         host,
                     );
+                    tree_layout = layout;
+                    let last = std::mem::replace(&mut index, next);
+                    if patched && !grown {
+                        replaced = Some(last);
+                    }
                     grown = true;
                 }
                 // E3: chốt khung trên lần áp trước đó. Độ lệch mà `scroll::reveal` vừa ghi được trả về đúng độ lệch của layout
@@ -1040,6 +1091,7 @@ fn build_frame<Msg: Clone>(
         layout: tree_layout,
         index,
         grown,
+        replaced,
         gone,
         error,
     }
@@ -1069,8 +1121,10 @@ fn layout_again<Msg: Clone>(
     stats: &mut UiFrameStats,
     host: &mut dyn UiHost,
 ) -> (LayoutTree, InputIndex<Msg>) {
+    runtime.take_moved();
     let tree_layout = layout_pass(resolved, checked, runtime, texts, Some(last), host);
     stats.layout_passes += 1;
+    stats.nodes_laid_out += tree_layout.len() as u64;
     let index = InputIndex::build(resolved, &tree_layout, runtime);
     dispatch::settle_focus(&index.focus, runtime, None);
     dispatch::settle_capture(&index, runtime);
@@ -1273,9 +1327,14 @@ pub struct UiApp<A: Ui> {
     /// thành công). Khung vẽ khi cờ bật **không chốt mốc nào** (`painted_env = None`, `discard_painted`), nên mọi khung sau
     /// nó mang `FRESH` tới khung đầu tiên vừa áp được layout vừa vẽ thành công.
     layout_stale: bool,
+    /// Cây đã gửi cho trình đọc màn hình.
+    accessibility: Accessibility,
     /// Test: dựng lại bằng đường cũ (sao chép runtime) để làm oracle cho đường "kiểm trước rồi áp".
     #[cfg(test)]
     legacy_rebuild: bool,
+    /// Test: mỗi khung cuộn layout và lập chỉ mục cả cây, làm đáp án cho đường từng phần.
+    #[cfg(test)]
+    full_relayout: bool,
 }
 
 /// Builds an [`Env`] from the separate fields of `UiApp` (borrowed separately so `self.app` stays usable).
@@ -1357,8 +1416,11 @@ where
             painted_env: None,
             laid_out: None,
             layout_stale: false,
+            accessibility: Accessibility::default(),
             #[cfg(test)]
             legacy_rebuild: false,
+            #[cfg(test)]
+            full_relayout: false,
         }
     }
 
@@ -1423,6 +1485,7 @@ where
         self.blink.forget_timer();
         // Host mới chưa nhận vùng IME hay hình con trỏ nào.
         dispatch::host_replaced(&mut self.runtime, &mut self.input);
+        self.accessibility.forget();
     }
 
     /// Experimental: Returns the inner application, discarding the rest of `UiApp` (runtime, layout, built tree). Used
@@ -1482,6 +1545,13 @@ where
     #[cfg(test)]
     pub(crate) fn with_legacy_rebuild(mut self) -> Self {
         self.legacy_rebuild = true;
+        self
+    }
+
+    /// Test: mỗi khung cuộn layout và lập chỉ mục cả cây, làm đáp án (`scroll_model`).
+    #[cfg(test)]
+    pub(crate) fn with_full_relayout(mut self) -> Self {
+        self.full_relayout = true;
         self
     }
 
@@ -1571,14 +1641,134 @@ where
         self.settle_error = None;
         self.settle(host);
         dispatch::tooltip::observe(&mut self.input, &event);
+        let described = matches!(
+            event,
+            PlatformEvent::RedrawRequested | PlatformEvent::AccessibilityRequested
+        );
         self.route(event, host);
         self.settle(host);
         self.interrupt_masked(host);
         dispatch::dock::follow(&mut env!(self, host));
         dispatch::tooltip::sync(&mut env!(self, host));
         self.sync_caret(host);
+        self.sync_accessibility(described, host);
         self.clipboard.end_event(self.exited);
         self.current_scope()
+    }
+
+    /// Gửi cây trợ năng của khung đã dựng khi có trình đọc màn hình và cây có thể đã đổi: sau một khung hay khi trình đọc
+    /// vừa hỏi (`described`). Mọi thứ trình đọc thấy, kể cả focus, đổi thì đều xin một khung, và chỉ lúc đó khung chữ mới khớp chữ.
+    fn sync_accessibility(&mut self, described: bool, host: &mut dyn UiHost) {
+        if !host.accessibility_active() {
+            self.accessibility.forget();
+            return;
+        }
+        let Some(root) = &self.tree else {
+            return;
+        };
+        if !described {
+            return;
+        }
+        let tree = self.accessibility.update(&Scene {
+            root,
+            index: &self.index,
+            layout: &self.layout,
+            runtime: &self.runtime,
+            tabs: &self.frames,
+            fields: &self.text_frames,
+            areas: &self.area_frames,
+            viewport: self.size,
+        });
+        // Cây luôn đúng luật; host không nhận thì lần sau gửi lại.
+        if let Some(tree) = tree {
+            match host.set_accessibility_tree(tree.clone()) {
+                Ok(()) => self.accessibility.accepted(tree),
+                Err(error) => self.accessibility.refused(error),
+            }
+        }
+    }
+
+    /// Hành động của trình đọc trên node `id` của cây đã gửi.
+    fn accessibility_action(
+        &mut self,
+        id: AccessNodeId,
+        action: &AccessAction,
+        host: &mut dyn UiHost,
+    ) {
+        let Some(target) = self.accessibility.target(id, action.kind()).cloned() else {
+            return;
+        };
+        match action {
+            AccessAction::SetValue(text) => {
+                self.set_field_text(&target, text, host);
+                return;
+            }
+            AccessAction::SetSelection(selection) => {
+                self.select_field_text(id, &target, *selection, host);
+                return;
+            }
+            _ => {}
+        }
+        let messages = dispatch::accessibility::act(&mut env!(self, host), &target, action);
+        self.settle(host);
+        self.run_messages(messages, host);
+    }
+
+    /// Chốt chữ mà ô `id` đang soạn. `false`: nó không soạn gì.
+    fn end_composition(&mut self, id: &WidgetId, host: &mut dyn UiHost) -> bool {
+        let Some(text) = self.runtime.composing_text(id) else {
+            return false;
+        };
+        self.composition.interrupt(host);
+        self.respond_text(id.clone(), TextEvent::Commit(text), host);
+        true
+    }
+
+    /// Trình đọc thay cả chữ của ô: như chọn hết rồi dán, nên theo cùng bộ lọc và giới hạn, và hoàn tác được.
+    fn set_field_text(&mut self, field: &AccessTarget, text: &str, host: &mut dyn UiHost) {
+        if !dispatch::accessibility::is_editable(&self.index, field) {
+            return;
+        }
+        self.end_composition(&field.widget, host);
+        let all = TextEvent::Select {
+            anchor: 0,
+            caret: usize::MAX,
+        };
+        self.respond_text(field.widget.clone(), all, host);
+        let replace = if text.is_empty() {
+            TextEvent::CutAccepted
+        } else {
+            TextEvent::Paste(text.to_owned())
+        };
+        self.respond_text(field.widget.clone(), replace, host);
+    }
+
+    /// Trình đọc đặt vùng chọn của ô `field` (node `id` của cây đã gửi).
+    fn select_field_text(
+        &mut self,
+        id: AccessNodeId,
+        field: &AccessTarget,
+        selection: AccessTextSelection,
+        host: &mut dyn UiHost,
+    ) {
+        if !dispatch::accessibility::is_editable(&self.index, field) {
+            return;
+        }
+        // Chữ vừa chốt làm đổi chữ thì chỗ trình đọc chọn không còn đúng: `byte_of` bỏ nó.
+        self.end_composition(&field.widget, host);
+        let state = self.runtime.state(&field.widget);
+        let Some(edit) = state.and_then(|state| state.edit.as_ref()) else {
+            return;
+        };
+        let shown = edit.shown();
+        let byte = |at| {
+            let byte = self.accessibility.byte_of(id, at, shown.text())?;
+            Some(edit.real_byte(byte))
+        };
+        if let Some((anchor, caret)) = byte(selection.anchor).zip(byte(selection.focus)) {
+            let select = TextEvent::Select { anchor, caret };
+            self.respond_text(field.widget.clone(), select, host);
+        }
     }
 
     /// Ô đang focus là ô che chữ (theo cây đã dựng gần nhất).
@@ -1764,6 +1954,7 @@ where
             | TextEvent::Commit(_)
             | TextEvent::Paste(_)
             | TextEvent::Preedit(_)
+            | TextEvent::Select { .. }
             | TextEvent::CutAccepted => true,
             TextEvent::ImeEnded | TextEvent::Press { .. } | TextEvent::Drag { .. } => false,
         };
@@ -1773,9 +1964,7 @@ where
             TextEvent::Drag { .. } => self.input.text_drag.as_ref() == Some(id),
             _ => false,
         };
-        if places_caret && let Some(text) = self.runtime.composing_text(id) {
-            self.composition.interrupt(host);
-            self.respond_text(id.clone(), TextEvent::Commit(text), host);
+        if places_caret && self.end_composition(id, host) {
             // `on_change` có thể đã chuyển focus: chuột không còn đích.
             if self.runtime.focused() != Some(id) {
                 return;
@@ -2157,6 +2346,11 @@ where
                 self.finish(routed, &event, host);
             }
             PlatformEvent::ClipboardText(answer) => self.clipboard_answer(&event, answer, host),
+            // Cây được gửi ở cuối `handle`.
+            PlatformEvent::AccessibilityRequested => {}
+            PlatformEvent::AccessibilityAction { target, action, .. } => {
+                self.accessibility_action(*target, action, host);
+            }
             _ => {
                 self.forward(&event, None, host);
             }
@@ -2816,6 +3010,7 @@ where
             FrameDelta {
                 painted: &self.frames,
                 lives,
+                first: None,
                 texts: TextSource {
                     cache: &mut self.segment_widths,
                     generation: self.text_generation,
@@ -2925,6 +3120,7 @@ where
             FrameDelta {
                 painted: &self.frames,
                 lives,
+                first: None,
                 texts: TextSource {
                     cache: &mut self.segment_widths,
                     generation: self.text_generation,
@@ -2994,8 +3190,10 @@ where
         let holds = virtual_list::holds(&self.layout, &self.runtime, checked.get(), None);
         *ids = resolved.into_ids();
         let mut lives = Lives::default();
+        let mut spans = Vec::new();
         if !windows.is_empty() {
-            let (rows, spans) = fill_rows(tree, ids, &windows, &mut self.runtime)?;
+            let rows;
+            (rows, spans) = fill_rows(tree, ids, &windows, &mut self.runtime)?;
             let filled = std::mem::take(ids).of(tree);
             lives = apply_tree(
                 &mut self.runtime,
@@ -3007,6 +3205,40 @@ where
             *ids = filled.into_ids();
         }
         self.runtime.set_holds(holds);
+        let same_input = !self.layout_stale
+            && (self.laid_out)
+                .is_some_and(|old| old.same_text(&laid_out) && old.diff(&laid_out).is_empty());
+        #[cfg(test)]
+        let same_input = same_input && !self.full_relayout;
+        let mut first = None;
+        if same_input {
+            let resolved = std::mem::take(ids).of(tree);
+            let replaced = patch_frame(
+                &resolved,
+                &checked,
+                &mut self.runtime,
+                &mut HostText {
+                    host,
+                    cache: &mut self.segment_widths,
+                    generation: self.text_generation,
+                },
+                (&mut self.layout, &mut self.index),
+                &spans,
+                &mut self.stats,
+            );
+            *ids = resolved.into_ids();
+            if let Some(replaced) = replaced {
+                if !windows.is_empty() {
+                    // Như chỉ mục trước ở nhánh dưới: chỉ các nút trong vùng vừa thay mới có thể đã hết đời.
+                    self.retired.push(InputIndex::of_replaced(replaced));
+                }
+                first = Some((
+                    std::mem::take(&mut self.layout),
+                    std::mem::take(&mut self.index),
+                ));
+            }
+        }
+        let patched = first.is_some();
         let built = build_frame(
             (tree, std::mem::take(ids)),
             &checked,
@@ -3015,6 +3247,7 @@ where
             FrameDelta {
                 painted: &self.frames,
                 lives,
+                first,
                 texts: TextSource {
                     cache: &mut self.segment_widths,
                     generation: self.text_generation,
@@ -3028,14 +3261,20 @@ where
         );
         *ids = built.ids;
         self.cancel_retired_timers(host);
-        if !windows.is_empty() || built.grown {
+        let grown = built.grown;
+        if let Some(replaced) = built.replaced {
+            self.retired.push(replaced);
+        }
+        if !windows.is_empty() || grown {
             // Hàng vừa dựng (ở đây hay trong `build_frame`) có thể chứa ô nhập mới: ô nhận `value` ngay ở khung này, không đợi
             // lần `view` kế tiếp, nếu không nó trống và bỏ phím đầu.
             dispatch::init_text_values(&built.index, &mut self.runtime);
             // Hàng vừa bỏ có thể chứa canvas: giữ bộ nhận của nó cho thông báo mất trạng thái, như ở `rebuild`. Thêm vào chứ
             // không thay: thông báo mà `rebuild` của chính khung này vừa xếp (`reveal_caret`) còn chờ bộ nhận ở chỉ mục trước.
-            self.retired
-                .push(std::mem::replace(&mut self.index, built.index));
+            let last = std::mem::replace(&mut self.index, built.index);
+            if !patched {
+                self.retired.push(last);
+            }
         } else {
             // Không đời nào kết thúc. `retired` để nguyên: nó có thể còn thông báo của khung trước chưa giao.
             self.index = built.index;
@@ -3221,6 +3460,9 @@ mod composition;
 
 #[cfg(test)]
 mod clipboard_model;
+
+#[cfg(test)]
+mod scroll_model;
 
 #[cfg(test)]
 mod timer_model;

@@ -13,7 +13,7 @@ liệu này chưa đổi thì mã đúng: sửa tài liệu theo mã.
 |------|--------|---------|
 | Ứng dụng | (ngoài crate; `pavo-ui` hoặc ứng dụng) | Cài trait `App` (`runtime/event.rs`), nhận `PlatformEvent`, ra lệnh qua `Context` |
 | Runtime | `runtime/`, `time` | Vòng lặp thuần, không biết cửa sổ hay GPU: `Context` (`runtime/context.rs`) chỉ ghi lệnh, `LoopState`/`settle` (`runtime/loop_state.rs`), hẹn giờ và `Proxy` (`runtime/scheduler.rs`), đồng hồ (`time.rs`: `Clock`, `SystemClock`, `ManualClock`) |
-| Nền tảng | `platform/`, `headless` | Cửa sổ winit và vòng lặp sự kiện (`platform/mod.rs`: `run`, `Runner`), clipboard hệ điều hành. `headless` chạy cùng `App`/`Context` không cửa sổ và dựng ảnh qua `offscreen` |
+| Nền tảng | `platform/`, `headless` | Cửa sổ winit và vòng lặp sự kiện (`platform/mod.rs`: `run`; `platform/runner.rs`: `Runner`), clipboard hệ điều hành. `headless` chạy cùng `App`/`Context` không cửa sổ và dựng ảnh qua `offscreen` |
 | Mô tả cảnh | `display_list`, `geometry`, `graphics`, `text`, `text_index` | Dữ liệu thuần theo dp: `DisplayList` và `Primitive` (hình, chữ, path, ảnh, viewport, clip, segment, ô 3D), logic CPU của từng tính năng (`graphics/`: gradient, path, bóng, ảnh, MSAA, texture), dàn chữ cosmic-text (`text/`) |
 | Vẽ | `gpu/` (nội bộ), `offscreen`, `damage` | Bộ vẽ wgpu: dựng instance, kế hoạch khung `FramePlan`, pipeline và shader, pool target, render target bền vững `R`; `offscreen` vẽ ra ảnh RGBA; `damage` tính vùng hỏng phía CPU |
 | Tài nguyên và chẩn đoán | `resource`, `memory`, `profile`, `error` | Ngân sách cứng và số liệu (`resource/`: `ResourceBudget`, `ResourceStats`, `Diagnostics`, `ResourceLedger`), sổ cái bộ nhớ cache (`memory/`: `MemoryLedger`, `MemoryPressure`), profiler khung (`profile.rs`: `FrameStats`, `ProfileLevel`), lỗi (`error.rs`) |
@@ -39,7 +39,7 @@ flowchart TD
     Build --> Plan["gpu/plan.rs: FramePlan dựng, validate (K1-K14)"]
     Plan --> Enc["encode_plan / encode_pass: pipeline + shader WGSL"]
     Enc --> Sub["gpu/context.rs: Gpu::submit_frame (một submit)"]
-    Sub --> Pres["surface: queue.present"]
+    Sub --> Pres["surface: queue.present_with_damage"]
     Sub --> Read["offscreen: read_back -> Image RGBA alpha thẳng"]
     Pres --> Res["gpu/frame.rs: kết quả khung -> FrameOutcome"]
     Read --> Res
@@ -56,7 +56,7 @@ flowchart TD
    cửa sổ sau lần thử khung đầu, dù khung đó có present được hay không. Web: `platform::run_on_canvas`
    (`platform/web.rs`) chạy cùng `Runner`; `resumed` chỉ bắt đầu `Renderer::open` (bất đồng bộ), `poll_opening` hỏi lại
    nó ở `user_event` và phát chuỗi đầu tiên khi GPU sẵn sàng.
-2. **Sự kiện tới ứng dụng.** `Runner::dispatch_event` (`platform/mod.rs`) mở lần thử khung khi là `RedrawRequested`
+2. **Sự kiện tới ứng dụng.** `Runner::dispatch_event` (`platform/runner.rs`) mở lần thử khung khi là `RedrawRequested`
    (`Renderer::begin_attempt` → `Gpu::begin_attempt`), dựng `Context` và gọi `App::event` qua `deliver_to_app`.
    Ứng dụng dựng `DisplayList` (`display_list.rs`) và gọi `Context::draw` (`runtime/context.rs`), hàm này chỉ ghi
    lệnh.
@@ -68,10 +68,10 @@ flowchart TD
    lấy texture (`unready_outcome`). Phần còn lại chạy trong `with_frame_scopes` (`gpu/scope.rs`: error scope validation
    và hết bộ nhớ quanh MỘT khung): `prepare_and_draw` giữ chỗ cho đích trung gian (bề mặt `PostMultiplied`) rồi mới lấy texture
    (`acquire_within_budget`: khung không vừa ngân sách thì không lấy ảnh nào của swapchain; `get_current_texture`; lỗi thì `recovery_after`, `gpu/recovery.rs`; `Lost` thì `recover_surface` tạo lại bề mặt), vẽ bằng `Gpu::draw` (hoặc
-   `PostMultipliedOutput::draw`, `gpu/unpremultiply.rs`, với bề mặt `PostMultiplied`) rồi `Gpu::submit_frame`.
+   `PostMultipliedOutput::draw`, `gpu/unpremultiply.rs`, với bề mặt `PostMultiplied`, và với khung có nền trong suốt của cửa sổ có vật liệu nền, `gpu/see_through.rs`, ADR 0025) rồi `Gpu::submit_frame`.
    Scope báo lỗi thì `settle_frame` bỏ mọi tài nguyên sống qua khung có thể đã hỏng (texture viewport, attachment,
    đích trung gian, atlas màu, vị trí glyph, vòng timer); khung sau tạo lại.
-   `queue.present` có scope riêng (`present_checked`); lỗi của nó tính vào khung. Kết quả quy về `FrameOutcome` bằng `frame_after_draw` (`gpu/frame.rs`).
+   `queue.present_with_damage` có scope riêng (`present_checked`); lỗi của nó tính vào khung. Khung chỉ vẽ lại một phần báo kèm vùng đổi (`gpu/present_damage.rs`). Kết quả quy về `FrameOutcome` bằng `frame_after_draw` (`gpu/frame.rs`).
 5. **Vẽ.** `Gpu::draw_to_surface` (`gpu/scene_output.rs`) chọn: khung không có tấm nền đọc cảnh đi `Gpu::draw`
    (`gpu/draw.rs`), tức `Gpu::draw_frame` với `output = None`, đường D (vẽ thẳng), không có `R`. Khung có tấm nền đọc cảnh
    (đếm trước bằng `gpu/scene_reads.rs`), hoặc khung sau nó khi `R` còn giữ, đi `Gpu::draw_with_scene` (mục 4). `draw_frame` lần lượt:
@@ -102,7 +102,7 @@ flowchart TD
    dùng cùng nhịp đó: `LoopState::note_surface`), rồi
    `TextureStore::note_submit` (cấp mốc submit; còn byte texture chờ thì đăng ký callback ghi mốc khi GPU xong),
    `TargetPool::end_frame` (nhả pin). Đường cửa sổ không huỷ khung khi atlas glyph đầy: khung vẫn được submit
-   (`gpu/surface.rs`, `prepare_and_draw`) và present (`queue.present`), rồi `should_retry` (`gpu/recovery.rs`) cho
+   (`gpu/surface.rs`, `prepare_and_draw`) và present (`queue.present_with_damage`), rồi `should_retry` (`gpu/recovery.rs`) cho
    `NeedsRetry(AtlasReset)` một lần để `platform` xin thêm một khung; lần đầy thứ hai liên tiếp cho
    `ResourceExhausted`, trừ khi khung đó đầy vì còn giữ chữ của cảnh cũ (chỉ atlas màu được đặt lại ở đầu khung): khi đó xin
    thêm một khung nữa, bắt đầu với hai atlas rỗng. Cũng xin thêm một khung khi khung sau sẽ thu nhỏ ảnh glyph của chữ phóng để
@@ -145,7 +145,7 @@ Máy trạng thái của một lần thử (`PlanPhase::step`, `gpu/plan.rs`):
 | Glyph, glyph màu | `text.wgsl`, `text_color.wgsl`, ghép sau `glyph_stretch.wgsl` (ảnh kéo giãn của chữ có mức phóng) | `TextRenderer::ensure_pipelines` (`gpu/text_render.rs`) |
 | Biến thể có clip bo góc của mọi hàng ở trên và của ghép viewport | shader gốc + `clip.wgsl` | `ClipPipelines::ensure` (`gpu/clip/pipelines.rs`), tạo lười ở lượt đầu có clip |
 | Ghép viewport | `blit.wgsl` | `TargetPool::ensure_pipeline` (`gpu/targets.rs`) |
-| Pass cuối bề mặt `PostMultiplied` | `unpremultiply.wgsl` | `PostMultipliedOutput::new` (`gpu/unpremultiply.rs`) |
+| Pass cuối bề mặt `PostMultiplied`, và của cửa sổ có vật liệu nền | `unpremultiply.wgsl` | `PostMultipliedOutput::new` (`gpu/unpremultiply.rs`) |
 
 Pipeline có biến thể theo số mẫu (1 hoặc 4) trong bảng `PerSamples` (`gpu/pipeline.rs`). Khung gặp lỗi GPU bỏ mọi
 pipeline tạo lười và mọi biến thể 4 mẫu (`Gpu::distrust_frame_resources`), khung sau tạo lại; biến thể 1 mẫu tạo cùng bộ
@@ -161,7 +161,7 @@ vẽ (hình, chữ, chữ màu, ghép viewport) được giữ. Danh sách đầ
 | Texture của ứng dụng | `TextureStore` (`gpu/textures.rs`) trên kho thuần CPU `Textures` (`graphics/texture.rs`) | `create`, `update` (trạng thái `Pending` → `Ready` hoặc `Failed`) | `destroy`, `reclaim`; byte chỉ trả khi GPU xong submit đầu tiên sau lần huỷ **và** kho xử lý tiến độ đó: `drain_progress` (chỉ đọc ô tiến độ, đầu mỗi lần thử vẽ và ở lượt phát), `poll_progress` (thêm một `poll` không chờ, khi `create` hay `update` thiếu chỗ) hoặc `gpu_idle` (sau khi đã chờ GPU) | `ResourceLedger` riêng của kho (`resource/ledger.rs`) |
 | Lưới 3D của ứng dụng (Experimental) | `MeshStore` (`gpu/meshes.rs`) | `create_mesh` | `destroy_mesh`; byte trả khi GPU xong submit đầu tiên sau lần huỷ. Thiếu chỗ thì kho lưới, kho texture và kho nhóm tứ giác đòi lại byte đang chờ của nhau (`gpu/reclaim.rs`). Mất device: mọi tay cầm cũ chết, ứng dụng tạo lại ở `GpuRestored` | byte cố định của bộ vẽ (`Gpu::fixed_bytes`), tính vào `ResourceBudget` |
 | Lưới path | `PathCache` trong `PathState` (`gpu/path.rs`) | tessellate khi gặp path mới, ghim tập đang dùng của khung | `end_frame`; `set_pressure`: `Low` bỏ mục không dùng, `Hidden` xoá hết | cache `pavo.path_mesh` |
-| Nhóm tứ giác (ADR 0023) | `QuadState` (`gpu/quads.rs`) | `create_quads`; `update_quads`, `set_quad_colors`, `set_quad_edges` ghi đúng đoạn đổi | `destroy_quads`; byte chỉ trả khi GPU xong việc đã gửi | `ResourceLedger` của kho, cộng vào `fixed_bytes` |
+| Nhóm tứ giác (ADR 0023) | `QuadState` (`gpu/quads.rs`) | `create_quads`; `update_quads`, `set_quad_colors`, `set_quad_edges` ghi đúng đoạn đổi. Web: lỗi GPU tới sau, ở `quad_group_status` | `destroy_quads`; byte chỉ trả khi GPU xong việc đã gửi | `ResourceLedger` của kho, cộng vào `fixed_bytes` |
 | Atlas glyph | `TextRenderer` (`gpu/text_render.rs`) | atlas R8 lúc tạo bộ vẽ; atlas RGBA8 cho glyph màu tạo lười | đầy thì đặt lại ở đầu khung sau và vẽ lại khung (`reset_if_overflowed`); glyph màu của cảnh không vừa ở nhiều khung liền thì từ đó chỉ đặt lại atlas màu, tới khi atlas mặt nạ hay cache glyph cũng đầy (khung sau đặt lại cả hai; cửa sổ xin khung đó, `should_retry`); chữ phóng không vừa atlas vừa xoá thì dùng ảnh nhỏ hơn và nhớ ảnh không vừa (`GlyphTable::crowded`), nên atlas không đầy lại ở khung sau; glyph lớn hơn cả atlas không tính là đầy (`glyphs_unsupported`); sau khung lỗi GPU thì thả atlas màu và quên vị trí mọi glyph (`distrust`), khung sau nạp lại | byte cố định của bộ vẽ (`Gpu::fixed_bytes`, `gpu/context.rs`), tính vào `ResourceBudget` |
 | Ảnh glyph COLR v1 | `GlyphImages` trong `TextRenderer` (`gpu/glyph_images.rs`), CPU, trần 16 MiB | chỉ khi atlas glyph đầy | cuối khung đầu tiên mà atlas chứa đủ; áp lực `Low` bỏ ảnh không dùng, `Hidden` xoá hết | cache `pavo.glyph_image` |
 | Bố cục chữ | cache của `TextSystem` (`text/cache.rs`) | khi dàn chữ (đặt trước byte trong sổ) | đuổi LRU khi sổ từ chối | cache `pavo.text_layout` (loại `TextLayout`) |
@@ -177,6 +177,10 @@ vẽ (hình, chữ, chữ màu, ghép viewport) được giữ. Danh sách đầ
   trước mỗi `Resized` và ở `about_to_wait`, phát `SafeAreaChanged` khi giá trị khác lần báo trước; `Context` giữ bản chụp.
 - Tuỳ chọn cửa sổ (Experimental): `WindowConfig::check` chặn giá trị xấu trước khi tạo vòng lặp, `platform/window_options.rs` đổi
   `WindowConfig` thành thuộc tính của winit. Theme hệ thống: `platform/theme.rs`, đọc ở `Runner::start` rồi theo sự kiện của winit.
+- Icon khay (Experimental, cờ `tray`, ADR 0024): `platform/tray.rs` không đi qua `Runner` hay `Context`. Một luồng riêng
+  (`tray/worker.rs`: `drive`) sở hữu icon, áp trạng thái mong muốn mới nhất và gọi hàm của ứng dụng; `tray/windows.rs` và
+  `tray/linux.rs` là phần nối (lời gọi Win32 nằm hết ở `tray/windows/win32.rs`; giao thức khay và menu của Linux tự viết trên `zbus`),
+  `tray/rules.rs` là luật thuần. Nơi khác trả `Unsupported`.
 - Kéo thả tệp (Experimental): `platform/file_drop.rs` gom các sự kiện từng tệp của winit; `Runner` phát danh sách trước sự kiện kế tiếp của
   cửa sổ hoặc ở `about_to_wait`.
 - Cửa sổ ẩn (thu nhỏ, bị che): `LoopState::admit_redraw` giữ mọi lời xin khung (app, bộ vẽ, hẹn giờ, `Proxy`) thành một, trả lại
@@ -222,7 +226,9 @@ Các luật dưới đây là những gì `CONTRIBUTING.md` (mục 3) nêu và `
 - Engine không phụ thuộc crate Pavo nào: `pavo-ui` phụ thuộc engine, không ngược lại.
 - API riêng của hệ điều hành (kể cả raw window handle, phần mở rộng theo nền tảng của winit) chỉ nằm trong module
   `platform`.
-- Kiểu `wgpu`/`winit` không lộ ở chữ ký `pub` của API công khai.
+- Kiểu `wgpu`/`winit`/`glam`, và của các crate khay (`windows_sys`, `zbus`), không lộ ở chữ ký `pub` của API công khai.
+- `unsafe` chỉ được có trong `platform/tray/windows/win32.rs` (ADR 0024 QĐ-3). Workspace đặt `unsafe_code = "deny"`,
+  `lib.rs` nâng lên `forbid` cho mọi bản không phải Windows + `tray`.
 - `runtime/` không import `platform`, `headless`, `gpu` hay `offscreen`, và không dùng `winit`/`wgpu`.
 - `headless` được dùng `offscreen` (ngoại lệ có chủ đích, để dựng ảnh) nhưng không import trực tiếp `platform` hay
   `gpu`, và không dùng `winit`/`wgpu`.
@@ -230,7 +236,7 @@ Các luật dưới đây là những gì `CONTRIBUTING.md` (mục 3) nêu và `
 - `std::time::Instant` chỉ nêu trong `src/time.rs` (seam thời gian, ADR 0018 QĐ-2); mã khác (trừ test) dùng
   `crate::time::Instant`.
 
-Ngoài cổng tự động, `CONTRIBUTING.md` còn quy ước: `unsafe_code = "forbid"`; mã mới sẵn sàng cho web (không thêm
+Ngoài cổng tự động, `CONTRIBUTING.md` còn quy ước: mã mới sẵn sàng cho web (không thêm
 `Instant::now`, `std::thread`, `std::fs`... ngoài module nền tảng và seam; điểm vào chặn luồng trả lỗi trên `wasm32`
 bằng `cfg!`); các enum và struct cấu hình công khai là `#[non_exhaustive]`.
 
@@ -245,7 +251,7 @@ Test tích hợp ở `crates/pavo-engine/tests/`, test đơn vị ở `src/`.
 | Bóng ngoài, bóng trong | Hoạt động | Chỉ hình chữ nhật, giải tích trong shader | `src/offscreen/shadow_tests.rs`, `src/gpu/shadow/tests.rs`; SDK "Bóng" |
 | Path (tô, nét) | Hoạt động | `PathPrimitive::fill`/`stroke`, `push_path`; tessellate trên CPU, vẽ bằng `path.wgsl` | `tests/offscreen/path_random.rs`, `src/offscreen/path_tests.rs`; SDK "Path" |
 | Ảnh (`Primitive::Image`) | Một phần | Vùng nguồn, `Linear`/`Nearest`, opacity; damage theo texture; cửa sổ, headless và offscreen; đường cửa sổ chưa kiểm tay | `tests/image.rs` (golden 1x đến 2x); ví dụ `image_window`; SDK mục 4 |
-| Chữ | Hoạt động, một phần cho emoji | Glyph màu CBDT, sbix, COLR v0 và v1; SVG không vẽ (đếm `glyphs_unsupported`), glyph có thành phần hay chương trình con CFF lồng nhau quá giới hạn cũng vậy (`text/nesting.rs`). Canh lề `TextAlign` (Experimental): cosmic-text canh từng dòng; không có `max_width` thì `align_box_width` (`text/shaping.rs`) dàn lại theo dòng dài nhất của cả đoạn. Hướng đoạn chỉ tự dò | `tests/text_layout.rs`, `tests/text_align.rs`, `tests/text_color.rs`; SDK mục 6 |
+| Chữ | Hoạt động, một phần cho emoji | Glyph màu CBDT, sbix, COLR v0 và v1, SVG (`text/svg.rs`; tài liệu có chữ, ảnh, bộ lọc, mặt nạ, hoạ tiết, `<style>` hay nét đứt thì để trống và đếm `glyphs_unsupported`), glyph có thành phần hay chương trình con CFF lồng nhau quá giới hạn cũng vậy (`text/nesting.rs`). Canh lề `TextAlign` (Experimental): cosmic-text canh từng dòng; không có `max_width` thì `align_box_width` (`text/shaping.rs`) dàn lại theo dòng dài nhất của cả đoạn. Hướng đoạn chỉ tự dò | `tests/text_layout.rs`, `tests/text_align.rs`, `tests/text_color.rs`; SDK mục 6 |
 | Clip | Một phần | `ClipShape::Rect` (scissor) và `RoundedRect` (scissor + mặt nạ trong shader); theo path chưa | `tests/clip.rs`, `src/offscreen/clip_tests.rs`; SDK mục 4 |
 | Viewport | Hoạt động | Viewport lồng bị bỏ và được đếm | `tests/viewport_text.rs`, `src/offscreen/scene_pool_tests.rs`; SDK mục 4 |
 | Segment và damage (phép gộp vùng) | Hoạt động | Damage báo qua `FrameStats`; chỉ offscreen bật `R` dùng nó để vẽ một phần, nơi khác vẫn vẽ toàn bộ | `src/damage/tests.rs`, `src/gpu/damage_tests.rs`; SDK "Profiler khung" |
@@ -260,7 +266,10 @@ Test tích hợp ở `crates/pavo-engine/tests/`, test đơn vị ở `src/`.
 | Headless | Hoạt động | `headless::run`, `HeadlessRunner`, `InputScript`, thời gian thật hoặc ảo | `tests/headless.rs`, `tests/headless_script.rs`; SDK mục 5 |
 | Profiler khung, thời gian GPU | Hoạt động | `FrameStats`, `ProfileLevel::GpuTimings`, `FrameReport`; profiler cửa sổ mới kiểm tay | `tests/headless.rs`, `src/offscreen/stats_tests.rs`; SDK "Profiler khung", "Cần kiểm tay" |
 | Ngân sách tài nguyên, áp lực bộ nhớ | Hoạt động | Trần cứng `ResourceBudget`; `MemoryLedger` hợp tác | `tests/budget.rs`, `tests/resource_snapshot.rs`, `src/memory/tests.rs`; SDK mục 7, 7.1 |
-| Clipboard | Hoạt động (native) | Chỉ văn bản UTF-8; `wasm32` không có clipboard hệ thống | `tests/headless_clipboard.rs`; SDK "Clipboard" |
+| Hộp thoại chọn tệp | Experimental, Cargo feature `file-dialog` | Huỷ và lỗi đều là `None`; chưa thử trên Linux, macOS | ADR 0026; `CHECK-DESKTOP.md` |
+| Clipboard | Hoạt động (native) | Văn bản UTF-8, danh sách tệp; ảnh chỉ đọc, chỉ Windows (ADR 0026); `wasm32` không có clipboard hệ thống | `tests/headless_clipboard.rs`; SDK "Clipboard" |
+| Icon khay | Experimental, cờ `tray` | Windows (mới kiểm tay phần cơ bản) và Linux (mới chạy với desktop giả); chưa ẩn cửa sổ xuống khay | `src/platform/tray/tests.rs`, `tests/tray_dbus.rs`; SDK "Icon khay"; `docs/CHECK-TRAY.md` |
+| Trợ năng | Hoạt động (Windows), chưa nghe thử bằng trình đọc màn hình | Dữ liệu và phép kiểm ở `accessibility`, bộ nối AccessKit ở `platform/accessibility`; nền khác: không bật (ADR 0021) | `headless/accessibility_tests.rs`, `platform/accessibility/translate/tests.rs`, `tools/accessibility/`; SDK "Trợ năng" |
 | Bề mặt `PostMultiplied` | Một phần | Pass cuối `unpremultiply.wgsl`; mới kiểm trên texture đại diện, chưa xem trên cửa sổ thật | `src/gpu/window_msaa_tests.rs`, test trong `src/gpu/unpremultiply.rs` |
 | Web (`wasm32`) | Experimental, mới thử trên Windows: khởi tạo và cảnh đầu trong Chrome, bản đồ và gỡ trong Edge | `platform::run_on_canvas` (WebGPU trên canvas), `platform::stop_on_canvas` (gỡ, mới thử trong Edge chạy ẩn); CI chỉ `cargo check`; `platform::run`, `OffscreenRenderer::new`, headless thời gian thật trả lỗi trên `wasm32` | job `wasm` của CI; SDK mục 9; ví dụ `web_canvas`, `web_map` |
 

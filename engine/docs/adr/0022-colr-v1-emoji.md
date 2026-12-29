@@ -1,6 +1,6 @@
 # ADR 0022 — Emoji màu COLR v1: vẽ trên CPU, không thêm crate
 
-- **Trạng thái:** Chấp nhận
+- **Trạng thái:** Chấp nhận; mục 7 (glyph SVG) chấp nhận 2026-12-28
 - **Ngày:** 2026-12-25
 - **Liên quan:** ADR 0016 (chữ), ADR 0015 (ngân sách tài nguyên).
 - **Phiên bản đã đọc:** cosmic-text 0.19.0, `skrifa` 0.40.
@@ -26,7 +26,7 @@ cosmic-text 0.19 re-export `skrifa` (đi được cây vẽ), swash re-export `z
 Vẽ COLR v1 trên CPU trong `src/text/colr.rs`, rồi đưa ảnh vào atlas màu như emoji bitmap.
 
 - **Trong phạm vi:** gradient thẳng, tròn, quét; biến đổi; vùng cắt; lớp trộn; bảng màu 0.
-- **Ngoài phạm vi:** emoji SVG (vẫn để trống và đếm); chọn bảng màu khác; vẽ bằng GPU. "Màu chữ" bên trong emoji là xám cố định, như COLR v0.
+- **Ngoài phạm vi:** emoji SVG (khi đó để trống và đếm; nay có, xem mục 7); chọn bảng màu khác; vẽ bằng GPU. "Màu chữ" bên trong emoji là xám cố định, như COLR v0.
 - Glyph có cả v0 và v1 vẫn dùng v0. Không có API mới.
 
 Font là dữ liệu bên ngoài, nên mỗi glyph có trần cứng. Vượt trần thì để trống và đếm. **Trần tính theo từng glyph, không theo khung:** khung có
@@ -159,3 +159,18 @@ Lần so đầu tiên lộ ra một lỗi, đã sửa: gradient có mốc trong 
 
 **Lý do của quyết định 4.** Lệch so với Chrome của emoji lệch nhất, ở 128 px, thang 255: 1,24 nếu
 làm theo Chrome; 5,31 nếu làm theo đặc tả (bảng ở mục 2). Theo đặc tả thì vài emoji, ví dụ 🎃, khác Chrome thấy rõ.
+
+## 7. Bổ sung (2026-12-28): glyph SVG
+
+**Trạng thái:** Chấp nhận (2026-12-28).
+
+Glyph SVG nay được vẽ bằng `src/text/svg.rs`, ghi vào cùng băng lệnh và chịu cùng các trần ở mục 2 (công tô, lệnh, lớp, cạnh ảnh). Không thêm crate: thêm
+phụ thuộc sẽ làm lệch `Cargo.lock` của `ui` và `sdk`, và phần cần dùng nhỏ (đọc XML, đường `d`, giải nén gzip).
+
+- **Vẽ đúng hoặc không vẽ.** Tài liệu có thứ chưa hỗ trợ mà ảnh hưởng tới hình (chữ, ảnh, bộ lọc, mặt nạ, hoạ tiết, `<style>`, nét đứt, `clip-path`
+  nhiều hình) thì cả glyph để trống và được đếm, theo quyết định 3.
+- **Trần riêng:** tài liệu 1 MiB sau khi giải nén, 65 536 phần tử, 16 384 phần tử được đi qua khi vẽ (kể cả qua `use`), 64 tầng lồng nhau.
+- **Tài liệu được đọc lại cho mỗi glyph.** Font gói mọi emoji vào một tài liệu lớn thì lần đầu gặp mỗi emoji tốn thêm thời gian đọc cả tài liệu.
+- Glyph có cả COLR và SVG dùng COLR.
+
+**Chưa kiểm chứng:** font emoji SVG thật, so hình với trình duyệt, thời gian vẽ. Test chỉ dùng tài liệu dựng tay.

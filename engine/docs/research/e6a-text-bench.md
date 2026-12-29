@@ -78,3 +78,37 @@ Kết luận: KHÔNG sửa. Một lần gọi tối đa ~1,2 ms ở trường h�
 của việc bỏ `Vec` không đáng kể ở cỡ văn bản thực tế (và còn xấu đi ở văn bản nhỏ). Nếu sau này cần
 hỏi hàng nghìn lần mỗi khung, hướng đúng là tìm nhị phân trên điểm dừng (dòng thuần một hướng), không
 phải bỏ `Vec`. Số đo là của máy chạy lúc đó (máy dùng chung, dao động theo tải), không phải ngân sách.
+
+## Lần đầu dùng mỗi độ đậm và kiểu nghiêng (đo 2026-12-28)
+
+Lệnh: `cargo test -p pavo-engine --release --lib text::bench_first_use -- --ignored --nocapture`, 10 `TextSystem` mới cho mỗi dòng, ghi trung vị của
+`measure`. Máy Linux dùng chung, tải trung bình khoảng 5 tới 6 lúc đo, 8 mặt font hệ thống: chỉ để biết cỡ độ lớn.
+
+| font | face | chữ | kiểu | lần đầu, ms trung vị | chuỗi khác cùng kiểu, ms trung vị | shape lần đầu |
+|---|---:|---|---|---:|---:|---:|
+| nhúng | 2 | một font | thường | 0.083 | 0.032 | 1 |
+| nhúng | 2 | một font | 600 | 0.068 | 0.023 | 1 |
+| nhúng | 2 | một font | đậm | 0.066 | 0.022 | 1 |
+| nhúng | 2 | một font | nghiêng | 0.065 | 0.022 | 1 |
+| nhúng | 2 | một font | đậm nghiêng | 0.064 | 0.022 | 1 |
+| nhúng | 2 | có dự phòng | thường | 0.090 | 0.026 | 1 |
+| nhúng | 2 | có dự phòng | 600 | 0.141 | 0.067 | 3 |
+| nhúng | 2 | có dự phòng | đậm | 0.134 | 0.065 | 3 |
+| nhúng | 2 | có dự phòng | nghiêng | 0.132 | 0.061 | 3 |
+| nhúng | 2 | có dự phòng | đậm nghiêng | 0.130 | 0.061 | 3 |
+| hệ thống | 8 | một font | thường | 0.513 | 0.048 | 1 |
+| hệ thống | 8 | một font | 600 | 1.602 | 0.178 | 3 |
+| hệ thống | 8 | một font | đậm | 1.054 | 0.155 | 3 |
+| hệ thống | 8 | một font | nghiêng | 0.718 | 0.106 | 3 |
+| hệ thống | 8 | một font | đậm nghiêng | 0.681 | 0.093 | 3 |
+| hệ thống | 8 | có dự phòng | thường | 0.684 | 0.162 | 1 |
+| hệ thống | 8 | có dự phòng | 600 | 1.162 | 0.421 | 3 |
+| hệ thống | 8 | có dự phòng | đậm | 0.957 | 0.371 | 3 |
+| hệ thống | 8 | có dự phòng | nghiêng | 0.767 | 0.336 | 3 |
+| hệ thống | 8 | có dự phòng | đậm nghiêng | 0.910 | 0.350 | 3 |
+
+- Lần đầu dùng một kiểu tốn 0,06 tới 0,14 ms với font nhúng và 0,5 tới 1,6 ms với font hệ thống. Các lần sau với chuỗi khác tốn dưới 0,5 ms.
+- Chữ đậm hay nghiêng có ký tự mà mặt font được xin không có thì shape **ba lần** thay vì một (dàn thử, dàn chữ thường để biết font dự phòng, dàn lại).
+  Với font nhúng, chuỗi như vậy tốn khoảng 2,3 tới 2,6 lần chữ thường, ở mỗi chuỗi mới. Chuỗi đã có trong bộ nhớ đệm thì không shape lại.
+- Ở bảng font hệ thống, cả chữ Việt không có chữ Hán cũng shape ba lần. Nguyên nhân có thể là mặt đậm hay nghiêng của máy đó không phủ hết chữ; chưa kiểm.
+- **Chưa đo:** Windows và macOS, máy có hàng trăm mặt font, và máy rảnh.

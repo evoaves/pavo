@@ -8,8 +8,8 @@
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use crate::gpu::progress::{SubmitMarks, poll_checked};
 use crate::gpu::retry::T_MIN;
-use crate::gpu::textures::{SubmitMarks, poll_checked};
 use crate::resource::GpuHealth;
 use crate::resource::ledger::ResourceLedger;
 use crate::time::Instant;

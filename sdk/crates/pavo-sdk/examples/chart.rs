@@ -121,7 +121,7 @@ impl Ui for Chart {
         self.rain.hash(&mut key);
         let rain = self.rain.clone();
         let canvas = Canvas::new(move |canvas| paint(&rain, canvas)).paint_key(key.finish());
-        // Also as text: a screen reader gets nothing from a canvas. And the painter cannot say why there is no line.
+        // Also as text: a canvas gives a screen reader no words of its own. And the painter cannot say why there is no line.
         let text = match self.rain.as_slice() {
             [] => "No rain measured yet".to_owned(),
             [only] => format!("Rain: {only} mm. The line starts with the second day"),

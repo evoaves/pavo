@@ -129,7 +129,7 @@ pub(crate) struct Retired {
     pub(super) surface: Option<wgpu::Surface<'static>>,
     pub(super) post: Option<PostMultipliedOutput>,
     pub(super) adapter: wgpu::Adapter,
-    pub(super) gpu: Gpu,
+    pub(super) gpu: Box<Gpu>,
     /// Cuối cùng: bị huỷ sau device.
     pub(super) running: Running,
 }

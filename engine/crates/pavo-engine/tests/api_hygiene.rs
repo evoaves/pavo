@@ -95,6 +95,7 @@ fn headless_config_new_keeps_defaults() {
     assert_eq!(config.duration, None);
     assert!(!config.prefer_software);
     assert_eq!(config.max_events, DEFAULT_MAX_EVENTS);
+    assert!(!config.accessibility);
 }
 
 #[test]
@@ -136,6 +137,9 @@ fn assert_same_except(c: &HeadlessConfig, base: &HeadlessConfig, changed: &str) 
     if changed != "msaa" {
         assert_eq!(c.msaa, base.msaa);
     }
+    if changed != "accessibility" {
+        assert_eq!(c.accessibility, base.accessibility);
+    }
 }
 
 #[test]
@@ -165,6 +169,10 @@ fn headless_config_each_setter_changes_only_its_field() {
     let c = base.with_msaa(Msaa::X4);
     assert_eq!(c.msaa, Msaa::X4);
     assert_same_except(&c, &base, "msaa");
+
+    let c = base.with_accessibility(true);
+    assert!(c.accessibility);
+    assert_same_except(&c, &base, "accessibility");
 }
 
 #[test]
