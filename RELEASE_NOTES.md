@@ -1,5 +1,57 @@
 # Release notes
 
+## 1.2.0 (2026-12-30)
+
+`pavo-ui` and the SDK get file dialogs, pasted files and images, and Mica and Acrylic. Fonts made to break the renderer, text typed right after Enter and several other faults are fixed. An application that compiles with 1.1.1 compiles with this version, unless its build turns warnings into errors and calls one of the deprecated names below.
+
+**The file dialogs, the pasted files and images, the window material and `Raise` on a minimized window have not been tried in a real window in this version.**
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.2.0" }
+```
+
+### Added
+
+Every new name is experimental.
+
+- **Files and images from the clipboard in `pavo-ui` and the SDK**: `UiCx::request_clipboard_files` and `UiCx::request_clipboard_image` do what the calls of `Context` do. The answers arrive in `Ui::on_platform_event` as `PlatformEvent::ClipboardFiles` and `PlatformEvent::ClipboardImage`. The clipboard is only read while the application handles a key or a mouse button and the window has the focus. Images work on Windows only. `Harness` and `FakeHost` have a clipboard with files and an image for tests. Tested without a window only.
+- **File dialogs in `pavo-ui` and the SDK**: `UiCx::open_file_dialog` opens the dialog of the system for files, a folder or saving, and the answer arrives in `Ui::on_platform_event` as `PlatformEvent::FileDialogClosed`. Both crates have the new Cargo feature `file-dialog`, which is off by default, and the SDK exports `FileDialog` and `FileDialogError`. An application with this feature contains the crate `rfd`: ship [`THIRD_PARTY_NOTICES.md`](engine/THIRD_PARTY_NOTICES.md) with it. In a test, `FakeHost::file_dialog` shows the dialog that the application asked for. Tested without a real dialog only.
+- **Mica and Acrylic in `pavo-ui` and the SDK**: `WindowConfig::with_material` now has an effect in an application of `pavo-ui`, because the background of the theme is left out when the material can show. It stays when the theme is light and the system dark, or the reverse, so that text can be read. Also, the SDK has `Application::material`. `UiCx::window_material` says whether it can show. A surface at the root of the view still covers the material. Tested without a window only.
+
+### Fixed
+
+- **The tray icon on Linux requires `zbus` 6.10 or newer** (`pavo-engine`, feature `tray`). Older versions have a security fault ([RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740)): one message on the session bus can end the connection or use a large amount of memory. An application with an old `Cargo.lock` runs `cargo update -p zbus`.
+- **A font made to break the renderer can no longer use up the memory or freeze the window** (`pavo-engine`). A glyph of an SVG font, or of a variable colour font, could take gigabytes of memory until the program ended, or keep the window frozen for a long time. Such a glyph is now left empty and counted in `Diagnostics::glyphs_unsupported`. Three common SVG emoji fonts draw the same as before.
+- **Large paths take less CPU** when a frame draws them again from the cache (`pavo-engine`). In a scene of 100 strokes of 1,000 curves each, the time to encode and upload a frame fell by more than half on a software GPU. The picture is the same. The work moved from `encode_ns` to `upload_ns`.
+- **Long charts are filled.** A filled line chart of 10,000 points is drawn; before, the whole shape was left out because it took too much work to fill. The limit did not change, and shapes that were drawn before are drawn the same way. A very complex shape can still be left out.
+- **Less memory for viewports of the same size** (`pavo-engine`): viewports side by side share one temporary texture when that saves enough memory. The picture is the same. `FrameStats::passes` can be higher than before, and the GPU timer measures only the first 16 passes of a frame, the rest being counted in `gpu_passes_untimed`.
+- **`WindowCommand::Raise` on a minimized window** only opened it and did not ask for the focus, so on Windows it could open behind the application in use, without the keyboard. Now the engine asks for the focus as soon as the window is open. On macOS that is after the animation; on Linux nothing changes. The system can still refuse. Tested with simulated windows only: the [steps for Windows](sdk/docs/CHECK-RAISE.md) have not been done again.
+- **Text typed right after Enter no longer brings back the message that was just sent** (`pavo-ui` and the SDK). When the application changed the value of a text field, for example emptied it on submit, and the next letter arrived before the window was drawn again, the letter was added to the old text and the application received that. Typing, pasting, input methods, editing keys and screen readers now all edit the value the application has at that moment, in `TextInput` and `TextArea`. In this case `view` is called once more for each change of the application before the frame: with fast typing in a slow view that is once per letter, where one frame showed several letters before. A key that the field does not use, for example Ctrl with a letter that has no function, does not call `view`.
+- **Ctrl+Left, Ctrl+Right and deleting by word no longer get stuck inside a letter of Thai or Lao.** The word rule of Unicode allows a stop between a letter and the vowel written with it, where the caret cannot stand. Vietnamese is unchanged.
+- **PageDown and PageUp keep the column in a `TextArea`**. Before, the caret could land at the start of a line, and a page could skip lines because a long wrapped paragraph that was not on the screen yet counted as one line.
+- **Closing the last tab of a group in a `dock` keeps the focus in the dock**: it goes to the tab bar of the group that takes the place. Before, the focus was lost and the keyboard had to start from the beginning.
+- **The first title of a window is filtered like a later one** (`pavo-engine`). A title with a NUL character made the program end on Linux with X11. Tested with the settings of the window, not with a real X11 window.
+
+### Deprecated
+
+- `pavo-engine`: `TextStyle::family` and `TextStyle::wrapped`. Use `with_family` and `with_max_width`, which do the same. The old names still work and are only removed in 2.0. A build that turns warnings into errors stops until the calls are renamed.
+
+### Documentation
+
+- `THIRD_PARTY_NOTICES.md` now says that it covers only the parts of AccessKit that come from Chromium and the crate `rfd`, and that the notices of all other crates must be collected by the application.
+- The guide of the SDK names two more steps for a release on Windows: ship the licence notices, and keep the paths of your computer out of the program. It also no longer says that the API documentation of the engine is in Vietnamese.
+
+### Known limits
+
+- **Not tried in a real window:** the file dialogs, the pasted files and images and the window material as `pavo-ui` and the SDK offer them, and the new focus request of `Raise` on a minimized window. The calls of `pavo-engine` below the dialogs, pasted images and the material were tried as described under 1.1.0.
+- **Pasting images works on Windows only.** Other systems return `ClipboardError::Unavailable`.
+- **The number of `DirectReason::Resizing` is not the one of 1.0.0.** Since 1.1.0 the variant `UnusedTarget` stands before it. This only matters to code that casts the value to a number; match on the name instead. 1.2.0 does not change it again.
+- **A variable font made to break the renderer can still slow down text layout.** The limits above cover drawing; while text is laid out, the layout library reads the variations of a font that has no `HVAR` table without a limit. Load fonts you trust.
+- The limits of 1.1.1 and 1.1.0 below still apply, except that `pavo-ui` and the SDK now offer file dialogs, pasted images, Mica and Acrylic. The tray icon is still only in `pavo-engine`.
+
 ## 1.1.1 (2026-12-29)
 
 Bug fixes, documentation and tests only. No new names and no changed behaviour of the API: an application that compiles with 1.1.0 compiles with this version.

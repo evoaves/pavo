@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.1" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.2.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:

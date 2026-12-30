@@ -63,7 +63,7 @@ Create a project with `cargo new` and add the SDK to its `Cargo.toml`. It brings
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.1" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.2.0" }
 ```
 
 ```rust

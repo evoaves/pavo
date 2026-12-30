@@ -30,7 +30,7 @@ Add the SDK from the repository. It is the only dependency that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.1.1" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.2.0" }
 ```
 
 The package is called `pavo-sdk`. The library inside it is called `pavo`, so that is the name you write in code:
