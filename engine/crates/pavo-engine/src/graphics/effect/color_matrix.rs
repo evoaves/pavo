@@ -2,7 +2,7 @@
 //!
 //! Chỉ là dữ liệu: bộ vẽ chưa đọc. Phép áp lên pixel có tham chiếu CPU ở `graphics/glass_ref.rs` (`apply_matrix`).
 
-// Hiện chỉ test dựng và đọc.
+// Chưa công khai nên ngoài test không ai dựng được nó.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use super::entry::clamp_unit;

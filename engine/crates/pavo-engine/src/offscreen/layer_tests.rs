@@ -46,6 +46,8 @@ use crate::text::TextStyle;
 
 mod effect_tests;
 mod leaf_kinds;
+mod retry_tests;
+mod share_tests;
 
 /// Đồng hồ đứng yên: ô rảnh của pool chỉ già theo số khung (`T_IDLE` không tới).
 static START: LazyLock<Instant> = LazyLock::new(Instant::now);
@@ -3359,7 +3361,7 @@ fn layer_outside_draw_area_does_not_shape_text() {
 
 /// I-L1 vế bộ đếm lớp: khung KHÔNG có lớp (mọi loại lá: rect viền, bóng, gradient, path, chữ;
 /// cả trong `Clip` và viewport) có `layers`, `layers_flattened`, `layers_culled` bằng 0 ở `FrameStats` của `render` và
-/// ở `FrameWork`, mọi bộ đếm lớp của lần vẽ bằng 0 và `budget_fallbacks` không đổi, kể cả ngay sau một khung có lớp.
+/// ở `FrameWork`, mọi bộ đếm lớp của lần vẽ bằng 0 kể cả ngay sau một khung có lớp.
 #[test]
 fn layer_counters_zero_without_layers() {
     let _watchdog = crate::gpu::test_watchdog();
@@ -3389,7 +3391,6 @@ fn layer_counters_zero_without_layers() {
         // Khung có lớp ngay trước: bộ đếm của lần vẽ trước khác 0.
         rig.draw(&with_layers, size, 1.0, Color::WHITE);
         assert!(rig.r.gpu.layer_counts.layers > 0, "{what}: tiền đề");
-        let budget_fallbacks = rig.r.gpu.layer_counts.budget_fallbacks;
         let (_, work) = rig.draw(&scene, size, 1.0, Color::WHITE);
         assert_eq!(
             (work.layers, work.layers_flattened, work.layers_culled),
@@ -3412,7 +3413,6 @@ fn layer_counters_zero_without_layers() {
             (0, 0, 0, [[0; 2]; 3]),
             "{what}: bộ đếm lớp"
         );
-        assert_eq!(c.budget_fallbacks, budget_fallbacks, "{what}: cộng dồn");
         rig.r
             .render(
                 &scene,

@@ -41,7 +41,7 @@
 //! side by itself.
 //!
 //! If a focused tab bar loses its last panel, focus follows that panel to the new bar, if the app applies the action
-//! immediately.
+//! immediately. If that panel was closed, focus goes to the tab bar of the group that takes its place.
 //!
 //! Keyboard, while a tab bar is focused, for the selected tab: Ctrl+Shift+←/→ moves it one place, past the end it goes
 //! to the previous or next group and focus follows; Alt+Shift+arrow splits it off to that side of the group;

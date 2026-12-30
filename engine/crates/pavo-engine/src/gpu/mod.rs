@@ -21,9 +21,9 @@
 //!   chuỗi hiệu dụng, target `T` và thang hạ của một lớp có hiệu ứng; `effect_passes`: target trung gian và danh
 //!   sách pass của nó trong kế hoạch khung. `effect_draw`: ô uniform, pipeline và encode các pass đó (`effect.wgsl`).
 //!   `draw::layer` gọi chúng cho lớp không hình; lớp có hình chờ mặt nạ của lớp.
-//! - `backdrop_plan` (thuần CPU, chưa nối vào bộ vẽ): vùng thu, hàm đọc gốc, byte, hạng, bảng quyết định
-//!   và thang hạ của một lớp có `Backdrop`. `backdrop_pass` (chưa nối vào bộ vẽ): uniform và pipeline của lệnh ghép tầng nền.
-//!   `compose` (chưa nối vào bộ vẽ): đuôi `ColorMatrix`/`Noise`, lệnh ghép lớp không `Backdrop` và pass
+//! - `backdrop_plan` (thuần CPU): hạng của lớp có `Backdrop` và hàm đọc gốc; vùng thu, byte, bảng quyết định và thang hạ
+//!   (chỉ test, chưa nối vào bộ vẽ). `backdrop_pass` (chỉ test, chưa nối vào bộ vẽ): uniform và pipeline của lệnh ghép tầng nền.
+//!   `compose` (chỉ test, chưa nối vào bộ vẽ): đuôi `ColorMatrix`/`Noise`, lệnh ghép lớp không `Backdrop` và pass
 //!   riêng của hai bộ lọc đó (`compose.wgsl`, `effect.wgsl`, hàm chung ở `filter.wgsl`).
 //! - `text_render`, `timer`: atlas glyph, đo thời gian GPU đồng bộ (benchmark offscreen); `frame_timer`: vòng
 //!   timestamp không chặn của profiler (ADR 0017 QĐ-15).
@@ -76,14 +76,16 @@
 //! chiều từ `surface`/`draw` xuống các module lá (`instance`, `target`, `recovery`, `pipeline`, `batch`).
 
 mod admit;
+#[cfg(test)]
 mod backdrop_pass;
 mod backdrop_plan;
 mod backend;
 mod batch;
 #[cfg(test)]
-pub(crate) use batch::{MAPPED_BYTES, ROOT_RECT_ALLOCS};
+pub(crate) use batch::{MAPPED_BYTES, PATH_CPU_BYTES, ROOT_RECT_ALLOCS};
 mod blur_plan;
 mod clip;
+#[cfg(test)]
 mod compose;
 mod context;
 #[cfg(test)]
@@ -114,6 +116,8 @@ mod layer_plan_tests;
 #[cfg(test)]
 mod limits_probe;
 mod lock;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod memory_report_tests;
 mod meshes;
 #[cfg(test)]
 pub(crate) mod msaa_probe_tests;
@@ -176,11 +180,11 @@ pub(crate) use admit::Item as AdmitItem;
 pub(crate) use admit::log as admit_log;
 #[cfg(test)]
 pub(crate) use admit::probe as admit_probe;
-pub(crate) use backend::wgpu_instance;
+pub(crate) use backend::{memory_hints, wgpu_instance};
 pub(crate) use context::Gpu;
 #[cfg(test)]
 pub(crate) use draw::{
-    LayerCheck, LayerDenial, PlanFault, SceneCounters, layer_hooks, set_test_blit_tint,
+    LayerCheck, LayerDenial, PlanFault, SceneCounters, layer_hooks, set_test_blit_tint, share_hooks,
 };
 #[cfg(test)]
 pub(crate) use effect_draw::hooks as effect_hooks;
@@ -206,7 +210,7 @@ pub(crate) use partial::{MUTATION as PARTIAL_MUTATION, Mutation as PartialMutati
 pub(crate) use path::FRAME_TESSELLATION_UNITS;
 #[cfg(test)]
 pub(crate) use path::{
-    MAX_CHAIN_RESTARTS, PathCounters, RedrawValve, effective_tolerance, write_mesh,
+    MAX_CHAIN_RESTARTS, MeshPlace, PathCounters, RedrawValve, append_mesh, effective_tolerance,
 };
 #[cfg(test)]
 pub(crate) use plan::{FramePlan, PassWork, TargetRef};

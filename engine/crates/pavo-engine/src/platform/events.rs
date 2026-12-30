@@ -122,11 +122,16 @@ impl<A: App> ApplicationHandler for Runner<A> {
         let next = earliest(next, self.detach.deadline());
         let next = earliest(next, self.loop_state.held_until());
         let next = earliest(next, self.maintenance_deadline(event_loop.exiting()));
+        let next = earliest(next, self.retry_deadline(event_loop.exiting()));
         event_loop.set_control_flow(control_flow(if again {
             Some(SystemClock.now())
         } else {
             next
         }));
+        // Cửa sổ mà `Raise` mở lại có thể vừa mở xong trong lượt này (macOS: báo bằng `Occluded`, không tới ứng dụng).
+        if let Some(gfx) = &self.state {
+            self.frame.finish_raise(&*gfx.window, SystemClock.now());
+        }
         // Từ đây winit tự ngủ tới hẹn; `new_events` đặt lại chuông trước khi có thông điệp nào được chuyển.
         self.alarm.set(None);
     }

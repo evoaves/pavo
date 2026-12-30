@@ -851,6 +851,88 @@ fn page_down_and_page_up_move_by_the_visible_line_count() {
     );
 }
 
+/// Một phím trang; không `frames` thì phím sau tới trước khung kế.
+fn page(h: &mut Harness<Doc>, key: NamedKey, shift: bool, frames: bool) {
+    if frames {
+        named(h, key, false, shift);
+        return;
+    }
+    for state in [ButtonState::Pressed, ButtonState::Released] {
+        let event = PlatformEvent::key(Key::Named(key), state, false, mods(false, shift));
+        h.send_before_redraw(event);
+    }
+}
+
+/// Trang kế nằm ngoài các dòng đã đo thì cột vẫn giữ, kể cả khi phím tới trước khung kế và khi đang chọn.
+#[test]
+fn paging_through_a_tall_box_keeps_the_column() {
+    for shift in [false, true] {
+        for frames in [true, false] {
+            let mut h = focused(Doc {
+                rows: (8, 8),
+                ..Doc::with(&lines(100, |_| "abcdefgh".to_owned()))
+            });
+            named(&mut h, NamedKey::Home, true, false);
+            times(&mut h, NamedKey::ArrowRight, 4);
+            let mut seen = Vec::new();
+            for key in [NamedKey::PageDown, NamedKey::PageUp] {
+                for _ in 0..4 {
+                    page(&mut h, key, shift, frames);
+                    seen.push((caret(&h) / 9, caret(&h) % 9));
+                }
+            }
+            let rows = [8, 16, 24, 32, 24, 16, 8, 0];
+            let ctx = format!("Shift {shift}, vẽ mỗi phím {frames}");
+            assert_eq!(seen, rows.map(|row| (row, 4)), "(dòng, cột), {ctx}");
+            h.render();
+            assert_eq!(state(&h).2, 4, "điểm neo, {ctx}");
+        }
+    }
+}
+
+/// Đoạn chưa đo bị ngắt thành nhiều dòng: một trang vẫn là đúng số dòng **hiển thị**, không phải số đoạn. Đi xa hơn các đoạn
+/// mà khung đầu đã đo.
+#[test]
+fn a_page_counts_the_soft_lines_of_paragraphs_not_seen_yet() {
+    // Mỗi đoạn 3 dòng hiển thị (26 ký tự một dòng), dài 60 ký tự.
+    let para = "a".repeat(60);
+    for frames in [true, false] {
+        let mut h = focused(Doc {
+            rows: (8, 8),
+            ..Doc::with(&lines(60, |_| para.clone()))
+        });
+        named(&mut h, NamedKey::Home, true, false);
+        times(&mut h, NamedKey::ArrowRight, 4);
+        let mut seen = Vec::new();
+        for key in [NamedKey::PageDown, NamedKey::PageUp] {
+            for _ in 0..9 {
+                page(&mut h, key, false, frames);
+                let (p, at) = (caret(&h) / 61, caret(&h) % 61);
+                seen.push((p * 3 + at / 26, at % 26));
+            }
+        }
+        let down = (1..=9).map(|n| (n * 8, 4));
+        let up = (0..9).rev().map(|n| (n * 8, 4));
+        let want: Vec<_> = down.chain(up).collect();
+        assert_eq!(seen, want, "(dòng, cột), vẽ mỗi phím {frames}");
+    }
+}
+
+/// Trang vượt quá hai đầu chữ: về đầu và cuối chuỗi.
+#[test]
+fn paging_past_the_ends_goes_to_the_ends_of_the_text() {
+    let mut h = focused(Doc {
+        rows: (8, 8),
+        ..Doc::with(&lines(20, |_| "abcdefgh".to_owned()))
+    });
+    named(&mut h, NamedKey::Home, true, false);
+    times(&mut h, NamedKey::ArrowRight, 4);
+    times(&mut h, NamedKey::PageDown, 3);
+    assert_eq!(caret(&h), 20 * 9 - 1);
+    times(&mut h, NamedKey::PageUp, 3);
+    assert_eq!(caret(&h), 0);
+}
+
 #[test]
 fn shift_arrows_select_across_lines_and_typing_replaces_the_selection() {
     let mut h = focused(Doc::with("abc\ndef\nghi"));

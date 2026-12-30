@@ -7,7 +7,9 @@
 //!
 //! [`UiApp`] implements `engine::platform::App` for a [`Ui`] and is the core of the UI loop; [`run`] opens the window
 //! and runs it. Each frame goes through the `view → reconcile → layout → paint → draw` pipeline:
-//! - `view` runs only **lazily**, at `RedrawRequested` when something changed (`dirty`), at most once per frame;
+//! - `view` runs only **lazily**, at `RedrawRequested` when something changed (`dirty`), at most once per frame. One
+//!   exception: text, a key or IME input for a text field that arrives after the app changed its state and before that
+//!   frame calls it once more per change of the app, so that the field edits the value the app has now;
 //! - when a scroll offset changes (wheel, scrollbar, keys, `UiCx::scroll_into_view`) the next frame only **relays out**
 //!   the already built tree (`UiRuntime::needs_relayout`), without calling `view`; virtual list rows
 //!   ([`crate::widgets::virtual_list`]) that scrolling brings into the viewport are built from its closure and applied
@@ -31,10 +33,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::accessibility::{Accessibility, Scene};
-use crate::components::Element;
 use crate::components::kinds::list::LIST_TAG;
 use crate::components::kinds::split::SplitAxis;
 use crate::components::kinds::virtual_list::VIRTUAL_TAG;
+use crate::components::{Element, ElementKind};
 use crate::dispatch::accessibility::AccessTarget;
 use crate::dispatch::{
     self, CanvasInput, Env, InputIndex, InputNode, InputState, PendingSizes, Routed, UiTimers,
@@ -42,12 +44,12 @@ use crate::dispatch::{
 use crate::engine::accessibility::{AccessAction, AccessNodeId, AccessTextSelection};
 use crate::engine::clipboard::ClipboardError;
 use crate::engine::display_list::DisplayList;
-use crate::engine::geometry::{Point, Rect, Size};
-use crate::engine::graphics::image::DecodedImage;
+use crate::engine::geometry::{Color, Point, Rect, Size};
+use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::graphics::texture::TextureHandle;
 use crate::engine::input::ButtonState;
 use crate::engine::platform::{
-    self, App, Context, PlatformEvent, SystemTheme, WindowCommand, WindowConfig,
+    self, App, Context, PlatformEvent, SystemTheme, WindowCommand, WindowConfig, WindowMaterial,
 };
 use crate::engine::scheduler::{Proxy, TimerId};
 use crate::engine::text::{FontFamily, FontId, TextStyle};
@@ -66,10 +68,10 @@ pub use crate::paint::PaintError;
 use crate::paint::{PaintInput, paint_measured};
 use crate::runtime::{
     EventFlow, KeyPress, OldRows, ReconcileError, ReconcileReport, ResolvedIds, ResolvedTree,
-    RowSpan, Ui, UiRuntime,
+    RowSpan, Ui, UiRuntime, elements,
 };
 use crate::shortcuts::KeyChord;
-use crate::themes::Theme;
+use crate::themes::{Theme, ThemeMode};
 use crate::widget_state::canvas::{ClickStep, Life, NoTimers};
 use crate::widget_state::scroll::ScrollIntent;
 use crate::widget_state::virtual_list::VirtualCalls;
@@ -478,6 +480,251 @@ impl UiCx<'_> {
         *self.clipboard_asked = true;
         self.host.request_clipboard_text();
     }
+
+    /// Experimental: Asks for the files and folders copied in a file manager ([`UiHost::request_clipboard_files`]). The
+    /// answer arrives at [`Ui::on_platform_event`] as `PlatformEvent::ClipboardFiles`, right after the current event.
+    ///
+    /// As with [`request_clipboard_text`](Self::request_clipboard_text), the engine only reads the clipboard while it
+    /// handles a key or a mouse button and the window has the focus, so ask in `on_key` or in the `on_message` of a
+    /// button; otherwise the answer is `Err(NotAllowed)`. A request made while handling an answer of the clipboard is
+    /// dropped: to accept text, files and an image, ask for all of them in the same event.
+    ///
+    /// `Ok` is never empty; without files the answer is `Err(NoFiles)`. The clipboard does not tell a copy from a cut, so
+    /// never delete the originals. The rest is as in the engine's `Context::request_clipboard_files`: the read blocks the
+    /// window, on Linux for up to about 4 seconds, and the web, Android and iOS answer `Err(Unavailable)`. A host with no
+    /// clipboard (the trait default) does not answer.
+    ///
+    /// ```
+    /// use pavo_ui::app::UiCx;
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::engine::platform::PlatformEvent;
+    /// use pavo_ui::runtime::{EventFlow, Ui};
+    ///
+    /// struct Viewer {
+    ///     status: String,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// struct Paste;
+    ///
+    /// impl Ui for Viewer {
+    ///     type Msg = Paste;
+    ///
+    ///     fn update(&mut self, _: Paste) {} // handled in `on_message`
+    ///
+    ///     fn on_message(&mut self, _: Paste, cx: &mut UiCx<'_>) {
+    ///         cx.request_clipboard_files();
+    ///     }
+    ///
+    ///     fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+    ///         let PlatformEvent::ClipboardFiles(answer) = event else {
+    ///             return EventFlow::Continue;
+    ///         };
+    ///         self.status = match answer {
+    ///             Ok(paths) => format!("{} files", paths.len()),
+    ///             Err(error) => format!("Cannot paste: {error}"),
+    ///         };
+    ///         cx.request_redraw();
+    ///         EventFlow::Handled
+    ///     }
+    ///
+    ///     fn view(&self) -> Element<Paste> {
+    ///         Element::column(vec![
+    ///             Element::label(self.status.clone()),
+    ///             Element::button("Paste files", Paste),
+    ///         ])
+    ///     }
+    /// }
+    /// ```
+    pub fn request_clipboard_files(&mut self) {
+        self.host.request_clipboard_files();
+    }
+
+    /// Experimental: Asks for the image on the clipboard, for example a screenshot ([`UiHost::request_clipboard_image`]).
+    /// The answer arrives at [`Ui::on_platform_event`] as `PlatformEvent::ClipboardImage`. **Windows only for now:** the
+    /// other systems answer `Err(Unavailable)`.
+    ///
+    /// When it may be asked for is as in [`request_clipboard_files`](Self::request_clipboard_files). **An image arrives
+    /// later, after other events**, because the engine decodes it on another thread; a refusal comes right after the
+    /// current event. Until the answer to an accepted request has arrived, further requests are ignored.
+    ///
+    /// `limits` bounds the image: one that is over them gives `Err(Image(Error::Budget(..)))`, and without an image the
+    /// answer is `Err(NoImage)`. To show the image, give it to [`create_texture`](Self::create_texture). A texture has a
+    /// limit of its own, [`max_texture_dimension`](Self::max_texture_dimension).
+    ///
+    /// ```
+    /// use pavo_ui::app::UiCx;
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::engine::graphics::image::DecodeLimits;
+    /// use pavo_ui::engine::graphics::texture::TextureHandle;
+    /// use pavo_ui::engine::platform::PlatformEvent;
+    /// use pavo_ui::runtime::{EventFlow, Ui};
+    ///
+    /// #[derive(Default)]
+    /// struct Album {
+    ///     picture: Option<TextureHandle>,
+    ///     status: String,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// struct Paste;
+    ///
+    /// impl Ui for Album {
+    ///     type Msg = Paste;
+    ///
+    ///     fn update(&mut self, _: Paste) {} // handled in `on_message`
+    ///
+    ///     fn on_message(&mut self, _: Paste, cx: &mut UiCx<'_>) {
+    ///         // At most 64 MiB of pixels and 8192 pixels for each side.
+    ///         cx.request_clipboard_image(DecodeLimits::new(64 << 20, 8192));
+    ///     }
+    ///
+    ///     fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+    ///         let PlatformEvent::ClipboardImage(answer) = event else {
+    ///             return EventFlow::Continue;
+    ///         };
+    ///         match answer {
+    ///             Ok(image) => match cx.create_texture(image) {
+    ///                 Ok(texture) => {
+    ///                     if let Some(old) = self.picture.replace(texture) {
+    ///                         let _ = cx.destroy_texture(old);
+    ///                     }
+    ///                 }
+    ///                 Err(error) => self.status = format!("Cannot show the image: {error}"),
+    ///             },
+    ///             Err(error) => self.status = format!("Cannot paste: {error}"),
+    ///         }
+    ///         cx.request_redraw();
+    ///         EventFlow::Handled
+    ///     }
+    ///
+    ///     fn view(&self) -> Element<Paste> {
+    ///         Element::column(vec![
+    ///             Element::label(self.status.clone()),
+    ///             Element::button("Paste a picture", Paste),
+    ///         ])
+    ///     }
+    /// }
+    /// ```
+    pub fn request_clipboard_image(&mut self, limits: DecodeLimits) {
+        self.host.request_clipboard_image(limits);
+    }
+
+    /// Experimental: The material that shows behind the view ([`UiHost::window_material`]). `None`: the application did
+    /// not ask for one with `WindowConfig::with_material`, or this computer cannot show it and the window has the opaque
+    /// background of the theme, as always outside Windows 11 22H2 and newer.
+    ///
+    /// Most applications do not need it: with a material, the UI leaves out the background of the theme by itself. **A
+    /// surface that fills the view still covers the material**, so give surfaces to cards and panels, not to the root of the
+    /// view.
+    ///
+    /// The material follows the light or dark mode of the system, not the theme. When the two differ, for example the light
+    /// theme on a dark system, the background of the theme stays, opaque, because text would be hard to read on the
+    /// material; this method still returns `Some`. So choose the theme with [`system_theme`](Self::system_theme).
+    ///
+    /// The value is known from the first event and can only change when the GPU was lost and replaced
+    /// (`PlatformEvent::GpuRestored`). It does not say that the user sees the effect now: Windows shows a plain colour while
+    /// the window is inactive, in battery saver, or when transparency effects are off.
+    ///
+    /// ```no_run
+    /// use pavo_ui::app::run;
+    /// use pavo_ui::components::{Element, SurfaceRole};
+    /// use pavo_ui::engine::geometry::Size;
+    /// use pavo_ui::engine::platform::{WindowConfig, WindowMaterial};
+    /// use pavo_ui::runtime::Ui;
+    ///
+    /// struct Notes;
+    ///
+    /// impl Ui for Notes {
+    ///     type Msg = ();
+    ///
+    ///     fn update(&mut self, (): ()) {}
+    ///
+    ///     fn view(&self) -> Element<()> {
+    ///         // No surface at the root: the material shows around the card.
+    ///         Element::column(vec![Element::label("A card").surface(SurfaceRole::Surface)])
+    ///     }
+    /// }
+    ///
+    /// # fn main() -> Result<(), pavo_ui::engine::Error> {
+    /// let config =
+    ///     WindowConfig::new("Notes", Size::new(640.0, 400.0)).with_material(WindowMaterial::Mica);
+    /// run(config, Notes)
+    /// # }
+    /// ```
+    pub fn window_material(&self) -> Option<WindowMaterial> {
+        self.host.window_material()
+    }
+
+    /// Experimental: Opens a dialog of the operating system to choose files or a folder, after the current event
+    /// ([`UiHost::open_file_dialog`]). Needs the Cargo feature `file-dialog`, which is off by default.
+    ///
+    /// `true`: the dialog will open, and exactly one `PlatformEvent::FileDialogClosed` arrives at
+    /// [`Ui::on_platform_event`] when it closes. It holds the chosen paths, never empty,
+    /// [`FileDialogError::Cancelled`](crate::engine::file_dialog::FileDialogError::Cancelled) or
+    /// [`FileDialogError::Failed`](crate::engine::file_dialog::FileDialogError::Failed). `false`: nothing opens and no
+    /// event follows, because a dialog is already open or requested, or because the host has none (headless, web, Android,
+    /// iOS, or the trait default). [`exit`](Self::exit) in the same event cancels the dialog.
+    ///
+    /// The application keeps running while the dialog is open: timers, frames and [`proxy`](Self::proxy) still work, and
+    /// the system blocks the input of the window. The event does not say which dialog it answers, so keep that in the state
+    /// when there is more than one kind. The limits are those of the engine's `Context::open_file_dialog`.
+    ///
+    /// ```
+    /// use std::path::PathBuf;
+    ///
+    /// use pavo_ui::app::UiCx;
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::engine::file_dialog::{FileDialog, FileDialogError};
+    /// use pavo_ui::engine::platform::PlatformEvent;
+    /// use pavo_ui::runtime::{EventFlow, Ui};
+    ///
+    /// #[derive(Default)]
+    /// struct Editor {
+    ///     file: Option<PathBuf>,
+    ///     status: String,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// struct Open;
+    ///
+    /// impl Ui for Editor {
+    ///     type Msg = Open;
+    ///
+    ///     fn update(&mut self, _: Open) {} // handled in `on_message`
+    ///
+    ///     fn on_message(&mut self, _: Open, cx: &mut UiCx<'_>) {
+    ///         let dialog = FileDialog::open_file().with_filter("Text", &["txt", "md"]);
+    ///         if !cx.open_file_dialog(dialog) {
+    ///             self.status = "No dialog can open now".to_owned();
+    ///         }
+    ///     }
+    ///
+    ///     fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+    ///         let PlatformEvent::FileDialogClosed(answer) = event else {
+    ///             return EventFlow::Continue;
+    ///         };
+    ///         match answer {
+    ///             Ok(paths) => self.file = paths.first().cloned(),
+    ///             Err(FileDialogError::Cancelled) => {}
+    ///             Err(error) => self.status = format!("Cannot choose a file: {error}"),
+    ///         }
+    ///         cx.request_redraw();
+    ///         EventFlow::Handled
+    ///     }
+    ///
+    ///     fn view(&self) -> Element<Open> {
+    ///         Element::column(vec![
+    ///             Element::label(self.status.clone()),
+    ///             Element::button("Open", Open),
+    ///         ])
+    ///     }
+    /// }
+    /// ```
+    #[cfg(feature = "file-dialog")]
+    pub fn open_file_dialog(&mut self, dialog: crate::engine::file_dialog::FileDialog) -> bool {
+        self.host.open_file_dialog(dialog)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -686,6 +933,8 @@ struct PaintedEnv {
     paint_text_generation: u64,
     /// Focus của cửa sổ, vẽ đọc thẳng: vòng focus của nút đang focus và painter của mọi canvas.
     window_focused: bool,
+    /// Nền gốc có nhường chỗ cho vật liệu của cửa sổ không (`UiApp::see_through`).
+    see_through: bool,
 }
 
 impl PaintedEnv {
@@ -708,6 +957,7 @@ impl PaintedEnv {
         };
         if self.paint_scale.to_bits() != now.paint_scale.to_bits()
             || self.paint_text_generation != now.paint_text_generation
+            || self.see_through != now.see_through
         {
             bits |= Invalidation::PAINT;
         }
@@ -737,7 +987,8 @@ impl TextMeasure for HostMeasure<'_> {
 
 /// Chạy `f` với `CaretMetrics` của host ([`UiHost::caret_metrics`]), không có thì với bản đo theo đoạn trên
 /// `measure_text` của host, nhớ bề rộng đoạn trong `cache` (thế hệ chữ `generation`). Chỗ duy nhất chọn bản đo con trỏ;
-/// chỉ việc dựng khung đã vẽ đo chữ (hit-test chuột tra bảng của khung, không đo).
+/// chỉ việc dựng khung đã vẽ và bước dọc của ô nhiều dòng tới đoạn khung chưa đo mới đo chữ (hit-test chuột tra bảng của
+/// khung, không đo).
 fn with_caret_metrics<R>(
     host: &mut dyn UiHost,
     cache: &mut SegmentWidths,
@@ -900,6 +1151,36 @@ fn apply_tree<Msg>(
     stats.nodes_classified += runtime.classified();
     stats.nodes_removed += (report.removed.len() + report.reset.len()) as u64;
     Lives::of(&report)
+}
+
+/// Một ô nhập trong cây mà `view` trả giữa hai khung ([`UiApp::fresh_field`]).
+enum Fresh<Msg> {
+    /// Mô tả mới của ô (`TextInput` hay `TextArea`).
+    Field(ElementKind<Msg>),
+    /// Khung kế không còn ô này, hay nó không nhận chữ nữa.
+    Gone,
+    /// Cây mới không dựng được: khung kế giữ cây cũ, nên ô cũng giữ mô tả cũ.
+    Unknown,
+}
+
+/// Ô `id` của `tree`; `None` nếu cây không có id đó. Ô bị vô hiệu, hay nay là loại khác với `index`, thì đã hết.
+fn find_field<Msg: Clone>(
+    tree: &ResolvedTree<'_, Msg>,
+    index: &InputIndex<Msg>,
+    id: &WidgetId,
+) -> Option<Fresh<Msg>> {
+    let at = tree.widgets().iter().position(|widget| widget.id == *id)?;
+    let element = elements(tree.root()).nth(at)?;
+    let same = match element.kind() {
+        ElementKind::TextInput(_) => dispatch::text_input_of(index, id).is_some(),
+        ElementKind::TextArea(_) => dispatch::text_area_of(index, id).is_some(),
+        _ => false,
+    };
+    Some(if same && !element.is_disabled() {
+        Fresh::Field(element.kind().clone())
+    } else {
+        Fresh::Gone
+    })
 }
 
 /// Dựng hàng của `windows` ngay trên `tree` và đưa `ids` về cây mới; trả các hàng cũ và đoạn của chúng. Không chép, cũng không gán
@@ -1275,6 +1556,9 @@ pub struct UiApp<A: Ui> {
     /// Khung đã vẽ của các thanh tab ở lần vẽ cuối (nguồn duy nhất cho hit-test của thanh tab, `dispatch`).
     frames: TabFrames,
     present: bool,
+    /// Vật liệu của cửa sổ lộ ra ở khung này (`material_fits`, tính trước mỗi lần vẽ): nền gốc không vẽ và khung xoá bằng
+    /// màu trong suốt.
+    see_through: bool,
     view_count: usize,
     last_error: Option<UiError>,
     /// `UiError::SettleLimit` của lần `handle`/`post` gần nhất (xem [`UiApp::settle_error`]).
@@ -1302,6 +1586,13 @@ pub struct UiApp<A: Ui> {
     /// Code app đã chạy (`on_message`, `on_key`, `on_platform_event`, [`UiApp::app_mut`]) sau lần `view` được dựng gần
     /// nhất: chuỗi trong state có thể cũ hơn giá trị của app.
     view_stale: bool,
+    /// Như `view_stale`, nhưng chỉ khi lời gọi đó theo hợp đồng có thể đã đổi trạng thái của app (thông điệp, `app_mut`, hay
+    /// một hàm trả `Handled` hoặc xin khung): lần gõ kế đọc lại giá trị của ô trước khi sửa ([`UiApp::respond_text`]).
+    /// Phím và sự kiện mà app bỏ qua không bật nó, nên gõ thường không gọi thêm `view`.
+    value_stale: bool,
+    /// Ô mà [`UiApp::refresh_field`] đã đọc lại từ khi `value_stale` bật, và kết quả. Code app chạy lần nữa hay khung kế thì bỏ:
+    /// mỗi lần app đổi chỉ tốn một lần `view`, dù một chữ gõ tới bằng nhiều sự kiện (phím, rồi chữ).
+    fresh: Option<(WidgetId, Fresh<A::Msg>)>,
     /// Lần xin đọc clipboard của sự kiện vừa xử lý, chờ câu trả lời ngay sau nó (`UiApp::clipboard_answer`).
     clipboard: ClipboardWait,
     /// Định danh của `UiApp` này (`NEXT_APP`), ghi vào mọi [`EventScope`] nó trả: scope của `UiApp` khác không trùng.
@@ -1394,6 +1685,7 @@ where
             input: InputState::default(),
             frames: TabFrames::default(),
             present: true,
+            see_through: false,
             view_count: 0,
             last_error: None,
             settle_error: None,
@@ -1407,6 +1699,8 @@ where
             composition: composition::Composition::default(),
             interrupted: Vec::new(),
             view_stale: false,
+            value_stale: false,
+            fresh: None,
             clipboard: ClipboardWait::default(),
             instance: NEXT_APP.fetch_add(1, Ordering::Relaxed),
             scope: 0,
@@ -1453,6 +1747,7 @@ where
     pub fn app_mut(&mut self) -> &mut A {
         self.dirty = true;
         self.view_stale = true;
+        self.value_changed();
         &mut self.app
     }
 
@@ -1630,9 +1925,9 @@ where
     pub fn handle(&mut self, event: PlatformEvent, host: &mut dyn UiHost) -> EventScope {
         // Clipboard: ranh giới sự kiện, TRƯỚC mọi callback: `ClipboardText` chốt lần xin mà
         // nó trả lời, mọi sự kiện khác làm lần xin của sự kiện trước hết hạn. Scope mới: mọi scope trước đó thành cũ.
+        // Engine bỏ lần xin gửi trong cả ba câu trả lời; chờ câu của lần xin đó thì lần dán kế tiếp bị coi là muộn.
         self.scope = self.scope.wrapping_add(1);
-        self.clipboard
-            .begin_event(matches!(event, PlatformEvent::ClipboardText(_)));
+        self.clipboard.begin_event(&event);
         self.composition.begin_event(&event, host);
         self.observe_text_generation(host);
         // Máy trạng thái thứ tự: một cổng giao duy nhất (`settle`, `deliver_input`).
@@ -1756,6 +2051,9 @@ where
         }
         // Chữ vừa chốt làm đổi chữ thì chỗ trình đọc chọn không còn đúng: `byte_of` bỏ nó.
         self.end_composition(&field.widget, host);
+        if !self.refresh_field(&field.widget, host) {
+            return;
+        }
         let state = self.runtime.state(&field.widget);
         let Some(edit) = state.and_then(|state| state.edit.as_ref()) else {
             return;
@@ -1945,6 +2243,10 @@ where
     /// Nhấn (hay kéo chọn) chuột trong ô đang soạn: chữ dở được chốt trước (như khi nhấp chỗ khác), rồi chuột mới đặt con
     /// trỏ.
     ///
+    /// Chữ, phím và IME sửa giá trị **hiện tại** của app: app vừa đổi trạng thái mà khung kế chưa tới (Enter gửi tin rồi làm
+    /// rỗng ô, và chữ kế tới ngay) thì ô nhận giá trị mới trước ([`refresh_field`](Self::refresh_field)). Chuột thì không:
+    /// nó chỉ theo khung đang thấy.
+    ///
     /// Chữ, preedit hay phím vừa đổi state của ô đang focus thì dòng con trỏ được giữ trong tầm nhìn (
     /// [`reveal_caret`](Self::reveal_caret)). Xin trước khi chạy thông điệp: `scroll_into_view` của app trong `on_change` tới
     /// sau nên thắng.
@@ -1970,7 +2272,24 @@ where
                 return;
             }
         }
-        let response = if let Some(spec) = dispatch::text_input_of(&self.index, id) {
+        if typed && !self.refresh_field(id, host) {
+            return;
+        }
+        let fresh = match &self.fresh {
+            Some((of, Fresh::Field(kind))) if typed && of == id => Some(kind),
+            _ => None,
+        };
+        let input = match fresh {
+            Some(ElementKind::TextInput(spec)) => Some(spec),
+            Some(_) => None,
+            None => dispatch::text_input_of(&self.index, id),
+        };
+        let area = match fresh {
+            Some(ElementKind::TextArea(spec)) => Some(spec),
+            Some(_) => None,
+            None => dispatch::text_area_of(&self.index, id),
+        };
+        let response = if let Some(spec) = input {
             text_input::respond(
                 spec,
                 id,
@@ -1979,14 +2298,14 @@ where
                 &mut self.input.text_drag,
                 event,
             )
-        } else if let Some(spec) = dispatch::text_area_of(&self.index, id) {
-            text_area::respond(
-                spec,
-                id,
-                &mut self.runtime,
-                &mut self.area_frames,
-                &mut self.input.text_drag,
-                event,
+        } else if let Some(spec) = area {
+            let (runtime, frames) = (&mut self.runtime, &mut self.area_frames);
+            let drag = &mut self.input.text_drag;
+            with_caret_metrics(
+                host,
+                &mut self.segment_widths,
+                self.text_generation,
+                |metrics| text_area::respond(spec, id, runtime, frames, drag, metrics, event),
             )
         } else {
             return;
@@ -2006,6 +2325,86 @@ where
             self.runtime.scroll_intent(ScrollIntent::Typed(owned));
         }
         self.run_messages(response.messages, host);
+    }
+
+    /// Code app vừa chạy và có thể đã đổi giá trị của các ô: lần gõ kế đọc lại ([`refresh_field`](Self::refresh_field)).
+    fn value_changed(&mut self) {
+        self.value_stale = true;
+        self.fresh = None;
+    }
+
+    /// Nếu app có thể đã đổi (`value_stale`) và ô `id` chưa được đọc lại từ đó: đưa giá trị mà app đang có cho ô vào state của
+    /// ô, như lần dựng khung kế sẽ làm, và nhớ mô tả mới của ô (`fresh`). Gọi `view` một lần; không áp cây đó: focus, layout và
+    /// chỉ mục vẫn của khung đang thấy. `false`: ô không còn nhận chữ.
+    fn refresh_field(&mut self, id: &WidgetId, host: &mut dyn UiHost) -> bool {
+        if !self.value_stale {
+            return true;
+        }
+        if !self.fresh.as_ref().is_some_and(|(of, _)| of == id) {
+            let fresh = self.fresh_field(id);
+            self.sync_field(id, &fresh, host);
+            self.fresh = Some((id.clone(), fresh));
+        }
+        !matches!(self.fresh, Some((_, Fresh::Gone)))
+    }
+
+    /// Đưa giá trị của mô tả `fresh` vào state của ô `id`.
+    fn sync_field(&mut self, id: &WidgetId, fresh: &Fresh<A::Msg>, host: &mut dyn UiHost) {
+        let current = || self.runtime.state(id).and_then(|s| s.edit.clone());
+        let after = match fresh {
+            Fresh::Field(ElementKind::TextInput(spec)) => spec.synced(current()),
+            Fresh::Field(ElementKind::TextArea(spec)) => spec.synced(current()),
+            _ => return,
+        };
+        // Khung đang thấy vẽ chuỗi cũ: nhấn chuột trước khung kế phải theo được sang chuỗi mới.
+        if let Some(before) = current()
+            && let Some(splice) = text_input::replaced_value(&before.shown(), &after.shown())
+        {
+            if after.is_multiline() {
+                self.area_frames.record(id, splice);
+            } else {
+                self.text_frames.record(id, splice);
+            }
+        }
+        if self.runtime.set_edit(id, Some(after)) {
+            host.request_redraw();
+        }
+    }
+
+    /// Ô `id` trong cây mà `view` trả **lúc này**. Ô có thể nằm trong một hàng của danh sách ảo: hàng được dựng như ở
+    /// [`rebuild`](Self::rebuild).
+    fn fresh_field(&mut self, id: &WidgetId) -> Fresh<A::Msg> {
+        let mut tree = self.app.view();
+        self.view_count += 1;
+        let Ok(resolved) = ResolvedTree::resolve(&tree) else {
+            return Fresh::Unknown;
+        };
+        if let Some(found) = find_field(&resolved, &self.index, id) {
+            return found;
+        }
+        let theme = self.app.theme();
+        let input = LayoutInput::new(self.layout_viewport(), self.scale, &theme);
+        let Ok(checked) = check_layout_input(input) else {
+            return Fresh::Unknown;
+        };
+        let areas = scroll::reading_areas(&resolved, &self.runtime);
+        let areas: Vec<WidgetId> = areas.into_iter().cloned().collect();
+        let plan = virtual_list::predict(
+            &resolved,
+            &areas,
+            &self.layout,
+            &self.runtime,
+            checked.get(),
+        );
+        self.runtime.count_virtual_calls(plan.calls);
+        if plan.windows.is_empty() {
+            return Fresh::Gone;
+        }
+        let mut ids = resolved.into_ids();
+        if fill_rows(&mut tree, &mut ids, &plan.windows, &mut self.runtime).is_err() {
+            return Fresh::Unknown;
+        }
+        find_field(&ids.of(&tree), &self.index, id).unwrap_or(Fresh::Gone)
     }
 
     /// Làm việc clipboard mà phím của ô `id` xin (`text_input::clipboard_request`). Chép: lỗi của host bị bỏ qua (không
@@ -2086,6 +2485,9 @@ where
             Err(_) => false,
         };
         if !confirmed || self.answer_gate(&life).is_none() {
+            return;
+        }
+        if !self.refresh_field(&life.id, host) {
             return;
         }
         let unchanged = self
@@ -2346,6 +2748,13 @@ where
                 self.finish(routed, &event, host);
             }
             PlatformEvent::ClipboardText(answer) => self.clipboard_answer(&event, answer, host),
+            PlatformEvent::SystemThemeChanged { .. } => {
+                // Hệ thống đổi vật liệu ngay, app có thể không làm gì: nền gốc phải được xét lại (`material_fits`).
+                if host.window_material().is_some() {
+                    host.request_redraw();
+                }
+                self.forward(&event, None, host);
+            }
             // Cây được gửi ở cuối `handle`.
             PlatformEvent::AccessibilityRequested => {}
             PlatformEvent::AccessibilityAction { target, action, .. } => {
@@ -2418,6 +2827,7 @@ where
     /// Một `on_message`.
     fn on_message(&mut self, message: A::Msg, host: &mut dyn UiHost) {
         self.view_stale = true;
+        self.value_changed();
         let mut cx = UiCx {
             host,
             dirty: &mut self.dirty,
@@ -2443,7 +2853,7 @@ where
         target: Option<&WidgetId>,
         host: &mut dyn UiHost,
     ) -> EventFlow {
-        self.dirty = true;
+        self.dirty = false;
         self.view_stale = true;
         let mut cx = UiCx {
             host,
@@ -2460,6 +2870,10 @@ where
         };
         let flow = self.app.on_platform_event(event, &mut cx);
         self.note_app_clipboard();
+        if self.dirty || flow == EventFlow::Handled {
+            self.value_changed();
+        }
+        self.dirty = true;
         flow
     }
 
@@ -2486,6 +2900,9 @@ where
         let flow = self.app.on_key(press, &mut cx);
         self.note_app_clipboard();
         let by_app = self.dirty;
+        if by_app || flow == EventFlow::Handled {
+            self.value_changed();
+        }
         self.dirty = true;
         (flow, before || by_app)
     }
@@ -2534,6 +2951,8 @@ where
                     gone = committed.gone;
                     laid_out = true;
                     self.view_stale = false;
+                    self.value_stale = false;
+                    self.fresh = None;
                     self.last_error = committed.error;
                 }
                 Err(e) => {
@@ -2572,6 +2991,8 @@ where
         // Khung chữ đã đo ở `reveal_caret` thì chỉ vị trí của ô có thể đã đổi: không đo lại chữ nào.
         let (pending, pending_areas) = self.compute_text_frames(host, revealed.as_ref());
         let tooltip = self.place_tooltip(host);
+        // Sau lần dựng lại: theme có thể vừa đổi trong chính khung này.
+        self.see_through = material_fits(host, self.theme.mode);
         let env = self.seal_invalidation(&pending, &pending_areas, tooltip.as_ref());
         let painted = self.paint_tree(host, &pending, &pending_areas, tooltip.as_ref());
         let ok = painted.is_ok();
@@ -2612,6 +3033,13 @@ where
             host.request_redraw();
         }
         if self.present {
+            if self.see_through {
+                // Alpha 0 cho vật liệu lộ ra. Giữ màu nền: engine vẽ nó đặc nếu GPU không còn cho nhìn xuyên.
+                host.clear(Color {
+                    a: 0.0,
+                    ..self.theme.colors.background
+                });
+            }
             host.draw(list);
         }
         self.report_text_ime(host);
@@ -2658,6 +3086,7 @@ where
             paint_scale: self.scale,
             paint_text_generation: self.text_generation,
             window_focused: self.window_focused,
+            see_through: self.see_through,
         };
         let (env, focus_ring) = match &self.painted_env {
             Some(before) => before.diff(&now),
@@ -3329,6 +3758,7 @@ where
             .with_row_texts(&self.row_texts)
             .with_area_frames(area_frames)
             .with_tooltip(tooltip)
+            .with_see_through(self.see_through)
     }
 }
 
@@ -3339,6 +3769,18 @@ where
     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
         self.handle(event, ctx);
     }
+}
+
+/// Nền gốc có nhường chỗ cho vật liệu của cửa sổ không. Vật liệu theo chế độ sáng/tối của hệ thống còn chữ theo theme `mode`:
+/// lệch nhau thì chữ tối nằm trên vật liệu tối (hay ngược lại), nên giữ nền đặc. Host không cho biết chế độ thì không chặn.
+fn material_fits(host: &dyn UiHost, mode: ThemeMode) -> bool {
+    host.window_material().is_some()
+        && match host.system_theme() {
+            None => true,
+            Some(SystemTheme::Light) => mode == ThemeMode::Light,
+            Some(SystemTheme::Dark) => mode == ThemeMode::Dark,
+            Some(_) => false,
+        }
 }
 
 /// Lần xin đọc clipboard chờ câu trả lời của `UiApp`. Hợp
@@ -3358,9 +3800,10 @@ struct ClipboardWait {
     awaiting: Option<Awaiting>,
     /// Số lần xin đã hết hạn mà câu trả lời chưa tới: `late` câu kế tiếp là của chúng, muộn. Với host đúng hợp đồng luôn 0.
     late: usize,
-    /// Sự kiện đang chạy (lần `handle` gần nhất) là `ClipboardText`: lần xin trong đó bị engine bỏ.
+    /// Sự kiện đang chạy (lần `handle` gần nhất) là một câu trả lời clipboard (văn bản, tệp hay ảnh): lần xin trong đó bị
+    /// engine bỏ.
     answering: bool,
-    /// Lời gọi đang chạy (`handle`, hay `post`) ghi nhận lần xin: không trong sự kiện `ClipboardText`, và với `post` thì
+    /// Lời gọi đang chạy (`handle`, hay `post`) ghi nhận lần xin: không trong một câu trả lời clipboard, và với `post` thì
     /// scope là của lần `handle` gần nhất.
     recording: bool,
 }
@@ -3390,14 +3833,20 @@ struct CutWait {
 }
 
 impl ClipboardWait {
-    /// Đầu mỗi `UiApp::handle`, **trước** mọi callback (`settle`, định tuyến). `ClipboardText` (`answering`): lượt này không
+    /// Đầu mỗi `UiApp::handle`, **trước** mọi callback (`settle`, định tuyến). Câu trả lời clipboard (`answering`): lượt này không
     /// ghi nhận lần xin nào (engine bỏ chúng), nên lần xin do callback của chính lượt này (kể cả callback canvas còn chờ từ
     /// lần `settle` chạm giới hạn) không thể nhận câu trả lời ([`answered`](Self::answered), ở
-    /// `UiApp::clipboard_answer`). Sự kiện khác: lần xin của sự kiện trước hết hạn.
-    fn begin_event(&mut self, answering: bool) {
-        self.answering = answering;
-        self.recording = !answering;
-        if !answering {
+    /// `UiApp::clipboard_answer`). Mọi sự kiện trừ `ClipboardText`: lần xin văn bản của sự kiện trước hết hạn (engine giao
+    /// văn bản trước tệp và ảnh).
+    fn begin_event(&mut self, event: &PlatformEvent) {
+        let text = matches!(event, PlatformEvent::ClipboardText(_));
+        self.answering = text
+            || matches!(
+                event,
+                PlatformEvent::ClipboardFiles(_) | PlatformEvent::ClipboardImage(_)
+            );
+        self.recording = !self.answering;
+        if !text {
             self.expire();
         }
     }
@@ -3410,7 +3859,7 @@ impl ClipboardWait {
     }
 
     /// Đầu mỗi `UiApp::post`. `current`: scope của `post` là của lần `handle` gần nhất của chính `UiApp` đó. Lần xin trong
-    /// `post` được ghi nhận khi và chỉ khi `current` và sự kiện của lần `handle` đó không phải `ClipboardText`.
+    /// `post` được ghi nhận khi và chỉ khi `current` và sự kiện của lần `handle` đó không phải câu trả lời clipboard.
     fn begin_post(&mut self, current: bool) {
         self.recording = current && !self.answering;
     }

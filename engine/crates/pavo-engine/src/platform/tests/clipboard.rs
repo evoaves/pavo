@@ -654,7 +654,7 @@ fn an_app_can_raise_its_minimized_window_when_asked_to_close() {
     sim.shown = true;
     sim.window.iconify((0, 0));
     assert!(!sim.dispatch(PlatformEvent::CloseRequested));
-    assert_eq!(sim.window.take(), ["unminimize"]);
+    assert_eq!(sim.window.take(), ["unminimize", "focus"]);
 }
 
 /// `CloseRequested` là sự kiện cuối. Kể cả phản hồi clipboard mà app xin ngay trong đó cũng không tới.

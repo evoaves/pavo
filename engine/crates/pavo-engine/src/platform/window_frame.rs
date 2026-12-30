@@ -1,6 +1,8 @@
 //! Khung cửa sổ tự vẽ: thuộc tính theo hệ điều hành, áp `WindowCommand`, trạng thái phóng to và dải đổi cỡ ở mép. Phần quyết định không
 //! chạm cửa sổ thật mà qua `FrameWindow`, nên test được bằng cửa sổ giả.
 
+use std::time::Duration;
+
 use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize};
 use winit::window::{CursorIcon as WinitCursor, ResizeDirection, Window, WindowAttributes};
 
@@ -9,11 +11,14 @@ use crate::geometry::{Point, Size};
 use crate::runtime::event::PlatformEvent;
 use crate::runtime::input::{ButtonState, CursorIcon, PointerButton};
 use crate::runtime::window::{WindowCommand, WindowFrame};
+use crate::time::{Clock, Instant, SystemClock};
 
 /// Bề rộng dải đổi cỡ sát mép (dp). Hẹp hơn thanh cuộn 6 dp của UI, để thanh cuộn chừa lề 4 dp vẫn kéo được.
 const EDGE_BAND: f32 = 4.0;
 /// Phần của dải ở gần góc (dp) đổi cỡ cả hai chiều.
 const EDGE_CORNER: f32 = 12.0;
+/// `Raise` chờ cửa sổ mở lại tối đa chừng này. Hiệu ứng của macOS ngắn hơn nhiều; quá hạn là hệ thống đã từ chối.
+const RAISE_LIMIT: Duration = Duration::from_secs(5);
 
 /// Các lời gọi cửa sổ mà khung tự vẽ cần.
 pub(super) trait FrameWindow {
@@ -22,9 +27,9 @@ pub(super) trait FrameWindow {
     /// Bắt đầu kéo cạnh hoặc góc `direction`.
     fn drag_resize(&self, direction: ResizeDirection);
     fn minimize(&self);
-    /// Mở lại cửa sổ đang thu nhỏ; hệ thống tự đưa nó lên trước, hoặc từ chối.
+    /// Mở lại cửa sổ đang thu nhỏ. Có hệ thống mở xong sau khi hàm trả về, và không hệ thống nào hứa cho nó focus.
     fn unminimize(&self);
-    /// Đưa cửa sổ không thu nhỏ lên trước và xin focus.
+    /// Đưa cửa sổ lên trước và xin focus; còn thu nhỏ thì không làm gì.
     fn focus(&self);
     fn set_maximized(&self, maximized: bool);
     fn is_maximized(&self) -> bool;
@@ -225,6 +230,8 @@ pub(super) struct FrameState {
     swallowed: Vec<PointerButton>,
     /// Lệnh gửi khi cửa sổ còn ẩn, chờ tới lúc hiện (lần cuối thắng).
     pending: Option<WindowCommand>,
+    /// Lúc gửi `Raise` đã mở lại cửa sổ mà chưa xin được focus vì nó còn thu nhỏ (xem `finish_raise`).
+    raising: Option<Instant>,
 }
 
 impl FrameState {
@@ -326,10 +333,25 @@ impl FrameState {
                 hold(&mut self.swallowed, PointerButton::Primary);
                 return true;
             }
-            WindowCommand::Minimize => window.minimize(),
-            // `focus_window` của winit không làm gì với cửa sổ thu nhỏ.
-            WindowCommand::Raise if minimized => window.unminimize(),
-            WindowCommand::Raise => window.focus(),
+            WindowCommand::Minimize => {
+                self.raising = None;
+                window.minimize();
+            }
+            // Mở lại chưa chắc đã được focus, còn `focus_window` của winit không làm gì khi cửa sổ còn thu nhỏ. Theo mã
+            // winit 0.30.13:
+            // - Windows: `ShowWindow(SW_RESTORE)` xong ngay trong lời gọi, nhưng tiến trình nền có thể bị từ chối lên trước;
+            //   `focus_window` xin lại, và không làm gì nếu cửa sổ đã ở trước.
+            // - macOS: `deminiaturize` có hiệu ứng và không kích hoạt ứng dụng, nên phải xin focus khi mở xong.
+            // - X11: mở lại đã là `_NET_ACTIVE_WINDOW`, cùng yêu cầu với `focus_window`; trạng thái đổi sau.
+            // - Wayland: không biết cửa sổ có thu nhỏ không, và cả hai lời gọi đều không làm gì.
+            WindowCommand::Raise => {
+                if minimized {
+                    window.unminimize();
+                }
+                let now = SystemClock.now();
+                self.raising = Some(now);
+                self.finish_raise(window, now);
+            }
             WindowCommand::Maximize if self.fixed => {}
             WindowCommand::Maximize => window.set_maximized(true),
             WindowCommand::Restore => window.set_maximized(false),
@@ -348,6 +370,21 @@ impl FrameState {
             }
         }
         false
+    }
+
+    /// Phần sau của `Raise`: cửa sổ đã mở lại thì xin focus, đúng một lần. Gọi ngay trong lệnh, rồi ở cuối mỗi lượt của vòng
+    /// lặp, vì có hệ thống mở lại xong sau khi `unminimize` trả về. Quá `RAISE_LIMIT` thì bỏ: ứng dụng xin cho lúc đó, không cho
+    /// lần cửa sổ hiện ra về sau.
+    pub(super) fn finish_raise(&mut self, window: &impl FrameWindow, now: Instant) {
+        let Some(asked) = self.raising else {
+            return;
+        };
+        if now.saturating_duration_since(asked) > RAISE_LIMIT {
+            self.raising = None;
+        } else if !window.is_minimized() {
+            self.raising = None;
+            window.focus();
+        }
     }
 
     /// Ghi nhận một lần nhấn hoặc nhả từ hệ điều hành, con trỏ ở `at`. Nhấn trong dải mép thì ứng dụng không nhận gì,
@@ -390,7 +427,9 @@ impl FrameState {
 
     /// Cửa sổ nhận hoặc mất focus. Mất focus thì lần nhả có thể không tới: coi như không còn nút nào giữ.
     pub(super) fn focused(&mut self, focused: bool) {
-        if !focused {
+        if focused {
+            self.raising = None;
+        } else {
             self.held.clear();
         }
     }

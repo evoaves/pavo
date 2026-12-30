@@ -533,3 +533,108 @@ fn a_long_list_shapes_and_rasterizes_little_more_than_the_visible_rows() {
     assert!((SHOWN as u64..300).contains(&shapes), "{shapes}");
     assert!(rasterized < all_rasterized && glyphs < all_glyphs && px < all_px);
 }
+
+/// Bench tay cho phép bỏ chữ không thấy: `cargo test -p pavo-engine --release --lib long_list_time_bench -- --ignored
+/// --nocapture`. In thời gian một lần hỏi `text_misses`, và thời gian cả khung khi bỏ và khi dàn tất cả.
+#[test]
+#[ignore = "bench thủ công, in số đo"]
+fn long_list_time_bench() {
+    use std::hint::black_box;
+    use std::time::Instant;
+    const ROW: f32 = 20.0;
+    const SHOWN: usize = 30;
+    const FRAMES: usize = 40;
+    let _watchdog = crate::gpu::test_watchdog();
+    let median = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        v[v.len() / 2]
+    };
+    let style = TextStyle::new(13.0);
+    let size = Size::new(300.0, SHOWN as f32 * ROW);
+    let list = |rows: usize, first: usize| {
+        let mut list = DisplayList::new();
+        for i in 0..rows {
+            let y = (i as f32 - first as f32) * ROW + 3.0;
+            let text = format!("Dòng {i} có dấu");
+            list.push_text(TextPrimitive::new(Point::new(8.0, y), text, INK, style));
+        }
+        list
+    };
+
+    println!("| một lần hỏi | ns trung vị |\n|---|---:|");
+    let mut system = TextSystem::with_font_data(LATIN.to_vec()).unwrap();
+    for (name, y, misses) in [
+        ("trong khung", 300, false),
+        ("xa dưới", 9_000, true),
+        ("xa trên", -9_000, true),
+    ] {
+        let mut times = Vec::new();
+        for _ in 0..101 {
+            let t = Instant::now();
+            for _ in 0..1000 {
+                let at = (1.0, Zoom::new(1.0));
+                let view = [0, 0, 300, 600];
+                let missed = system.text_misses(
+                    black_box("Dòng 5000 có dấu"),
+                    &style,
+                    &[],
+                    at,
+                    (8, y),
+                    view,
+                );
+                assert_eq!(missed, misses, "{name}");
+            }
+            times.push(t.elapsed().as_secs_f64() * 1e6);
+        }
+        println!("| {name} | {:.0} |", median(times));
+    }
+
+    println!(
+        "\n| dòng | cách vẽ | khung đầu, ms | khung y hệt, ms | khung cuộn một dòng, ms | dàn mỗi khung cuộn |"
+    );
+    println!("|---:|---|---:|---:|---:|---:|");
+    for rows in [SHOWN, 1_000, 10_000] {
+        let first = (rows - SHOWN) / 2;
+        let still = list(rows, first);
+        let moving: Vec<_> = (0..FRAMES)
+            .map(|i| list(rows, (first + i).min(rows - SHOWN)))
+            .collect();
+        let run = || {
+            let mut r = renderer()?;
+            let mut system = TextSystem::with_font_data(LATIN.to_vec()).unwrap();
+            let mut frame = |list: &DisplayList| {
+                let before = system.stats().shapes;
+                let t = Instant::now();
+                black_box(
+                    r.render(list, size, 1.0, Color::WHITE, Some(&mut system))
+                        .unwrap(),
+                );
+                (
+                    t.elapsed().as_secs_f64() * 1e3,
+                    system.stats().shapes - before,
+                )
+            };
+            // Khung mồi chỉ có một hình: dựng pipeline và target trước khi đo.
+            let mut warm = DisplayList::new();
+            warm.push_rect(square(1.0, 1.0));
+            frame(&warm);
+            let start = frame(&still).0;
+            let same = median((0..FRAMES).map(|_| frame(&still).0).collect());
+            let scrolled: Vec<_> = moving.iter().map(&mut frame).collect();
+            let shapes = scrolled.iter().map(|f| f.1).sum::<u64>() as f64 / FRAMES as f64;
+            Some((
+                start,
+                same,
+                median(scrolled.iter().map(|f| f.0).collect()),
+                shapes,
+            ))
+        };
+        for (name, found) in [("bỏ chữ ẩn", run()), ("dàn tất cả", drawing_hidden(run))]
+        {
+            let Some((start, same, scroll, shapes)) = found else {
+                return;
+            };
+            println!("| {rows} | {name} | {start:.2} | {same:.2} | {scroll:.2} | {shapes:.1} |");
+        }
+    }
+}

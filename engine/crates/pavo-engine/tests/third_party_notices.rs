@@ -15,3 +15,16 @@ fn the_notices_name_every_crate_with_chromium_code_and_both_copyright_lines() {
         assert!(NOTICES.contains(needed), "thiếu: {needed}");
     }
 }
+
+/// `rfd` chỉ có mặt khi bật feature `file-dialog`; giấy phép MIT đòi dòng bản quyền và điều khoản đi cùng bản nhị phân.
+#[test]
+fn the_notices_have_the_licence_of_the_file_dialogs() {
+    for needed in [
+        "`file-dialog`",
+        "`rfd`",
+        "Copyright (c) 2022 Bartłomiej Maryńczak",
+        "The above copyright notice and this permission notice shall be included in all",
+    ] {
+        assert!(NOTICES.contains(needed), "thiếu: {needed}");
+    }
+}

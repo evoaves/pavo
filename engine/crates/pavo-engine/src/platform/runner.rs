@@ -23,7 +23,7 @@ use crate::runtime::event::{App, PlatformEvent, WindowConfig};
 use crate::runtime::input::{Modifiers, TextDedup};
 use crate::runtime::loop_state::{Commands, LoopState, fire_due, settle};
 use crate::runtime::scheduler::{Proxy, Timers};
-use crate::runtime::title::apply_title;
+use crate::runtime::title::{apply_title, sanitize_title};
 use crate::runtime::window::{SystemTheme, WindowMaterial};
 use crate::text::TextSystem;
 use crate::time::{Clock, Instant, SystemClock};
@@ -189,7 +189,7 @@ impl<A: App> Runner<A> {
         let waker = || WinitWaker(Mutex::new(event_loop.create_proxy()));
         let proxy = Proxy::new(waker());
         Ok(Self {
-            last_title: Some(config.title.clone()),
+            last_title: Some(sanitize_title(&config.title)),
             frame: FrameState::new(config.frame, config.resizable),
             touch: TouchPointer::new(config.pinch),
             files: FileDrop::default(),
@@ -237,11 +237,7 @@ impl<A: App> Runner<A> {
     fn create_window(&self, event_loop: &ActiveEventLoop) -> Result<Arc<Window>, Error> {
         // Tạo ẩn: hiện ngay thì người dùng thấy khung trắng suốt lúc khởi tạo GPU. Khởi tạo lỗi thì
         // cửa sổ bị huỷ và `run` trả lỗi, không có gì để hiện.
-        let attributes = self
-            .attributes
-            .clone()
-            .with_visible(false)
-            .with_title(self.config.title.clone());
+        let attributes = self.attributes.clone().with_visible(false);
         let attributes = window_options::apply(attributes, &self.config)?;
         let attributes = material::attach(attributes, self.material);
         let window = Arc::new(
@@ -788,7 +784,8 @@ impl<A: App> Runner<A> {
         }
     }
 
-    /// Bắn các hẹn đến hạn (`fire_due`): hẹn "báo" thành `Timer(id)`, hẹn redraw và khung bị từ chối gộp thành một khung.
+    /// Bắn các hẹn đến hạn (`fire_due`): hẹn "báo" thành `Timer(id)`, hẹn redraw, khung bị từ chối và
+    /// lần thử lại của lớp thiếu chất lượng gộp thành một khung.
     pub(super) fn fire_due_timers(&mut self, event_loop: &ActiveEventLoop) {
         if self.state.is_none() {
             return;
@@ -803,7 +800,10 @@ impl<A: App> Runner<A> {
             now,
             |runner, event| runner.dispatch_event(event_loop, event),
         );
-        if redraw.is_some_and(|redraw| redraw || held) {
+        let visible = !self.loop_state.is_hidden();
+        if redraw.is_some_and(|redraw| {
+            redraw || held || maintenance::retry_due(self.renderer_mut(), visible, now)
+        }) {
             self.request_frame();
         }
     }
@@ -811,6 +811,12 @@ impl<A: App> Runner<A> {
     /// Lúc phải thức để trả byte target mà GPU đã xong (`maintenance`).
     pub(super) fn maintenance_deadline(&mut self, exiting: bool) -> Option<Instant> {
         maintenance::deadline(self.renderer_mut(), exiting, SystemClock.now())
+    }
+
+    /// Lúc phải thức để xin khung thử lại lớp thiếu chất lượng (`maintenance`).
+    pub(super) fn retry_deadline(&mut self, exiting: bool) -> Option<Instant> {
+        let visible = !self.loop_state.is_hidden();
+        maintenance::retry_deadline(self.renderer_mut(), exiting, visible, SystemClock.now())
     }
 
     /// Chạy hẹn bảo trì nếu đã tới; ứng dụng không nhận sự kiện nào.
@@ -822,6 +828,7 @@ impl<A: App> Runner<A> {
     pub(super) fn arm_alarm(&mut self, exiting: bool) {
         let timer = earliest(self.timers.next_deadline(), self.next_gpu_attempt());
         let timer = earliest(timer, self.maintenance_deadline(exiting));
+        let timer = earliest(timer, self.retry_deadline(exiting));
         let next = self
             .loop_state
             .alarm_deadline(timer, self.memory.memory_pressure());

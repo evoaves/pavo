@@ -14,7 +14,8 @@ use lyon_tessellation::geom::{Box2D, CubicBezierSegment, Point, QuadraticBezierS
 use swash::zeno::{self, Cap, Command, Fill, Join, PathBuilder, Stroke, Vector};
 
 use super::colr::{
-    self, FOREGROUND_COLOR, Geometry, PathPen, Placement, Rgba, Shader, Tape, premultiply,
+    self, FOREGROUND_COLOR, Geometry, MAX_COMMANDS, PathPen, Placement, Rgba, Shader, Tape,
+    premultiply,
 };
 use super::raster::GlyphBitmap;
 use color::{color, share};
@@ -27,8 +28,16 @@ mod xml;
 
 /// Trần độ dài của tài liệu, sau khi giải nén (byte): tài liệu được đọc lại cho mỗi glyph.
 const MAX_DOCUMENT: usize = 1 << 20;
+/// Trần số byte được đọc khi vẽ một glyph. Phần tử được dẫn tới bao nhiêu lần (`use`, gradient, `clip-path`) thì tính bấy
+/// nhiêu lần: trần số phần tử không chặn được một phần tử dài. Đọc cả tài liệu dài nhất một lần chỉ hết một phần tư.
+const MAX_READ: usize = 4 * MAX_DOCUMENT;
+/// Phần của một phần tử trong [`MAX_READ`] ngoài số byte của nó: mốc màu ngắn nhất dài 7 byte nhưng chiếm 20 byte.
+const NODE_READ: usize = 16;
 /// Trần số phần tử được đi qua khi vẽ một glyph: `use` lồng nhau lớn theo cấp số nhân.
 const MAX_STEPS: u32 = 1 << 14;
+/// Trần số lệnh được viền của một glyph: `zeno` nở mỗi lệnh thành tới 16 đoạn, mỗi đoạn đi hai phía và có chỗ nối, rồi
+/// mới bỏ đoạn quá ngắn. Hình không suy biến chạm trần của băng lệnh trước trần này.
+const MAX_STROKED: usize = 1 << 16;
 /// Trần số tầng phần tử lồng nhau, tính cả qua `use`.
 const MAX_DEPTH: usize = 64;
 /// Trần số lần gradient dẫn tới gradient khác.
@@ -76,6 +85,8 @@ pub(super) fn render(
         viewport: (em, em),
         tape: Tape::new(),
         steps: 0,
+        unread: MAX_READ,
+        stroked: 0,
     };
     let path = document.path_to(target);
     painter.element(&path, &Style::default(), &to_pixels, 0)?;
@@ -144,6 +155,63 @@ struct Painter<'a> {
     viewport: (f32, f32),
     tape: Tape,
     steps: u32,
+    /// Phần còn lại của [`MAX_READ`].
+    unread: usize,
+    /// Đã dùng bao nhiêu trong [`MAX_STROKED`].
+    stroked: usize,
+}
+
+/// Nét viền đang được dựng. Quá [`MAX_COMMANDS`] thì thôi giữ: băng lệnh không nhận nét dài như vậy.
+#[derive(Default)]
+struct Outline {
+    commands: Vec<Command>,
+    full: bool,
+}
+
+impl Outline {
+    fn add(&mut self, command: Command) -> &mut Self {
+        if self.commands.len() < MAX_COMMANDS {
+            self.commands.push(command);
+        } else {
+            self.full = true;
+        }
+        self
+    }
+}
+
+impl PathBuilder for Outline {
+    fn current_point(&self) -> Vector {
+        self.commands.current_point()
+    }
+
+    fn move_to(&mut self, to: impl Into<Vector>) -> &mut Self {
+        self.add(Command::MoveTo(to.into()))
+    }
+
+    fn line_to(&mut self, to: impl Into<Vector>) -> &mut Self {
+        self.add(Command::LineTo(to.into()))
+    }
+
+    fn quad_to(&mut self, control: impl Into<Vector>, to: impl Into<Vector>) -> &mut Self {
+        self.add(Command::QuadTo(control.into(), to.into()))
+    }
+
+    fn curve_to(
+        &mut self,
+        control1: impl Into<Vector>,
+        control2: impl Into<Vector>,
+        to: impl Into<Vector>,
+    ) -> &mut Self {
+        self.add(Command::CurveTo(
+            control1.into(),
+            control2.into(),
+            to.into(),
+        ))
+    }
+
+    fn close(&mut self) -> &mut Self {
+        self.add(Command::Close)
+    }
 }
 
 /// Cặp `thuộc tính: giá trị` của `style="..."`.
@@ -237,6 +305,17 @@ fn bounds(path: &[Command]) -> Option<Box2D<f32>> {
 }
 
 impl<'a> Painter<'a> {
+    /// Trừ `bytes` vào phần được đọc; `None` khi hết.
+    fn spend(&mut self, bytes: usize) -> Option<()> {
+        self.unread = self.unread.checked_sub(bytes)?;
+        Some(())
+    }
+
+    /// Trả công đọc `node` một lần. Phải gọi trước mỗi lần đọc thuộc tính của nó.
+    fn visit(&mut self, node: usize) -> Option<()> {
+        self.spend(NODE_READ + self.document.size(node))
+    }
+
     /// Kiểu của `node`: `style` vào là của phần tử cha. `None` khi có thuộc tính không vẽ được.
     fn style(&self, node: usize, style: &mut Style<'a>) -> Option<Own<'a>> {
         let mut own = Own {
@@ -368,6 +447,7 @@ impl<'a> Painter<'a> {
         if self.steps > MAX_STEPS || depth > MAX_DEPTH {
             return None;
         }
+        self.visit(node)?;
         let name = self.document.name(node);
         match name {
             "title" | "desc" | "metadata" => return Some(()),
@@ -571,6 +651,10 @@ impl<'a> Painter<'a> {
         if !(width > 0.0 && width.is_finite()) {
             return Some(());
         }
+        self.stroked += shape.len();
+        if self.stroked > MAX_STROKED {
+            return None;
+        }
         let grow = zeno::Transform::scale(k, k);
         let grown: Vec<Command> = shape.iter().map(|c| c.transform(&grow)).collect();
         let mut stroke = Stroke::new(width);
@@ -578,10 +662,13 @@ impl<'a> Painter<'a> {
             .cap(style.cap)
             .join(style.join)
             .miter_limit(style.miter_limit);
-        let mut outline: Vec<Command> = Vec::new();
+        let mut outline = Outline::default();
         let rule = zeno::apply(&grown, stroke, None, &mut outline);
+        if outline.full {
+            return None;
+        }
         let mut pen = PathPen::new(*transform * scale(k.recip(), k.recip()));
-        pen.extend(&outline);
+        pen.extend(&outline.commands);
         self.tape.clip(pen, rule);
         self.tape.fill(shader);
         self.tape.unclip();
@@ -592,18 +679,24 @@ impl<'a> Painter<'a> {
     /// một nét.
     fn clip(&mut self, id: &str, outer: &Transform) -> Option<()> {
         let node = self.document.by_id(id)?;
+        self.visit(node)?;
         let units = self.document.attribute(node, "clipPathUnits");
         if self.document.name(node) != "clipPath" || !matches!(units, None | Some("userSpaceOnUse"))
         {
             return None;
         }
-        let mut shapes = self
-            .document
-            .children(node)
-            .filter(|child| !matches!(self.document.name(*child), "title" | "desc"));
-        let (Some(child), None) = (shapes.next(), shapes.next()) else {
-            return None;
-        };
+        let document = self.document;
+        let mut shape = None;
+        for child in document.children(node) {
+            self.visit(child)?;
+            if matches!(document.name(child), "title" | "desc") {
+                continue;
+            }
+            if shape.replace(child).is_some() {
+                return None;
+            }
+        }
+        let child = shape?;
         let mut style = Style::default();
         let own = self.style(node, &mut style)?;
         let inner = self.style(child, &mut style)?;
@@ -618,7 +711,7 @@ impl<'a> Painter<'a> {
 
     /// Màu tô, đã nhân `alpha`. `Some(None)`: không tô gì; `None`: không vẽ được.
     fn shader(
-        &self,
+        &mut self,
         paint: Paint<'a>,
         alpha: f32,
         current: Rgba,
@@ -635,14 +728,18 @@ impl<'a> Painter<'a> {
     }
 
     fn gradient(
-        &self,
+        &mut self,
         id: &str,
         alpha: f32,
         shape: &[Command],
         transform: &Transform,
     ) -> Option<Option<Shader>> {
-        let first = self.document.by_id(id)?;
-        let radial = match self.document.name(first) {
+        let document = self.document;
+        // `id` được thừa kế nên không nằm trong phần đã trả của hình đang tô.
+        self.spend(id.len())?;
+        let first = document.by_id(id)?;
+        self.visit(first)?;
+        let radial = match document.name(first) {
             "linearGradient" => false,
             "radialGradient" => true,
             _ => return None,
@@ -651,21 +748,20 @@ impl<'a> Painter<'a> {
         let mut chain = vec![first];
         while let Some(next) = self.link(*chain.last()?) {
             let next = next?;
-            let known = matches!(
-                self.document.name(next),
-                "linearGradient" | "radialGradient"
-            );
+            let known = matches!(document.name(next), "linearGradient" | "radialGradient");
             if !known || chain.len() > MAX_LINKS {
                 return None;
             }
+            self.visit(next)?;
             chain.push(next);
         }
-        let attribute = |name| chain.iter().find_map(|g| self.document.attribute(*g, name));
+        let attribute = |name| chain.iter().find_map(|g| document.attribute(*g, name));
 
         let mut stops = Vec::new();
         for gradient in &chain {
-            for child in self.document.children(*gradient) {
-                if self.document.name(child) == "stop" {
+            for child in document.children(*gradient) {
+                self.visit(child)?;
+                if document.name(child) == "stop" {
                     let (offset, [r, g, b, a]) = self.stop(child)?;
                     let after = stops
                         .last()

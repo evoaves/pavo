@@ -7,10 +7,11 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use super::context::Gpu;
 use super::format_tests::software_device;
 use super::unpremultiply::{FORMAT, surface_stand_in};
-use crate::display_list::{DisplayList, ViewportPrimitive};
+use crate::display_list::layer::LayerPrimitive;
+use crate::display_list::{DisplayList, RectPrimitive, ViewportPrimitive};
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::memory::MemoryLedger;
-use crate::resource::GpuHealth;
+use crate::resource::{GpuHealth, ResourceBudget};
 use crate::time::Instant;
 
 const SIZE: (u32, u32) = (64, 48);
@@ -56,11 +57,67 @@ impl PoolWindow {
                 DisplayList::new(),
             ));
         }
+        self.submit(&list, now);
+    }
+
+    /// Danh sách một lớp cần target (hai hình chồng nhau).
+    pub(crate) fn layer_list() -> DisplayList {
+        let mut content = DisplayList::new();
+        for x in [4.0, 12.0] {
+            let shape = Rect::new(Point::new(x, 4.0), Size::new(16.0, 16.0));
+            content.push_rect(RectPrimitive::new(shape, Color::WHITE));
+        }
+        let layer = LayerPrimitive::new(content).expect("độ sâu lớp");
+        let mut list = DisplayList::new();
+        list.push_layer(layer.with_opacity(0.5));
+        list
+    }
+
+    /// Một khung có submit lúc `now` với [`Self::layer_list`].
+    pub(crate) fn layer_frame(&mut self, now: Instant) {
+        self.submit(&Self::layer_list(), now);
+    }
+
+    /// Một lần thử khung hỏng trước khi vẽ (bề mặt mất, khung bị từ chối): không gửi gì.
+    pub(crate) fn fail_frame(&mut self, now: Instant) {
+        self.gpu.open_layer_retry(&|| now);
+        self.gpu.close_layer_retry(&|| now);
+    }
+
+    /// Số lớp thiếu chất lượng của khung gần nhất.
+    pub(crate) fn short_layers(&self) -> usize {
+        self.gpu.layer_retry.short()
+    }
+
+    /// `(thứ tự của lớp, số nấc bị từ chối)` của các lớp thiếu chất lượng ở khung gần nhất.
+    pub(crate) fn rungs(&self) -> Vec<(u32, u32)> {
+        self.gpu.layer_retry.rungs()
+    }
+
+    pub(crate) fn set_budget(&mut self, budget: ResourceBudget) {
+        self.gpu.acct.budget = budget;
+    }
+
+    /// Trần GPU chỉ còn `spare` byte cho target và instance của một khung.
+    pub(crate) fn set_spare(&mut self, spare: u64) {
+        let held = self.gpu.held_outside_pool();
+        self.set_budget(ResourceBudget::new(held + spare, u64::MAX));
+    }
+
+    /// Một khung vẽ `list` và gửi lúc `now`.
+    pub(crate) fn submit(&mut self, list: &DisplayList, now: Instant) {
+        self.submit_between(list, now, now);
+    }
+
+    /// Một khung bắt đầu lúc `opened` và gửi lúc `now`.
+    pub(crate) fn submit_between(&mut self, list: &DisplayList, opened: Instant, now: Instant) {
+        self.gpu.open_layer_retry(&|| opened);
         self.gpu.open_texture_attempt();
         let target = surface_stand_in(&self.gpu.core.device, SIZE);
         let view = target.create_view(&wgpu::TextureViewDescriptor::default());
-        self.gpu.draw(&view, Color::BLACK, &list, None, 1.0, SIZE);
+        self.gpu.draw(&view, Color::BLACK, list, None, 1.0, SIZE);
         self.gpu.submit_frame(&|| now);
+        self.gpu.close_layer_retry(&|| now);
     }
 
     /// Điểm kiểm ngoài khung lúc `now`: texture rảnh quá tuổi bị thả.

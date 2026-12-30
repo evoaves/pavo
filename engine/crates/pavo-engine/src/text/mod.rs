@@ -331,6 +331,8 @@ mod colr_tests;
 #[cfg(test)]
 mod generation_tests;
 #[cfg(test)]
+mod sharpness_probe;
+#[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod weight_tests;

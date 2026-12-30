@@ -470,7 +470,7 @@ Toàn bộ ADR này được chấp nhận, kể cả quyết định giấy ph�
 
 ### 9.2 Khác biệt giữa cài đặt và quyết định
 
-- QĐ-10, QĐ-11 đã cài, nhãn Experimental. Khác với mô tả ở mục 3 và 4: (1) có thêm độ đậm và kiểu nghiêng theo span; (2) `family()`/`wrapped()` CHƯA `#[deprecated]` (bước 2 ở pavo-ui chưa xác nhận); (3) không truyền thẳng độ đậm đã xin xuống cosmic-text mà tìm face gần nhất trong họ trước, vì cosmic-text 0.19 bỏ qua cả họ khi không face nào có đúng độ đậm đó; (4) `NORMAL`/`Normal` nghĩa là giữ face mà `FontFamily` đã chọn; (5) chưa có golden GPU riêng cho đậm/nghiêng, thay bằng test pixel ở `tests/text_spans_render.rs`.
+- QĐ-10, QĐ-11 đã cài, nhãn Experimental. Khác với mô tả ở mục 3 và 4: (1) có thêm độ đậm và kiểu nghiêng theo span; (2) `family()`/`wrapped()` chỉ `#[deprecated]` từ 2026-12-29, sau khi pavo-ui đã chuyển hết; (3) không truyền thẳng độ đậm đã xin xuống cosmic-text mà tìm face gần nhất trong họ trước, vì cosmic-text 0.19 bỏ qua cả họ khi không face nào có đúng độ đậm đó; (4) `NORMAL`/`Normal` nghĩa là giữ face mà `FontFamily` đã chọn; (5) chưa có golden GPU riêng cho đậm/nghiêng, thay bằng test pixel ở `tests/text_spans_render.rs`.
 - Q9 đã cài: `GlyphReport` và `TextStats` là `#[non_exhaustive]`. Hàm dựng là `Default` có sẵn, không thêm `new`. Mục 1.3 và QĐ-10 mô tả trạng thái trước đó. Chưa thêm bộ đếm "weight bị thay".
 
 ## 10. Canh lề và hướng đoạn

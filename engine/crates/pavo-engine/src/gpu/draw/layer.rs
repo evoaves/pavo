@@ -48,13 +48,14 @@
 //! không phải tấm nền trong nội dung viewport, bị bỏ và đếm ở [`LayerCounters::nested_skipped`]. Lá nào trong nội dung lớp
 //! được vẽ do một định nghĩa quyết (`layer_bounds::DRAW_NESTING`), dùng chung cho đường vẽ và lượt biên: nội dung lồng
 //! bị bỏ không góp biên, nên không làm `V` (và lần kiểm ngân sách trước dựng) lớn ra. Lớp có hình cần target ghép
-//! không mặt nạ (nội dung đã cắt theo hộp hình `S`); mặt nạ SDF chưa có. Phép kiểm ngân sách dùng `Item::Viewport` của
+//! không mặt nạ (nội dung đã cắt theo hộp hình `S`); mặt nạ SDF chưa có. Phép kiểm ngân sách dùng `Item::Layer` của
 //! phép nhận chỗ; `B_eff` (bước 0) hiện là vô hạn.
 
-use crate::damage::{PixelBox, union_opt};
+use crate::damage::{LayerQuality, PixelBox, union_opt};
 use crate::display_list::layer::{LayerPrimitive, LayerShape};
 use crate::display_list::{Primitive, RectPrimitive};
 use crate::geometry::Color;
+use crate::gpu::admit::Item;
 use crate::gpu::backdrop_plan::{Admission, BackdropRank};
 use crate::gpu::batch::BatchKind;
 use crate::gpu::clip::rounded::ClipRecords;
@@ -74,6 +75,7 @@ use crate::gpu::layer_decide::{
     ContentBounds, Ink, LayerFacts, LayerShapeBox, OpacityClass, Row, Step, contains, decide,
 };
 use crate::gpu::plan::NodeKind;
+use crate::gpu::retry::FLAT;
 use crate::gpu::targets::book::{PoolSlot, TargetDesc, TargetKind};
 use crate::resource::{BYTES_PER_QUAD, Demand};
 
@@ -106,8 +108,7 @@ pub(crate) enum Denial {
     TooLarge,
 }
 
-/// Bộ đếm lớp của MỘT lần vẽ (đặt lại ở đầu mỗi lần vẽ, như `FrameWork::shadows`), trừ
-/// `budget_fallbacks` cộng dồn. Ba bộ đếm đầu ra `FrameStats` (`layers`, `layers_flattened`, `layers_culled`); phần còn
+/// Bộ đếm lớp của MỘT lần vẽ (đặt lại ở đầu mỗi lần vẽ, như `FrameWork::shadows`). Ba bộ đếm đầu ra `FrameStats` (`layers`, `layers_flattened`, `layers_culled`); phần còn
 /// lại `pub(crate)` cho test (Q-L5). Bất biến đếm (I-L9): `layers + flattened + culled + fallbacks` = số lớp được gặp
 /// trong phần vẽ (không gồm lớp bị bỏ vì lồng, `nested_skipped`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -128,15 +129,12 @@ pub(crate) struct LayerCounters {
     pub(crate) nested_skipped: u32,
     /// Lần kiểm kết luận thiếu: chỉ số `[lần kiểm][nguyên nhân]` theo thứ tự khai báo của [`Check`] và [`Denial`].
     pub(crate) denials: [[u32; 2]; 3],
-    /// Target lớp lấy lại từ ô rảnh của pool (không tạo mới).
+    /// Lớp có target mà không phải tạo texture: lấy ô rảnh của pool, hoặc dùng chung ô với nút trước.
     pub(crate) reused: u32,
     /// Pass hiệu ứng đã encode.
     pub(crate) effect_passes: u32,
     /// Nấc hạ bậc của thang H-B; `draw_frame` cộng vào `FrameWork::effects_degraded`.
     pub(crate) effects_degraded: u32,
-    /// Lớp lùi, hay lớp hạ hoặc bỏ bước hiệu ứng, vì ngân sách (không gồm `TooLarge`), cộng dồn qua mọi lần vẽ: góp
-    /// `Gpu::drop_mark`.
-    pub(crate) budget_fallbacks: u64,
     /// Hạng của các tấm nền đã gặp trong lần vẽ (ADR 0019 QĐ-8).
     pub(crate) backdrop_rank: BackdropRank,
     /// Tấm nền mờ thật. Hiện luôn 0.
@@ -146,12 +144,9 @@ pub(crate) struct LayerCounters {
 }
 
 impl LayerCounters {
-    /// Đầu một lần vẽ: mọi bộ đếm của lần vẽ về 0, giữ phần cộng dồn.
+    /// Đầu một lần vẽ: mọi bộ đếm về 0.
     pub(crate) fn begin_draw(&mut self) {
-        *self = Self {
-            budget_fallbacks: self.budget_fallbacks,
-            ..Self::default()
-        };
+        *self = Self::default();
     }
 
     /// Trước một lần phát lại nội dung lớp (bảng phân loại ở `gpu/context/replay.rs`): bộ đếm của nội
@@ -163,7 +158,7 @@ impl LayerCounters {
             nested_skipped,
             // Giữ: quyết định của chính lớp đang phát lại (`rebuilds` cộng TRƯỚC lần dựng lại; lùi và lần kiểm thiếu cộng
             // sau lần phát lại), và lớp con đã dựng trọn ở lần dựng đầu (giữ, không dựng lại, không đếm lại;
-            // không đếm lại). `budget_fallbacks` cộng dồn qua mọi lần vẽ.
+            // không đếm lại).
             layers: _,
             flattened: _,
             culled: _,
@@ -175,7 +170,6 @@ impl LayerCounters {
             // Đếm sau lần phát lại: lúc chọn kế hoạch hiệu ứng và lúc encode.
             effect_passes: _,
             effects_degraded: _,
-            budget_fallbacks: _,
             // Tấm nền được xếp hạng một lần, trước lần dựng đầu.
             backdrop_rank: _,
             backdrops: _,
@@ -406,7 +400,45 @@ impl Gpu {
         };
         log.out = out;
         log.finish();
-        self.record_leaf(build, || out);
+        // Biên của lá sống lâu hơn khung này (nhánh dùng lại giữ nó), còn lớp lùi có thể có lại target, rộng hơn mực vừa
+        // vẽ: ghi cả phần mà target đó phủ được.
+        let reach = match self.layer_retry.take_quality() {
+            LayerQuality::Flat => {
+                self.note_layer_quality(out, LayerQuality::Flat);
+                let g = facts.geometry();
+                // Mực của chữ có thể tràn khỏi ước lượng: có chữ thì lấy cả vùng thấy được.
+                let content = if facts.bounds.has_text { g.skd } else { g.v };
+                content.map(|b| effects.as_ref().map_or(b, |fx| fx.target(b)))
+            }
+            quality => {
+                if matches!(step, Step::Build { .. }) {
+                    self.note_layer_quality(out, quality);
+                }
+                None
+            }
+        };
+        self.record_leaf(build, || union_opt(out, reach));
+    }
+
+    /// Báo chất lượng của một lớp phủ `area` cho damage (`None`: lớp không vẽ gì).
+    fn note_layer_quality(&mut self, area: Option<PixelBox>, quality: LayerQuality) {
+        if let Some(area) = area.filter(|_| self.attempt_level.counts()) {
+            self.damage.layer(area, quality);
+        }
+    }
+
+    /// Byte mà khung cần tới đây để `build` nhận thêm `demand`, không kể `R`, phần giữ ngoài pool và texture rảnh (phép nhận chỗ
+    /// thả chúng trước khi từ chối): lịch thử lại so nó với `Room::headroom`.
+    fn layer_cost(&self, build: &LayerBuild<'_>, demand: Demand) -> u64 {
+        let idle = self.targets.book().idle_reclaimable(&self.frame_pins);
+        [
+            self.targets.bytes_transient().saturating_sub(idle),
+            self.acct.pending_instance,
+            build.used(),
+            demand.instance,
+        ]
+        .into_iter()
+        .fold(demand.gpu, u64::saturating_add)
     }
 
     /// Tấm nền trong nội dung viewport: nền đặc rồi nội dung, thẳng vào `build` với hệ số `o` ở từng lá (ADR 0019 QĐ-5, QĐ-8 hàng
@@ -733,6 +765,7 @@ impl Gpu {
             children: inner,
             effects: node_effects,
             scene: None,
+            at: Some((rect.x0 - build.origin.0, rect.y0 - build.origin.1)),
         });
         // Ghép: quad = `T_L` trừ gốc của cha, uv cả texture, tint `(1, 1, 1, o · a)`.
         let quad = [
@@ -775,23 +808,14 @@ impl Gpu {
         }
     }
 
-    /// Cấp và pin target nội dung cỡ `size` của một lớp.
+    /// Giữ chỗ và pin target nội dung cỡ `size` của một lớp.
     fn layer_slot(&mut self, size: (u32, u32)) -> Result<PoolSlot, Denial> {
         let desc = TargetDesc::viewport(size, self.targets.output());
-        let created = self.targets.created();
-        let slot = self
+        let claimed = self
             .targets
-            .acquire(
-                &self.core.device,
-                desc,
-                TargetKind::Layer,
-                &mut self.frame_pins,
-            )
+            .claim(desc, TargetKind::Layer, &mut self.frame_pins)
             .map_err(|_| Denial::TooLarge)?;
-        if self.targets.created() == created {
-            self.layer_counts.reused += 1;
-        }
-        Ok(slot)
+        Ok(claimed.slot)
     }
 
     /// Chọn kế hoạch hiệu ứng bằng thang H-B rồi cấp target nội dung `C` và target trung gian. Mọi bước bị
@@ -805,6 +829,11 @@ impl Gpu {
         fx: &LayerEffects,
         check: Check,
     ) -> Result<(PoolSlot, Option<NodeEffects>), Denial> {
+        let demand = Demand {
+            gpu: TargetDesc::viewport(size, self.targets.output()).bytes(),
+            instance: BYTES_PER_QUAD as u64,
+        };
+        self.layer_retry.want(self.layer_cost(build, demand));
         #[cfg(test)]
         if let Some(cause) = hooks::denied(check, layer) {
             return Err(cause);
@@ -817,12 +846,29 @@ impl Gpu {
             uniform_stride: uniform_stride(device.min_uniform_buffer_offset_alignment),
             format,
         };
+        // Lần xin đầu là mọi bước ở bậc đầu.
+        let mut full = true;
+        let content = demand.gpu;
+        let mut refused = 0;
         let outcome = plan_effects(rect, &fx.chain.steps, limits, |demand| {
             let demand = Demand {
                 gpu: demand.gpu,
                 instance: demand.instance + BYTES_PER_QUAD as u64,
             };
-            self.target_room(build, demand)
+            if std::mem::take(&mut full) {
+                self.layer_retry.want(self.layer_cost(build, demand));
+            }
+            // Lớp đang bị giữ mức thấp thì không hỏi các nấc cao hơn. Nấc cuối (chỉ target nội dung) chỉ bị chặn khi lớp bị
+            // giữ ở mức lùi: chuỗi hiệu ứng vừa đổi có thể có thang ngắn hơn số nấc đã ghi.
+            let rung = if demand.gpu > content {
+                refused
+            } else {
+                FLAT - 1
+            };
+            let fits =
+                !self.layer_retry.holds(rung) && self.target_room(build, Item::Layer, demand);
+            refused += u32::from(!fits);
+            fits
         });
         let plan = match outcome {
             EffectOutcome::Plan(plan) => plan,
@@ -835,20 +881,16 @@ impl Gpu {
         let steps = fx.chain.steps[..plan.divisors.len()].to_vec();
         let targets = effect_targets(&steps, &plan.divisors, size, format).try_map(|desc| {
             self.targets
-                .acquire(
-                    &self.core.device,
-                    desc,
-                    TargetKind::EffectTransient,
-                    &mut self.frame_pins,
-                )
-                .map(|slot| (desc, slot))
+                .claim(desc, TargetKind::EffectTransient, &mut self.frame_pins)
+                .map(|claimed| (desc, claimed.slot))
                 .map_err(|_| Denial::TooLarge)
         })?;
         self.acct.pending_instance += plan.demand.instance;
         self.acct.diagnostics.effects_skipped += u64::from(plan.skipped);
         self.layer_counts.effects_degraded += plan.degraded;
         if plan.level > 0 || plan.skipped > 0 {
-            self.layer_counts.budget_fallbacks += 1;
+            let quality = LayerQuality::Effects(plan.divisors.clone());
+            self.layer_retry.note(quality, refused, false);
         }
         let effects = (!steps.is_empty()).then_some(NodeEffects {
             steps,
@@ -881,9 +923,8 @@ impl Gpu {
         let counts = &mut self.layer_counts;
         counts.fallbacks += 1;
         counts.denials[check as usize][cause as usize] += 1;
-        if cause != Denial::TooLarge {
-            counts.budget_fallbacks += 1;
-        }
+        self.layer_retry
+            .note(LayerQuality::Flat, FLAT, cause == Denial::TooLarge);
         // Lớp và mọi bước hiệu ứng của nó.
         let steps = effects.map_or(0, |fx| fx.chain.steps.len());
         self.acct.diagnostics.effects_skipped += 1 + steps as u64;
@@ -978,25 +1019,29 @@ impl Gpu {
         rect: PixelBox,
         check: Check,
     ) -> Result<(), Denial> {
+        let size = (
+            u32::try_from(rect.x1 - rect.x0).unwrap_or(u32::MAX),
+            u32::try_from(rect.y1 - rect.y0).unwrap_or(u32::MAX),
+        );
+        let demand = Demand {
+            gpu: TargetDesc::viewport(size, self.targets.output()).bytes(),
+            instance: BYTES_PER_QUAD as u64,
+        };
+        self.layer_retry.want(self.layer_cost(build, demand));
         #[cfg(test)]
         if let Some(cause) = hooks::denied(check, layer) {
             return Err(cause);
         }
         let _ = (layer, check);
         let max = self.core.device.limits().max_texture_dimension_2d;
-        let size = (
-            u32::try_from(rect.x1 - rect.x0).unwrap_or(u32::MAX),
-            u32::try_from(rect.y1 - rect.y0).unwrap_or(u32::MAX),
-        );
         if size.0 > max || size.1 > max {
             return Err(Denial::TooLarge);
         }
-        let desc = TargetDesc::viewport(size, self.targets.output());
-        let demand = Demand {
-            gpu: desc.bytes(),
-            instance: BYTES_PER_QUAD as u64,
-        };
-        if self.target_room(build, demand) {
+        // Ở đây chỉ hỏi target nội dung: lớp bị giữ ở một nấc hiệu ứng vẫn qua, thang ở `effect_slots` giữ nấc.
+        if self.layer_retry.holds(FLAT - 1) {
+            return Err(Denial::Demand);
+        }
+        if self.target_room(build, Item::Layer, demand) {
             Ok(())
         } else {
             Err(Denial::Demand)

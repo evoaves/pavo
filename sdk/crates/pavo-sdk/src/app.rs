@@ -12,7 +12,9 @@
 //! Work outside the view needs a [`UiCx`], which [`Ui::on_message`] and [`Ui::on_platform_event`] get.
 //! [`UiCx::set_timer_after`] sends one [`PlatformEvent::Timer`]. A thread wakes the application with the [`Proxy`] of
 //! [`UiCx::proxy`], which arrives as [`PlatformEvent::Woken`]. [`UiCx::request_clipboard_text`] is answered with
-//! [`PlatformEvent::ClipboardText`]. None of these events draws a frame: call [`UiCx::request_redraw`] when the state
+//! [`PlatformEvent::ClipboardText`]; [`UiCx::request_clipboard_files`] and [`UiCx::request_clipboard_image`], both
+//! experimental, with [`PlatformEvent::ClipboardFiles`] and [`PlatformEvent::ClipboardImage`]. With the Cargo feature
+//! `file-dialog`, `UiCx::open_file_dialog` is answered with `PlatformEvent::FileDialogClosed`. None of these events draws a frame: call [`UiCx::request_redraw`] when the state
 //! changed. The example `todo` does all of it.
 //!
 //! An application that draws its own title bar opens its window with [`Application::frame`], and moves, minimizes or
@@ -90,10 +92,81 @@ pub use pavo_ui::engine::scheduler::TimerId;
 #[doc(inline)]
 pub use pavo_ui::engine::scheduler::Proxy;
 
-// What `UiCx::set_clipboard_text` returns and `PlatformEvent::ClipboardText` holds: an application tells "there is no text"
-// from "not allowed" by it. Defined by the engine, reached through pavo-ui.
+// What `UiCx::set_clipboard_text` returns and the answers of the clipboard hold (text, files, image): an application tells
+// "there is no text" from "not allowed" by it. Defined by the engine, reached through pavo-ui.
 #[doc(inline)]
 pub use pavo_ui::engine::clipboard::ClipboardError;
+
+/// **Experimental.** A dialog of the system to choose files or a folder: what [`UiCx::open_file_dialog`] takes. Needs the
+/// Cargo feature `file-dialog`.
+///
+/// ```
+/// use std::path::PathBuf;
+///
+/// use pavo::app::{EventFlow, FileDialog, FileDialogError, PlatformEvent, UiCx, WidgetId};
+/// use pavo::prelude::*;
+/// use pavo::testing::Harness;
+///
+/// #[derive(Clone)]
+/// struct Open;
+///
+/// #[derive(Default)]
+/// struct Editor {
+///     file: Option<PathBuf>,
+///     status: String,
+/// }
+///
+/// fn choose_text() -> FileDialog {
+///     FileDialog::open_file().with_filter("Text", &["txt", "md"])
+/// }
+///
+/// impl Ui for Editor {
+///     type Msg = Open;
+///
+///     fn update(&mut self, _: Open) {} // handled in `on_message`
+///
+///     fn on_message(&mut self, _: Open, cx: &mut UiCx<'_>) {
+///         if !cx.open_file_dialog(choose_text()) {
+///             self.status = "No dialog can open now".to_owned();
+///         }
+///     }
+///
+///     fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+///         let PlatformEvent::FileDialogClosed(answer) = event else {
+///             return EventFlow::Continue;
+///         };
+///         match answer {
+///             Ok(paths) => self.file = paths.first().cloned(),
+///             Err(FileDialogError::Cancelled) => {}
+///             Err(error) => self.status = format!("Cannot choose a file: {error}"),
+///         }
+///         cx.request_redraw();
+///         EventFlow::Handled
+///     }
+///
+///     fn view(&self) -> Element<Open> {
+///         column([label(&self.status), button("Open", Open).with_key("open")])
+///     }
+/// }
+///
+/// // In a test no dialog opens. Look at the one that was asked for, and answer it:
+/// let mut ui = Harness::new(Editor::default(), Size::new(320.0, 200.0));
+/// ui.click(&WidgetId::from_keys(["open"]));
+/// assert_eq!(ui.host().file_dialog(), Some(&choose_text()));
+/// ui.send(PlatformEvent::FileDialogClosed(Ok(vec!["notes.txt".into()])));
+/// assert_eq!(ui.app().file, Some("notes.txt".into()));
+/// ```
+// An application cannot open a dialog without the name. Defined by the engine, reached through pavo-ui.
+#[cfg(feature = "file-dialog")]
+#[doc(inline)]
+pub use pavo_ui::engine::file_dialog::FileDialog;
+/// **Experimental.** Why a file dialog gave no path: what [`PlatformEvent::FileDialogClosed`] holds. It is
+/// `non_exhaustive`, so a `match` needs an arm for other reasons. Needs the Cargo feature `file-dialog`.
+// An application tells "the user cancelled" from "the dialog did not open" by it. Defined by the engine, reached through
+// pavo-ui.
+#[cfg(feature = "file-dialog")]
+#[doc(inline)]
+pub use pavo_ui::engine::file_dialog::FileDialogError;
 
 // A table of shortcuts for an `on_key` that does more than `Application::shortcut`; and what is wrong with a chord, in
 // `Error::Shortcut`.
@@ -122,6 +195,13 @@ pub use pavo_ui::engine::platform::WindowFrame;
 // Defined by the engine, reached through pavo-ui.
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::msaa::Msaa;
+
+/// **Experimental.** The material that Windows 11 draws behind a window: what [`Application::material`] and
+/// [`WindowConfig::with_material`] take, and [`UiCx::window_material`] returns. It is `non_exhaustive`, so a `match` needs an
+/// arm for other materials.
+// Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::platform::WindowMaterial;
 
 /// **Experimental.** The light or dark mode of the system: what [`UiCx::system_theme`] returns and
 /// [`PlatformEvent::SystemThemeChanged`] holds. It is `non_exhaustive`, so a `match` needs an arm for other modes. Not to
@@ -155,8 +235,8 @@ pub use pavo_ui::engine::graphics::image::DecodedImage;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::texture::TextureHandle;
 
-// A `DecodedImage` from the bytes of a PNG file, and the limits that this takes. Without them an application would need a
-// decoder of its own for its first picture. Defined by the engine, reached through pavo-ui.
+// A `DecodedImage` from the bytes of a PNG file, and the limits that this and `UiCx::request_clipboard_image` take. Without
+// them an application would need a decoder of its own for its first picture. Defined by the engine, reached through pavo-ui.
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::image::DecodeLimits;
 #[doc(inline)]

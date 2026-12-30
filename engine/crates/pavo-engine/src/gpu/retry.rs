@@ -10,7 +10,7 @@
 //! [`RetrySchedule::wake`] trả một hạn đã qua. Đề xuất: P1 và `wake` cùng lấy hạn không sớm hơn `last + T_MIN`; phải đổi
 //! bảng R-L trước.
 //!
-//! Chưa nối vào khung; chỉ test dùng.
+//! Bộ vẽ dùng lịch theo từng phần tử ([`book`], nối ở [`frame`]); [`RetrySchedule`] chưa nối, chỉ test dùng.
 
 #![cfg_attr(not(test), allow(dead_code))]
 
@@ -18,7 +18,10 @@ use std::time::Duration;
 
 use crate::time::Instant;
 
+pub(crate) use frame::{FLAT, LayerRetry, Room};
+
 mod book;
+mod frame;
 #[cfg(test)]
 mod tests;
 

@@ -17,7 +17,9 @@ use crate::display_list::{
     DisplayList, PathPrimitive, Primitive, RectPrimitive, SegmentKey, SegmentPrimitive,
 };
 use crate::geometry::{Point, Rect};
-use crate::gpu::{FRAME_TESSELLATION_UNITS, MAX_CHAIN_RESTARTS, effective_tolerance};
+use crate::gpu::{
+    FRAME_TESSELLATION_UNITS, MAPPED_BYTES, MAX_CHAIN_RESTARTS, PATH_CPU_BYTES, effective_tolerance,
+};
 use crate::graphics::golden_cpu;
 use crate::graphics::gradient::{GradientStop, LinearGradient, Spread};
 use crate::graphics::path::{
@@ -509,6 +511,44 @@ fn two_paths_share_one_draw_and_keep_colours() {
     assert_eq!(image.pixel(20, 8), [0, 0, 255, 255]);
     let c = reference(&list, 1.0, Target::new(48, 16)).compare(&pixels(&image));
     assert_exact("hai path", &c);
+}
+
+/// Khung trúng cache ghi lưới lớn thẳng vào buffer GPU, mỗi byte đúng một lần: lớp không giữ bản sao của chúng ở CPU, và số
+/// byte tải lên không đổi (`12 × đỉnh + 4 × chỉ số + 32` mỗi path).
+#[test]
+fn a_cache_hit_frame_writes_meshes_straight_into_the_gpu_buffers() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let Some(mut r) = renderer() else { return };
+    let paths: Vec<Path> = (0..8)
+        .map(|k| regular(500, 32.0, 32.0, 10.0 + k as f32))
+        .collect();
+    let mut list = DisplayList::new();
+    let mut want = 0;
+    for path in &paths {
+        let fill = PathStyle::Fill(FillRule::NonZero);
+        let mesh = mesh_of(path, fill, 1.0);
+        want += 12 * mesh.positions.len() as u64 + 4 * mesh.indices.len() as u64 + 32;
+        list.push_path(primitive(path, fill, faint()));
+    }
+    let draw = |r: &mut OffscreenRenderer| {
+        let before = (MAPPED_BYTES.get(), PATH_CPU_BYTES.get());
+        let image = r
+            .render(&list, Size::new(64.0, 64.0), 1.0, BACKGROUND, None)
+            .expect("render");
+        let work = r.last_frame_stats();
+        assert_eq!(work.instance_bytes, want);
+        assert_eq!(MAPPED_BYTES.get() - before.0, want, "byte ghi vào buffer");
+        (image.rgba, PATH_CPU_BYTES.get() - before.1)
+    };
+    let (first, _) = draw(&mut r);
+    let (second, held) = draw(&mut r);
+    assert!(first == second, "ảnh khung trúng cache khác khung đầu");
+    // Mỗi path chỉ cần một mục cỡ cố định (dung lượng `Vec` lớn dần theo bội hai), không phụ thuộc số đỉnh.
+    let limit = 2 * 128 * paths.len() as u64;
+    assert!(
+        held <= limit,
+        "lớp giữ {held} byte lưới ở CPU, trần {limit} (lưới: {want})"
+    );
 }
 
 /// Nét gập: nét rộng 10 px quanh đa giác đều bán kính 3 px, cạnh ngắn hơn nửa độ rộng,

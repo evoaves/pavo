@@ -226,6 +226,17 @@ pub(crate) fn miss_path(lines: usize) -> Result<PathPrimitive, String> {
     ))
 }
 
+/// 10.000 đa giác 8 đỉnh, r = 3 dp: phí cố định của mỗi path khi lưới đã có trong cache.
+pub(crate) fn small_paths() -> Result<DisplayList, String> {
+    let mut list = DisplayList::new();
+    for k in 0..10_000 {
+        let (x, y) = ((k % 125) as f32 * 10.0 + 8.0, (k / 125) as f32 * 8.0 + 8.0);
+        let path = convex_polygon(8, x, y, 3.0)?;
+        list.push_path(PathPrimitive::fill(path, FillRule::NonZero, colour(k)));
+    }
+    Ok(list)
+}
+
 /// Kịch bản nhiều path trượt cache cùng khung (I-P9, I-P11, R-10): `(tên, scale, số path)`.
 /// - `B1`: 100 vùng tô biểu đồ × 1.000 đoạn (mỗi ô một vùng), scale 1;
 /// - `B2`: 100 nét biểu đồ Miter/Butt × 1.000 đoạn, scale 1;

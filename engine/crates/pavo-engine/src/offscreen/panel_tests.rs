@@ -4,10 +4,12 @@
 use std::time::Duration;
 
 use super::*;
+use crate::display_list::layer::LayerPrimitive;
 use crate::display_list::{RectPrimitive, TextPrimitive, ViewportPrimitive};
 use crate::geometry::{Point, Rect};
 use crate::gpu::damage_tests::FONT;
 use crate::gpu::{panel, plain_layer};
+use crate::graphics::effect::{Blur, Effect};
 use crate::graphics::scene3d::tests::cube;
 use crate::offscreen::scene3d_tests::{scene3d, small_scene};
 use crate::profile::{DirectReason, RenderPath};
@@ -247,4 +249,56 @@ fn a_full_atlas_without_a_panel_leaves_the_rebuild_to_the_next_panel() {
     assert_eq!(rig.created(), 1);
     assert!(got.rgba == want.rgba);
     assert_eq!(rig.scene_bytes(), 0);
+}
+
+/// Khung có tấm nền và một lớp không vừa kể cả khi bỏ `R`: bỏ `R` không cứu được lớp đó, nên khung chỉ dựng một lần và tấm nền
+/// giữ `R` của nó.
+#[test]
+fn a_layer_that_never_fits_does_not_cost_a_panel_its_scene() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let list = |has_panel| {
+        let mut content = DisplayList::new();
+        for (at, color) in [
+            (rect(-30.0, -30.0, 124.0, 92.0), Color::rgb(0.8, 0.2, 0.1)),
+            (rect(10.0, 5.0, 30.0, 20.0), Color::rgb(0.1, 0.4, 0.9)),
+        ] {
+            content.push_rect(RectPrimitive::new(at, color));
+        }
+        // Target của lớp mờ lớn hơn cửa sổ.
+        let blurred = LayerPrimitive::new(content)
+            .and_then(|layer| {
+                layer
+                    .with_opacity(0.5)
+                    .with_effects([Effect::from(Blur::new(8.0))])
+            })
+            .expect("lớp hợp lệ");
+        let mut list = DisplayList::new();
+        list.push_layer(blurred);
+        let at = rect(20.0, 8.0, 30.0, 20.0);
+        list.push_layer(if has_panel {
+            panel(at, 1.0)
+        } else {
+            plain_layer(at, 1.0)
+        });
+        list
+    };
+    let (Some(mut rig), Some(mut plain)) = (Rig::new(), Rig::new()) else {
+        return;
+    };
+    for rig in [&mut rig, &mut plain] {
+        rig.show(0.0, &DisplayList::new(), None);
+        let held = rig.r.resource_stats().gpu_bytes_held;
+        // Đủ cho `R` và mọi hình, không đủ cho target của lớp mờ dù không có `R`.
+        let room = held + 2 * SCENE + SCENE * 3 / 2;
+        rig.r.gpu.acct.budget = ResourceBudget::new(room, 1 << 30);
+    }
+    for at in [1.0, 1.1, 1.6, 2.5] {
+        let (want, _) = plain.show(at, &list(false), None);
+        let (got, work) = rig.show(at, &list(true), None);
+        assert_eq!(rig.r.gpu.layer_retry.short(), 1, "{at}: tiền đề");
+        assert_eq!(rig.r.gpu.attempt_draws.len(), 1, "{at}: số lần dựng");
+        assert_eq!(work.direct_reason, None, "{at}");
+        assert_eq!((rig.created(), rig.scene_bytes()), (1, SCENE), "{at}");
+        assert!(got.rgba == want.rgba, "{at}");
+    }
 }

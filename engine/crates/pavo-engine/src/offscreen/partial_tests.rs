@@ -9,6 +9,7 @@
 use super::path_tests::polygon;
 use super::scene3d_tests::{scene3d, small_scene};
 use super::*;
+use crate::damage::PixelBox;
 use crate::damage::model::{Rng, Scene};
 use crate::display_list::layer::{LayerPrimitive, LayerShape};
 use crate::display_list::{
@@ -503,6 +504,7 @@ fn every_partial_mutation_is_caught() {
         PartialMutation::IgnoreClip,
         PartialMutation::ViewportsInSequence,
         PartialMutation::KeepOldViewports,
+        PartialMutation::LayerLosesColumns,
     ] {
         PARTIAL_MUTATION.with(|c| c.set(mutation));
         let result = first_failure();
@@ -825,10 +827,63 @@ fn a_partial_frame_leaves_the_layers_outside_the_damage_alone() {
     }
 }
 
-/// Lớp ngoài vùng hỏng lùi vì ngân sách ở khung 2 và hết lùi ở khung 3: ảnh của nó đổi mà danh sách thì không, nên cả hai khung
-/// phải vẽ đủ.
+/// Lớp lớn mà vùng hỏng chỉ chạm một góc: khung P chỉ vẽ lại phần nội dung lớp nằm trong vùng hỏng (số lệnh, instance, pixel
+/// tất định), ảnh vẫn bằng từng byte ảnh vẽ thẳng.
 #[test]
-fn a_layer_fallback_outside_the_damage_redraws_everything() {
+fn a_partial_frame_draws_only_the_damaged_part_of_a_layer() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let (Some(mut on), Some(mut off)) = (
+        Twin::new(true, Msaa::Off, FONT),
+        Twin::new(false, Msaa::Off, FONT),
+    ) else {
+        return;
+    };
+    on.r.gpu.draw_cost = Some(Default::default());
+    // Lớp 240 × 180 px: nền và 12 × 9 ô xen màu; dấu 9 × 9 px nằm trên lớp, trong segment riêng.
+    let scene = |shade: f32| {
+        let mut content = DisplayList::new();
+        content.push_rect(RectPrimitive::new(
+            rect(10.0, 10.0, 240.0, 180.0),
+            Color::rgb(0.1, 0.2, 0.6),
+        ));
+        for i in 0..108 {
+            let (x, y) = ((i % 12) as f32 * 20.0, (i / 12) as f32 * 20.0);
+            let color = Color::rgb(i as f32 / 108.0, 0.7, 0.3);
+            content.push_rect(RectPrimitive::new(
+                rect(12.0 + x, 12.0 + y, 15.0, 15.0),
+                color,
+            ));
+        }
+        let mut list = DisplayList::new();
+        list.push_layer(layer(content, 0.5));
+        let mark = RectPrimitive::new(rect(100.0, 100.0, 9.0, 9.0), Color::rgb(shade, 0.4, 0.2));
+        segments(vec![list, only(mark)])
+    };
+    for (i, shade) in [0.0, 0.5].into_iter().enumerate() {
+        let list = scene(shade);
+        let now = on.render(&list, 1.0, Color::BLACK).expect("render");
+        let want = off.render(&list, 1.0, Color::BLACK).expect("render");
+        assert_eq!(first_difference(&now, &want), None, "khung {i}");
+        assert_eq!(on.r.gpu.layer_counts.layers, 1, "khung {i}");
+    }
+    let stats = on.r.last_frame_stats();
+    assert_eq!(stats.render_path, Some(RenderPath::RetainedPartial));
+    let [whole, drawn] = on.r.gpu.draw_cost.expect("đã bật phép đếm");
+    let damage = stats.damage_px_merged;
+    eprintln!("MEASURED lớp trong khung P: damage {damage} px, vẽ hết {whole:?}, đã vẽ {drawn:?}");
+    assert!(whole.instances >= 109, "{whole:?}");
+    // Lớp chính: xoá, ghép, dấu; lớp: nền và các ô chạm vùng hỏng. Mỗi thứ phủ không quá vùng hỏng nới 1 px mỗi phía.
+    let side = (damage as f64).sqrt() as u64 + 3;
+    assert!(
+        drawn.pixels <= 5 * side * side,
+        "{drawn:?}, damage {damage} px"
+    );
+}
+
+/// Lớp ngoài vùng hỏng lùi vì ngân sách ở khung 2 và hết lùi ở khung 3: ảnh của nó đổi mà danh sách thì không, nên cả hai khung
+/// phải vẽ lại nó, và chỉ nó (cùng dấu vừa đổi).
+#[test]
+fn a_layer_fallback_outside_the_damage_redraws_that_layer() {
     use crate::gpu::{LayerCheck, LayerDenial, layer_hooks};
     let _watchdog = crate::gpu::test_watchdog();
     for check in [LayerCheck::Pre, LayerCheck::Final] {
@@ -840,7 +895,10 @@ fn a_layer_fallback_outside_the_damage_redraws_everything() {
         };
         let (full, partial) = (RenderPath::RetainedFull, RenderPath::RetainedPartial);
         let mut images = Vec::new();
-        for (i, path) in [full, partial, full, full, partial].into_iter().enumerate() {
+        for (i, path) in [full, partial, partial, partial, partial]
+            .into_iter()
+            .enumerate()
+        {
             let list = layers(&[20.0], (150.0, 150.0), i as f32 / 8.0);
             layer_hooks::set_deny((i == 2).then_some(layer_hooks::Deny {
                 check,
@@ -857,6 +915,12 @@ fn a_layer_fallback_outside_the_damage_redraws_everything() {
             let fallbacks = on.r.gpu.layer_counts.fallbacks;
             assert_eq!(fallbacks, u32::from(i == 2), "{check:?} khung {i}");
             assert_eq!(stats.effects_degraded, 0, "{check:?} khung {i}");
+            let on_layer = |b: &PixelBox| b.x0 < 100;
+            let touched = on.r.last_damage().rects.iter().any(on_layer);
+            let changed = i == 2 || i == 3;
+            if i > 0 {
+                assert_eq!(touched, changed, "{check:?} khung {i}");
+            }
             images.push(now);
         }
         // Tiền đề: phần chồng nhau của lớp thật sự khác khi lùi.
@@ -1097,4 +1161,112 @@ fn small_changes_draw_a_small_part_of_the_screen() {
             "{name}: {drawn:?} / {whole:?}"
         );
     }
+}
+
+/// Lớp lớn hơn vùng hỏng nhiều lần, toạ độ lẻ, chồng nhau: khung P (chỉ vẽ phần lớp trong vùng hỏng) bằng từng byte ảnh vẽ thẳng
+/// ở mọi scale, qua mọi loại nội dung, opacity, hình, clip bo góc, hiệu ứng, nhiều vùng hỏng rời nhau và cỡ ảnh đổi.
+#[test]
+fn partial_frames_with_large_layers_equal_direct_frames() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let (mut partial, mut trimmed) = (0, 0);
+    for seed in 0..8_u64 {
+        let msaa = if seed % 3 == 2 { Msaa::Auto } else { Msaa::Off };
+        let (Some(on), Some(off)) = (Twin::new(true, msaa, FONT), Twin::new(false, msaa, FONT))
+        else {
+            return;
+        };
+        let mut twins = [on, off];
+        twins[0].r.gpu.draw_cost = Some(Default::default());
+        let mut rng = Rng::new(0x1A7E + seed);
+        let scale = [1.0, 1.25, 1.5, 1.75][(seed % 4) as usize];
+        let clear = Color::new(0.2, 0.4, 0.3, [1.0, 0.3][(seed % 2) as usize]);
+        // Ba lớp, mỗi lớp nhiều phần tử của các loại vẽ được trong lớp.
+        let kinds = [0, 1, 2, 3, 4, 5, 7, 8, 9];
+        let layers: Vec<(Vec<Extra>, f32, usize)> = (0..3)
+            .map(|_| {
+                let parts = (0..14)
+                    .map(|_| {
+                        let kind = kinds[rng.below(kinds.len())];
+                        Extra::random(&mut rng, kind)
+                    })
+                    .collect();
+                (parts, rng.range(0.2, 0.9), rng.below(5))
+            })
+            .collect();
+        let mut marks: Vec<Extra> = (0..4).map(|_| Extra::random(&mut rng, 0)).collect();
+        let mut area = AREA;
+        for step in 0..12 {
+            let at = rng.below(marks.len());
+            match rng.below(8) {
+                _ if step == 0 => {}
+                0..=2 => marks[at].recolor(&mut rng),
+                3 | 4 => {
+                    marks[at].x += rng.range(-9.0, 9.0);
+                    marks[at].y += rng.range(-9.0, 9.0);
+                }
+                // Hai vùng hỏng.
+                5 | 6 => {
+                    marks[at].recolor(&mut rng);
+                    let other = (at + 1) % marks.len();
+                    marks[other].recolor(&mut rng);
+                }
+                _ => area = Size::new(rng.range(150.0, 260.0), rng.range(120.0, 200.0)),
+            }
+            let [now, want] = twins.each_mut().map(|t| {
+                let mut parts = Vec::new();
+                for (i, (extras, opacity, form)) in layers.iter().enumerate() {
+                    let mut content = DisplayList::new();
+                    let back = rect(3.3 + 40.0 * i as f32, 5.7 + 20.0 * i as f32, 170.4, 140.2);
+                    content.push_rect(RectPrimitive::new(back, Color::rgb(0.1, 0.2, 0.6)));
+                    for extra in extras {
+                        let one = extra.list(t.texture, t.mesh, "Hàm gỡ");
+                        for primitive in one.iter() {
+                            content.push(primitive.clone());
+                        }
+                    }
+                    let mut layer = layer(content, *opacity);
+                    let shape = rect(11.7, 9.4, 200.3, 160.9);
+                    if *form == 1 {
+                        let cut = LayerShape::rounded_rect(shape, 0.0).expect("hình của lớp");
+                        layer = layer.with_shape(cut);
+                    }
+                    if *form == 2 {
+                        let blur = crate::graphics::effect::Blur::new(3.0);
+                        layer = layer
+                            .with_effects(vec![crate::graphics::effect::Effect::Blur(blur)])
+                            .expect("hiệu ứng");
+                    }
+                    let mut list = DisplayList::new();
+                    list.push_layer(layer);
+                    if *form >= 3 {
+                        let clip = ClipShape::rounded_rect(shape, 23.0);
+                        let group = ClipGroup::new(clip, list).expect("clip");
+                        list = DisplayList::new();
+                        list.push_clip(group);
+                    }
+                    parts.push(list);
+                    parts.push(marks[i].list(t.texture, t.mesh, ""));
+                }
+                parts.push(marks[3].list(t.texture, t.mesh, ""));
+                let list = segments(parts);
+                t.r.render(&list, area, scale, clear, Some(&mut t.text))
+                    .expect("render")
+            });
+            let stats = twins[0].r.last_frame_stats();
+            let rects = twins[0].r.last_damage().rects.clone();
+            assert_eq!(
+                first_difference(&now, &want),
+                None,
+                "hạt {seed} khung {step} scale {scale} {msaa:?} {:?} vùng {rects:?}",
+                stats.render_path
+            );
+            if stats.render_path == Some(RenderPath::RetainedPartial) {
+                partial += 1;
+                let [whole, drawn] = twins[0].r.gpu.draw_cost.expect("đã bật phép đếm");
+                trimmed += u32::from(drawn.pixels * 2 < whole.pixels);
+            }
+        }
+    }
+    eprintln!("lớp lớn: {partial} khung P, {trimmed} khung vẽ dưới nửa số pixel");
+    assert!(partial > 40 && trimmed > 30, "{partial} {trimmed}");
 }

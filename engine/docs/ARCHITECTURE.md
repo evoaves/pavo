@@ -78,7 +78,7 @@ flowchart TD
    - `begin_plan` (pha `Building`), `targets.begin_frame`, `text.reset_if_overflowed`;
    - damage: `DamageTracker::begin` (`damage.rs`), hoặc `forget` khi profiler tắt;
    - dựng instance: `build_layer` → `add_list` duyệt `Primitive`: hình và bóng, chữ (`TextRenderer::queue_text`,
-     `gpu/text_render.rs`), viewport (`TargetPool::acquire` rồi dựng đệ quy một lớp con), clip, segment
+     `gpu/text_render.rs`), viewport (`TargetPool::claim` giữ chỗ một ô rồi dựng đệ quy một lớp con; texture chỉ tạo sau khi chốt kế hoạch), clip, segment
      (`DamageTracker::enter`/`leave`), path (`add_path`, cache lưới ở `gpu/path.rs`), ảnh (`gpu/image.rs`). `Primitive::Layer` đi qua `add_layer`
      (`gpu/draw/layer.rs`): làm phẳng vào cha hoặc dựng vào target riêng rồi ghép (mục 6). Primitive vẽ được (hình, bóng, chữ, viewport, path, ảnh) thêm instance vào
      `BatchPlan` (`gpu/batch.rs`; `BatchPlan::push` gộp vào lượt trước nếu cùng loại, cùng scissor và cùng tập clip bo góc, bỏ qua khi
@@ -92,7 +92,9 @@ flowchart TD
    - encode: `encode_plan` mở encoder (`Gpu::open_frame`), mỗi pass vẽ qua `encode_pass` (tạo buffer instance, đặt
      pipeline, vẽ từng lượt), pass chép `R` qua `TargetPool::copy_scene_to`. Mọi pass vào MỘT encoder. Kế hoạch cũng tả được
      lớp chính bị cắt thành nhiều đoạn, có pass chép hộp của `R` xen giữa (`PassWork::Segment`, `FramePlan::root_cut`); chưa khung
-     nào dùng ngoài test.
+     nào chép hộp của `R` ngoài test. Lớp chính 1 mẫu cũng bị cắt đoạn để các lớp anh em dùng chung một target, chỉ khi mỗi pass thêm
+     bớt được ít nhất 512 KiB byte vật lý
+     (`Gpu::share_targets`, `gpu/draw/share.rs`).
 6. **Submit.** `Gpu::submit_frame` (`gpu/context.rs`) là lần `queue.submit` duy nhất của khung (khung bị từ chối trước đó vì đích
    trung gian `PostMultiplied` không vừa ngân sách thì `TextureStore::submit_release` gửi một submit rỗng khi còn byte chờ trả, đọc
    tiến độ rồi kiểm ngân sách lần cuối: byte vừa về đủ chỗ thì vẫn vẽ; chỉ còn thiếu byte đang chờ GPU thì lần từ chối
@@ -156,8 +158,8 @@ vẽ (hình, chữ, chữ màu, ghép viewport) được giữ. Danh sách đầ
 
 | Tài nguyên | Chủ sở hữu | Cấp | Giải phóng | Sổ |
 |------------|------------|-----|------------|----|
-| Target tạm (viewport, attachment nhiều mẫu) | `TargetPool` (`gpu/targets.rs`), sổ thuần CPU `PoolBook` (`gpu/targets/book.rs`) | `acquire`: dùng lại ô rảnh cùng mô tả hoặc tạo mới, ghim cho khung | `end_frame` nhả pin; ô rảnh quá hạn hoặc thừa bị thả (`release_idle`, `fit_to_quota`) | cache `pavo.viewport_pool` trong `MemoryLedger`, do `ResourceLedger` riêng của pool đặt trước (`gpu/targets/shadow.rs`); sổ đó còn giữ byte của ô đã thả tới khi GPU xong submit cuối, chưa tính vào ngân sách |
-| Render target bền vững `R` | `Retained` (`gpu/retained.rs`) với máy trạng thái `SceneMachine` (`gpu/retained/policy.rs`); texture là một ô bền của pool | `ensure_persistent`/`TargetPool::ensure_scene` khi chọn đường qua `R` | thả trước mọi tài nguyên khác khi thiếu chỗ (`Admit::admit`, `gpu/admit.rs`), `drop_persistent` | cache `pavo.scene_target` |
+| Target tạm (viewport, attachment nhiều mẫu) | `TargetPool` (`gpu/targets.rs`), sổ thuần CPU `PoolBook` (`gpu/targets/book.rs`) | `claim`: giữ chỗ ô rảnh cùng mô tả hoặc ô mới, ghim cho khung; `settle_claims` trả ô thừa và tạo texture cho ô còn dùng | `end_frame` nhả pin; ô rảnh quá hạn hoặc thừa bị thả (`release_idle`, `fit_to_quota`) | cache `pavo.viewport_pool` trong `MemoryLedger`, do `ResourceLedger` riêng của pool đặt trước (`gpu/targets/shadow.rs`); sổ đó còn giữ byte của ô đã thả tới khi GPU xong submit cuối, chưa tính vào ngân sách |
+| Render target bền vững `R` | `Retained` (`gpu/retained.rs`) với máy trạng thái `SceneMachine` (`gpu/retained/policy.rs`); texture là một ô bền của pool | `ensure_persistent`/`TargetPool::ensure_scene` khi chọn đường qua `R` | thả trước mọi tài nguyên khác khi thiếu chỗ, trừ khi target của lớp không vừa cả khi thả nó (`Admit::admit`, `gpu/admit.rs`), `drop_persistent` | cache `pavo.scene_target` |
 | Texture của ứng dụng | `TextureStore` (`gpu/textures.rs`) trên kho thuần CPU `Textures` (`graphics/texture.rs`) | `create`, `update` (trạng thái `Pending` → `Ready` hoặc `Failed`) | `destroy`, `reclaim`; byte chỉ trả khi GPU xong submit đầu tiên sau lần huỷ **và** kho xử lý tiến độ đó: `drain_progress` (chỉ đọc ô tiến độ, đầu mỗi lần thử vẽ và ở lượt phát), `poll_progress` (thêm một `poll` không chờ, khi `create` hay `update` thiếu chỗ) hoặc `gpu_idle` (sau khi đã chờ GPU) | `ResourceLedger` riêng của kho (`resource/ledger.rs`) |
 | Lưới 3D của ứng dụng (Experimental) | `MeshStore` (`gpu/meshes.rs`) | `create_mesh` | `destroy_mesh`; byte trả khi GPU xong submit đầu tiên sau lần huỷ. Thiếu chỗ thì kho lưới, kho texture và kho nhóm tứ giác đòi lại byte đang chờ của nhau (`gpu/reclaim.rs`). Mất device: mọi tay cầm cũ chết, ứng dụng tạo lại ở `GpuRestored` | byte cố định của bộ vẽ (`Gpu::fixed_bytes`), tính vào `ResourceBudget` |
 | Lưới path | `PathCache` trong `PathState` (`gpu/path.rs`) | tessellate khi gặp path mới, ghim tập đang dùng của khung | `end_frame`; `set_pressure`: `Low` bỏ mục không dùng, `Hidden` xoá hết | cache `pavo.path_mesh` |

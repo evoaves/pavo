@@ -277,6 +277,8 @@ impl TextLayout {
             let line_start = self.line_starts.get(run.line_i).copied().unwrap_or(0);
             for glyph in run.glyphs {
                 let physical = glyph.physical((0.0, 0.0), 1.0);
+                #[cfg(test)]
+                let physical = super::sharpness_probe::adjust(glyph, physical);
                 glyphs.push(PlacedGlyph {
                     color: self.color_at(line_start + glyph.start),
                     key: physical.cache_key,

@@ -37,8 +37,9 @@ nhiều emoji mới thì thời gian cộng lại.
 | Bước đi trong cây vẽ, tính cả mốc màu (`MAX_STEPS`) | 16384 | Font vài trăm byte có thể đòi 2^64 bước. `skrifa` 0.50 cũng dùng số này |
 | Công tô (`MAX_WORK`) | 56 120 512 đơn vị | Chặn thời gian và bộ nhớ tạm. Bằng bốn lần glyph nặng nhất đo được ở 200 px (mục 5) |
 | Lệnh vẽ cộng số điểm của nét (`MAX_COMMANDS`) | 2^18 | Chặn bộ nhớ |
-| Bước lấy nét, cả emoji (`MAX_PAINT_STEPS`, `nesting.rs`) | 65 536 | Chặn glyph ghép lồng nhau. Từng nét vẫn theo trần 4096 của chữ thường |
+| Bước lấy nét, cả emoji (`MAX_PAINT_STEPS`, `nesting.rs`) | 65 536 | Chặn glyph ghép lồng nhau. Từng nét vẫn theo trần 4096 của chữ thường. Từ 2026-12-30 tính cả số trục và số điểm mà delta `gvar` đọc |
 | Điểm của nét, cả emoji (`MAX_PAINT_POINTS`, `nesting.rs`) | 2^19 | Chặn thời gian và bộ nhớ đọc nét. Từng nét vẫn theo trần 65 535 |
+| Công tính delta của font biến thiên (`MAX_VARIATION`, `walk.rs`; thêm 2026-12-30) | 2^24 trục của một vùng | Mỗi delta đọc lại mọi vùng và mọi trục, nên số bước không chặn được |
 | Lớp trộn lồng nhau (`MAX_LAYERS`) | 16 | Chặn bộ nhớ |
 | Cạnh ảnh (`MAX_SIDE`) | 1024 px | Bằng cạnh atlas màu |
 
@@ -170,6 +171,9 @@ phụ thuộc sẽ làm lệch `Cargo.lock` của `ui` và `sdk`, và phần c�
 - **Vẽ đúng hoặc không vẽ.** Tài liệu có thứ chưa hỗ trợ mà ảnh hưởng tới hình (chữ, ảnh, bộ lọc, mặt nạ, hoạ tiết, `<style>`, nét đứt, `clip-path`
   nhiều hình) thì cả glyph để trống và được đếm, theo quyết định 3.
 - **Trần riêng:** tài liệu 1 MiB sau khi giải nén, 65 536 phần tử, 16 384 phần tử được đi qua khi vẽ (kể cả qua `use`), 64 tầng lồng nhau.
+- **Trần theo lượng đọc (2026-12-30):** số phần tử không nói lên công, vì một phần tử dài có thể được dẫn tới hàng nghìn lần. Nay mỗi lần đọc một phần tử
+  (qua `use`, gradient, mốc màu, `clip-path`) tính theo số byte của nó, tổng 4 MiB cho một glyph. Cả bộ nhớ của các mốc màu cũng bị chặn theo. Số lệnh
+  được viền tối đa 65 536: `zeno` nở mỗi lệnh thành nhiều đoạn trước khi băng lệnh kịp đếm.
 - **Tài liệu được đọc lại cho mỗi glyph.** Font gói mọi emoji vào một tài liệu lớn thì lần đầu gặp mỗi emoji tốn thêm thời gian đọc cả tài liệu.
 - Glyph có cả COLR và SVG dùng COLR.
 

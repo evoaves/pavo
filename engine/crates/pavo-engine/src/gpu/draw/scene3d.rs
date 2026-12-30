@@ -319,6 +319,7 @@ impl Gpu {
                 scene: scene.clone(),
                 record,
             }),
+            at: None,
         })
     }
 

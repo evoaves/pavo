@@ -409,6 +409,16 @@ impl Renderer {
         self.gpu.maintain_idle(now)
     }
 
+    /// Mốc vòng lặp phải thức để thử lại lớp thiếu chất lượng (`Gpu::retry_deadline`).
+    pub(crate) fn retry_deadline(&mut self, visible: bool, now: Instant) -> Option<Instant> {
+        self.gpu.retry_deadline(visible, now)
+    }
+
+    /// Vòng lặp phải xin một khung để thử lại (`Gpu::retry_due`).
+    pub(crate) fn retry_due(&mut self, visible: bool, now: Instant) -> bool {
+        self.gpu.retry_due(visible, now)
+    }
+
     /// Rút tiến độ GPU sau tín hiệu của [`Renderer::on_gpu_done`].
     pub(crate) fn drain_progress(&mut self) {
         self.gpu.drain_target_progress();
@@ -578,6 +588,20 @@ impl Renderer {
     ///
     /// Trả kèm kết quả lần thử cho profiler (`FrameAttemptOutcome`, QĐ-14.1).
     pub(crate) fn render(
+        &mut self,
+        color: Color,
+        list: &DisplayList,
+        text_system: &mut TextSystem,
+        scale: f32,
+        physical: (u32, u32),
+    ) -> (FrameOutcome, FrameAttemptOutcome) {
+        self.gpu.open_layer_retry(&Instant::now);
+        let outcome = self.render_frame(color, list, text_system, scale, physical);
+        self.gpu.close_layer_retry(&Instant::now);
+        outcome
+    }
+
+    fn render_frame(
         &mut self,
         color: Color,
         list: &DisplayList,
@@ -960,6 +984,7 @@ pub(super) async fn window_gpu_async(
                 max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
                 ..wgpu::Limits::default()
             },
+            memory_hints: super::backend::memory_hints(),
             ..Default::default()
         })
         .await

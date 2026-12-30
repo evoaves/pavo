@@ -652,6 +652,96 @@ The text comes later, as an event. You can ask for it only while a key or a mous
 a button or a shortcut works, and that of a timer or of `on_start` gets `ClipboardError::NotAllowed`. The clipboard
 was tested without a window only, not with that of an operating system.
 
+### Files and pictures from the clipboard
+
+This is experimental. `cx.request_clipboard_files()` asks for the files that the user copied in a file manager, and
+`cx.request_clipboard_image(limits)` for a picture, such as a screenshot. The rules are those of the text: ask while a key
+or a mouse button is handled.
+
+```rust
+use pavo::app::{ClipboardError, DecodeLimits, EventFlow, PlatformEvent, TextureHandle, UiCx, WidgetId};
+use pavo::prelude::*;
+use pavo::testing::Harness;
+
+#[derive(Clone)]
+struct Paste;
+
+#[derive(Default)]
+struct Album {
+    picture: Option<TextureHandle>,
+    status: String,
+}
+
+impl Ui for Album {
+    type Msg = Paste;
+
+    fn update(&mut self, _: Paste) {} // handled in `on_message`
+
+    fn on_message(&mut self, _: Paste, cx: &mut UiCx<'_>) {
+        cx.request_clipboard_files();
+        // At most 64 MiB of pixels, and 8192 pixels for each side.
+        cx.request_clipboard_image(DecodeLimits::new(64 << 20, 8192));
+    }
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+        match event {
+            PlatformEvent::ClipboardFiles(Ok(paths)) => self.status = format!("{} files", paths.len()),
+            PlatformEvent::ClipboardImage(Ok(image)) => match cx.create_texture(image) {
+                Ok(texture) => {
+                    if let Some(old) = self.picture.replace(texture) {
+                        let _ = cx.destroy_texture(old);
+                    }
+                }
+                Err(error) => self.status = format!("Cannot show the picture: {error}"),
+            },
+            // Both were asked for, so one of them is usually missing.
+            PlatformEvent::ClipboardFiles(Err(ClipboardError::NoFiles))
+            | PlatformEvent::ClipboardImage(Err(ClipboardError::NoImage | ClipboardError::Unavailable)) => {}
+            PlatformEvent::ClipboardFiles(Err(error)) | PlatformEvent::ClipboardImage(Err(error)) => {
+                self.status = format!("Cannot paste: {error}");
+            }
+            _ => return EventFlow::Continue,
+        }
+        cx.request_redraw();
+        EventFlow::Handled
+    }
+
+    fn view(&self) -> Element<Paste> {
+        column([label(&self.status), button("Paste", Paste).with_key("paste")])
+    }
+}
+
+let mut ui = Harness::new(Album::default(), Size::new(320.0, 200.0));
+ui.put_clipboard_files(["/home/ada/notes.txt"]);
+ui.click(&WidgetId::from_keys(["paste"]));
+assert_eq!(ui.app().status, "1 files");
+```
+
+- **A picture arrives later**, after other events, because it is decoded on another thread. It works on Windows only for
+  now; the other systems answer `ClipboardError::Unavailable`.
+- A request that you make while you handle an answer is dropped. Ask for everything at once, as above.
+- The clipboard does not say whether the files were copied or cut, so never delete the originals. A path may no longer exist.
+- Neither was tried with a real clipboard through the SDK.
+
+### Choosing files and folders
+
+This is experimental and behind a Cargo feature, because it needs one more crate:
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", features = ["file-dialog"] }
+```
+
+`cx.open_file_dialog(FileDialog::open_file())` opens the dialog of the system; `open_files`, `open_folder` and `save_file`
+are the other kinds. The answer arrives in `on_platform_event` as `PlatformEvent::FileDialogClosed`, with the paths,
+`FileDialogError::Cancelled`, or another error if the dialog did not open. The documentation of `pavo::app::FileDialog` has a
+complete example with its test.
+
+- The call returns `false` when no dialog opens, for example because one is open already. Then no event follows.
+- The window keeps drawing while the dialog is open, and timers still run.
+- `save_file` only returns a path. Your application writes the file.
+- On Linux the dialog comes from the portal of the desktop, or from `zenity`.
+
 ## Test your application
 
 `pavo::testing` runs an application without a window, a GPU or fonts, so its tests run with `cargo test` on any machine.
@@ -770,6 +860,22 @@ both to a file, as above, in a folder that you can ask the user for.
 
 Not tried on a machine without an adapter.
 
+Two more things before you hand the program to others:
+
+- **Ship the licence notices.** Put [`THIRD_PARTY_NOTICES.md`](../../engine/THIRD_PARTY_NOTICES.md) next to the program: it
+  covers the parts of AccessKit that come from Chromium, and `rfd`, which the feature `file-dialog` adds. The notices of all
+  other crates are not in it; collect them from your own `Cargo.lock`, for example with `cargo about`.
+- **Keep the paths of your computer out of the program.** By default a release build contains the full paths of the files it was
+  built from, often with your user name. In the `Cargo.toml` at the root of your workspace:
+
+  ```toml
+  [profile.release]
+  trim-paths = "object"
+  ```
+
+  This needs cargo 1.101 or newer. It does not hide a path that the code puts in itself, for example with
+  `env!("CARGO_MANIFEST_DIR")`: search the finished program for your user name.
+
 ## When something goes wrong
 
 **The window does not change any more, and standard error says `two children of .. have the key ..`.** Two children of
@@ -804,4 +910,5 @@ are `pavo::app`, `pavo::widgets`, `pavo::layout`, `pavo::theme` and `pavo::drawi
 common ones. If a type that you need is in none of them, please open an issue. For tests there is `pavo::testing`.
 
 The documentation of names that come from pavo-engine, such as those of `pavo::drawing`, `PlatformEvent` and
-`TextureHandle`, is in Vietnamese. The [examples](../README.md#examples) and the [README](../README.md) show how to use them.
+`TextureHandle`, is in English like that of the SDK. Only the [manual of the engine](../../engine/docs/SDK.md) is in Vietnamese; the
+[examples](../README.md#examples) and the [README](../README.md) show how to use these names from the SDK.

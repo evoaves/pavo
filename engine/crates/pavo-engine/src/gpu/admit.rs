@@ -9,6 +9,9 @@
 //! - không vừa kể cả khi thả `R` ⇒ bỏ; nếu `R` góp vào phần thiếu GPU thì thả `R` TRƯỚC khi bỏ (QĐ-9.1
 //!   "thả `R` trước khi bỏ bất kỳ primitive nào"). Thiếu chỉ ở CPU thì giữ `R` (thả không giúp gì).
 //!
+//! Ngoại lệ: target của lớp ([`Item::Layer`]) không vừa kể cả khi thả `R` thì `R` ở lại. Lớp đó không bị bỏ mà vẽ thẳng vào
+//! cha, và nội dung của nó tự xin chỗ (khi đó vẫn thả được `R`); thả `R` ở đây chỉ làm mọi khung phải vẽ lại nó.
+//!
 //! Ngoại lệ: `R` được giữ cho pass đọc cảnh (tấm nền) của khung đang dựng thì không bị thả. Bước chỉ vừa khi thả `R` bị từ
 //! chối, thứ giữ `R` ghi nhận, và cả khung được dựng lại một lần không có `R` ([`SceneHolder::keep_scene`]).
 //!
@@ -54,7 +57,7 @@ pub(crate) trait SceneHolder {
     fn shed_idle(&mut self) -> u64;
 }
 
-/// Loại bước đang xin chỗ (chỉ để ghi nhật ký test và đọc mã).
+/// Loại bước đang xin chỗ. Chỉ [`Item::Layer`] đổi quyết định; loại khác chỉ để ghi nhật ký test và đọc mã.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Item {
     /// Instance của một hình.
@@ -65,6 +68,8 @@ pub(crate) enum Item {
     ColorAtlas,
     /// Texture của một viewport (cùng instance blit của nó).
     Viewport,
+    /// Target của một lớp và của hiệu ứng của nó (cùng instance ghép). Bị từ chối thì lớp vẫn được vẽ, đơn giản hơn.
+    Layer,
     /// Đích offscreen + buffer đọc về.
     Target,
     /// Texture của ứng dụng.
@@ -174,7 +179,7 @@ impl<'a, S: SceneHolder> Admit<'a, S> {
     }
 
     /// Xin chỗ cho `demand` (xem tài liệu module). `true`: làm được (nếu cần, `R` đã được thả TRƯỚC);
-    /// `false`: bỏ bước này (nếu `R` góp vào phần thiếu GPU, `R` đã được thả TRƯỚC).
+    /// `false`: bỏ bước này (nếu `R` góp vào phần thiếu GPU, `R` đã được thả TRƯỚC, trừ [`Item::Layer`]).
     #[inline]
     pub(crate) fn admit(&mut self, item: Item, demand: Demand) -> bool {
         #[cfg(test)]
@@ -232,7 +237,9 @@ impl<'a, S: SceneHolder> Admit<'a, S> {
         let (ok, shed) = match verdict {
             Admission::Fits => (true, false),
             Admission::FitsAfterShed => (true, true),
-            Admission::NoFit { scene_short } => (false, scene_short && scene_free > 0),
+            Admission::NoFit { scene_short } => {
+                (false, scene_short && scene_free > 0 && item != Item::Layer)
+            }
         };
         let kept = shed && self.scene.keep_scene();
         let (ok, shed) = (ok && !kept, shed && !kept);
@@ -251,8 +258,6 @@ impl<'a, S: SceneHolder> Admit<'a, S> {
         }
         #[cfg(test)]
         self.observe(item, demand, ok);
-        #[cfg(not(test))]
-        let _ = item;
         if ok && demand.gpu > 0 {
             self.grant_gpu(demand.gpu);
         }

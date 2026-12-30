@@ -4,6 +4,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 
 use pavo_ui::components::{Element, ElementKind, SurfaceRole};
+use pavo_ui::engine::accessibility::{AccessAction, AccessRole};
 use pavo_ui::engine::display_list::DisplayList;
 use pavo_ui::engine::geometry::{Point, Rect, Size};
 use pavo_ui::engine::input::{ButtonState, CursorIcon, NamedKey, PointerButton};
@@ -696,6 +697,96 @@ fn closing_a_panel_keeps_the_focus_on_its_tabs_and_drops_it_from_its_content() {
     assert!(h.focused().expect("nút b").is_descendant_of(&panel("b")));
     h.post([Msg::Dock(DockAction::Close(Key::new("b")))]);
     assert_eq!(h.focused(), None);
+}
+
+/// Đóng tab cuối của nhóm đang focus: thanh tab của nhóm chiếm chỗ đó nhận focus.
+#[test]
+fn closing_the_last_tab_of_a_group_moves_the_focus_to_the_group_that_takes_its_place() {
+    let one = |name| tabs(&[name], 0);
+    let column = |first, second| split(SplitAxis::Column, 0.5, first, second);
+    let row = |first, second| split(SplitAxis::Row, 0.5, first, second);
+    let cases = [
+        (row(one("p"), one("q")), "p", "q"),
+        (row(one("p"), one("q")), "q", "p"),
+        // Ô bên cạnh trong cùng phép chia, không phải nhóm kế theo thứ tự cây.
+        (row(column(one("p"), one("q")), one("r")), "q", "p"),
+        (row(one("p"), column(one("q"), one("r"))), "q", "r"),
+        // Chỗ trống do cả một phép chia chiếm: nhóm ở đúng chỗ thanh cũ.
+        (row(one("p"), column(one("q"), one("r"))), "p", "q"),
+    ];
+    for (spec, closed, next) in cases {
+        for way in ["Delete", "nút đóng", "nút giữa", "trình đọc"] {
+            let what = format!("{way}: đóng {closed} trong {spec:?}");
+            let mut h = Harness::builder(App::new(spec.clone()), WINDOW)
+                .accessibility(true)
+                .start();
+            let bar = bar_of(&h, closed);
+            let rect = h.rect_of(&bar).expect("thanh");
+            let y = rect.origin.y + rect.size.height / 2.0;
+            // Nhấp vào tab đưa focus tới thanh.
+            h.click_at(Point::new(rect.origin.x + 20.0, y));
+            assert_eq!(h.focused(), Some(bar), "{what}");
+            h.app_mut().sent.clear();
+            match way {
+                "Delete" => {
+                    h.key(NamedKey::Delete);
+                }
+                "nút đóng" => close_button(&mut h, closed, rect),
+                "trình đọc" => {
+                    let (_, tab) = h.accessible(AccessRole::Tab, closed).expect("tab");
+                    let button = tab.children()[0];
+                    h.accessibility_action(button, AccessAction::Press);
+                }
+                _ => {
+                    let at = Point::new(rect.origin.x + 20.0, y);
+                    for state in [ButtonState::Pressed, ButtonState::Released] {
+                        h.send(PlatformEvent::pointer_button(
+                            PointerButton::Middle,
+                            state,
+                            at,
+                        ));
+                    }
+                }
+            }
+            assert_eq!(
+                h.app().sent,
+                [DockAction::Close(Key::new(closed))],
+                "{what}"
+            );
+            assert_eq!(h.focused(), Some(bar_of(&h, next)), "{what}");
+        }
+    }
+}
+
+/// Nhấp dọc thanh `rect` từ phải sang trái tới khi trúng nút đóng của tab `name`.
+fn close_button(h: &mut Harness<App>, name: &str, rect: Rect) {
+    let y = rect.origin.y + rect.size.height / 2.0;
+    let mut x = rect.origin.x + rect.size.width - 2.0;
+    while h.app().tree.group_of(&Key::new(name)).is_some() && x > rect.origin.x {
+        h.click_at(Point::new(x, y));
+        h.app_mut()
+            .sent
+            .retain(|a| matches!(a, DockAction::Close(_)));
+        x -= 4.0;
+    }
+}
+
+#[test]
+fn a_refused_close_or_the_last_panel_of_the_dock_moves_no_focus() {
+    let mut h = start(split(SplitAxis::Row, 0.5, tabs(&["p"], 0), tabs(&["q"], 0)));
+    h.app_mut().ignore = true;
+    let bar = bar_of(&h, "p");
+    h.key(NamedKey::Tab);
+    h.key(NamedKey::Delete);
+    assert_eq!(h.focused(), Some(bar), "app từ chối");
+    // Yêu cầu đã hết hạn: lần app tự đóng sau đó không kéo focus theo.
+    h.app_mut().ignore = false;
+    h.post([Msg::Dock(DockAction::Close(Key::new("p")))]);
+    assert_eq!(h.focused(), None);
+    let mut h = start(tabs(&["p"], 0));
+    h.key(NamedKey::Tab);
+    h.key(NamedKey::Delete);
+    assert_eq!(h.focused(), None, "dock rỗng");
 }
 
 #[test]

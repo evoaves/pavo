@@ -108,22 +108,25 @@ The SDK exposes these engine types. The list is kept short and explicit.
 
 | Engine type | Exposed as | Why |
 |---|---|---|
-| `platform::WindowConfig` | `pavo::app::WindowConfig` | Argument of `run`. `Application` takes a title, a size, a smallest size, a frame, an icon, a sample count and whether the size can change instead |
+| `platform::WindowConfig` | `pavo::app::WindowConfig` | Argument of `run`. `Application` takes a title, a size, a smallest size, a frame, a material, an icon, a sample count and whether the size can change instead |
 | `geometry::Size` | `pavo::layout::Size` | Window size, `min_size` and `max_size` of an element |
 | `input::Key`, `input::NamedKey`, `input::Modifiers` | `pavo::app`, same names | What `KeyPress` holds, the argument of `Ui::on_key` |
 | `platform::PlatformEvent` | `pavo::app::PlatformEvent` | Argument of `Ui::on_platform_event` |
 | `scheduler::TimerId` | `pavo::app::TimerId` | What `UiCx::set_timer_after` returns and `PlatformEvent::Timer` holds |
 | `scheduler::Proxy` | `pavo::app::Proxy` | What `UiCx::proxy` returns and a background thread wakes the application with; the application keeps it in its state |
-| `clipboard::ClipboardError` | `pavo::app::ClipboardError` | What `UiCx::set_clipboard_text` returns and `PlatformEvent::ClipboardText` holds; the application matches on it |
+| `clipboard::ClipboardError` | `pavo::app::ClipboardError` | What `UiCx::set_clipboard_text` returns and `PlatformEvent::ClipboardText`, `ClipboardFiles` and `ClipboardImage` hold; the application matches on it |
+| `file_dialog::FileDialog` | `pavo::app::FileDialog`, experimental, feature `file-dialog` | Argument of `UiCx::open_file_dialog` |
+| `file_dialog::FileDialogError` | `pavo::app::FileDialogError`, experimental, feature `file-dialog` | What `PlatformEvent::FileDialogClosed` holds; the application tells a cancelled dialog from one that did not open |
 | `input::CursorIcon` | `pavo::widgets::CursorIcon` | Argument of `Element::cursor_icon` and `Canvas::cursor` |
 | `platform::WindowFrame` | `pavo::app::WindowFrame` | Argument of `Application::frame` and `WindowConfig::with_frame`, for a title bar that the application draws |
 | `platform::WindowCommand` | `pavo::app::WindowCommand` | Argument of `UiCx::window_command`, for the same title bar, and to open a minimized window that asks something |
 | `graphics::msaa::Msaa` | `pavo::app::Msaa`, experimental | Argument of `Application::msaa` and `WindowConfig::with_msaa`. Without it the edges of paths in a `Canvas` are jagged |
+| `platform::WindowMaterial` | `pavo::app::WindowMaterial`, experimental | Argument of `Application::material` and `WindowConfig::with_material`, and what `UiCx::window_material` returns: Mica or Acrylic behind the view |
 | `platform::SystemTheme` | `pavo::app::SystemTheme`, experimental | What `UiCx::system_theme` returns and `PlatformEvent::SystemThemeChanged` holds; the application compares it and keeps it in its state |
 | `input::PointerButton`, `input::ButtonState` | `pavo::app`, same names | What `CanvasEvent::PointerButton` holds; the title bar tells a drag from a right click by them |
 | `input::ScrollDelta` | `pavo::app::ScrollDelta`, experimental | What `CanvasEvent::Scroll` and `PlatformEvent::Scroll` hold; the application matches on it for the distance and the direction, to zoom or move a picture |
 | `graphics::image::DecodedImage` | `pavo::app::DecodedImage` | Argument of `UiCx::create_texture` and `UiCx::update_texture`, and of `Application::icon` |
-| `graphics::image::decode_png`, `graphics::image::DecodeLimits` | `pavo::app`, same names | Make a `DecodedImage` from a PNG file; an application would need a decoder of its own without them |
+| `graphics::image::decode_png`, `graphics::image::DecodeLimits` | `pavo::app`, same names | Make a `DecodedImage` from a PNG file; an application would need a decoder of its own without them. `DecodeLimits` is also the argument of `UiCx::request_clipboard_image` |
 | `graphics::texture::TextureHandle` | `pavo::app::TextureHandle` | What `UiCx::create_texture` returns, the application keeps and `ImageSource::new` takes |
 | `graphics::texture::TextureStatus`, `graphics::texture::TextureFailure` | `pavo::app`, same names | What `PlatformEvent::TextureStatus` holds: the answer of the GPU, and why it failed |
 | `display_list::DisplayList` | `pavo::drawing::DisplayList`, experimental | What the painter of a `Canvas` returns |

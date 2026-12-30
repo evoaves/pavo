@@ -10,12 +10,14 @@ use pavo_ui::components::Element;
 use pavo_ui::engine::accessibility::AccessTree;
 use pavo_ui::engine::clipboard::ClipboardError;
 use pavo_ui::engine::display_list::DisplayList;
-use pavo_ui::engine::geometry::{Point, Rect, Size};
-use pavo_ui::engine::graphics::image::DecodedImage;
+#[cfg(feature = "file-dialog")]
+use pavo_ui::engine::file_dialog::FileDialog;
+use pavo_ui::engine::geometry::{Color, Point, Rect, Size};
+use pavo_ui::engine::graphics::image::{DecodeLimits, DecodedImage};
 use pavo_ui::engine::graphics::texture::TextureHandle;
 use pavo_ui::engine::input::{ButtonState, CursorIcon, Key, Modifiers, NamedKey, PointerButton};
 use pavo_ui::engine::platform::{
-    PlatformEvent, RedrawMode, SystemTheme, WindowCommand, WindowConfig,
+    PlatformEvent, RedrawMode, SystemTheme, WindowCommand, WindowConfig, WindowMaterial,
 };
 use pavo_ui::engine::scheduler::{Proxy, TimerId};
 use pavo_ui::engine::text::{FontFamily, FontId, TextStyle};
@@ -139,12 +141,33 @@ impl UiHost for Host {
         self.inner.request_clipboard_text();
     }
 
+    fn request_clipboard_files(&mut self) {
+        self.inner.request_clipboard_files();
+    }
+
+    fn request_clipboard_image(&mut self, limits: DecodeLimits) {
+        self.inner.request_clipboard_image(limits);
+    }
+
+    #[cfg(feature = "file-dialog")]
+    fn open_file_dialog(&mut self, dialog: FileDialog) -> bool {
+        self.inner.open_file_dialog(dialog)
+    }
+
     fn set_ime_allowed(&mut self, allowed: bool) {
         self.inner.set_ime_allowed(allowed);
     }
 
     fn system_theme(&self) -> Option<SystemTheme> {
         self.inner.system_theme()
+    }
+
+    fn window_material(&self) -> Option<WindowMaterial> {
+        self.inner.window_material()
+    }
+
+    fn clear(&mut self, color: Color) {
+        self.inner.clear(color);
     }
 
     fn load_font(&mut self, font_data: Vec<u8>) -> Result<FontId, engine::Error> {

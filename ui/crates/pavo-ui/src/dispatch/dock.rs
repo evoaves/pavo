@@ -68,13 +68,22 @@ pub(super) struct TabDrag {
     moving: bool,
 }
 
-/// Thanh tab đang focus mà bảng của nó vừa được xin dời đi: nếu lần dựng kế bỏ thanh đó (bảng cuối của nhóm đã đi), focus theo bảng
-/// ([`follow_focus`]). Id của nhóm mới do app cấp khi `apply`, nên lúc phát chưa biết đích.
+/// Thanh tab đang focus mà bảng của nó vừa được xin dời đi hay đóng: nếu lần dựng kế bỏ thanh đó (nhóm hết bảng), focus sang thanh
+/// khác của dock ([`follow_focus`]). Bố cục mới do app dựng khi `apply`, nên lúc phát chưa biết id của đích.
 #[derive(Debug, Clone)]
 pub(super) struct FocusMove {
     dock: WidgetId,
     bar: WidgetId,
-    panel: PanelKey,
+    to: FocusTo,
+}
+
+/// Thanh tab nhận focus khi thanh cũ không còn.
+#[derive(Debug, Clone)]
+enum FocusTo {
+    /// Thanh đang chứa bảng này (bảng vừa dời).
+    Panel(PanelKey),
+    /// Thanh của nhóm chiếm chỗ này: giữa thanh cũ (bảng vừa đóng).
+    Place(Point),
 }
 
 /// Một nhóm của `dock` trong chỉ mục.
@@ -408,7 +417,7 @@ pub(super) fn release<Msg>(env: &mut Env<'_, Msg>, position: Point) -> Option<Ve
     if dropped.is_some()
         && let Some(drag) = env.input.tab_drag.clone()
     {
-        expect_focus(env, drag.dock, drag.bar, drag.panel);
+        expect_focus(env, drag.dock, drag.bar, FocusTo::Panel(drag.panel));
     }
     let moving = env.input.tab_drag.as_ref().is_some_and(|drag| drag.moving);
     if cancel(env.runtime, env.input) {
@@ -417,14 +426,31 @@ pub(super) fn release<Msg>(env: &mut Env<'_, Msg>, position: Point) -> Option<Ve
     moving.then(|| dropped.into_iter().collect())
 }
 
-/// Sắp phát `Move` cho `panel` của thanh `bar`: nhớ nó nếu thanh đang focus.
-fn expect_focus<Msg>(env: &mut Env<'_, Msg>, dock: WidgetId, bar: WidgetId, panel: PanelKey) {
+/// Sắp dời hay đóng một bảng của thanh `bar`: nhớ đích `to` nếu thanh đang focus.
+fn expect_focus<Msg>(env: &mut Env<'_, Msg>, dock: WidgetId, bar: WidgetId, to: FocusTo) {
     if env.runtime.focused() == Some(&bar) {
-        env.input.dock_focus = Some(FocusMove { dock, bar, panel });
+        env.input.dock_focus = Some(FocusMove { dock, bar, to });
     }
 }
 
-/// Ở lần dựng khung kế sau một `Move` (`index` là chỉ mục mới): thanh tab nên nhận focus, tức thanh đang chứa bảng đã dời, khi thanh cũ
+/// Sắp phát lệnh đóng một tab của thanh `node`; thanh ngoài dock thì không làm gì.
+pub(super) fn expect_close<Msg>(env: &mut Env<'_, Msg>, node: &InputNode<Msg>) {
+    if let Some((_, dock, _)) = dock_of(env.index, node) {
+        let Rect { origin, size } = node.rect;
+        let middle = Point::new(origin.x + size.width / 2.0, origin.y + size.height / 2.0);
+        let to = FocusTo::Place(middle);
+        expect_focus(env, dock.id.clone(), node.id.clone(), to);
+    }
+}
+
+/// Bình phương khoảng cách từ `p` tới `r` (0 khi ở trong).
+fn distance(r: Rect, p: Point) -> f32 {
+    let x = (r.origin.x - p.x).max(p.x - right(r)).max(0.0);
+    let y = (r.origin.y - p.y).max(p.y - bottom(r)).max(0.0);
+    x * x + y * y
+}
+
+/// Ở lần dựng khung kế sau một `Move` hay `Close` (`index` là chỉ mục mới): thanh tab nên nhận focus (xem [`FocusTo`]), khi thanh cũ
 /// không còn và chưa ai khác giữ focus. Lấy yêu cầu ra dù dùng hay không: app từ chối hay hoãn lệnh thì nó hết hạn.
 pub(crate) fn follow_focus<Msg>(
     index: &InputIndex<Msg>,
@@ -436,12 +462,23 @@ pub(crate) fn follow_focus<Msg>(
         return None;
     }
     let dock = index.position(&moved.dock)?;
-    let holds = |node: &&InputNode<Msg>| {
-        node.parent == Some(dock)
-            && matches!(&node.behavior, Behavior::TabBar(bar)
-                if bar.tabs().iter().any(|tab| tab.key == moved.panel))
+    let Behavior::Dock(parts) = &index.nodes[dock].behavior else {
+        return None;
     };
-    index.nodes.iter().find(holds).map(|node| node.id.clone())
+    let mut groups = groups(index, dock, parts).into_iter();
+    let group = match moved.to {
+        FocusTo::Panel(panel) => {
+            let holds = |group: &Group<'_, Msg>| group.bar.tabs().iter().any(|t| t.key == panel);
+            groups.find(holds)
+        }
+        FocusTo::Place(at) => {
+            let away = |group: &Group<'_, Msg>| {
+                distance(group.node.rect, at).min(distance(group.content, at))
+            };
+            groups.min_by(|a, b| away(a).total_cmp(&away(b)))
+        }
+    };
+    group.map(|group| group.node.id.clone())
 }
 
 /// Bỏ lần kéo đang giữ, không phát gì. `true` nếu hình xem trước vừa mất (cần một khung).
@@ -557,7 +594,12 @@ pub(super) fn key<Msg>(
     if focus.is_some() {
         user_focus_visible(env, focus);
     } else {
-        expect_focus(env, dock_node.id.clone(), node.id.clone(), panel);
+        expect_focus(
+            env,
+            dock_node.id.clone(),
+            node.id.clone(),
+            FocusTo::Panel(panel),
+        );
     }
     Some(vec![msg])
 }

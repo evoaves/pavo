@@ -1,5 +1,6 @@
 //! [`Harness`]: chạy một [`UiApp`] trên [`FakeHost`] với thời gian ảo, thuần CPU (không font, không GPU).
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::app::{EventScope, UiApp};
@@ -8,8 +9,9 @@ use crate::engine::accessibility::{
 };
 use crate::engine::display_list::DisplayList;
 use crate::engine::geometry::{Point, Rect, Size};
+use crate::engine::graphics::image::DecodedImage;
 use crate::engine::input::{ButtonState, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};
-use crate::engine::platform::PlatformEvent;
+use crate::engine::platform::{PlatformEvent, WindowMaterial};
 use crate::engine::time::Instant;
 use crate::id::WidgetId;
 use crate::layouts::{LayoutTree, TextMeasure};
@@ -28,7 +30,8 @@ const MAX_CASCADE: usize = 64;
 ///   **one** `RedrawRequested`;
 /// - [`FakeHost`]'s in-memory clipboard: before each event `Harness` calls [`FakeHost::begin_event`] (the gesture
 ///   gate), and for an event that requests a clipboard read, `PlatformEvent::ClipboardText` arrives right after it,
-///   before the next `RedrawRequested`.
+///   before the next `RedrawRequested`. `ClipboardFiles` and `ClipboardImage` follow it in this order; the engine
+///   delivers an image later, after other events.
 ///
 /// `Harness::new` (or [`HarnessBuilder::start`]) sends the first `Resized` **once** and builds the first frame; the
 /// counters ([`Harness::redraw_count`], [`Harness::view_count`], [`Harness::draw_count`]) count from after that frame.
@@ -131,7 +134,7 @@ where
             // `post` cũng có thể xin đọc clipboard (`UiCx`); câu trả lời tới ngay sau. Host đã đóng sự kiện gần nhất nên lần xin
             // ở ngoài cử chỉ (`Err(NotAllowed)`); `UiApp` ghi nhận nó vào sự kiện của scope (lần `handle` gần nhất), trừ khi sự
             // kiện đó là `ClipboardText`.
-            self.deliver_clipboard_answer();
+            self.deliver_clipboard_answers();
             self.drain_redraws();
         }
         self
@@ -238,6 +241,28 @@ where
     /// Experimental: Sets the fake host's clipboard content ([`FakeHost::put_clipboard`]).
     pub fn put_clipboard(&mut self, text: &str) -> &mut Self {
         self.host.put_clipboard(text);
+        self
+    }
+
+    /// Experimental: Sets the files on the fake host's clipboard ([`FakeHost::put_clipboard_files`]).
+    pub fn put_clipboard_files(
+        &mut self,
+        files: impl IntoIterator<Item = impl Into<PathBuf>>,
+    ) -> &mut Self {
+        self.host.put_clipboard_files(files);
+        self
+    }
+
+    /// Experimental: Sets the image on the fake host's clipboard ([`FakeHost::put_clipboard_image`]).
+    pub fn put_clipboard_image(&mut self, image: DecodedImage) -> &mut Self {
+        self.host.put_clipboard_image(image);
+        self
+    }
+
+    /// Experimental: Changes the material behind the view ([`FakeHost::set_window_material`]) from the next frame on. For
+    /// a window that has one from the start, use [`HarnessBuilder::window_material`].
+    pub fn set_window_material(&mut self, material: Option<WindowMaterial>) -> &mut Self {
+        self.host.set_window_material(material);
         self
     }
 
@@ -495,14 +520,23 @@ where
             self.draws += 1;
             self.presented = Some(list);
         }
-        self.deliver_clipboard_answer();
+        self.deliver_clipboard_answers();
     }
 
     /// Như engine: câu trả lời clipboard tới ngay sau sự kiện đã xin, trước khung kế. Xin trong lúc xử lý chính câu trả
-    /// lời thì bị bỏ (`FakeHost`), nên không lặp.
-    fn deliver_clipboard_answer(&mut self) {
-        if let Some(answer) = self.host.take_clipboard_answer() {
-            self.dispatch(PlatformEvent::ClipboardText(answer));
+    /// lời thì bị bỏ (`FakeHost`), nên không lặp. Thứ tự của engine: văn bản, tệp, ảnh; lấy đủ cả ba trước khi giao vì mỗi lần
+    /// giao lại đi qua đây.
+    fn deliver_clipboard_answers(&mut self) {
+        let text = self.host.take_clipboard_answer();
+        let files = self.host.take_clipboard_files_answer();
+        let image = self.host.take_clipboard_image_answer();
+        let answers = [
+            text.map(PlatformEvent::ClipboardText),
+            files.map(PlatformEvent::ClipboardFiles),
+            image.map(PlatformEvent::ClipboardImage),
+        ];
+        for answer in answers.into_iter().flatten() {
+            self.dispatch(answer);
         }
     }
 
@@ -564,6 +598,14 @@ where
     #[must_use]
     pub fn accessibility(mut self, on: bool) -> Self {
         self.host.set_accessibility_active(on);
+        self
+    }
+
+    /// Experimental: A window with this material behind the view from the first event on, as if this computer could show it
+    /// (default `None`, like the engine without a window; see [`FakeHost::set_window_material`]).
+    #[must_use]
+    pub fn window_material(mut self, material: Option<WindowMaterial>) -> Self {
+        self.host.set_window_material(material);
         self
     }
 

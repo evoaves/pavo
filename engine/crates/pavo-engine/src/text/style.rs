@@ -95,15 +95,17 @@ impl TextStyle {
         self
     }
 
-    /// Sets the maximum width (dp). The old name of [`TextStyle::with_max_width`]: it still works, may be marked
-    /// `#[deprecated]` in a 1.x release, and is only removed in 2.0 (ADR 0016, decision 12).
+    /// Sets the maximum width (dp). The old name of [`TextStyle::with_max_width`]: it still works and is only removed in
+    /// 2.0 (ADR 0016, decision 12).
+    #[deprecated(since = "1.2.0", note = "use `with_max_width` instead")]
     #[must_use]
     pub const fn wrapped(self, max_width: f32) -> Self {
         self.with_max_width(max_width)
     }
 
-    /// Sets the font family. The old name of [`TextStyle::with_family`]: it still works, may be marked
-    /// `#[deprecated]` in a 1.x release, and is only removed in 2.0 (ADR 0016, decision 12).
+    /// Sets the font family. The old name of [`TextStyle::with_family`]: it still works and is only removed in 2.0
+    /// (ADR 0016, decision 12).
+    #[deprecated(since = "1.2.0", note = "use `with_family` instead")]
     #[must_use]
     pub const fn family(self, family: FontFamily) -> Self {
         self.with_family(family)

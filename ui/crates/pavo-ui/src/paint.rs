@@ -112,6 +112,8 @@ pub struct PaintInput<'a> {
     pub(crate) area_frames: Option<&'a AreaFrames>,
     /// Chú thích đang hiện, đã đặt chỗ (`UiApp`): vẽ sau mọi thứ khác.
     pub(crate) tooltip: Option<&'a TooltipFrame>,
+    /// Vật liệu của cửa sổ lộ ra được (`UiHost::window_material`): không vẽ nền gốc của theme, vì nó đặc và che vật liệu.
+    pub(crate) see_through: bool,
 }
 
 impl<'a> PaintInput<'a> {
@@ -128,6 +130,7 @@ impl<'a> PaintInput<'a> {
             row_texts: None,
             area_frames: None,
             tooltip: None,
+            see_through: false,
         }
     }
 
@@ -156,6 +159,13 @@ impl<'a> PaintInput<'a> {
     #[must_use]
     pub(crate) fn with_tooltip(mut self, tooltip: Option<&'a TooltipFrame>) -> Self {
         self.tooltip = tooltip;
+        self
+    }
+
+    /// Nền gốc nhường chỗ cho vật liệu của cửa sổ (`UiApp`).
+    #[must_use]
+    pub(crate) fn with_see_through(mut self, see_through: bool) -> Self {
+        self.see_through = see_through;
         self
     }
 
@@ -308,7 +318,7 @@ fn paint_into<'p, Msg>(
         return Ok((painter, frames));
     };
     painter.set_owner(0, PaintPart::Body);
-    if has_area(root_node.rect) {
+    if has_area(root_node.rect) && !input.see_through {
         painter.rect(RectPrimitive::new(
             root_node.rect,
             input.theme.colors.background,

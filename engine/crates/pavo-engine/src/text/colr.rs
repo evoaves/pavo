@@ -27,7 +27,7 @@ const MAX_SIDE: i32 = 1024;
 /// Toạ độ lớn nhất của một điểm (pixel); quá mức này là font hỏng.
 const MAX_COORD: f32 = 16384.0;
 /// Trần số lệnh vẽ cộng số điểm của mọi hình trong một glyph.
-const MAX_COMMANDS: usize = 1 << 18;
+pub(super) const MAX_COMMANDS: usize = 1 << 18;
 /// Trần số lớp trộn lồng nhau (mỗi lớp là một khung `f32` RGBA).
 const MAX_LAYERS: usize = 16;
 /// Trần tổng công tô của một glyph: chặn font cố tình làm treo khung hình. Đơn vị là một pixel của một mặt nạ cắt; các

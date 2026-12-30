@@ -1,6 +1,7 @@
 //! [`FakeHost`]: môi trường giả cho [`UiHost`], dùng thời gian ảo.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use crate::app::UiHost;
@@ -8,9 +9,12 @@ use crate::engine::Error;
 use crate::engine::accessibility::AccessTree;
 use crate::engine::clipboard::{ClipboardError, MAX_CLIPBOARD_TEXT_BYTES};
 use crate::engine::display_list::DisplayList;
-use crate::engine::geometry::{Rect, Size};
+#[cfg(feature = "file-dialog")]
+use crate::engine::file_dialog::FileDialog;
+use crate::engine::geometry::{Color, Rect, Size};
+use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::input::CursorIcon;
-use crate::engine::platform::{PlatformEvent, RedrawMode, SystemTheme};
+use crate::engine::platform::{PlatformEvent, RedrawMode, SystemTheme, WindowMaterial};
 use crate::engine::scheduler::{Proxy, TimerId};
 use crate::engine::text::{FontFamily, FontId, TextStyle, TextSystem};
 use crate::engine::time::Instant;
@@ -64,7 +68,11 @@ pub enum FiredTimer {
 ///   taken): a request outside a gesture or with an unfocused window is `Err(NotAllowed)` even when the clipboard is
 ///   off. Several requests in one event: one answer; a request
 ///   while handling `ClipboardText`: dropped. The answer is taken with [`FakeHost::take_clipboard_answer`];
-///   [`Harness`](crate::testing::Harness) delivers it right after the requesting event, like the engine.
+///   [`Harness`](crate::testing::Harness) delivers it right after the requesting event, like the engine;
+/// - files and an image ([`UiHost::request_clipboard_files`], [`UiHost::request_clipboard_image`]): the same gate, and each
+///   kind has its own content and answer. Nothing there: `Err(NoFiles)`, `Err(NoImage)`; an image over the limits of the
+///   request: `Err(Image(Error::Budget(..)))`. A request while handling an answer of any kind is dropped. Unlike the
+///   engine, the three contents do not replace each other, and an image is ready at once.
 ///
 /// `Debug` prints only the clipboard's length, not its content.
 ///
@@ -92,9 +100,16 @@ pub struct FakeHost {
     redraw_requested: bool,
     exited: bool,
     system_theme: Option<SystemTheme>,
+    window_material: Option<WindowMaterial>,
+    /// `clear` của sự kiện đang chạy; thành `cleared` cùng khung được present.
+    pending_clear: Option<Color>,
+    cleared: Option<Color>,
     mode: RedrawMode,
     clipboard: FakeClipboard,
     accessibility: FakeAccessibility,
+    /// Hộp chọn tệp đang mở.
+    #[cfg(feature = "file-dialog")]
+    file_dialog: Option<FileDialog>,
 }
 
 /// Trình đọc màn hình giả của [`FakeHost`].
@@ -115,12 +130,36 @@ struct FakeClipboard {
     write: FakeClipboardWrite,
     /// Sự kiện đang xử lý là `Key` hay `PointerButton` (đặt ở `begin_event`, xoá ở `end_event`).
     gesture: bool,
-    /// Sự kiện đang xử lý là `ClipboardText`: lần xin đọc bị bỏ.
+    /// Sự kiện đang xử lý là một câu trả lời clipboard: lần xin đọc bị bỏ.
     answering: bool,
     /// `FocusChanged(false)` là lần đổi focus cuối mà `begin_event` thấy.
     unfocused: bool,
     /// Đã xin đọc trong sự kiện này; giá trị: lần xin có được phép không (cử chỉ và cửa sổ có focus).
     read: Option<bool>,
+    files: Vec<PathBuf>,
+    /// Như `read`, cho tệp.
+    read_files: Option<bool>,
+    image: Option<DecodedImage>,
+    /// Như `read`, cho ảnh, kèm giới hạn của lần xin cuối.
+    read_image: Option<(bool, DecodeLimits)>,
+}
+
+impl FakeClipboard {
+    /// Lần xin đọc gửi lúc này: `None` thì bị bỏ, còn lại là có được phép không.
+    fn gate(&self) -> Option<bool> {
+        (!self.answering).then_some(self.gesture && !self.unfocused)
+    }
+
+    /// Lỗi chung của mọi loại nội dung.
+    fn check(&self, allowed: bool) -> Result<(), ClipboardError> {
+        if !allowed {
+            Err(ClipboardError::NotAllowed)
+        } else if self.unavailable {
+            Err(ClipboardError::Unavailable)
+        } else {
+            Ok(())
+        }
+    }
 }
 
 impl FakeHost {
@@ -146,9 +185,14 @@ impl FakeHost {
             redraw_requested: false,
             exited: false,
             system_theme: None,
+            window_material: None,
+            pending_clear: None,
+            cleared: None,
             mode: RedrawMode::OnDemand,
             clipboard: FakeClipboard::default(),
             accessibility: FakeAccessibility::default(),
+            #[cfg(feature = "file-dialog")]
+            file_dialog: None,
         }
     }
 
@@ -232,13 +276,15 @@ impl FakeHost {
     /// feeding `event` into the UI. A `draw` command is only presented within `RedrawRequested`: there it returns
     /// the presented `DisplayList` (the last `draw`). In other events, the engine does not present but schedules a
     /// `RedrawRequested`: the list is discarded, the [`FakeHost::take_redraw_request`] flag is set and `None` returned.
-    /// With no `draw` in the event it returns `None` (the engine keeps the previous frame). The fake does not simulate
-    /// `Context::clear`.
+    /// With no `draw` in the event it returns `None` (the engine keeps the previous frame). The
+    /// [`UiHost::clear`] of a presented frame is kept in [`FakeHost::cleared`].
     pub fn end_event(&mut self, event: &PlatformEvent) -> Option<DisplayList> {
         self.clipboard.gesture = false;
         self.clipboard.answering = false;
+        let clear = self.pending_clear.take();
         let list = self.pending_draw.take()?;
         if matches!(event, PlatformEvent::RedrawRequested) {
+            self.cleared = clear;
             Some(list)
         } else {
             self.redraw_requested = true;
@@ -272,6 +318,17 @@ impl FakeHost {
         self.system_theme = theme;
     }
 
+    /// Experimental: Sets the value of [`UiHost::window_material`] (default `None`). Emits no event and requests no frame.
+    pub fn set_window_material(&mut self, material: Option<WindowMaterial>) {
+        self.window_material = material;
+    }
+
+    /// Experimental: The colour that [`UiHost::clear`] gave to the last presented frame ([`FakeHost::end_event`]); `None` if
+    /// that frame was not cleared, so it has an opaque background.
+    pub fn cleared(&self) -> Option<Color> {
+        self.cleared
+    }
+
     /// Experimental: The current redraw mode (default `RedrawMode::OnDemand`).
     pub fn redraw_mode(&self) -> RedrawMode {
         self.mode
@@ -294,6 +351,15 @@ impl FakeHost {
         self.accessibility.sent
     }
 
+    /// Experimental: The file dialog that is open: the one that [`UiHost::open_file_dialog`] accepted, until
+    /// [`FakeHost::begin_event`] sees `PlatformEvent::FileDialogClosed`. A test answers it by sending that event, for
+    /// example with [`Harness::send`](crate::testing::Harness::send). `None` after `exit`, which cancels it, like the
+    /// engine. Needs the Cargo feature `file-dialog`.
+    #[cfg(feature = "file-dialog")]
+    pub fn file_dialog(&self) -> Option<&FileDialog> {
+        self.file_dialog.as_ref().filter(|_| !self.exited)
+    }
+
     /// Experimental: The number of pending timers.
     pub fn pending_timers(&self) -> usize {
         self.scheduler.len()
@@ -301,17 +367,27 @@ impl FakeHost {
 
     /// Experimental: Simulates the start of an engine event: call **before** feeding `event` into the UI (pairs with
     /// [`FakeHost::end_event`]). Clipboard part: `Key` and `PointerButton` are gestures (reads allowed until
-    /// `end_event`), for `ClipboardText` a read request is dropped, `FocusChanged` sets the window focus. Without the
+    /// `end_event`), for an answer of the clipboard a read request is dropped, `FocusChanged` sets the window focus. Without the
     /// call every read is `Err(NotAllowed)`, like the engine outside a gesture. Outside clipboard: `SystemThemeChanged`
     /// sets the value of [`UiHost::system_theme`], like the engine. [`Harness`](crate::testing::Harness) calls it
-    /// before every event.
+    /// before every event. With the Cargo feature `file-dialog`, `FileDialogClosed` closes the dialog of
+    /// `FakeHost::file_dialog`.
     pub fn begin_event(&mut self, event: &PlatformEvent) {
+        #[cfg(feature = "file-dialog")]
+        if matches!(event, PlatformEvent::FileDialogClosed(_)) {
+            self.file_dialog = None;
+        }
         let clipboard = &mut self.clipboard;
         clipboard.gesture = matches!(
             event,
             PlatformEvent::Key { .. } | PlatformEvent::PointerButton { .. }
         );
-        clipboard.answering = matches!(event, PlatformEvent::ClipboardText(_));
+        clipboard.answering = matches!(
+            event,
+            PlatformEvent::ClipboardText(_)
+                | PlatformEvent::ClipboardFiles(_)
+                | PlatformEvent::ClipboardImage(_)
+        );
         if let PlatformEvent::FocusChanged(focused) = event {
             clipboard.unfocused = !*focused;
         }
@@ -329,19 +405,52 @@ impl FakeHost {
     pub fn take_clipboard_answer(&mut self) -> Option<Result<String, ClipboardError>> {
         let clipboard = &mut self.clipboard;
         let allowed = clipboard.read.take()?;
-        Some(if !allowed {
-            Err(ClipboardError::NotAllowed)
-        } else if clipboard.unavailable {
-            Err(ClipboardError::Unavailable)
-        } else {
-            match &clipboard.text {
-                Some(text) if text.len() > MAX_CLIPBOARD_TEXT_BYTES => {
-                    Err(ClipboardError::TooLarge { len: text.len() })
-                }
-                Some(text) if !text.is_empty() => Ok(text.clone()),
-                _ => Err(ClipboardError::NotText),
+        Some(
+            clipboard
+                .check(allowed)
+                .and_then(|()| match &clipboard.text {
+                    Some(text) if text.len() > MAX_CLIPBOARD_TEXT_BYTES => {
+                        Err(ClipboardError::TooLarge { len: text.len() })
+                    }
+                    Some(text) if !text.is_empty() => Ok(text.clone()),
+                    _ => Err(ClipboardError::NotText),
+                }),
+        )
+    }
+
+    /// Experimental: The answer to the pending request for files, like
+    /// [`take_clipboard_answer`](Self::take_clipboard_answer): `None` if there is no request. The engine delivers it as
+    /// `PlatformEvent::ClipboardFiles`. Errors in priority order: `NotAllowed`, `Unavailable`, `NoFiles`.
+    pub fn take_clipboard_files_answer(&mut self) -> Option<Result<Vec<PathBuf>, ClipboardError>> {
+        let clipboard = &mut self.clipboard;
+        let allowed = clipboard.read_files.take()?;
+        Some(clipboard.check(allowed).and_then(|()| {
+            if clipboard.files.is_empty() {
+                Err(ClipboardError::NoFiles)
+            } else {
+                Ok(clipboard.files.clone())
             }
-        })
+        }))
+    }
+
+    /// Experimental: The answer to the pending request for an image, like
+    /// [`take_clipboard_answer`](Self::take_clipboard_answer): `None` if there is no request. The engine delivers it as
+    /// `PlatformEvent::ClipboardImage`, an image later than this fake. Errors in priority order: `NotAllowed`,
+    /// `Unavailable`, `NoImage`, then `Image(Error::Budget(..))` for an image over the limits of the request.
+    pub fn take_clipboard_image_answer(&mut self) -> Option<Result<DecodedImage, ClipboardError>> {
+        let clipboard = &mut self.clipboard;
+        let (allowed, limits) = clipboard.read_image.take()?;
+        Some(clipboard.check(allowed).and_then(|()| {
+            let image = clipboard.image.as_ref().ok_or(ClipboardError::NoImage)?;
+            let (width, height) = (image.width(), image.height());
+            let bytes = u64::from(width) * u64::from(height) * 4;
+            if width.max(height) > limits.max_dimension || bytes > limits.max_decoded_bytes {
+                return Err(ClipboardError::Image(Error::Budget(format!(
+                    "an image of {width}x{height} pixels is over the limits of the request"
+                ))));
+            }
+            Ok(image.clone())
+        }))
     }
 
     /// Experimental: The in-memory clipboard content (`None` when nothing yet).
@@ -352,6 +461,18 @@ impl FakeHost {
     /// Experimental: Sets the clipboard content as if another program had just copied (passing no gate).
     pub fn put_clipboard(&mut self, text: impl Into<String>) {
         self.clipboard.text = Some(text.into());
+    }
+
+    /// Experimental: Sets the files on the clipboard as if a file manager had just copied them; an empty list removes
+    /// them. The text and the image stay.
+    pub fn put_clipboard_files(&mut self, files: impl IntoIterator<Item = impl Into<PathBuf>>) {
+        self.clipboard.files = files.into_iter().map(Into::into).collect();
+    }
+
+    /// Experimental: Sets the image on the clipboard as if another program had just copied it. The text and the files
+    /// stay.
+    pub fn put_clipboard_image(&mut self, image: DecodedImage) {
+        self.clipboard.image = Some(image);
     }
 
     /// Experimental: `false`: the host behaves as having no clipboard (content kept): writes `Err(Unavailable)`; reads
@@ -478,6 +599,14 @@ impl UiHost for FakeHost {
         self.system_theme
     }
 
+    fn window_material(&self) -> Option<WindowMaterial> {
+        self.window_material
+    }
+
+    fn clear(&mut self, color: Color) {
+        self.pending_clear = Some(color);
+    }
+
     fn text_generation(&self) -> u64 {
         self.text_generation
     }
@@ -538,9 +667,29 @@ impl UiHost for FakeHost {
     }
 
     fn request_clipboard_text(&mut self) {
-        let clipboard = &mut self.clipboard;
-        if !clipboard.answering {
-            clipboard.read = Some(clipboard.gesture && !clipboard.unfocused);
+        if let Some(allowed) = self.clipboard.gate() {
+            self.clipboard.read = Some(allowed);
         }
+    }
+
+    fn request_clipboard_files(&mut self) {
+        if let Some(allowed) = self.clipboard.gate() {
+            self.clipboard.read_files = Some(allowed);
+        }
+    }
+
+    fn request_clipboard_image(&mut self, limits: DecodeLimits) {
+        if let Some(allowed) = self.clipboard.gate() {
+            self.clipboard.read_image = Some((allowed, limits));
+        }
+    }
+
+    #[cfg(feature = "file-dialog")]
+    fn open_file_dialog(&mut self, dialog: FileDialog) -> bool {
+        let free = self.file_dialog.is_none();
+        if free {
+            self.file_dialog = Some(dialog);
+        }
+        free
     }
 }

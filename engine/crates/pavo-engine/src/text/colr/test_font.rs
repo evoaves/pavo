@@ -169,9 +169,32 @@ impl Table {
 
     /// Font gốc với bảng COLR này.
     pub(in crate::text) fn font(&self) -> Vec<u8> {
+        Self::pack(&self.bytes())
+    }
+
+    /// Như [`Self::font`], kèm một ItemVariationStore mà mỗi delta đọc `regions` vùng, mỗi vùng `axes` trục.
+    pub(super) fn varying_font(&self, regions: u16, axes: u16) -> Vec<u8> {
+        // Danh sách vùng ngay sau phần đầu, rồi tới nhóm delta duy nhất; mọi delta trỏ cùng một vùng.
+        const REGIONS: usize = 12;
+        let mut store = vec![0, 1];
+        store.extend(off32(REGIONS));
+        store.extend([0, 1]);
+        store.extend(off32(REGIONS + 4 + 6 * usize::from(axes)));
+        store.extend([axes, 1].map(u16::to_be_bytes).as_flattened());
+        store.extend(vec![0; 6 * usize::from(axes)]);
+        store.extend([1, 0, regions].map(u16::to_be_bytes).as_flattened());
+        store.extend(vec![0; 3 * usize::from(regions)]);
+        let mut colr = self.bytes();
+        let at = off32(colr.len());
+        colr[30..34].copy_from_slice(&at);
+        colr.extend(store);
+        Self::pack(&colr)
+    }
+
+    fn pack(colr: &[u8]) -> Vec<u8> {
         let mut font = BASE.to_vec();
         font.resize(font.len().next_multiple_of(4), 0);
-        let (offset, colr) = (font.len(), self.bytes());
+        let offset = font.len();
         let tables = usize::from(u16::from_be_bytes([font[4], font[5]]));
         let record = (0..tables)
             .map(|i| 12 + 16 * i)

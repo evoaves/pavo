@@ -8,11 +8,21 @@
 //! bằng hoặc lớn hơn.
 
 use cosmic_text::skrifa::GlyphId;
-use cosmic_text::skrifa::raw::tables::colr::{Colr, Paint};
+use cosmic_text::skrifa::raw::tables::colr::{ClipBox, Colr, Paint};
 
 /// Trần số bước: mỗi nút paint một bước, mỗi mốc màu một bước, cây con đi hai lần thì tính hai lần. Bằng `MAX_NODES`
 /// của `skrifa` 0.50; lá cờ nhiều nút nhất của Noto Color Emoji có khoảng 6700 nút (ghi chú trong `skrifa` 0.50).
 pub(super) const MAX_STEPS: u32 = 16384;
+/// Trần công tính delta của một glyph. `skrifa` không nhớ gì giữa hai delta: mỗi delta đọc lại mọi vùng biến thiên của
+/// nhóm nó, mỗi vùng mọi trục. Đơn vị là một trục của một vùng. Cây lớn nhất ([`MAX_STEPS`]) mà bước nào cũng có 6 delta
+/// vẫn vừa trần khi mỗi delta đọc 170 đơn vị, ví dụ 34 vùng của font 4 trục.
+const MAX_VARIATION: u64 = 1 << 24;
+/// Số delta nhiều nhất của một paint, không kể mốc màu của nó.
+const PAINT_DELTAS: usize = 6;
+/// Số delta của một mốc màu biến thiên.
+const STOP_DELTAS: usize = 2;
+/// Số delta của một clip box biến thiên.
+const BOX_DELTAS: usize = 4;
 /// Độ sâu mà từ đó `skrifa` báo lỗi. Vòng lặp trong cây cũng dừng ở đây (hoặc ở [`MAX_STEPS`]), nên không cần dò riêng:
 /// cả hai bên đều từ chối.
 const MAX_DEPTH: usize = 64;
@@ -21,6 +31,10 @@ pub(super) struct Walk<'a> {
     colr: Colr<'a>,
     /// Số bước đã đi, không vượt [`MAX_STEPS`].
     pub(super) steps: u32,
+    /// Công nhiều nhất của một delta, theo đơn vị của [`MAX_VARIATION`].
+    delta: u64,
+    /// Phần còn lại của [`MAX_VARIATION`].
+    variation: u64,
     /// Các `PaintGlyph` đang được đi lần thứ nhất: `skrifa` thử gộp "cắt theo hình rồi tô" thành một lệnh. `true` khi
     /// còn gộp được; `false` thì cây con phải đi lần thứ hai.
     merging: Vec<bool>,
@@ -29,11 +43,30 @@ pub(super) struct Walk<'a> {
     pub(super) calls: String,
 }
 
+/// Công của delta đắt nhất trong font; 0 khi font không có delta.
+fn delta_work(colr: &Colr<'_>) -> u64 {
+    let Some(Ok(store)) = colr.item_variation_store() else {
+        return 0;
+    };
+    let axes = store
+        .variation_region_list()
+        .map_or(0, |regions| regions.axis_count());
+    let groups = store.item_variation_data();
+    let regions = (0..groups.len())
+        .filter_map(|i| groups.get(i)?.ok())
+        .map(|group| group.region_index_count())
+        .max();
+    u64::from(regions.unwrap_or(0)) * (u64::from(axes) + 1)
+}
+
 impl<'a> Walk<'a> {
     pub(super) fn new(colr: Colr<'a>) -> Self {
+        let delta = delta_work(&colr);
         Self {
             colr,
             steps: 0,
+            delta,
+            variation: MAX_VARIATION,
             merging: Vec::new(),
             #[cfg(test)]
             calls: String::new(),
@@ -47,7 +80,10 @@ impl<'a> Walk<'a> {
 
     fn base_glyph(&mut self, glyph: GlyphId, depth: usize) -> Option<()> {
         let (paint, _) = self.colr.v1_base_glyph(glyph).ok()??;
-        if self.colr.v1_clip_box(glyph).ok().flatten().is_some() {
+        if let Some(clip) = self.colr.v1_clip_box(glyph).ok().flatten() {
+            if matches!(clip, ClipBox::Format2(_)) {
+                self.vary(BOX_DELTAS)?;
+            }
             self.call('c');
         }
         self.paint(&paint, depth)
@@ -59,6 +95,13 @@ impl<'a> Walk<'a> {
             .steps
             .checked_add(steps)
             .filter(|total| *total <= MAX_STEPS)?;
+        Some(())
+    }
+
+    /// Trả công tính `deltas` delta.
+    fn vary(&mut self, deltas: usize) -> Option<()> {
+        let work = self.delta.saturating_mul(deltas as u64);
+        self.variation = self.variation.checked_sub(work)?;
         Some(())
     }
 
@@ -101,8 +144,18 @@ impl<'a> Walk<'a> {
         Some(())
     }
 
+    fn var_gradient(&mut self, stops: usize) -> Option<()> {
+        self.vary(STOP_DELTAS * stops)?;
+        self.gradient(stops)
+    }
+
     fn paint(&mut self, paint: &Paint<'a>, depth: usize) -> Option<()> {
         self.spend(1)?;
+        // Paint biến thiên có số định dạng lẻ, trừ 1 (các lớp) và 11 (glyph tham chiếu).
+        let format = paint.format();
+        if format % 2 == 1 && !matches!(format, 1 | 11) {
+            self.vary(PAINT_DELTAS)?;
+        }
         if depth >= MAX_DEPTH {
             return None;
         }
@@ -123,19 +176,19 @@ impl<'a> Walk<'a> {
                 return self.gradient(p.color_line().ok()?.color_stops().len());
             }
             Paint::VarLinearGradient(p) => {
-                return self.gradient(p.color_line().ok()?.color_stops().len());
+                return self.var_gradient(p.color_line().ok()?.color_stops().len());
             }
             Paint::RadialGradient(p) => {
                 return self.gradient(p.color_line().ok()?.color_stops().len());
             }
             Paint::VarRadialGradient(p) => {
-                return self.gradient(p.color_line().ok()?.color_stops().len());
+                return self.var_gradient(p.color_line().ok()?.color_stops().len());
             }
             Paint::SweepGradient(p) => {
                 return self.gradient(p.color_line().ok()?.color_stops().len());
             }
             Paint::VarSweepGradient(p) => {
-                return self.gradient(p.color_line().ok()?.color_stops().len());
+                return self.var_gradient(p.color_line().ok()?.color_stops().len());
             }
             Paint::Glyph(p) => {
                 let child = p.paint().ok()?;

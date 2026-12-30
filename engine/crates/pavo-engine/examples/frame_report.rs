@@ -1,6 +1,6 @@
 //! Công cụ profiler khung (ADR 0017 R0-PROFILE): in bảng p50/p95/p99 từ chuỗi `FrameStats` và đo chi phí.
 //!
-//! Tám chế độ (đối số đầu):
+//! Chín chế độ (đối số đầu):
 //!
 //! - `overhead` (mặc định): lưới terminal R×C (mặc định 60×200 = 12.000 ô, tải của `term_grid_bench`) vẽ
 //!   bằng MỘT `OffscreenRenderer`, đổi mức đo `Off`/`Counters`/`Timings`/`GpuTimings` xen kẽ theo khối để
@@ -53,8 +53,11 @@
 //!   khởi động rồi 200 khung đo, mẫu GPU ghép theo `GpuSample::attempt_id` như chế độ `gradient`; thứ tự cảnh xoay
 //!   theo số vòng (tính từ `--first-round`). In dòng `PATHG config ...` rồi mỗi (vòng, cảnh) một dòng `PATHG gpu ...`
 //!   có đủ 200 mẫu (`gpu_ns`), cuối là `PATHG done`. `--adapter-only`: chỉ in dòng `config` rồi `PATHG done`.
+//! - `path-large`: mức `Timings`, offscreen, khung trúng cache lưới có nhiều đỉnh: 100 path của kịch bản `B2` (scale 1) và
+//!   `B3` (scale 2) của `frame_report/path_fixtures.rs`, và `small` (10.000 path nhỏ, để thấy phí cố định mỗi path), dựng một lần rồi vẽ lại cùng `Path`. Mỗi vòng, mỗi cảnh `--frames`
+//!   khung; in p50 của `encode_ns`, `upload_ns`, tổng hai số, bộ đếm và dấu của ảnh khung cuối (`PATHM large ...`).
 //!
-//! `cargo run --release --example frame_report -- [overhead|copy|window|gradient|shadow|viewports|path|path-gpu] [--rows 60]
+//! `cargo run --release --example frame_report -- [overhead|copy|window|gradient|shadow|viewports|path|path-gpu|path-large] [--rows 60]
 //! [--cols 200] [--frames 60] [--rounds 8] [--first-round 0] [--msaa off|x4|auto] [--adapter-only] [--software]
 //! [--seconds 10] [--level off|counters|timings|gpu]`
 //!
@@ -1345,6 +1348,72 @@ fn path_hit(r: &mut OffscreenRenderer, args: &Args) -> Result<(), String> {
     Ok(())
 }
 
+/// Dấu FNV-1a của ảnh: hai bản dựng vẽ giống từng byte thì cùng dấu.
+fn fnv(bytes: &[u8]) -> u64 {
+    bytes.iter().fold(0xcbf2_9ce4_8422_2325, |h, b| {
+        (h ^ u64::from(*b)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// Chế độ `path-large`: khung trúng cache có nhiều đỉnh (`B2`, `B3`), xem đầu tệp.
+fn run_path_large(args: &Args) -> Result<(), String> {
+    let Some(mut r) = renderer(args.software, ProfileLevel::Timings)? else {
+        return Ok(());
+    };
+    println!("## path-large: adapter {}\n", r.adapter_name());
+    let clear = Color::rgb(0.95, 0.95, 0.95);
+    let mut scenes = Vec::new();
+    for (name, scale) in [("B2", 1.0), ("B3", 2.0), ("small", 1.0)] {
+        let list = match name {
+            "small" => path_fixtures::small_paths()?,
+            _ => path_fixtures::burst_list(name, 1)?,
+        };
+        // Khởi động: khung đầu dựng lưới, các khung sau trúng cache.
+        for _ in 0..3 {
+            r.render(&list, PATH_TARGET, scale, clear, None)
+                .map_err(|e| e.to_string())?;
+        }
+        scenes.push((name, scale, list));
+    }
+    for round in 0..args.rounds {
+        for (name, scale, list) in &scenes {
+            // Cache chỉ giữ chắc lưới của khung gần nhất: một khung không đo để lưới của cảnh này vào lại cache.
+            r.render(list, PATH_TARGET, *scale, clear, None)
+                .map_err(|e| e.to_string())?;
+            let (mut encode, mut upload, mut both) = (Vec::new(), Vec::new(), Vec::new());
+            let mut last = FrameStats::default();
+            let mut image = 0;
+            for _ in 0..args.frames {
+                let frame = r
+                    .render(list, PATH_TARGET, *scale, clear, None)
+                    .map_err(|e| e.to_string())?;
+                image = fnv(&frame.rgba);
+                last = r.last_frame_stats();
+                encode.extend(last.encode_ns);
+                upload.extend(last.upload_ns);
+                both.extend(last.encode_ns.zip(last.upload_ns).map(|(e, u)| e + u));
+            }
+            pathm(
+                "large",
+                &[
+                    ("scene", (*name).to_string()),
+                    ("round", round.to_string()),
+                    ("frames", args.frames.to_string()),
+                    ("encode_p50_ns", p50_text(&encode)),
+                    ("upload_p50_ns", p50_text(&upload)),
+                    ("sum_p50_ns", p50_text(&both)),
+                    ("instance_bytes", last.instance_bytes.to_string()),
+                    ("bytes_uploaded", last.bytes_uploaded.to_string()),
+                    ("buffers", last.buffers_created.to_string()),
+                    ("batches", last.batches.to_string()),
+                    ("image", format!("{image:016x}")),
+                ],
+            );
+        }
+    }
+    Ok(())
+}
+
 /// Phần `miss`: một path mỗi khung, offscreen (không ngân sách khung), mức `Timings`. Khối `miss`: mỗi khung một
 /// `Path` mới cùng hình (`PathId` mới ⇒ trượt cache; dựng path nằm ngoài phần đo); khối `hit`: cùng một `Path` mỗi
 /// khung (trúng). Thứ tự hai khối đảo theo số vòng (tính từ `--first-round`): chẵn `miss` trước, lẻ `hit` trước.
@@ -2244,8 +2313,9 @@ fn main() -> ExitCode {
         "viewports" => run_viewports(&args),
         "path" => run_path(&args),
         "path-gpu" => run_path_gpu(&args),
+        "path-large" => run_path_large(&args),
         other => Err(format!(
-            "chế độ lạ: {other} (overhead|copy|window|gradient|shadow|viewports|path|path-gpu)"
+            "chế độ lạ: {other} (overhead|copy|window|gradient|shadow|viewports|path|path-gpu|path-large)"
         )),
     };
     match result {

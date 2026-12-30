@@ -569,10 +569,11 @@ fn blur_ladder_follows_the_budget() {
     same(&again, &full, "đủ ngân sách trở lại");
 }
 
-/// DM3 của bảng DM-B: danh sách không đổi mà thang H-B đổi nấc vì ngân sách thì khung là toàn khung, cả khi hạ, khi vẫn hạ
-/// và khi trở lại; `R` giữ ảnh của nấc cũ không bao giờ được dùng lại.
+/// Danh sách không đổi mà thang H-B đổi nấc vì ngân sách: khung hạ và khung trở lại vẽ lại cả vùng của lớp (ở đây là cả đích),
+/// `R` giữ ảnh của nấc cũ không bao giờ được dùng lại. Khung vẫn ở nấc đó không có vùng hỏng (ADR 0015 QĐ-15) nên chỉ chép `R`:
+/// nấc trên không vừa kể cả khi bỏ `R`, nên xin nó không làm mất `R` (ADR 0017 QĐ-9.1).
 #[test]
-fn retained_effect_degrade_toggle_full() {
+fn retained_effect_degrade_redraws_the_layer() {
     let _watchdog = crate::gpu::test_watchdog();
     let _hooks = Hooks::new();
     let (Some(mut kept), Some(mut whole)) = (Rig::new(), Rig::new()) else {
@@ -604,28 +605,39 @@ fn retained_effect_degrade_toggle_full() {
     }
     let (low, _) = whole.draw(&list, size, 1.0, bg);
     assert!(low != full, "hai nấc phải khác ảnh");
-    for what in ["hạ", "vẫn hạ"] {
+    for (what, px, path) in [
+        ("hạ", 32 * 32, RenderPath::RetainedFull),
+        ("vẫn hạ", 0, RenderPath::RetainedCopyOnly),
+    ] {
+        let scenes = kept.r.gpu.retained.counters().created;
         let (image, work) = kept.draw(&list, size, 1.0, bg);
         assert_eq!(
             (work.effects_degraded, work.effects_skipped),
             (1, 0),
             "{what}"
         );
+        assert_eq!(work.render_path, Some(path), "{what}: R còn");
         assert_eq!(
-            work.render_path,
-            Some(RenderPath::RetainedFull),
-            "{what}: R còn"
+            kept.r.gpu.retained.counters().created,
+            scenes,
+            "{what}: R không tạo lại"
         );
-        assert!(work.full_redraw, "{what}: {work:?}");
+        assert_eq!(kept.r.last_damage().px, px, "{what}: {work:?}");
         same(&image, &low, what);
     }
     kept.r.set_budget(ResourceBudget::default());
     let (image, work) = kept.draw(&list, size, 1.0, bg);
     assert_eq!(work.effects_degraded, 0, "trở lại");
-    assert!(work.full_redraw, "trở lại: {work:?}");
+    assert_eq!(work.render_path, Some(RenderPath::RetainedFull), "trở lại");
+    assert_eq!(kept.r.last_damage().px, 32 * 32, "trở lại: {work:?}");
     same(&image, &full, "trở lại");
     let (image, work) = kept.draw(&list, size, 1.0, bg);
-    assert!(!work.full_redraw, "ổn định: {work:?}");
+    assert_eq!(
+        work.render_path,
+        Some(RenderPath::RetainedCopyOnly),
+        "ổn định"
+    );
+    assert_eq!(kept.r.last_damage().px, 0, "ổn định: {work:?}");
     same(&image, &full, "ổn định");
 }
 

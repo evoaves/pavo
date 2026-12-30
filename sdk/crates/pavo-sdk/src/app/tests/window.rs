@@ -4,7 +4,7 @@ use pavo_ui::engine;
 use pavo_ui::engine::geometry::Size;
 use pavo_ui::engine::graphics::image::DecodedImage;
 use pavo_ui::engine::graphics::msaa::Msaa;
-use pavo_ui::engine::platform::WindowFrame;
+use pavo_ui::engine::platform::{WindowFrame, WindowMaterial};
 
 use super::support::{Form, form, parts};
 use crate::app::{Application, Error};
@@ -45,6 +45,7 @@ fn each_window_option_sets_its_value_and_nothing_else() {
     assert!(plain.resizable, "not the default");
     assert_eq!(plain.icon, None, "not the default");
     assert_eq!(plain.msaa, Msaa::Off, "not the default");
+    assert_eq!(plain.material, None, "not the default");
 
     let small = Size::new(320.0, 200.0);
     let limited = plain.clone().with_min_size(small);
@@ -68,6 +69,13 @@ fn each_window_option_sets_its_value_and_nothing_else() {
         let twice = form().msaa(msaa).msaa(Msaa::Off);
         assert_eq!(config(twice), plain, "the last call does not win");
     }
+
+    let glass = plain.clone().with_material(WindowMaterial::Acrylic);
+    assert_eq!(config(form().material(WindowMaterial::Acrylic)), glass);
+    let twice = form()
+        .material(WindowMaterial::Mica)
+        .material(WindowMaterial::Acrylic);
+    assert_eq!(config(twice), glass, "the last call does not win");
 }
 
 /// The engine refuses these before it creates its event loop, which would panic here, outside the main thread.

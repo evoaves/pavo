@@ -843,6 +843,86 @@ impl FramePlan {
         self.root(PlanPath::Cached, layer, clear, none, surface_size, None);
     }
 
+    /// Bản của kế hoạch có pass vẽ lớp chính bị cắt trước lần ghép đầu của từng con, và pass của cây con đó dời tới ngay
+    /// trước đoạn ghép nó: target của một con chỉ còn sống tới đoạn ghép nó lần cuối. Mọi lượt vẽ của lớp chính vẫn vẽ đúng
+    /// một lần, cùng thứ tự. `blits`: `(vị trí lượt vẽ, chỉ số trong reads của pass gốc)` của mọi lượt ghép, theo thứ tự vẽ.
+    ///
+    /// `None` khi cắt không được hoặc vô ích: pass gốc vẽ qua attachment nhiều mẫu (cắt thì phải lưu attachment), đã bị cắt,
+    /// đọc ít hơn hai con, hoặc các con không được ghép lần đầu theo đúng thứ tự pass của chúng.
+    pub(crate) fn split_root(&self, blits: &[(u32, usize)]) -> Option<Self> {
+        let at = self.passes.iter().rposition(|pass| {
+            pass.group == PassGroup::Scene && matches!(pass.work, PassWork::Draw(_))
+        })?;
+        let root = &self.passes[at];
+        let PassWork::Draw(layer) = root.work else {
+            return None;
+        };
+        if root.resolve_to.is_some() || root.reads.len() < 2 {
+            return None;
+        }
+        // Lượt ghép đầu của từng con.
+        let mut firsts = Vec::with_capacity(root.reads.len());
+        for &(batch, read) in blits {
+            if read == firsts.len() {
+                firsts.push(batch);
+            } else if read > firsts.len() {
+                return None;
+            }
+        }
+        if firsts.len() != root.reads.len() {
+            return None;
+        }
+        let mut passes = Vec::with_capacity(self.passes.len() + firsts.len());
+        let mut next = 0;
+        for (k, &read) in root.reads.iter().enumerate() {
+            // Cây con thứ `k` kết thúc ở pass cuối ghi ảnh mà lớp chính đọc.
+            let writes = |pass: &PassDesc| pass.target == read || pass.resolve_to == Some(read);
+            let end = 1 + self.passes[..at].iter().rposition(writes)?;
+            if end <= next {
+                return None;
+            }
+            passes.extend_from_slice(&self.passes[next..end]);
+            next = end;
+            let first = if k == 0 { 0 } else { firsts[k] };
+            let end = firsts.get(k + 1).copied().unwrap_or(u32::MAX);
+            let mut reads: Vec<usize> = blits
+                .iter()
+                .filter(|(batch, _)| (first..end).contains(batch))
+                .map(|&(_, read)| read)
+                .collect();
+            reads.sort_unstable();
+            reads.dedup();
+            passes.push(PassDesc {
+                load: if k == 0 { root.load } else { Load::Load },
+                reads: reads.into_iter().map(|read| root.reads[read]).collect(),
+                work: PassWork::Segment(Segment {
+                    layer,
+                    first,
+                    end,
+                    continues: k > 0,
+                    last: k + 1 == firsts.len(),
+                }),
+                ..*root
+            });
+        }
+        if next != at {
+            return None;
+        }
+        passes.extend_from_slice(&self.passes[at + 1..]);
+        Some(Self {
+            passes,
+            ..self.clone()
+        })
+    }
+
+    /// Đặt ô của từng target tạm, theo thứ tự khai.
+    pub(crate) fn place(&mut self, slots: &[PoolSlot]) {
+        debug_assert_eq!(slots.len(), self.transients.len());
+        for (decl, &slot) in self.transients.iter_mut().zip(slots) {
+            decl.slot = slot;
+        }
+    }
+
     /// Khoảng sống `(pass dùng đầu, pass dùng cuối)` của từng target tạm, theo thứ tự khai. Chỉ đọc cấu trúc của kế
     /// hoạch (không sổ, không luật nào): id chưa khai bị bỏ qua (K1 báo ở `validate`); target không pass nào dùng có
     /// đầu > cuối (K10 báo ở `validate`).

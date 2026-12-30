@@ -143,6 +143,15 @@ impl PoolLedger {
         self.ledger.maintain();
     }
 
+    /// Ô `i` vừa giữ chỗ và chưa từng có texture bị bỏ: byte rời sổ ngay.
+    pub(super) fn cancel(&mut self, i: usize) {
+        if let Some(Some(entry)) = self.entries.get_mut(i) {
+            debug_assert!(!matches!(entry.creation, Creation::Committed(_)));
+            entry.last_submit = 0;
+        }
+        self.release(i);
+    }
+
     /// Submit `mark` vừa gửi, dùng các ô mà `used` nhận.
     pub(super) fn note_submit(&mut self, mark: u64, used: impl Fn(usize) -> bool) {
         self.submit = mark;

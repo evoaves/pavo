@@ -242,6 +242,8 @@ thread_local! {
     pub(crate) static MAPPED_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     /// Số lần dựng lớp chính mà `Vec` hình không phải là `Vec` nhận từ [`BuildSpare`], hay phải lớn thêm (chỉ test, N-1).
     pub(crate) static ROOT_RECT_ALLOCS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+    /// Tổng byte (dung lượng) mà các lớp giữ trong `Vec` CPU cho path lúc tải lên (chỉ test).
+    pub(crate) static PATH_CPU_BYTES: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
 }
 
 /// Buffer `usage` chứa các đoạn `parts` nối tiếp (tổng không rỗng), như `DeviceExt::create_buffer_init` của wgpu nhưng không
@@ -278,6 +280,22 @@ pub(super) fn filled_buffer_parts<B: AsRef<[u8]>>(
     parts: impl Iterator<Item = (usize, B)>,
     usage: wgpu::BufferUsages,
 ) -> wgpu::Buffer {
+    written_buffer(device, label, len, usage, |put| {
+        for (offset, part) in parts {
+            put(offset, part.as_ref());
+        }
+    })
+}
+
+/// Như [`filled_buffer_parts`], cho nội dung sinh ra lúc ghi: `write` gọi `put(offset, byte)` cho từng đoạn, không cần dựng
+/// trước cả buffer ở CPU. `write` không được gọi khi buffer không map được.
+pub(super) fn written_buffer(
+    device: &wgpu::Device,
+    label: &str,
+    len: usize,
+    usage: wgpu::BufferUsages,
+    write: impl FnOnce(&mut dyn FnMut(usize, &[u8])),
+) -> wgpu::Buffer {
     let len = len as wgpu::BufferAddress;
     let buffer = device.create_buffer(&wgpu::BufferDescriptor {
         label: Some(label),
@@ -290,13 +308,12 @@ pub(super) fn filled_buffer_parts<B: AsRef<[u8]>>(
     #[cfg(test)]
     let mapped = !super::frame_fault::hit(super::frame_fault::Stage::Mapping, device);
     if mapped && let Ok(mut view) = buffer.get_mapped_range_mut(..) {
-        for (offset, part) in parts {
-            let part = part.as_ref();
+        write(&mut |offset, part| {
             view.slice(offset..offset + part.len())
                 .copy_from_slice(part);
             #[cfg(test)]
             MAPPED_BYTES.with(|n| n.set(n.get() + part.len() as u64));
-        }
+        });
         drop(view);
         buffer.unmap();
     }

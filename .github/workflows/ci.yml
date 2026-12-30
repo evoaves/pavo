@@ -421,6 +421,16 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      # Cờ tắt mặc định: các bước trên không biên dịch mã của nó.
+      - name: Feature file-dialog
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo clippy -p pavo-ui --all-targets --features file-dialog --locked -- -D warnings
+          cargo test -p pavo-ui --features file-dialog --locked --test file_dialog
+          cargo test -p pavo-ui --features file-dialog --locked --doc
+          cargo doc -p pavo-ui --no-deps --features file-dialog --locked
 
   ui-gpu:
     name: ui / gpu offscreen tests (ubuntu, lavapipe)
@@ -526,6 +536,16 @@ jobs:
       - run: cargo doc --workspace --no-deps --locked
         env:
           RUSTDOCFLAGS: -D warnings
+      # Off by default, so the steps above do not compile it.
+      - name: Feature file-dialog
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo clippy -p pavo-sdk --all-targets --features file-dialog --locked -- -D warnings
+          cargo test -p pavo-sdk --features file-dialog --locked --test prelude
+          cargo test -p pavo-sdk --features file-dialog --locked --doc
+          cargo doc -p pavo-sdk --no-deps --features file-dialog --locked
 
   # The check job lets the tests that draw or need fonts skip themselves and pass. This one runs the whole suite on
   # lavapipe, the software Vulkan adapter of Mesa, with fonts installed, and fails when one of those tests is skipped.
@@ -670,3 +690,29 @@ jobs:
         with:
           command: check
           manifest-path: ${{ matrix.part }}/Cargo.toml
+
+  # API-POLICY: within 1.x nothing public may be removed or changed. Compares the three crates with the last tag before
+  # this commit. Additions pass (--release-type minor); a patch release that adds items is not caught here.
+  api-compat:
+    name: api (against the last release)
+    runs-on: ubuntu-latest
+    env:
+      RUSTUP_TOOLCHAIN: 1.101.0
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Toolchain
+        run: rustup toolchain install 1.101.0 --profile minimal && rustup default 1.101.0
+      - name: Install cargo-semver-checks
+        run: cargo install cargo-semver-checks --locked --version 0.52.0
+      - name: Compare with the last tag
+        run: |
+          base=$(git describe --tags --abbrev=0 --match 'v*' HEAD^)
+          echo "Baseline: $base"
+          failed=0
+          for w in engine ui sdk; do
+            cargo semver-checks check-release --manifest-path "$w/Cargo.toml" -p "pavo-$w" \
+              --baseline-rev "$base" --release-type minor || failed=1
+          done
+          exit $failed

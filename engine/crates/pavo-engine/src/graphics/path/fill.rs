@@ -1,6 +1,7 @@
 //! Dựng lưới tô và nét bằng lyon; lưới tô được lọc tam giác lật và tô lại biên theo lưới snap.
 
 use lyon_tessellation as lyon;
+use lyon_tessellation::Orientation;
 use lyon_tessellation::math::point;
 
 use crate::error::Error;
@@ -112,14 +113,14 @@ impl Path {
         match plan {
             Plan::Fill { prepared, options } => {
                 let mut tessellator = lyon::FillTessellator::new();
-                prepared.fill(&mut tessellator, &options, tolerance, limits, meter)
+                prepared.fill(&mut tessellator, &options, limits, meter)
             }
             Plan::FillParts { parts, options } => {
                 let mut tessellator = lyon::FillTessellator::new();
                 let mut mesh = Mesh::default();
                 mesh.append(&parts.convex, limits)?;
                 for part in &parts.rest {
-                    let part = part.fill(&mut tessellator, &options, tolerance, limits, meter)?;
+                    let part = part.fill(&mut tessellator, &options, limits, meter)?;
                     mesh.append(&part, limits)?;
                 }
                 Ok(mesh)
@@ -180,12 +181,18 @@ impl Path {
                         }
                     }
                 }
+                // Số cặp xa, và công của path ngay sau khi đếm chúng.
+                let mut counted = None;
                 let checked = prepared
-                    .check_fill(tolerance, limits, meter)
+                    .check_pairs(tolerance, limits, meter)
+                    .and_then(|far| {
+                        counted = Some((far, meter.path));
+                        prepared.sweep_units(tolerance, Orientation::Vertical, far, meter)
+                    })
                     .and_then(|units| meter.check_path(units).map(|()| units));
                 let refused = match checked {
                     Ok(units) => return Ok((Plan::Fill { prepared, options }, units)),
-                    Err(Stop::Failed(Error::Budget(message))) if splits => message,
+                    Err(Stop::Failed(Error::Budget(message))) => message,
                     Err(stop) => return Err(stop),
                 };
                 if has_tees {
@@ -199,12 +206,35 @@ impl Path {
                         Ok(None) | Err(Stop::Failed(_)) => meter.path = spent,
                     }
                 }
-                match prepared.check_parts(tolerance, limits, Tees::Keep, &mut rings, meter) {
-                    Ok(Some((parts, units))) => Ok((Plan::FillParts { parts, options }, units)),
-                    Err(Stop::Deferred) => Err(Stop::Deferred),
-                    // Vẫn vượt trần: báo lý do của cả path.
-                    Ok(None) | Err(Stop::Failed(_)) => Err(Stop::Failed(Error::Budget(refused))),
+                if splits {
+                    match prepared.check_parts(tolerance, limits, Tees::Keep, &mut rings, meter) {
+                        Ok(Some((parts, units))) => {
+                            return Ok((Plan::FillParts { parts, options }, units));
+                        }
+                        Err(Stop::Deferred) => return Err(Stop::Deferred),
+                        Ok(None) | Err(Stop::Failed(_)) => {}
+                    }
                 }
+                // Lyon quét từ trên xuống, tốn theo số cạnh cắt đường quét: biểu đồ dài có hàng nghìn cạnh ở mỗi `y` mà chỉ
+                // vài cạnh ở mỗi `x`. Quét ngang chỉ thử sau cùng, nên path nào trước đây tô được thì giữ nguyên lưới. Công
+                // của các lần thử trên trả lại cho path (công của khung vẫn tính).
+                if let Some((far, spent)) = counted {
+                    meter.path = spent;
+                    let sweep = Orientation::Horizontal;
+                    let checked = prepared
+                        .sweep_units(tolerance, sweep, far, meter)
+                        .and_then(|units| meter.check_path(units).map(|()| units));
+                    match checked {
+                        Ok(units) => {
+                            let options = options.with_sweep_orientation(sweep);
+                            return Ok((Plan::Fill { prepared, options }, units));
+                        }
+                        Err(Stop::Deferred) => return Err(Stop::Deferred),
+                        Err(Stop::Failed(_)) => {}
+                    }
+                }
+                // Vẫn vượt trần: báo lý do của cả path.
+                Err(Stop::Failed(Error::Budget(refused)))
             }
             MeshStyle::Stroke(style) => {
                 let width = stroke_pixel_width(style, scale)?;
@@ -390,7 +420,6 @@ impl Prepared {
         &self,
         tessellator: &mut lyon::FillTessellator,
         options: &lyon::FillOptions,
-        tolerance: f32,
         limits: MeshLimits,
         meter: &mut WorkMeter,
     ) -> Result<Mesh, Stop> {
@@ -403,7 +432,7 @@ impl Prepared {
         if folded.is_empty() {
             return Ok(mesh);
         }
-        match refill_outline(&mesh, &folded, tolerance, limits, meter) {
+        match refill_outline(&mesh, &folded, options, limits, meter) {
             Ok(refilled) => Ok(refilled),
             // Hoãn chứ không trả lưới chưa tô lại: lưới vào cache không được phụ thuộc ngân sách của khung.
             Err(Stop::Deferred) => Err(Stop::Deferred),
@@ -457,11 +486,12 @@ impl Prepared {
 /// cùng vùng mà không chồng.
 ///
 /// Chỉ chạy khi bộ lọc có bỏ tam giác, tức chỉ ở một phần nhỏ các lần trượt cache. Công tiêu vào `meter` như một path nữa:
-/// phí nền và phí đoạn cho ba cạnh mỗi tam giác (snap, sắp xếp), rồi mô hình tô thường trên các cạnh biên.
+/// phí nền và phí đoạn cho ba cạnh mỗi tam giác (snap, sắp xếp), rồi mô hình tô thường trên các cạnh biên. `first`: tuỳ chọn
+/// của lượt đầu; lượt này giữ tolerance và hướng quét của nó.
 fn refill_outline(
     mesh: &Mesh,
     folded: &[[u32; 3]],
-    tolerance: f32,
+    first: &lyon::FillOptions,
     limits: MeshLimits,
     meter: &mut WorkMeter,
 ) -> Result<Mesh, Stop> {
@@ -470,10 +500,9 @@ fn refill_outline(
     meter.charge(fill_front_units(sides))?;
     let rings = snapped_outline(&mesh.positions, kept.iter().chain(folded));
     let outline = Prepared::from_rings(&rings);
-    let units = outline.check_fill(tolerance, limits, meter)?;
+    let units = outline.check_fill(first.tolerance, first.sweep_orientation, limits, meter)?;
     meter.charge(units)?;
-    let options =
-        lyon::FillOptions::tolerance(tolerance).with_fill_rule(lyon::path::FillRule::NonZero);
+    let options = first.with_fill_rule(lyon::path::FillRule::NonZero);
     let mut out = limits.collector();
     lyon::FillTessellator::new()
         .tessellate_path(&outline.path, &options, &mut out)

@@ -557,6 +557,25 @@ fn the_window_loop_schedules_idle_maintenance() {
         "fnnext_gpu_attempt(",
     );
     assert!(at(alarm, "self.maintenance_deadline(exiting)") < at(alarm, "self.alarm.set(next);"));
+    // Hẹn thử lại của lớp thiếu chất lượng đi cùng hai mốc đó, và tới hẹn thì xin một khung.
+    assert!(
+        at(sleep, "self.retry_deadline(event_loop.exiting())")
+            < at(sleep, "event_loop.set_control_flow(")
+    );
+    let surface = compact(include_str!("surface.rs"));
+    let render = body(&surface, "fnrender(", "fnrender_frame(");
+    assert!(
+        at(render, "self.gpu.open_layer_retry(&Instant::now);") < at(render, "self.render_frame(")
+    );
+    // Khung hỏng ở bất kỳ đường ra nào của `render_frame` cũng tới đây.
+    assert!(render.ends_with("self.gpu.close_layer_retry(&Instant::now);outcome}"));
+    assert!(at(alarm, "self.retry_deadline(exiting)") < at(alarm, "self.alarm.set(next);"));
+    let timers = body(&platform, "fnfire_due_timers(", "fnmaintenance_deadline(");
+    let retry = at(
+        timers,
+        "maintenance::retry_due(self.renderer_mut(),visible,now)",
+    );
+    assert!(retry < at(timers, "self.request_frame();"));
     let attach = body(&platform, "fnattach(&self", "fnrenderer_mut(");
     let web = at(attach, "ifcfg!(target_arch=\"wasm32\"){");
     assert!(web < at(attach, "renderer.on_gpu_done("));

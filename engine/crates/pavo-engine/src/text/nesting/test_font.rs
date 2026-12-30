@@ -114,6 +114,31 @@ impl Font {
         self
     }
 
+    /// Font biến thiên (trục `wght`, mặc định 100) mà glyph `id` có `tuples` bộ delta rỗng trong `gvar`, mỗi bộ đọc một
+    /// đỉnh vùng `axes` trục dùng chung.
+    pub(super) fn varying(self, id: u16, tuples: u16, axes: u16) -> Self {
+        let mut fvar = [1_u16, 0, 16, 2, 1, 20, 0, 4]
+            .map(u16::to_be_bytes)
+            .concat();
+        fvar.extend(b"wght");
+        fvar.extend(u32s(&[100 << 16, 100 << 16, 900 << 16, 0]));
+        // Mỗi bộ: 0 byte delta, đỉnh dùng chung số 0.
+        let mut data = [tuples, 4 + 4 * tuples].map(u16::to_be_bytes).concat();
+        data.resize(4 + 4 * usize::from(tuples), 0);
+        let count = self.glyphs.len();
+        let shared = 20 + 4 * (count + 1);
+        let peak = 2 * usize::from(axes);
+        let mut gvar = [1, 0, axes, 1].map(u16::to_be_bytes).concat();
+        gvar.extend(u32s(&[shared]));
+        gvar.extend([count as u16, 1].map(u16::to_be_bytes).concat());
+        gvar.extend(u32s(&[shared + peak]));
+        let ends = (0..=count).map(|i| if i > usize::from(id) { data.len() } else { 0 });
+        gvar.extend(u32s(&ends.collect::<Vec<_>>()));
+        gvar.resize(shared + peak, 0);
+        gvar.extend(data);
+        self.with_table(b"fvar", fvar).with_table(b"gvar", gvar)
+    }
+
     /// Có `prep`, nên hinting chạy mã trong font thay vì bộ tự động.
     pub(super) fn interpreted(self) -> Self {
         // PUSHB[1] 0, POP.

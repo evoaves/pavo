@@ -1,6 +1,19 @@
-# Pavo Engine `1.1.1` (phát hành 2026-12-29): giới hạn đã biết
+# Pavo Engine `1.2.0` (phát hành 2026-12-30): giới hạn đã biết
 
-Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-29. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-30. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.2.0 (2026-12-30)
+
+- Sửa lỗi: `WindowCommand::Raise` với cửa sổ đang thu nhỏ nay xin focus sau khi mở lại; trước đây chỉ mở lại, nên trên Windows cửa sổ có thể nằm sau ứng dụng đang dùng và không nhận bàn phím. macOS mở lại có hiệu ứng nên engine xin focus khi mở xong. X11 và Wayland không đổi. Mức đã kiểm: test tự động với cửa sổ giả; chưa thử trên cửa sổ thật (SDK.md, "Cần kiểm tay", mục 9).
+- Đánh dấu lỗi thời: `TextStyle::family` và `TextStyle::wrapped`. Dùng `with_family` và `with_max_width`. Tên cũ vẫn chạy, chỉ bỏ ở 2.0.
+- Tô được biểu đồ dài: biểu đồ gấp khúc 10.000 điểm và đường sóng 300 đoạn cong bậc ba nay vẽ được. Trước đây cả hình bị bỏ vì vượt trần công của một path. Trần không đổi; path trước đây đã tô được giữ nguyên lưới.
+- Khung vẽ lại nhiều path lớn đã có lưới trong cache tốn ít CPU hơn: lưới trên 4 KiB được ghi thẳng vào buffer GPU, không qua bản sao ở CPU. Cảnh 100 nét, mỗi nét 1.000 đoạn cong (87 MB lưới mỗi khung): tổng `encode_ns` và `upload_ns` giảm hơn một nửa trên GPU phần mềm. Path nhỏ hơn vẫn ghi như trước. Ảnh, số byte tải lên và số buffer không đổi. Công tính đỉnh chuyển từ `encode_ns` sang `upload_ns`, nên `encode_ns` giảm mạnh còn `upload_ns` tăng. Vẫn còn: mỗi khung tạo buffer mới và tải lại toàn bộ lưới, kể cả khi path không đổi.
+- Nhiều lớp hay viewport cùng cỡ đứng cạnh nhau nay dùng chung một texture tạm khi cách đó bớt được ít nhất 512 KiB cho mỗi pass phải thêm; nhiều lớp nhỏ thì giữ nguyên số pass. Cảnh 20 lớp 600 × 450 px: từ 21.600.000 B xuống 1.080.000 B. Ảnh không đổi; `FrameStats::passes` tăng (cảnh trên: từ 21 lên 40). Bộ đo GPU vẫn chỉ đo 16 pass đầu của mỗi khung, nên từ 9 lớp như vậy trở lên thời gian GPU chỉ là một phần và `gpu_passes_untimed` lớn hơn 0. Không áp dụng khi lớp chính vẽ nhiều mẫu.
+- Lớp từng phải lùi vì thiếu ngân sách nay tự được thử lại sau 0,5; 1; 2; 4; 8; 8 giây, hoặc ngay khi ngân sách đủ chỗ (cách lần thử trước ít nhất 0,5 giây). Trước đây cửa sổ đứng yên giữ ảnh lùi mãi. Lớp của cửa sổ vừa phải lùi thì giữ mức đó ít nhất 0,5 giây, để không nháy khi ngân sách sát mép. Mức đã kiểm: test tự động với ngân sách giả; chưa thử trên cửa sổ thật.
+- **Sửa lỗi: font có glyph SVG cố ý phá có thể làm ứng dụng hết bộ nhớ và chết.** Mỗi hình tô gradient chép lại mọi mốc màu, và số mốc không được tính vào trần công. Nay được tính; glyph vượt trần để trống và được đếm ở `Diagnostics::glyphs_unsupported`, như glyph quá phức tạp khác.
+- **Sửa lỗi: font như vậy cũng có thể làm giao diện đứng hàng chục giây.** Trần của glyph SVG nay tính theo lượng dữ liệu phải đọc, mỗi lần dẫn tới tính một lần, và theo số lệnh được viền.
+- **Sửa lỗi cùng loại ở glyph COLR v1 của font biến thiên:** công tính biến thiên nay cũng có trần. Biết từ đọc mã, chưa đo thời gian.
+- **Sửa lỗi cùng loại ở nét chữ của font biến thiên** (bảng `gvar`, cả chữ thường và emoji COLR v1): công lấy nét nay tính theo số trục và số điểm mà mỗi bộ delta đọc, không chỉ theo số byte. 6 mặt font biến thiên có sẵn trên Windows (Segoe UI Variable, Bahnschrift, Sitka, Cascadia) dùng không quá 42 trong 4096 bước cho phần này. Còn lại: lúc dàn chữ, thư viện dàn chữ đo bề rộng glyph qua cùng bảng đó (khi font không có `HVAR`) và chưa có trần, nên font cố ý phá vẫn có thể làm chậm bước này.
 
 ## 1.1.1 (2026-12-29)
 
@@ -134,8 +147,8 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 - Cửa sổ vẽ lại toàn bộ ở mỗi khung, kể cả khi chỉ một phần nhỏ đổi.
 - **Nội dung ngoài vùng nhìn:** chữ chắc chắn ở xa không được dàn, và glyph ẩn không chiếm chỗ trong atlas (glyph màu vẫn phải rasterize một lần để biết cỡ). Chữ ở ngoài nhưng gần mép vẫn được dàn, và mỗi lệnh vẫn tốn thời gian CPU. Danh sách dài thì chỉ nên thêm các hàng nhìn thấy.
 - Cạnh path có răng cưa ở mặc định `Msaa::Off`. Muốn mịn thì bật `Msaa::Auto`.
-- Path quá phức tạp bị bỏ cả hình, vd. tô biểu đồ 10.000 điểm. `Diagnostics::paths_dropped` đếm các path này.
-- **Path gộp:** tường 5.000 viên gạch đã gần trần công của một path. Path bị từ chối có thể tốn tới ba lần trần đó ở khung đầu tiên vẽ nó.
+- Path quá phức tạp bị bỏ cả hình, vd. một path có hàng nghìn cạnh cắt nhau. `Diagnostics::paths_dropped` đếm các path này. Biểu đồ tô 10.000 điểm bị bỏ ở 1.1.1, tô được từ bản sau. Vùng tô có khoảng 1.000 đoạn cong bậc ba uốn mạnh vẫn bị bỏ.
+- **Path gộp:** tường 5.000 viên gạch đã gần trần công của một path. Path bị từ chối có thể tốn tới bốn lần trần đó ở khung đầu tiên vẽ nó.
 - Path tô bán trong suốt hiếm khi có chấm đậm. Nét kiểu `Round` có thể rộng hơn thiết kế vài pixel khi nét rất dày.
 - **Nhóm tứ giác:** mỗi cạnh có viền trên cả chiều dài hoặc không có. Cạnh chỉ chung một phần thì tách hình ở chỗ đó.
 - **3D nhiều vật:** chỉ các vật đứng liền nhau và chung lưới mới gộp thành một lệnh vẽ; các vật xen kẽ nhiều lưới thì không. Thời gian khung sau khi gộp chưa đo.

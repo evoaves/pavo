@@ -385,6 +385,25 @@ pub(crate) fn edit_splice(
     Splice::replacing(before.text(), after.text(), range)
 }
 
+/// Lần sửa để ghi khi **app** thay giá trị của ô giữa hai khung (`before` → `after`, chữ như người dùng thấy). Ngoài `None`: không
+/// có gì để ghi, vì mọi ranh giới con trỏ giữ nguyên (chuỗi không đổi, hay app viết hoa). Chuỗi mới rỗng: cả chuỗi bị
+/// thay. Mọi trường hợp khác không suy ra được chỗ cũ nằm đâu trong chuỗi mới, nên nhấn và kéo bị bỏ tới khung kế.
+pub(crate) fn replaced_value(
+    before: &TextEditState,
+    after: &TextEditState,
+) -> Option<Option<Splice>> {
+    let (before, after) = (before.text(), after.text());
+    if before == after {
+        return None;
+    }
+    if after.is_empty() {
+        return Some(Splice::replacing(before, after, 0..before.len()));
+    }
+    let same =
+        before.len() == after.len() && grapheme_boundaries(before) == grapheme_boundaries(after);
+    (!same).then_some(None)
+}
+
 impl Splice {
     /// Lần sửa thay `before[replaced]` bằng phần tương ứng của `after`, nếu hai chuỗi đúng là như vậy (phần trước và
     /// phần sau vùng bị thay giữ nguyên từng byte); `None` nếu không khớp (khi đó vị trí không được đoán).

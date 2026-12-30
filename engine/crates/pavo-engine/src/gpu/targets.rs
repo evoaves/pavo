@@ -250,15 +250,39 @@ impl TargetPool {
     ) -> Result<PoolSlot, TooLarge> {
         let Acquired { slot, created } = self.book.acquire(desc, kind, pins)?;
         if created {
-            let serial = self
-                .book
-                .slot(slot)
-                .map(book::Slot::serial)
-                .expect("ô vừa tạo có trong sổ");
-            let target = self.create(device, desc, serial, kind);
-            self.place(slot, target);
+            self.make(device, slot);
         }
         Ok(slot)
+    }
+
+    /// Giữ chỗ một ô tạm (`PoolBook::claim`): như [`Self::acquire`] nhưng texture của ô mới chỉ có sau
+    /// [`Self::settle_claims`].
+    pub(crate) fn claim(
+        &mut self,
+        desc: TargetDesc,
+        kind: TargetKind,
+        pins: &mut FramePins,
+    ) -> Result<Acquired, TooLarge> {
+        self.book.claim(desc, kind, pins)
+    }
+
+    /// Chốt mọi chỗ đã giữ theo các ô mà kế hoạch dùng: tạo texture cho ô mới được dùng, trả lại ô không dùng.
+    pub(crate) fn settle_claims(
+        &mut self,
+        device: &wgpu::Device,
+        used: impl Fn(PoolSlot) -> bool,
+        pins: &mut FramePins,
+    ) {
+        for slot in self.book.settle_claims(used, pins) {
+            self.make(device, slot);
+        }
+    }
+
+    /// Tạo đối tượng GPU của ô vừa vào sổ.
+    fn make(&mut self, device: &wgpu::Device, slot: PoolSlot) {
+        let made = *self.book.slot(slot).expect("ô vừa tạo có trong sổ");
+        let target = self.create(device, made.desc, made.serial(), made.kind);
+        self.place(slot, target);
     }
 
     /// Ô bền của `R` cho cỡ `size` (mô tả `TargetDesc::scene`), gọi TRƯỚC khi pin `R` (C-18): cùng mô tả
@@ -681,7 +705,10 @@ impl TargetPool {
         let mut old = std::mem::take(&mut self.gpu).into_iter().flatten();
         let mut gpu = Vec::with_capacity(self.book.slot_count());
         for i in 0..self.book.slot_count() {
-            let Some(serial) = self.book.slot(PoolSlot(i as u32)).map(book::Slot::serial) else {
+            let slot = self.book.slot(PoolSlot(i as u32));
+            // Ô mới giữ chỗ chưa có đối tượng GPU.
+            let made = slot.filter(|slot| !slot.is_unmade());
+            let Some(serial) = made.map(book::Slot::serial) else {
                 gpu.push(None);
                 continue;
             };

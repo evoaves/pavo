@@ -111,6 +111,8 @@ impl Gpu {
             msaa: _,
             msaa_layers: _,
             attachment_retry: _,
+            // Giữ: lớp thiếu chất lượng được ghi sau lần dựng cuối của nó.
+            layer_retry: _,
             // Giữ: số liệu của bộ vẽ trước (đặt một lần khi thay GPU, không đổi trong lúc dựng).
             earlier: _,
             // Giữ: damage (nội dung lớp không ghi lá: `records_damage` tắt; lớp ghi một lá sau lần dựng cuối, 3.14; hộp

@@ -1,4 +1,4 @@
-//! Thuộc tính cửa sổ lúc mở, lấy từ `WindowConfig`: cỡ, cỡ nhỏ nhất, đổi cỡ được hay không, biểu tượng, mã ứng dụng, kiểu khung. Chỉ dựng
+//! Thuộc tính cửa sổ lúc mở, lấy từ `WindowConfig`: tiêu đề, cỡ, cỡ nhỏ nhất, đổi cỡ được hay không, biểu tượng, mã ứng dụng, kiểu khung. Chỉ dựng
 //! giá trị, không chạm cửa sổ thật.
 
 use winit::dpi::LogicalSize;
@@ -10,17 +10,18 @@ use crate::error::Error;
 use crate::geometry::Size;
 use crate::graphics::image::DecodedImage;
 use crate::runtime::event::WindowConfig;
+use crate::runtime::title::sanitize_title;
 
 /// Người dùng kéo và đổi cỡ được cửa sổ. Di động phủ màn hình; trên web cỡ canvas là việc của trang (winit sẽ ghi `min-width`
 /// lên canvas).
 const DESKTOP: bool = !MOBILE && !cfg!(target_arch = "wasm32");
 
-/// Áp `config` (trừ tiêu đề) lên `attributes`.
+/// Áp `config` lên `attributes`. Tiêu đề qua cùng bộ lọc với `Context::set_title`: winit panic trên X11 nếu nó chứa NUL.
 pub(super) fn apply(
     attributes: WindowAttributes,
     config: &WindowConfig,
 ) -> Result<WindowAttributes, Error> {
-    let mut attributes = attributes;
+    let mut attributes = attributes.with_title(sanitize_title(&config.title));
     let min = config.min_size.filter(|_| DESKTOP);
     if let Some(size) = initial_size(config.size, min, MOBILE) {
         attributes = attributes.with_inner_size(size);
@@ -137,6 +138,23 @@ mod tests {
                 WindowButtons::all() - WindowButtons::MAXIMIZE,
                 "{frame:?}"
             );
+        }
+    }
+
+    /// Như `Context::set_title`. Trên X11, winit panic khi tiêu đề có NUL.
+    #[test]
+    fn the_first_title_is_filtered_like_a_later_one() {
+        for frame in [WindowFrame::System, WindowFrame::Custom] {
+            for (title, shown) in [
+                ("Tiếng Việt", "Tiếng Việt"),
+                ("a\0b", "ab"),
+                ("\0", ""),
+                ("a\x1b]0;b\nc\u{202e}", "a]0;bc"),
+            ] {
+                let config = WindowConfig::new(title, SIZE).with_frame(frame);
+                let opened = apply(Window::default_attributes(), &config).unwrap();
+                assert_eq!(opened.title, shown, "{frame:?} {title:?}");
+            }
         }
     }
 

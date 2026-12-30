@@ -121,8 +121,8 @@ and with the key `key`. This is a commitment, because applications write paths t
    `shortcut` adds one. A new option is a compatible change and changes nothing for applications that do not use it.
    An option for the window takes the value that `WindowConfig` takes, not a `WindowConfig`: that would set the title and
    the size a second time. So `frame` takes a `WindowFrame`, which can also be set back, and `icon` a `DecodedImage`.
-   `min_size` takes a width and a height, like `size`, and `msaa` takes an `Msaa`. `min_size`, `resizable`, `icon` and
-   `msaa` are experimental, like the options of the engine behind them, and the engine decides which values are errors of
+   `min_size` takes a width and a height, like `size`, `msaa` takes an `Msaa` and `material` a `WindowMaterial`. `min_size`, `resizable`, `icon`,
+   `msaa` and `material` are experimental, like the options of the engine behind them, and the engine decides which values are errors of
    `run`.
 6. **`Error` is the only error type of the SDK.** It is `non_exhaustive`, so a new variant is compatible. Its variants
    hold upstream errors, so an incompatible change of those is one of the SDK. The texts are not API.
@@ -197,6 +197,7 @@ After a change of the public API of pavo-ui:
 | 1.0.0 | 1.0.0 | 1.0.0 | 1.101.0 |
 | 1.1.0 | 1.1.0 | 1.1.0 | 1.101.0 |
 | 1.1.1 | 1.1.1 | 1.1.1 | 1.101.0 |
+| 1.2.0 | 1.2.0 | 1.2.0 | 1.101.0 |
 
 The Rust column is the minimum supported version, `rust-version` in `Cargo.toml`. It is the toolchain of
 `rust-toolchain.toml`, the only one that is tested, and `tests/policy.rs` checks that the two are the same. Cargo refuses

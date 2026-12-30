@@ -66,6 +66,7 @@ use crate::time::Instant;
 use super::admit::{Admit, Item, SceneHolder};
 use super::batch::{
     BatchKind, BatchPlan, ImageSource, InstanceBuffers, filled_buffer, filled_buffer_parts,
+    written_buffer,
 };
 use super::clip::pipelines::{CLIP_GROUP, SharedLayouts};
 use super::clip::rounded::{ClipRecords, RECORD_STRIDE, clip_px};
@@ -85,8 +86,8 @@ use super::paint::{
 };
 use super::partial::{self, PartialDraw, Quads};
 use super::path::{
-    Drawn, FrameRoom, INDEX_BYTES, PathCache, PathRequest, RECORD_BYTES, VERTEX_BYTES, frame_bytes,
-    write_mesh,
+    Drawn, FrameRoom, INDEX_BYTES, MeshPlace, PathCache, PathMeshes, PathRequest, RECORD_BYTES,
+    VERTEX_BYTES, frame_bytes,
 };
 use super::plan::{
     DeclareError, FramePlan, LayerIndex, Load, MAX_TRANSIENTS, NodeKind, PassGroup, PassWork,
@@ -100,7 +101,8 @@ use super::scene_reads::scene_readers;
 use super::shadow::{BYTES_PER_SHADOW, ShadowKind, clip_quad, plan_shadow, shadow_instance};
 use super::target::viewport_placement;
 use super::targets::book::{
-    FramePins, PoolSlot, PoolState, TargetDesc, TargetKind, TargetOwner, TargetUsage, TooLarge,
+    Acquired, FramePins, PoolSlot, PoolState, TargetDesc, TargetKind, TargetOwner, TargetUsage,
+    TooLarge,
 };
 use super::targets::copy_box;
 use super::text_render::GlyphPlace;
@@ -113,6 +115,10 @@ pub(crate) use layer::{Check as LayerCheck, Denial as LayerDenial, hooks as laye
 mod quads;
 mod scene3d;
 pub(crate) use scene3d::SceneCounters;
+
+mod share;
+#[cfg(test)]
+pub(crate) use share::hooks as share_hooks;
 
 #[cfg(test)]
 mod effect_tests;
@@ -190,9 +196,8 @@ struct LayerBuild<'a> {
     /// Instance glyph màu (atlas RGBA, pipeline riêng).
     color_bytes: Vec<u8>,
     blit_bytes: Vec<u8>,
-    /// Đỉnh path (12 B mỗi đỉnh, `gpu/path.rs`) và chỉ số path (`u32`, đã cộng gốc) của lớp.
-    path_vertices: Vec<u8>,
-    path_indices: Vec<u8>,
+    /// Lưới path của lớp; lưới lớn chỉ ghi lúc tải lên (12 B mỗi đỉnh, 4 B mỗi chỉ số, `gpu/path.rs`).
+    paths: PathMeshes,
     /// Instance ảnh (pipeline `image`, 64 B mỗi ảnh).
     image_bytes: Vec<u8>,
     /// Lệnh vẽ nhóm tứ giác (ADR 0023).
@@ -256,8 +261,7 @@ impl<'a> LayerBuild<'a> {
             glyph_bytes: Vec::new(),
             color_bytes: Vec::new(),
             blit_bytes: Vec::new(),
-            path_vertices: Vec::new(),
-            path_indices: Vec::new(),
+            paths: PathMeshes::default(),
             image_bytes: Vec::new(),
             quads: quads::QuadDraws::default(),
             clips: ClipRecords::default(),
@@ -380,8 +384,7 @@ impl<'a> LayerBuild<'a> {
             glyph_bytes,
             color_bytes,
             blit_bytes,
-            path_vertices,
-            path_indices,
+            paths,
             image_bytes,
             quads,
             clips,
@@ -397,8 +400,7 @@ impl<'a> LayerBuild<'a> {
             glyph_bytes,
             color_bytes,
             blit_bytes,
-            path_vertices,
-            path_indices,
+            paths,
             image_bytes,
             quads,
             clips,
@@ -433,8 +435,8 @@ impl<'a> LayerBuild<'a> {
             + self.glyph_bytes.len()
             + self.color_bytes.len()
             + self.blit_bytes.len()
-            + self.path_vertices.len()
-            + self.path_indices.len()
+            + self.paths.vertex_bytes()
+            + self.paths.index_bytes()
             + self.image_bytes.len()
             + self.quads.bytes()
             + self.clips.bytes()) as u64
@@ -471,10 +473,10 @@ impl LayerRoom<'_, '_, '_> {
     /// số đỉnh vượt `u32`, không (chỉ đọc). Ghi `over_limit` khi vượt.
     fn exceeds_limits(&mut self, vertices: u64, indices: u64) -> bool {
         let max = self.gpu.path_buffer_limit();
-        let base = self.build.path_vertices.len() as u64 / VERTEX_BYTES;
-        let vertex_bytes = (self.build.path_vertices.len() as u64)
+        let base = self.build.paths.vertices();
+        let vertex_bytes = (self.build.paths.vertex_bytes() as u64)
             .saturating_add(VERTEX_BYTES.saturating_mul(vertices));
-        let index_bytes = (self.build.path_indices.len() as u64)
+        let index_bytes = (self.build.paths.index_bytes() as u64)
             .saturating_add(INDEX_BYTES.saturating_mul(indices));
         let over = vertex_bytes > max
             || index_bytes > max
@@ -587,7 +589,7 @@ impl Gpu {
         self.path.end_frame(1.0, physical);
         self.path.discarded();
         RoomProbe {
-            answer: !build.path_indices.is_empty(),
+            answer: !build.paths.is_empty(),
             before,
             after: state(self),
         }
@@ -604,8 +606,7 @@ struct BuiltLayer {
     glyph_bytes: Vec<u8>,
     color_bytes: Vec<u8>,
     blit_bytes: Vec<u8>,
-    path_vertices: Vec<u8>,
-    path_indices: Vec<u8>,
+    paths: PathMeshes,
     /// Instance ảnh (pipeline `image`, 64 B mỗi ảnh).
     image_bytes: Vec<u8>,
     /// Lệnh vẽ nhóm tứ giác (ADR 0023).
@@ -629,6 +630,8 @@ struct ChildLayer {
     effects: Option<NodeEffects>,
     /// Cảnh của ô 3D (`NodeKind::Scene3d`; `built` của nó rỗng).
     scene: Option<scene3d::CellNode>,
+    /// Góc trên-trái của target trong lớp chính (pixel), chỉ ở nút là lớp; `None`: khung P vẽ cả nội dung nút.
+    at: Option<(i64, i64)>,
 }
 
 impl ChildLayer {
@@ -644,6 +647,38 @@ impl ChildLayer {
     /// Số target tạm mà nút khai trong kế hoạch, gồm target của pass hiệu ứng.
     fn targets(&self) -> usize {
         self.kind.targets() + self.effects.as_ref().map_or(0, |fx| fx.targets.count())
+    }
+
+    /// Khung P: bỏ khỏi nội dung lớp phần ngoài các vùng hỏng `regions` (toạ độ lớp chính), xem [`partial::keep_region`].
+    /// Lớp có hiệu ứng vẽ đủ: bộ lọc đọc cả pixel ngoài vùng hỏng.
+    fn keep_damaged(&mut self, regions: &[PixelBox]) {
+        let (Some((x, y)), None) = (self.at, &self.effects) else {
+            return;
+        };
+        let (w, h) = (i64::from(self.size.0), i64::from(self.size.1));
+        let target = PixelBox {
+            x0: x,
+            y0: y,
+            x1: x + w,
+            y1: y + h,
+        };
+        let damaged = regions.iter().fold(None, |all, region| {
+            union_opt(all, partial::sampled(*region).intersect(target))
+        });
+        // Vùng hỏng chỉ sát mép: lượt ghép không đọc pixel nào của lớp, để nguyên cho khỏi phân biệt.
+        let Some(b) = damaged else {
+            return;
+        };
+        let region = PixelRect::new(b.x0 - x, b.y0 - y, b.x1 - x, b.y1 - y);
+        let mut batches = std::mem::take(&mut self.built.plan.batches);
+        partial::keep_region(&mut batches, &self.built.quads(), region);
+        self.built.plan.batches = batches;
+    }
+
+    /// Việc GPU của nội dung nút (chỉ test).
+    #[cfg(test)]
+    fn cost(&self) -> partial::Cost {
+        partial::Cost::of(&self.built.plan.batches, &self.built.quads())
     }
 
     /// Ô mà cha lấy mẫu khi ghép.
@@ -798,8 +833,8 @@ impl BuiltLayer {
             + self.glyph_bytes.len()
             + self.color_bytes.len()
             + self.blit_bytes.len()
-            + self.path_vertices.len()
-            + self.path_indices.len()
+            + self.paths.vertex_bytes()
+            + self.paths.index_bytes()
             + self.image_bytes.len()
             + self.quads.bytes()
             + self.clips.bytes()) as u64
@@ -984,6 +1019,7 @@ impl Gpu {
         self.work.effects_degraded = 0;
         // Bộ đếm lớp của lần vẽ: lần vẽ lại chỉ đếm lần sau, như `shadows`.
         self.layer_counts.begin_draw();
+        self.layer_retry.begin_draw();
         #[cfg(test)]
         layer::hooks::begin_draw();
         self.scene_counts = SceneCounters::default();
@@ -1015,7 +1051,7 @@ impl Gpu {
         // 3.5: chọn số mẫu và pin attachment TRƯỚC khi chọn đường.
         let (attachments, samples) = self.msaa_attachments(&children, &built, physical);
         // Ô 3D xin nhiều mẫu sau phần 2D, và trước khi tính damage (số mẫu của ô nằm trong bản ghi).
-        let children = self.settle_scene3d(children, built.used());
+        let mut children = self.settle_scene3d(children, built.used());
         // Primitive chỉ bị bỏ và atlas chỉ đầy khi dựng instance, nên sự kiện đã đủ ở đây.
         let events = FrameEvents {
             atlas: atlas_reset || self.text.overflowed(),
@@ -1058,7 +1094,7 @@ impl Gpu {
             let quads = built.quads();
             let whole = partial::Cost::of(&built.plan.batches, &quads);
             self.draw_cost = Some([
-                whole,
+                whole + children.iter().map(ChildLayer::cost).sum(),
                 match (decision.path, &partial) {
                     (RenderPath::RetainedCopyOnly, _) => partial::Cost::default(),
                     (_, Some(partial)) => partial::Cost::of(&partial.batches, &quads),
@@ -1069,16 +1105,31 @@ impl Gpu {
         let damaged = partial
             .as_ref()
             .map_or(PixelRect::full(physical), |p| p.bounds);
-        let (plan, decision, skipped) = self.sealed_plan(
+        let surface = TargetDesc {
+            size: physical,
+            format: self.targets.output(),
+            samples: SURFACE_SAMPLES,
+            // Đích không nhận bản chép thì pass `Copy` là một blit (`Gpu::output_scene`), nên có `output` là đủ.
+            usage: if output.is_some() {
+                TargetUsage::ATTACHMENT.union(TargetUsage::COPY_DST)
+            } else {
+                TargetUsage::ATTACHMENT
+            },
+        };
+        let (plan, peak, decision, skipped) = self.sealed_plan(
             &children,
             decision,
-            output,
+            surface,
             color,
-            physical,
             &attachments,
             (damaged, &culled),
         );
         let partial = partial.filter(|_| decision.path == RenderPath::RetainedPartial);
+        let root = match &partial {
+            Some(partial) => (&partial.batches[..], Some(&partial.viewports[..])),
+            None => (&built.plan.batches[..], None),
+        };
+        let plan = self.share_targets(plan, peak, surface, &mut children, &skipped, root);
         if partial.is_some() {
             self.redrawn = regions;
         } else {
@@ -1089,6 +1140,18 @@ impl Gpu {
         // Khung lùi về D vẽ mọi nút: không nút nào còn được bỏ vì `R` đã có nó.
         if decision.path == RenderPath::Direct {
             culled.fill(false);
+        }
+        // Lượt ghép của khung P chỉ đọc target của lớp trong vùng hỏng: phần còn lại của nội dung lớp khỏi vẽ.
+        if partial.is_some() {
+            for child in &mut children {
+                child.keep_damaged(&self.redrawn);
+            }
+        }
+        #[cfg(test)]
+        if let Some([_, drawn]) = &mut self.draw_cost {
+            let nodes = children.iter().zip(&skipped);
+            let nodes = nodes.filter(|(_, skip)| !**skip);
+            *drawn = *drawn + nodes.map(|(child, _)| child.cost()).sum();
         }
         // Chỉ nút mà KẾ HOẠCH bỏ là nội dung mất; nút của `culled` vẫn còn nguyên trong `R`.
         let lost = skipped != culled;
@@ -1365,7 +1428,7 @@ impl Gpu {
         targets <= limit && self.partial.degraded == (self.work.effects_degraded != 0)
     }
 
-    /// Kế hoạch của khung đã qua `FramePlan::validate`, cùng quyết định cuối và viewport bị bỏ.
+    /// Kế hoạch của khung đã qua `FramePlan::validate`, đỉnh byte khoảng sống của nó, cùng quyết định cuối và viewport bị bỏ.
     /// Kế hoạch bị từ chối là lỗi của bộ vẽ: bản debug `debug_assert`; bản phát hành bỏ NHÓM chứa pass lỗi
     /// (viewport: pass của nó và lượt ghép trong lớp chính, đếm `viewports_skipped`; lớp chính hoặc chép `R`:
     /// khung đi D, `R` về Cũ qua `Retained::record`) rồi kiểm lại đúng một lần; còn lỗi thì khung đi D không
@@ -1380,27 +1443,15 @@ impl Gpu {
         &mut self,
         children: &[ChildLayer],
         decision: Decision,
-        output: Option<&wgpu::Texture>,
+        surface: TargetDesc,
         color: Color,
-        physical: (u32, u32),
         attachments: &[MsaaAttachment],
         (damaged, culled): (PixelRect, &[bool]),
-    ) -> (FramePlan, Decision, Vec<bool>) {
+    ) -> (FramePlan, u64, Decision, Vec<bool>) {
+        let physical = surface.size;
         let mut attachments = attachments;
         let mut decision = decision;
         let mut skipped = culled.to_vec();
-        // Đích không nhận bản chép thì pass `Copy` là một blit (`Gpu::output_scene`), nên có `output` là đủ.
-        let copy_dst = output.is_some();
-        let surface = TargetDesc {
-            size: physical,
-            format: self.targets.output(),
-            samples: SURFACE_SAMPLES,
-            usage: if copy_dst {
-                TargetUsage::ATTACHMENT.union(TargetUsage::COPY_DST)
-            } else {
-                TargetUsage::ATTACHMENT
-            },
-        };
         let path = plan_path(decision, damaged);
         let mut plan = self.frame_plan(
             children,
@@ -1417,10 +1468,7 @@ impl Gpu {
             ok: checked.is_ok(),
         });
         let error = match checked {
-            Ok(peak) => {
-                self.note_transient_peak(peak);
-                return (plan, decision, skipped);
-            }
+            Ok(peak) => return (plan, peak, decision, skipped),
             Err(error) => error,
         };
         debug_assert!(injected, "kế hoạch khung bị từ chối: {error:?}");
@@ -1466,8 +1514,8 @@ impl Gpu {
             physical,
             &mut attachments,
         );
-        match self.check_plan(&plan, surface) {
-            Ok(peak) => self.note_transient_peak(peak),
+        let peak = match self.check_plan(&plan, surface) {
+            Ok(peak) => peak,
             Err(error) => {
                 debug_assert!(injected, "kế hoạch khung bị từ chối lần hai: {error:?}");
                 for ((skip, culled), child) in skipped.iter_mut().zip(culled).zip(children) {
@@ -1488,10 +1536,11 @@ impl Gpu {
                     physical,
                     &mut attachments,
                 );
+                0
             }
-        }
+        };
         self.advance(PlanStep::Revalidate);
-        (plan, decision, skipped)
+        (plan, peak, decision, skipped)
     }
 
     /// Đếm một nút có target bị bỏ khỏi kế hoạch theo loại của nó; lớp không có bộ đếm riêng ở đây.
@@ -1992,13 +2041,14 @@ impl Gpu {
             glyph_bytes,
             color_bytes,
             blit_bytes,
-            path_vertices,
-            path_indices,
+            paths,
             image_bytes,
             quads,
             clips,
             plan,
         } = built;
+        #[cfg(test)]
+        super::batch::PATH_CPU_BYTES.with(|n| n.set(n.get() + paths.cpu_bytes()));
         self.work.batches += plan.batches.len() as u64;
         self.work.instance_bytes += (rect_bytes.len()
             + paint_rect_bytes.len()
@@ -2007,8 +2057,8 @@ impl Gpu {
             + glyph_bytes.len()
             + color_bytes.len()
             + blit_bytes.len()
-            + path_vertices.len()
-            + path_indices.len()
+            + paths.vertex_bytes()
+            + paths.index_bytes()
             + image_bytes.len()
             + quads.bytes()
             + clips.bytes()) as u64;
@@ -2017,7 +2067,7 @@ impl Gpu {
         if !paint_rect_bytes.is_empty() {
             self.paint.ensure_pipeline(&self.core.device, samples);
         }
-        if !path_indices.is_empty() {
+        if !paths.is_empty() {
             self.paint.ensure_path_pipeline(&self.core.device, samples);
         }
         if !shadow_bytes.is_empty() {
@@ -2103,9 +2153,9 @@ impl Gpu {
                 },
             )
         };
-        // Lớp không có path: không buffer (hai `Vec` rỗng). Một buffer đỉnh và một buffer chỉ số cho cả lớp: phép nhận
+        // Lớp không có path: không buffer. Một buffer đỉnh và một buffer chỉ số cho cả lớp: phép nhận
         // chỗ của path đã giữ mỗi buffer `<= max_buffer_size` (`Gpu::add_path`).
-        let path_buffers = if path_indices.is_empty() {
+        let path_buffers = if paths.is_empty() {
             None
         } else {
             self.timed(
@@ -2114,10 +2164,16 @@ impl Gpu {
                     Some((
                         gpu.path_buffer(
                             "path vertices",
-                            &path_vertices,
+                            paths.vertex_bytes(),
                             wgpu::BufferUsages::VERTEX,
+                            |put| paths.write_vertices(put),
                         ),
-                        gpu.path_buffer("path indices", &path_indices, wgpu::BufferUsages::INDEX),
+                        gpu.path_buffer(
+                            "path indices",
+                            paths.index_bytes(),
+                            wgpu::BufferUsages::INDEX,
+                            |put| paths.write_indices(put),
+                        ),
                     ))
                 },
             )
@@ -2385,8 +2441,12 @@ impl Gpu {
         // Đọc một lần: `leaves_into_parent` trả cờ về như cũ, nên cờ không đổi trong suốt list này.
         let in_layer = build.in_layer;
         debug_assert!(in_layer || build.is_plain(), "trạng thái lớp ngoài lớp");
+        // Danh tính lớp của lịch thử lại: số lớp đứng trước nó trong list khung, đếm cả lớp không được duyệt.
+        let mut next_layer = self.layer_retry.next;
         for primitive in list.iter() {
             self.work.primitives += 1;
+            self.layer_retry.next = next_layer;
+            next_layer = next_layer.saturating_add(primitive.layer_count());
             if in_layer && !DRAW_NESTING.draws(primitive) {
                 // Nội dung lớp (target, làm phẳng hay lùi): lá lồng mà bộ vẽ một tầng không vẽ bị bỏ, đếm, ghi
                 // một lá damage rỗng. Cùng một quy tắc với lượt biên (`gpu/layer_bounds.rs`), nên lá bị bỏ ở đây
@@ -2494,7 +2554,7 @@ impl Gpu {
                         gpu: new_bytes,
                         instance: blit,
                     };
-                    let fits = self.target_room(build, demand);
+                    let fits = self.target_room(build, Item::Viewport, demand);
                     if !fits {
                         self.acct.diagnostics.viewports_skipped += 1;
                         self.count_viewport_scene3d(viewport, build.scale, clip.scissor);
@@ -2502,12 +2562,10 @@ impl Gpu {
                         self.record_leaf(build, || None);
                         continue;
                     }
-                    let Ok(slot) = self.targets.acquire(
-                        &self.core.device,
-                        desc,
-                        TargetKind::Viewport,
-                        &mut self.frame_pins,
-                    ) else {
+                    let claimed =
+                        self.targets
+                            .claim(desc, TargetKind::Viewport, &mut self.frame_pins);
+                    let Ok(Acquired { slot, .. }) = claimed else {
                         // `TooLarge` (không xảy ra: `viewport_placement` kẹp cạnh theo device): xử như vượt
                         // ngân sách.
                         self.acct.diagnostics.viewports_skipped += 1;
@@ -2553,6 +2611,7 @@ impl Gpu {
                         children: inner,
                         effects: None,
                         scene: None,
+                        at: None,
                     });
                     #[cfg(not(test))]
                     let [tr, tg, tb, ta] = BLIT_TINT;
@@ -2621,12 +2680,14 @@ impl Gpu {
                 Primitive::Scene3d(scene) => self.add_scene3d(build, scene, clip),
             }
         }
+        self.layer_retry.next = next_layer;
     }
 
     /// Có chỗ cho texture của một nút có target (viewport; lớp từ khi có lớp) cùng instance ghép của nó (`demand`) ở
     /// build `build` không. Thang ADR 0015 QĐ-4: attachment rảnh, rồi texture rảnh của khung trước, rồi `R` (chỉ vừa
-    /// khi không có `R` ⇒ `R` bị thả TRƯỚC khi tạo texture). Không cấp, không pin.
-    fn target_room(&mut self, build: &LayerBuild<'_>, demand: Demand) -> bool {
+    /// khi không có `R` ⇒ `R` bị thả TRƯỚC khi tạo texture). `item`: loại của nút; lớp không vừa kể cả khi không có `R` thì
+    /// `R` ở lại. Không cấp, không pin.
+    fn target_room(&mut self, build: &LayerBuild<'_>, item: Item, demand: Demand) -> bool {
         let here = build.used();
         if build.live() {
             let held = self.held_without_scene();
@@ -2641,7 +2702,7 @@ impl Gpu {
                 self.release_idle_viewports();
             }
             // Chỉ vừa khi không có `R` ⇒ `R` bị thả TRƯỚC khi tạo texture.
-            self.admit(Item::Viewport, here, demand)
+            self.admit(item, here, demand)
         } else {
             // `R` vắng: như trước khi có target `R` (texture rảnh của khung trước trả lại rồi thử lại), attachment rảnh
             // đi trước.
@@ -3271,7 +3332,7 @@ impl Gpu {
         let mesh = cached.mesh();
         let indices = mesh.indices.len() as u64;
         // `LayerRoom` đã kiểm buffer của lớp và chỉ số đỉnh không vượt `u32` cho đúng lưới này, trước khi nhận chỗ.
-        let base = build.path_vertices.len() as u64 / VERTEX_BYTES;
+        let base = build.paths.vertices();
         if indices == 0 {
             return None;
         }
@@ -3321,15 +3382,15 @@ impl Gpu {
                 offset[1] - build.origin.1 as f64,
             ]
         };
-        write_mesh(
-            mesh,
-            stretch,
-            placed,
-            build.physical,
-            record,
-            base as u32,
-            &mut build.path_vertices,
-            &mut build.path_indices,
+        build.paths.push(
+            cached,
+            MeshPlace {
+                stretch,
+                offset_px: placed,
+                target: build.physical,
+                record,
+                base: base as u32,
+            },
         );
         let scissor = build.local(clip);
         build.plan.push(BatchKind::Path, indices as u32, scissor);
@@ -3441,8 +3502,15 @@ impl Gpu {
         )
     }
 
-    /// Một buffer `usage` chứa `bytes` (đỉnh hay chỉ số path của lớp, không rỗng); tính vào `buffers_created`.
-    fn path_buffer(&self, label: &str, bytes: &[u8], usage: wgpu::BufferUsages) -> wgpu::Buffer {
+    /// Một buffer `usage` dài `len` byte (đỉnh hay chỉ số path của lớp, không rỗng) mà `write` ghi đủ; tính vào
+    /// `buffers_created`.
+    fn path_buffer(
+        &self,
+        label: &str,
+        len: usize,
+        usage: wgpu::BufferUsages,
+        write: impl FnOnce(&mut dyn FnMut(usize, &[u8])),
+    ) -> wgpu::Buffer {
         self.acct
             .buffers_created
             .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -3452,7 +3520,7 @@ impl Gpu {
             &self.core.device,
             usage,
         );
-        filled_buffer(&self.core.device, label, &[bytes], usage)
+        written_buffer(&self.core.device, label, len, usage, write)
     }
 
     /// Instance chia thành nhiều buffer, mỗi buffer không vượt `max_buffer_size` của device.

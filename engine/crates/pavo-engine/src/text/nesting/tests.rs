@@ -167,6 +167,31 @@ fn work_that_does_not_show_in_the_component_count_is_bounded() {
     assert_eq!(draw(&hinted(50), "AB"), ["mask", "mask"]);
 }
 
+/// Mỗi bộ delta của `gvar` đọc mọi trục, và tính lại mọi điểm, dù chỉ dài vài byte.
+#[test]
+fn glyph_variations_are_paid_for_by_tuples_axes_and_points() {
+    // Glyph rỗng cũng vậy: `skrifa` đọc delta của các điểm đo.
+    let emoji = |tuples, axes| {
+        let empty = BOX + 2;
+        let mut font = Font::nested(1, 100, empty);
+        font.glyphs.push(Vec::new());
+        let font = font.varying(empty, tuples, axes);
+        draw(&painted(font, BOX + 1, 100), "B")
+    };
+    assert_eq!(emoji(2, 4), ["empty"]);
+    assert_eq!(emoji(4_095, u16::MAX), ["unsupported"]);
+
+    let glyph = |points, tuples, axes| {
+        let mut font = Font::nested(1, 1, BOX);
+        font.glyphs[usize::from(BOX)] = claims_points(points);
+        steps(&font.varying(BOX, tuples, axes), BOX)
+    };
+    // Lớn hơn mọi glyph của font thật đã đo.
+    assert!(glyph(500, 200, 16).is_ok_and(|steps| steps < MAX_STEPS / 16));
+    assert_eq!(glyph(4, 4_095, u16::MAX), Err(Refused), "nhiều trục");
+    assert_eq!(glyph(u16::MAX, 4_095, 1), Err(Refused), "nhiều điểm");
+}
+
 #[test]
 fn a_broken_component_does_not_hide_the_ones_after_it() {
     // Glyph đơn cụt ngay sau phần đầu: `skrifa` 0.40 báo lỗi, bản 0.44 đi tiếp.

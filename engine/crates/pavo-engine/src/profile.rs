@@ -260,6 +260,8 @@ pub struct FrameStats {
     pub batches: u64,
     /// Number of render passes: one for the main layer plus one per viewport drawn. A window surface whose
     /// compositor multiplies alpha itself (`PostMultiplied`) adds one last pass that divides by alpha.
+    /// The main layer takes several passes when the frame is split so that sibling layers or viewports can share one
+    /// temporary target.
     ///
     /// With a retained target the count depends on [`FrameStats::render_path`]. A
     /// [`RenderPath::RetainedPartial`] frame draws only the viewports that touch the damage and adds one 1 × 1
@@ -305,7 +307,8 @@ pub struct FrameStats {
     /// The CPU time (ns) to build instances, record commands and submit, without `upload_ns`. It includes writing the
     /// glyph atlas.
     pub encode_ns: Option<u64>,
-    /// The CPU time (ns) to create instance buffers and copy instance data to the GPU.
+    /// The CPU time (ns) to create instance buffers and copy instance data to the GPU. The vertices of
+    /// large paths are computed while they are copied, so that work counts here and not in `encode_ns`.
     pub upload_ns: Option<u64>,
     /// The CPU time (ns) spent waiting for `get_current_texture` (window only; includes waiting for vsync or a free
     /// frame).

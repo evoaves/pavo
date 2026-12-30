@@ -1059,7 +1059,7 @@ impl Primitive {
 
     /// Số lớp trong lệnh này, kể cả chính nó, đệ quy qua mọi lệnh lồng; bão hoà ở `u32::MAX` (`saturating_add`:
     /// đúng hoặc bão hoà).
-    fn layer_count(&self) -> u32 {
+    pub(crate) fn layer_count(&self) -> u32 {
         match self {
             Primitive::Layer(layer) => 1_u32.saturating_add(layer.content.layer_count),
             _ => self.nested().map_or(0, |content| content.layer_count),
@@ -1359,8 +1359,7 @@ impl DisplayList {
     }
 
     /// Số lớp trong list, đệ quy qua mọi lệnh lồng; bão hoà ở `u32::MAX`.
-    // Người nhận: danh tính lớp của lịch thử lại; hôm nay chỉ test đọc.
-    #[cfg_attr(not(test), allow(dead_code))]
+    #[cfg(test)]
     pub(crate) fn layer_count(&self) -> u32 {
         self.layer_count
     }

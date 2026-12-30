@@ -97,7 +97,8 @@ pub(crate) fn app_id_problem(id: &str) -> Option<String> {
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct WindowConfig {
-    /// The window title.
+    /// The window title. Control characters and the like are removed when the window opens, as by
+    /// [`Context::set_title`](crate::runtime::context::Context::set_title).
     pub title: String,
     /// The initial size of the client area (dp). See [`WindowConfig::with_size`].
     pub size: Size,

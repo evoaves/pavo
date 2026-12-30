@@ -35,7 +35,8 @@
 //! area all read the committed frame; nowhere is geometry derived from the state's string. Events arriving before the
 //! next frame: each committed string edit is recorded as a `Splice` (of `TextInput`); positions from the frame are
 //! carried forward through the edits, the current caret position is carried back to the frame, so ↑/↓ go from where the
-//! user currently sees. Too many edits or a mismatched edit: commands needing layout are dropped until the next frame
+//! user currently sees. The one exception: ↑/↓ and PageUp/PageDown may reach paragraphs the frame did not need to measure
+//! (next section); those are measured on the spot with the frame's style and width. Too many edits or a mismatched edit: commands needing layout are dropped until the next frame
 //! (no guessing).
 //!
 //! # Paragraphs and soft lines
@@ -756,15 +757,77 @@ impl AreaFrame {
             return (t.targets[index].byte, upstream);
         }
         let p = self.para_of_line(line);
-        let para = &self.paras[p];
-        let k = line - self.first_line[p];
-        let Some(layout) = &para.layout else {
-            return (self.committed_of(para.start, false), false);
+        let Some(layout) = &self.paras[p].layout else {
+            return (self.committed_of(self.paras[p].start, false), false);
         };
+        self.target_in(p, layout, line - self.first_line[p], x)
+    }
+
+    /// Như [`target_on_line`](Self::target_on_line) cho dòng `k` của đoạn `p` không có preedit, theo bố cục `layout` của nó.
+    fn target_in(&self, p: usize, layout: &ParaLayout, k: usize, x: f32) -> (usize, bool) {
+        let para = &self.paras[p];
         let (bytes, xs, base) = layout.line_stops(k);
         let local = bytes[nearest(xs, x + base)];
         let upstream = local == layout.line_range(k).end && k + 1 < layout.lines();
         (self.committed_of(para.start + local, false), upstream)
+    }
+
+    /// Bố cục của đoạn `p`: của khung, chưa có thì đo bằng `metrics` (khung không đổi).
+    fn layout_of(&self, p: usize, metrics: &mut dyn CaretMetrics) -> Arc<ParaLayout> {
+        let para = &self.paras[p];
+        para.layout.clone().unwrap_or_else(|| {
+            let text = &self.shown[para.start..para.start + para.len];
+            Arc::new(ParaLayout::measure(metrics, text, &self.key))
+        })
+    }
+
+    /// Đi `step` dòng hiển thị (âm: lên) từ byte hiển thị `d`, tới chỗ gần cột `goal` nhất (`None`: cột của `d`): byte của
+    /// chuỗi đã chốt lúc vẽ, cờ upstream và cột đã dùng. Quá đầu hay cuối chữ thì về đầu hay cuối chuỗi.
+    ///
+    /// Đi theo từng đoạn chứ không theo bảng dòng của khung: đoạn khung chưa đo được bảng đó tính là một dòng và không có
+    /// hoành độ nào.
+    fn walk_lines(
+        &self,
+        (d, upstream): (usize, bool),
+        goal: Option<f32>,
+        step: isize,
+        metrics: &mut dyn CaretMetrics,
+    ) -> (usize, bool, f32) {
+        let (line, x) = self.locate(d, upstream);
+        let mut p = self.para_of_line(line);
+        let mut layout = self.layout_of(p, metrics);
+        let (k, x) = if self.paras[p].layout.is_some() {
+            (line - self.first_line[p], x)
+        } else {
+            let local = d - self.paras[p].start;
+            let k = layout.line_of(local, upstream);
+            (k, layout.x_on(k, local))
+        };
+        let goal = goal.unwrap_or(x);
+        let mut k = k as isize + step;
+        while k < 0 {
+            if p == 0 {
+                return (0, false, goal);
+            }
+            p -= 1;
+            layout = self.layout_of(p, metrics);
+            k += layout.lines() as isize;
+        }
+        while k >= layout.lines() as isize {
+            k -= layout.lines() as isize;
+            p += 1;
+            if p == self.paras.len() {
+                return (self.committed_len, false, goal);
+            }
+            layout = self.layout_of(p, metrics);
+        }
+        let k = k as usize;
+        let (byte, upstream) = if self.paras[p].layout.is_some() {
+            self.target_on_line(self.first_line[p] + k, goal)
+        } else {
+            self.target_in(p, &layout, k, goal)
+        };
+        (byte, upstream, goal)
     }
 
     /// Dòng đã vẽ dưới tung độ `y` (kẹp vào các dòng đã vẽ; `y` NaN: dòng đầu đã vẽ).
@@ -1293,26 +1356,20 @@ enum Placement {
     Vertical { upstream: bool, goal: f32 },
 }
 
-/// Bước dọc: số dòng (âm: lên).
+/// Bước dọc: số dòng (âm: lên), đi trên khung đã chốt; đoạn khung chưa đo được đo bằng `metrics`.
 fn vertical(
     frames: &AreaFrames,
     id: &WidgetId,
     edit: &TextEditState,
     view: &AreaCaret,
     lines: impl FnOnce(&AreaFrame) -> isize,
+    metrics: &mut dyn CaretMetrics,
 ) -> Option<(usize, bool, f32)> {
     let frame = frames.get(id)?;
     let caret = frames.to_frame(id, edit.caret(), edit.text())?;
-    let (line, x) = frame.locate(frame.display_of(caret), view.upstream(edit.caret()));
-    let goal = view.goal(edit.caret()).unwrap_or(x);
-    let target = line as isize + lines(frame);
-    let (byte, upstream) = if target < 0 {
-        (0, false)
-    } else if target as usize >= frame.total_lines() {
-        (frame.committed_len, false)
-    } else {
-        frame.target_on_line(target as usize, goal)
-    };
+    let from = (frame.display_of(caret), view.upstream(edit.caret()));
+    let goal = view.goal(edit.caret());
+    let (byte, upstream, goal) = frame.walk_lines(from, goal, lines(frame), metrics);
     Some((frames.to_current(id, byte, edit.text())?, upstream, goal))
 }
 
@@ -1334,8 +1391,8 @@ fn line_edge(
 }
 
 /// Áp một đầu vào lên ô nhiều dòng `id`: đổi state qua setter, trả thông điệp. Chỗ **duy nhất** gọi `on_change` của ô, và
-/// chỉ khi chuỗi đã chốt đổi. Lệnh cần bố cục (chuột, ↑/↓, Home/End, PageUp/PageDown) chỉ đọc khung đã chốt
-/// ([`AreaFrames`]); mỗi lần chuỗi đã chốt đổi được ghi vào `frames`. `drag`: như `TextInput` (chỉ lần nhấn trúng khung
+/// chỉ khi chuỗi đã chốt đổi. Lệnh cần bố cục (chuột, ↑/↓, Home/End, PageUp/PageDown) đọc khung đã chốt
+/// ([`AreaFrames`]); chỉ bước dọc tới đoạn khung chưa đo mới đo chữ, bằng `metrics`. Mỗi lần chuỗi đã chốt đổi được ghi vào `frames`. `drag`: như `TextInput` (chỉ lần nhấn trúng khung
 /// bật kéo chọn).
 pub(crate) fn respond<Msg: Clone>(
     spec: &TextArea<Msg>,
@@ -1343,6 +1400,7 @@ pub(crate) fn respond<Msg: Clone>(
     runtime: &mut UiRuntime,
     frames: &mut AreaFrames,
     drag: &mut Option<WidgetId>,
+    metrics: &mut dyn CaretMetrics,
     event: TextEvent,
 ) -> Response<Msg> {
     let nothing = Response::nothing;
@@ -1396,7 +1454,7 @@ pub(crate) fn respond<Msg: Clone>(
                             _ => page,
                         }
                     };
-                    match vertical(frames, id, &edit, &view, step) {
+                    match vertical(frames, id, &edit, &view, step, metrics) {
                         Some((byte, upstream, goal)) => (
                             Some(EditCommand::SetCaret { byte, select }),
                             Placement::Vertical { upstream, goal },

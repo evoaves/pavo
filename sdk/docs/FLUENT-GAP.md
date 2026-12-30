@@ -163,7 +163,7 @@ The plan for P2 is in [P2-DESIGN.md](P2-DESIGN.md).
 | `update()` | Exists | `Ui::update` |
 | `view()` | Exists | `Ui::view` |
 | Simpler start-up | Done | `Application::new(title, state).size(w, h).run()`: `UiApp::new` with `engine::platform::run` |
-| Window options | Done | `Application::size`, `min_size`, `resizable`, `icon`, `msaa` and `frame` set the fields of `WindowConfig`, which is of pavo-engine. A maximum size, a position and a maximised start do not exist in the engine |
+| Window options | Done | `Application::size`, `min_size`, `resizable`, `icon`, `msaa`, `material` and `frame` set the fields of `WindowConfig`, which is of pavo-engine. A maximum size, a position and a maximised start do not exist in the engine |
 | Theme | Exists | `Ui::theme`, asked again on every rebuild. An application follows the light or dark mode of the system with `UiCx::system_theme` and `PlatformEvent::SystemThemeChanged` |
 | Runtime behaviour | Done | `Application::title`, a title that follows the state. `Application::shortcut`, with `KeyChord` before the widgets see the key, in `Ui::on_key`. `Application::on_start`, at the first `Resized`. `Application::on_close`, where `Handled` keeps the window open |
 | Errors | Done | `pavo::Error`. A rejected tree (for example a duplicate key) is kept in `UiApp::last_error`, which nobody read; `Application` reports it, see `Application::on_error`. `run` still does not |
@@ -181,7 +181,8 @@ Two P2 items touch pavo-ui:
   the state and needs only the SDK ([P2-DESIGN.md](P2-DESIGN.md#3-proposed-api)).
 - **Clipboard.** `UiCx::set_clipboard_text` and `UiCx::request_clipboard_text` reach the calls of the
   engine, and the text widgets copy, cut and paste by themselves. Both came with P2-b
-  ([P2-DESIGN.md](P2-DESIGN.md#p2-b2)).
+  ([P2-DESIGN.md](P2-DESIGN.md#p2-b2)). `UiCx::request_clipboard_files` and `UiCx::request_clipboard_image`, which came
+  later, ask for files and a picture. Copying these to the clipboard does not exist in the engine.
 
 ## Developer surface
 

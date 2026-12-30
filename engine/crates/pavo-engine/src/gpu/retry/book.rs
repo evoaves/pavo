@@ -21,7 +21,7 @@ mod tests;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Shortage {
     pub(crate) id: LayerOrdinal,
-    /// Byte target cần để vẽ phần tử ở chất lượng đầy đủ.
+    /// Byte phải vừa `headroom` để vẽ phần tử ở chất lượng đầy đủ.
     pub(crate) cost_full: u64,
     /// Nguyên nhân là giới hạn của device: chờ bao lâu cũng vậy, nên không thử theo hạn.
     pub(crate) too_large: bool,
@@ -187,6 +187,30 @@ impl RetryBook {
         }
     }
 
+    /// Khung thử đã xin mà không được gửi, lúc `m`. Phần tử đến hạn mất một lượt. Phần tử được thử vì ngân sách đổi thì chưa
+    /// biết có vừa không, mà lần đổi đó đã được xét, nên lịch của nó chạy lại từ đầu.
+    pub(crate) fn lost(&mut self, m: Moment) {
+        let mut ticket = self.plan(m);
+        let fit = std::mem::take(&mut ticket.fit);
+        self.settle(ticket, None);
+        for id in fit {
+            self.renew(id, m.now);
+        }
+    }
+
+    /// Lịch của phần tử `id` còn thiếu (hay của nhóm chứa nó) chạy lại từ lượt đầu, tính từ `at`. Quá lớn thì vẫn không có hạn.
+    pub(crate) fn renew(&mut self, id: LayerOrdinal, at: Instant) {
+        let slot = self.own.get(&id).or(self.group.as_ref()).copied();
+        let Some(too_large) = slot.map(|slot| slot.too_large) else {
+            return;
+        };
+        let new = self.advance(None, false, false, too_large, at);
+        match self.own.get_mut(&id) {
+            Some(slot) => *slot = new,
+            None => self.group = Some(new),
+        }
+    }
+
     /// Ngân sách đổi vì nguyên nhân khác `B_eff` (E1): `m.generation` là thế hệ mới. Không đổi lịch nào.
     pub(crate) fn budget_changed(&mut self, m: Moment) -> FrameRequest {
         if self.fitting(m.generation, m.headroom).is_empty() {
@@ -232,6 +256,16 @@ impl RetryBook {
             .filter(|s| s.cost_full <= headroom)
             .map(|s| s.id)
             .collect()
+    }
+
+    /// Có phần tử đang thiếu.
+    pub(crate) fn is_short(&self) -> bool {
+        !self.missing.is_empty()
+    }
+
+    /// Ngân sách đã đổi, có phần tử vừa chỗ trống, và đủ [`T_MIN`] từ lần thử trước: khung lập lúc này là khung thử.
+    pub(crate) fn fits_now(&self, m: Moment) -> bool {
+        self.spaced(m.now) && !self.fitting(m.generation, m.headroom).is_empty()
     }
 
     fn spaced(&self, now: Instant) -> bool {

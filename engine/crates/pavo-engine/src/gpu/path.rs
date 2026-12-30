@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+use std::sync::Arc;
 
 use crate::error::Error;
 use crate::geometry::{Point, Zoom};
@@ -283,14 +284,25 @@ impl<'a> PathRequest<'a> {
 /// Lưới trong cache: pixel vật lý, `offset = 0`, kèm hộp bao.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CachedMesh {
-    mesh: Mesh,
+    mesh: StoredMesh,
     bounds: [f32; 4],
+}
+
+/// Lưới lớn ([`STAGED_MESH_BYTES`]) dùng chung được với lớp đang chờ ghi; lưới nhỏ nằm ngay trong mục cache, để khung có hàng
+/// nghìn path nhỏ không phải đọc thêm một chỗ nhớ cho mỗi path.
+#[derive(Debug, Clone, PartialEq)]
+enum StoredMesh {
+    Small(Mesh),
+    Large(Arc<Mesh>),
 }
 
 impl CachedMesh {
     /// Lưới (pixel vật lý, `offset = 0`).
     pub(crate) fn mesh(&self) -> &Mesh {
-        &self.mesh
+        match &self.mesh {
+            StoredMesh::Small(mesh) => mesh,
+            StoredMesh::Large(mesh) => mesh,
+        }
     }
 
     /// Hộp bao `[min_x, min_y, max_x, max_y]` của lưới (pixel vật lý, `offset = 0`).
@@ -321,21 +333,24 @@ impl CachedMesh {
                 },
             )
         };
+        let (vertices, indices) = (mesh.positions.len() as u64, mesh.indices.len() as u64);
+        let mesh = if frame_bytes(vertices, indices) > STAGED_MESH_BYTES {
+            StoredMesh::Large(Arc::new(mesh))
+        } else {
+            StoredMesh::Small(mesh)
+        };
         Self { mesh, bounds }
     }
 
     fn counts(&self) -> (u64, u64) {
-        (
-            self.mesh.positions.len() as u64,
-            self.mesh.indices.len() as u64,
-        )
+        let mesh = self.mesh();
+        (mesh.positions.len() as u64, mesh.indices.len() as u64)
     }
 
     /// Byte tính vào trần: `8·capacity(positions) + 4·capacity(indices) + PATH_ENTRY_BYTES`.
     fn bytes(&self) -> u64 {
-        8 * self.mesh.positions.capacity() as u64
-            + 4 * self.mesh.indices.capacity() as u64
-            + PATH_ENTRY_BYTES
+        let mesh = self.mesh();
+        8 * mesh.positions.capacity() as u64 + 4 * mesh.indices.capacity() as u64 + PATH_ENTRY_BYTES
     }
 }
 
@@ -1270,34 +1285,221 @@ impl PathState {
     }
 }
 
-/// Ghi lưới `mesh` (pixel, `offset = 0`) vào buffer đỉnh/chỉ số của lớp: nhân `stretch`, cộng `offset_px`, đổi sang NDC của
-/// đích `target` (tính `f64`, ghi `f32`), gắn `record`, cộng `base` vào chỉ số. Bên gọi giữ `base + số đỉnh ≤ u32::MAX`
-/// (vượt thì chỉ số bão hoà, không panic).
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn write_mesh(
+/// Lưới tốn không quá ngần này byte khung ([`frame_bytes`]) được ghi ngay lúc dựng lớp vào `Vec` CPU: hoãn tới lúc tải lên
+/// thì phải đọc lại từng lưới đã rời cache của CPU, đắt hơn lần chép thêm khi có hàng nghìn path nhỏ.
+const STAGED_MESH_BYTES: u64 = 4096;
+
+/// Các lưới path mà một lớp vẽ, theo thứ tự vẽ. Lưới lớn chỉ giữ tham chiếu tới lưới của cache và ghi thẳng vào buffer GPU
+/// lúc tải lên (cache thu hồi mục giữa hai lúc đó thì lưới vẫn sống tới khi lớp được thả); lưới nhỏ
+/// ([`STAGED_MESH_BYTES`]) ghi sẵn vào `Vec`.
+#[derive(Debug, Default)]
+pub(super) struct PathMeshes {
+    runs: Vec<Run>,
+    vertices: usize,
+    indices: usize,
+    staged_vertices: Vec<u8>,
+    staged_indices: Vec<u8>,
+}
+
+/// Một đoạn liên tiếp của buffer đỉnh và của buffer chỉ số.
+#[derive(Debug)]
+enum Run {
+    /// Các lưới nhỏ đứng cạnh nhau: số byte kế tiếp của hai `Vec` ghi sẵn.
+    Staged { vertices: usize, indices: usize },
+    /// Một lưới lớn, ghi lúc tải lên.
+    Direct { mesh: Arc<Mesh>, place: MeshPlace },
+}
+
+/// Cách ghi một lưới (pixel, `offset = 0`): đỉnh nhân `stretch`, cộng `offset_px`, đổi sang NDC của đích `target` (tính `f64`,
+/// ghi `f32`) và gắn `record`; chỉ số cộng `base`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct MeshPlace {
+    pub(crate) stretch: f64,
+    pub(crate) offset_px: [f64; 2],
+    pub(crate) target: (u32, u32),
+    /// Từ đầu của bản ghi màu trong buffer paint.
+    pub(crate) record: u32,
+    /// Số đỉnh đứng trước lưới trong buffer. Bên gọi giữ `base + số đỉnh ≤ u32::MAX` (vượt thì chỉ số bão hoà, không panic).
+    pub(crate) base: u32,
+}
+
+impl PathMeshes {
+    /// Không có lưới nào.
+    pub(super) fn is_empty(&self) -> bool {
+        self.indices == 0
+    }
+
+    /// Số đỉnh đã nhận: `base` của lưới kế tiếp.
+    pub(super) fn vertices(&self) -> u64 {
+        self.vertices as u64
+    }
+
+    /// Byte của buffer đỉnh.
+    pub(super) fn vertex_bytes(&self) -> usize {
+        self.vertices * VERTEX_BYTES as usize
+    }
+
+    /// Byte của buffer chỉ số.
+    pub(super) fn index_bytes(&self) -> usize {
+        self.indices * INDEX_BYTES as usize
+    }
+
+    /// Nối lưới `cached` vào lớp.
+    pub(super) fn push(&mut self, cached: &CachedMesh, place: MeshPlace) {
+        let mesh = cached.mesh();
+        self.vertices += mesh.positions.len();
+        self.indices += mesh.indices.len();
+        if let StoredMesh::Large(mesh) = &cached.mesh {
+            self.runs.push(Run::Direct {
+                mesh: Arc::clone(mesh),
+                place,
+            });
+            return;
+        }
+        let before = (self.staged_vertices.len(), self.staged_indices.len());
+        append_mesh(
+            mesh,
+            &place,
+            &mut self.staged_vertices,
+            &mut self.staged_indices,
+        );
+        let more = (
+            self.staged_vertices.len() - before.0,
+            self.staged_indices.len() - before.1,
+        );
+        if let Some(Run::Staged { vertices, indices }) = self.runs.last_mut() {
+            *vertices += more.0;
+            *indices += more.1;
+        } else {
+            self.runs.push(Run::Staged {
+                vertices: more.0,
+                indices: more.1,
+            });
+        }
+    }
+
+    /// Đưa cho `put` toàn bộ buffer đỉnh, theo các đoạn `(offset, byte)` liên tiếp từ 0.
+    pub(super) fn write_vertices(&self, put: &mut dyn FnMut(usize, &[u8])) {
+        let (mut out, mut staged) = (Chunks::new(put), self.staged_vertices.as_slice());
+        for run in &self.runs {
+            match run {
+                Run::Staged { vertices, .. } => {
+                    let (now, later) = staged.split_at(*vertices);
+                    out.copy(now);
+                    staged = later;
+                }
+                Run::Direct { mesh, place } => {
+                    out.convert(&mesh.positions, vertex_bytes(place));
+                }
+            }
+        }
+    }
+
+    /// Như [`Self::write_vertices`], cho buffer chỉ số.
+    pub(super) fn write_indices(&self, put: &mut dyn FnMut(usize, &[u8])) {
+        let (mut out, mut staged) = (Chunks::new(put), self.staged_indices.as_slice());
+        for run in &self.runs {
+            match run {
+                Run::Staged { indices, .. } => {
+                    let (now, later) = staged.split_at(*indices);
+                    out.copy(now);
+                    staged = later;
+                }
+                Run::Direct { mesh, place } => {
+                    out.convert(&mesh.indices, index_bytes(place));
+                }
+            }
+        }
+    }
+
+    /// Byte (dung lượng) giữ ở CPU, không tính lưới của cache.
+    #[cfg(test)]
+    pub(super) fn cpu_bytes(&self) -> u64 {
+        (self.runs.capacity() * size_of::<Run>()
+            + self.staged_vertices.capacity()
+            + self.staged_indices.capacity()) as u64
+    }
+}
+
+/// Số phần tử của mảng tạm trong [`Chunks`].
+const WRITE_CHUNK: usize = 256;
+
+/// Ghi nối tiếp vào vùng map, vốn chỉ được ghi theo đoạn byte: phần tử (`N` byte mỗi cái) đổi trong một mảng tạm rồi chép.
+struct Chunks<'p, const N: usize> {
+    bytes: [[u8; N]; WRITE_CHUNK],
+    at: usize,
+    put: &'p mut dyn FnMut(usize, &[u8]),
+}
+
+impl<'p, const N: usize> Chunks<'p, N> {
+    fn new(put: &'p mut dyn FnMut(usize, &[u8])) -> Self {
+        Self {
+            bytes: [[0; N]; WRITE_CHUNK],
+            at: 0,
+            put,
+        }
+    }
+
+    /// Nối `convert(x)` của mọi `x` trong `items`.
+    fn convert<T>(&mut self, items: &[T], convert: impl Fn(&T) -> [u8; N]) {
+        for chunk in items.chunks(WRITE_CHUNK) {
+            for (out, item) in self.bytes.iter_mut().zip(chunk) {
+                *out = convert(item);
+            }
+            let written = self.bytes[..chunk.len()].as_flattened();
+            (self.put)(self.at, written);
+            self.at += written.len();
+        }
+    }
+
+    /// Nối `bytes` có sẵn.
+    fn copy(&mut self, bytes: &[u8]) {
+        (self.put)(self.at, bytes);
+        self.at += bytes.len();
+    }
+}
+
+/// Phép đổi một đỉnh của lưới đặt ở `place` thành byte trong buffer.
+fn vertex_bytes(place: &MeshPlace) -> impl Fn(&[f32; 2]) -> [u8; VERTEX_BYTES as usize] + use<> {
+    let (width, height) = (f64::from(place.target.0), f64::from(place.target.1));
+    let ([dx, dy], stretch) = (place.offset_px, place.stretch);
+    let record = place.record.to_le_bytes();
+    move |p| {
+        let x = f64::from(p[0]) * stretch + dx;
+        let y = f64::from(p[1]) * stretch + dy;
+        let ndc_x = (x / width * 2.0 - 1.0) as f32;
+        let ndc_y = (1.0 - y / height * 2.0) as f32;
+        let mut bytes = [0; VERTEX_BYTES as usize];
+        bytes[..4].copy_from_slice(&ndc_x.to_le_bytes());
+        bytes[4..8].copy_from_slice(&ndc_y.to_le_bytes());
+        bytes[8..].copy_from_slice(&record);
+        bytes
+    }
+}
+
+/// Như [`vertex_bytes`], cho một chỉ số.
+fn index_bytes(place: &MeshPlace) -> impl Fn(&u32) -> [u8; INDEX_BYTES as usize] + use<> {
+    let base = place.base;
+    move |index| index.saturating_add(base).to_le_bytes()
+}
+
+/// Nối byte đỉnh và chỉ số của `mesh` đặt ở `place` vào hai `Vec`.
+pub(crate) fn append_mesh(
     mesh: &Mesh,
-    stretch: f64,
-    offset_px: [f64; 2],
-    target: (u32, u32),
-    record: u32,
-    base: u32,
+    place: &MeshPlace,
     vertices: &mut Vec<u8>,
     indices: &mut Vec<u8>,
 ) {
-    let (width, height) = (f64::from(target.0), f64::from(target.1));
-    vertices.reserve(VERTEX_BYTES as usize * mesh.positions.len());
-    for p in &mesh.positions {
-        let x = f64::from(p[0]) * stretch + offset_px[0];
-        let y = f64::from(p[1]) * stretch + offset_px[1];
-        let ndc_x = (x / width * 2.0 - 1.0) as f32;
-        let ndc_y = (1.0 - y / height * 2.0) as f32;
-        vertices.extend_from_slice(&ndc_x.to_le_bytes());
-        vertices.extend_from_slice(&ndc_y.to_le_bytes());
-        vertices.extend_from_slice(&record.to_le_bytes());
-    }
-    indices.reserve(INDEX_BYTES as usize * mesh.indices.len());
-    for index in &mesh.indices {
-        indices.extend_from_slice(&index.saturating_add(base).to_le_bytes());
+    append(&mesh.positions, vertex_bytes(place), vertices);
+    append(&mesh.indices, index_bytes(place), indices);
+}
+
+/// Nối `convert(x)` của mọi `x` trong `items` vào `out`. Lấy đủ chỗ một lần: không kiểm dung lượng ở từng phần tử.
+fn append<T, const N: usize>(items: &[T], convert: impl Fn(&T) -> [u8; N], out: &mut Vec<u8>) {
+    let start = out.len();
+    out.resize(start + N * items.len(), 0);
+    for (slot, item) in out[start..].as_chunks_mut().0.iter_mut().zip(items) {
+        *slot = convert(item);
     }
 }
 
@@ -2021,13 +2223,15 @@ mod tests {
         cache.end_frame();
         let (mut vertices, mut indices) = (vec![0xAA; 12], vec![0xBB; 8]);
         let offset = [5.5, -3.25];
-        write_mesh(
+        append_mesh(
             &mesh,
-            1.0,
-            offset,
-            (100, 50),
-            7,
-            4,
+            &MeshPlace {
+                stretch: 1.0,
+                offset_px: offset,
+                target: (100, 50),
+                record: 7,
+                base: 4,
+            },
             &mut vertices,
             &mut indices,
         );
@@ -2055,13 +2259,15 @@ mod tests {
         }
         // Path thứ hai nối tiếp: gốc mới.
         let before = (vertices.len(), indices.len());
-        write_mesh(
+        append_mesh(
             &mesh,
-            1.0,
-            [0.0, 0.0],
-            (100, 50),
-            8,
-            4 + mesh.positions.len() as u32,
+            &MeshPlace {
+                stretch: 1.0,
+                offset_px: [0.0, 0.0],
+                target: (100, 50),
+                record: 8,
+                base: 4 + mesh.positions.len() as u32,
+            },
             &mut vertices,
             &mut indices,
         );
@@ -2070,6 +2276,48 @@ mod tests {
         assert_eq!(vertices.len(), before.0 + 12 * mesh.positions.len());
         assert_eq!(frame_bytes(3, 6), 12 * 3 + 4 * 6 + 32);
         assert_eq!(frame_bytes(u64::MAX, 1), u64::MAX);
+    }
+
+    /// Lưới nhỏ (ghi sẵn) và lưới lớn (ghi lúc tải lên) xen nhau: các đoạn liền nhau từ 0 và ghép lại đúng bằng nối từng
+    /// lưới theo thứ tự vẽ; chỉ lưới nhỏ có bản sao ở CPU.
+    #[test]
+    fn staged_and_direct_meshes_keep_the_draw_order() {
+        let mesh = |n: usize| {
+            let path = polygon(n, 50.0, 40.0, 30.0);
+            let mesh = path.fill_mesh(FillRule::NonZero, 1.0, TOLERANCE_PX);
+            CachedMesh::new(mesh.expect("lưới"))
+        };
+        let (small, large) = (mesh(8), mesh(700));
+        let bytes = |m: &CachedMesh| frame_bytes(m.counts().0, m.counts().1);
+        assert!(bytes(&small) <= STAGED_MESH_BYTES && bytes(&large) > STAGED_MESH_BYTES);
+        let mut meshes = PathMeshes::default();
+        let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+        let order = [&small, &small, &large, &small, &large, &large, &small];
+        for (k, cached) in order.into_iter().enumerate() {
+            let place = MeshPlace {
+                stretch: 1.0 + k as f64 * 0.25,
+                offset_px: [k as f64, -2.5],
+                target: (100, 80),
+                record: 10 + k as u32,
+                base: meshes.vertices() as u32,
+            };
+            append_mesh(cached.mesh(), &place, &mut vertices, &mut indices);
+            meshes.push(cached, place);
+        }
+        let (mut got_vertices, mut got_indices) = (Vec::new(), Vec::new());
+        meshes.write_vertices(&mut |at, part| {
+            assert_eq!(at, got_vertices.len());
+            got_vertices.extend_from_slice(part);
+        });
+        meshes.write_indices(&mut |at, part| {
+            assert_eq!(at, got_indices.len());
+            got_indices.extend_from_slice(part);
+        });
+        assert!(got_vertices == vertices && got_indices == indices);
+        assert_eq!(meshes.vertex_bytes(), vertices.len());
+        assert_eq!(meshes.index_bytes(), indices.len());
+        let staged = meshes.staged_vertices.len() + meshes.staged_indices.len();
+        assert_eq!(staged as u64, 4 * (bytes(&small) - RECORD_BYTES));
     }
 
     // ------------------------------------------------------------ mục lỗi, mục cỡ

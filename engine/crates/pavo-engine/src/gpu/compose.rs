@@ -5,9 +5,7 @@
 //! - Phần tử đứng trước `Blur`/`DropShadow`: pass riêng ([`FilterPipelines`], `effect.wgsl`).
 //! - Phần dùng chung với `backdrop_pass`: nguồn `compose.wgsl`, bố trí bind group, pipeline tam giác phủ cả đích.
 //!
-//! Chưa có bộ vẽ gọi: chọn pass, target `X` và bộ đếm chờ bộ vẽ lớp. Test chạy shader với ảnh dựng sẵn.
-
-#![cfg_attr(not(test), allow(dead_code))]
+//! Chỉ biên dịch cho test, chưa có bộ vẽ gọi: chọn pass, target `X` và bộ đếm chờ bộ vẽ lớp. Test chạy shader với ảnh dựng sẵn.
 
 use crate::graphics::effect::{EffectEntry, MAX_EFFECTS_PER_LAYER};
 

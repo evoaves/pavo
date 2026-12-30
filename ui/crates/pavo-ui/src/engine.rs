@@ -28,6 +28,12 @@ pub mod display_list {
     };
 }
 
+/// The dialogs of the system for files and folders. Needs the Cargo feature `file-dialog`.
+#[cfg(feature = "file-dialog")]
+pub mod file_dialog {
+    pub use pavo_engine::file_dialog::{FileDialog, FileDialogError};
+}
+
 /// Points, sizes and colours.
 pub mod geometry {
     pub use pavo_engine::geometry::{Color, EdgeInsets, Point, Rect, Size, Zoom};
@@ -100,7 +106,7 @@ pub mod offscreen {
 pub mod platform {
     pub use pavo_engine::platform::{
         App, Context, PlatformEvent, RedrawMode, SystemTheme, WindowCommand, WindowConfig,
-        WindowFrame, run,
+        WindowFrame, WindowMaterial, run,
     };
     #[cfg(target_arch = "wasm32")]
     pub use pavo_engine::platform::{run_on_canvas, stop_on_canvas};

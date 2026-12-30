@@ -376,7 +376,7 @@ fn probe_modes_draw_from_independent_streams() {
     }
 }
 
-/// CPU: đỉnh mà sản phẩm ghi vào buffer (`gpu::write_mesh`, cùng lưới, `offset_pixels` và đích như `gpu/draw.rs`)
+/// CPU: đỉnh mà sản phẩm ghi vào buffer (`gpu::append_mesh`, cùng lưới, `offset_pixels` và đích như `gpu/draw.rs`)
 /// trùng từng bit với NDC `f32` mà tham chiếu dùng (`path_ref::to_ndc`), trên mọi lớp hợp lệ của 2.000 ca.
 #[test]
 fn product_vertices_equal_reference_ndc() {
@@ -392,13 +392,15 @@ fn product_vertices_equal_reference_ndc() {
                 let mesh = mesh_for(layer, scale).expect("lưới");
                 let offset = offset_pixels(layer.offset, scale);
                 let (mut bytes, mut indices) = (Vec::new(), Vec::new());
-                crate::gpu::write_mesh(
+                crate::gpu::append_mesh(
                     &mesh,
-                    1.0,
-                    offset,
-                    (target.width, target.height),
-                    0,
-                    0,
+                    &crate::gpu::MeshPlace {
+                        stretch: 1.0,
+                        offset_px: offset,
+                        target: (target.width, target.height),
+                        record: 0,
+                        base: 0,
+                    },
                     &mut bytes,
                     &mut indices,
                 );

@@ -351,6 +351,7 @@ fn argument_names_are_the_upstream_items() {
     assert_eq!(theme::hex(0x0B6E4F), pavo_ui::styles::hex(0x0B6E4F));
     let _: fn(app::Proxy) -> engine::scheduler::Proxy = |x| x;
     let _: fn(app::ClipboardError) -> engine::clipboard::ClipboardError = |x| x;
+    let _: fn(app::WindowMaterial) -> engine::platform::WindowMaterial = |x| x;
 
     let _: prelude::Element<u8> = prelude::label("")
         .surface(theme::SurfaceRole::Surface)
@@ -365,6 +366,16 @@ fn argument_names_are_the_upstream_items() {
     let _: for<'a, 'b> fn(&'a app::UiCx<'b>) -> Option<app::Proxy> = |cx| cx.proxy();
     let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> Result<(), app::ClipboardError> =
         |cx| cx.set_clipboard_text("");
+}
+
+/// The names behind the feature `file-dialog`.
+#[cfg(feature = "file-dialog")]
+#[test]
+fn file_dialog_names_are_the_upstream_items() {
+    use pavo::app;
+
+    let _: fn(app::FileDialog) -> engine::file_dialog::FileDialog = |x| x;
+    let _: fn(app::FileDialogError) -> engine::file_dialog::FileDialogError = |x| x;
 }
 
 /// The names for checkboxes, images and the textures in them.

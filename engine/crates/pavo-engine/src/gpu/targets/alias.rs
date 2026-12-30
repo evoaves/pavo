@@ -5,9 +5,7 @@
 //! nó. Với mỗi khoá, số ô được dùng bằng độ chồng lớn nhất của các khoảng sống (đồ thị khoảng), nên là ít nhất có thể.
 //!
 //! Thuần CPU, không `wgpu`, không đổi sổ. Kế hoạch dùng ô đã gán được `FramePlan::validate` kiểm lại bằng K15 và K3.
-//! Chưa có bộ vẽ gọi; chỉ test dùng.
-
-#![cfg_attr(not(test), allow(dead_code))]
+//! Người gọi: `gpu/draw/share.rs`.
 
 use super::book::{PoolSlot, TargetDesc};
 

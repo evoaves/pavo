@@ -1374,6 +1374,12 @@ fn idle_viewports_yield_before_the_scene_of_the_window() {
                 assert!(post.staging(&mut side.gpu, size).is_some(), "{short}");
                 assert_eq!(kept(&side), (expected, 0), "đích trung gian, {short}");
                 limit(&mut side, 1 << 40);
+                if short == 0 {
+                    // Khung không đổi chỉ chép `R`: không tạo texture cho viewport không vẽ.
+                    side.frame(Turn::Draw, shot(&hidden), None);
+                    assert_eq!(kept(&side), (scene, 0), "{kind:?}: chỉ chép `R`");
+                }
+                side.frame(Turn::Draw, shot(&empty), None);
                 side.frame(Turn::Draw, shot(&hidden), None);
                 assert_eq!(kept(&side), (scene, view), "{kind:?}");
             }

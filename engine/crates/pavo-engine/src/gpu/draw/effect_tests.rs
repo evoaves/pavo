@@ -138,6 +138,7 @@ fn render_bytes(gpu: &mut Gpu, nodes: &[Node]) -> (Vec<Vec<u8>>, u32) {
             children: 0,
             effects: None,
             scene: None,
+            at: None,
         });
     }
     let empty = DisplayList::new();

@@ -6,6 +6,7 @@ use crate::gpu::targets::book::{Ensured, IdlePolicy, PoolBook, Quota, TargetForm
 use crate::resource::ledger::EngineCache;
 
 mod cut_tests;
+mod split_tests;
 
 /// Hạn mức không dùng: test kế hoạch không gắn cache cho sổ pool.
 struct NoQuota;

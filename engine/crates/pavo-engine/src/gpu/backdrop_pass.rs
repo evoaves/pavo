@@ -1,8 +1,6 @@
 //! Lệnh ghép của lớp có `Backdrop`: dữ liệu uniform ([`BackdropParams`]) và pipeline của
-//! `compose.wgsl` ([`BackdropPipelines`]). Chưa có bộ vẽ gọi; test chạy shader với texture dựng sẵn và so với
+//! `compose.wgsl` ([`BackdropPipelines`]). Chỉ biên dịch cho test tới khi có đường mờ; test chạy shader với texture dựng sẵn và so với
 //! `graphics/backdrop_ref.rs`.
-
-#![cfg_attr(not(test), allow(dead_code))]
 
 use crate::graphics::effect::{BackdropFilter, LUMA};
 

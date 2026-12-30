@@ -215,6 +215,30 @@ fn colour_stops_count_towards_the_step_limit() {
     }
 }
 
+/// `skrifa` đọc mọi vùng và mọi trục cho mỗi delta, nên một bước của paint biến thiên có thể đắt hơn bước thường hàng
+/// triệu lần.
+#[test]
+fn variation_deltas_are_paid_for_by_regions_and_axes() {
+    let shapes = |count: u8, format: u8| Table {
+        layers: vec![glyph(BOX, &simple_transform(format, &solid())); usize::from(count)],
+        ..Table::root(layers(0, count))
+    };
+    let line = |format, stops| Table::root(glyph(BOX, &gradient(format, stops)));
+    for (name, table, want) in [
+        ("ít mốc biến thiên", line(5, 100), true),
+        ("nhiều mốc biến thiên", line(5, 2_000), false),
+        ("nhiều mốc cố định", line(4, 2_000), true),
+        ("ít biến đổi", shapes(20, 15), true),
+        ("nhiều biến đổi", shapes(255, 15), false),
+        ("nhiều biến đổi cố định", shapes(255, 14), true),
+    ] {
+        // 2000 vùng, mỗi vùng 10 trục.
+        assert_eq!(walk(&table.varying_font(2_000, 10)).0, want, "{name}");
+        // Font thật có vài vùng, vài trục.
+        assert!(walk(&table.varying_font(8, 2)).0, "{name}, ít vùng");
+    }
+}
+
 fn recorded<R>(table: &Table, size: f32, read: impl FnOnce(&Recorder<'_>) -> R) -> R {
     let font = table.font();
     let font = FontRef::new(&font).unwrap();

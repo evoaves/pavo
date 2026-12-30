@@ -430,3 +430,149 @@ fn a_document_that_inflates_past_the_limit_is_refused() {
     assert!(super::inflate::gunzip(DYNAMIC, full).is_some());
     assert!(super::inflate::gunzip(DYNAMIC, full - 1).is_none());
 }
+
+/// Tài liệu có `count` bản của `shape`, mỗi bản tô bằng gradient `gradient`.
+fn filled(gradient: &str, count: usize) -> String {
+    let shapes = r#"<rect width="9" height="9"/>"#.repeat(count);
+    wrapped(&format!(
+        r#"{gradient}<g id="glyph1" fill="url(#g)">{shapes}</g>"#
+    ))
+}
+
+/// Mỗi lần tô chép lại mọi mốc màu và giữ tới khi vẽ xong: công phải tính theo số mốc, không theo số lần tô.
+#[test]
+fn every_fill_pays_for_the_whole_gradient() {
+    let long = "a".repeat(40_000);
+    for (name, gradient) in [
+        (
+            "nhiều mốc màu",
+            format!(
+                r#"<linearGradient id="g">{}</linearGradient>"#,
+                "<stop/>".repeat(2_000)
+            ),
+        ),
+        (
+            "mốc màu của gradient được dẫn tới",
+            format!(
+                r##"<linearGradient id="s">{}</linearGradient><radialGradient id="g" href="#s"/>"##,
+                "<stop/>".repeat(2_000)
+            ),
+        ),
+        (
+            "nhiều phần tử không phải mốc",
+            format!(
+                r#"<linearGradient id="g">{}<stop/></linearGradient>"#,
+                "<desc/>".repeat(2_000)
+            ),
+        ),
+        (
+            "thuộc tính dài",
+            format!(
+                r#"<linearGradient id="g" x1="{}0"><stop/></linearGradient>"#,
+                " ".repeat(40_000)
+            ),
+        ),
+    ] {
+        assert!(!refused(&filled(&gradient, 20)), "{name}: 20 hình");
+        assert!(refused(&filled(&gradient, 200)), "{name}: 200 hình");
+    }
+    // Tên gradient được thừa kế: mỗi hình lại tra nó.
+    let named = |count| {
+        filled(
+            &format!(r#"<linearGradient id="{long}"><stop/></linearGradient>"#),
+            count,
+        )
+        .replace("url(#g)", &format!("url(#{long})"))
+    };
+    assert!(!refused(&named(20)));
+    assert!(refused(&named(200)));
+}
+
+/// Mỗi `use` đọc lại cả phần tử đích, kể cả phần tử ẩn: công phải tính theo độ dài của nó.
+#[test]
+fn every_reference_pays_for_the_whole_element() {
+    let shapes = |shape: &str, count: usize| {
+        let uses = r##"<use href="#a"/>"##.repeat(count);
+        wrapped(&format!(r#"<defs>{shape}</defs><g id="glyph1">{uses}</g>"#))
+    };
+    for (name, shape) in [
+        (
+            "nét",
+            format!(
+                r#"<path id="a" visibility="hidden" d="M0 0{}"/>"#,
+                "h1".repeat(20_000)
+            ),
+        ),
+        (
+            "điểm",
+            format!(
+                r#"<polygon id="a" visibility="hidden" points="{}"/>"#,
+                "1 1 ".repeat(10_000)
+            ),
+        ),
+        (
+            "kiểu",
+            format!(
+                r#"<rect id="a" width="9" height="9" style="{}"/>"#,
+                "fill:red;".repeat(4_500)
+            ),
+        ),
+        (
+            "phần tử không hiển thị",
+            format!(
+                r#"<rect id="a" display="none" {}/>"#,
+                "x=\"1\" ".repeat(6_000)
+            ),
+        ),
+        (
+            "tên của trình soạn thảo",
+            format!(r#"<x:{} id="a"/>"#, "a".repeat(40_000)),
+        ),
+    ] {
+        assert!(!refused(&shapes(&shape, 20)), "{name}: 20 lần");
+        assert!(refused(&shapes(&shape, 200)), "{name}: 200 lần");
+    }
+}
+
+#[test]
+fn every_clipped_element_pays_for_the_whole_clip_path() {
+    let document = |count: usize| {
+        let notes = "<desc/>".repeat(2_000);
+        let shapes = r#"<rect width="9" height="9" clip-path="url(#c)"/>"#.repeat(count);
+        wrapped(&format!(
+            r#"<clipPath id="c">{notes}<rect width="9" height="9"/></clipPath><g id="glyph1">{shapes}</g>"#
+        ))
+    };
+    assert!(!refused(&document(20)));
+    assert!(refused(&document(200)));
+}
+
+/// `zeno` nở mỗi lệnh thành nhiều đoạn rồi mới bỏ đoạn quá ngắn: nét ra rỗng vẫn đã tốn công.
+#[test]
+fn stroked_commands_are_limited_even_when_they_leave_no_ink() {
+    let document = |count: usize| {
+        let shape = format!(
+            r#"<path id="a" fill="none" stroke="red" d="M0 0{}"/>"#,
+            "h0".repeat(10_000)
+        );
+        let uses = r##"<use href="#a"/>"##.repeat(count);
+        wrapped(&format!(r#"<defs>{shape}</defs><g id="glyph1">{uses}</g>"#))
+    };
+    assert!(!refused(&document(3)));
+    assert!(refused(&document(20)));
+}
+
+/// Một nét có thể nở thành hàng triệu lệnh trước khi băng lệnh kịp đếm.
+#[test]
+fn a_stroke_outline_is_not_kept_past_the_limit() {
+    use swash::zeno::PathBuilder;
+    let limit = crate::text::colr::MAX_COMMANDS;
+    let mut outline = super::Outline::default();
+    for _ in 0..limit {
+        outline.line_to((1.0, 1.0));
+    }
+    assert!(!outline.full);
+    outline.line_to((1.0, 1.0)).close();
+    assert!(outline.full);
+    assert_eq!(outline.commands.len(), limit);
+}

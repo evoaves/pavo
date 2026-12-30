@@ -45,6 +45,10 @@ const MAX_DEPTH: usize = 32;
 const PROGRAM_STEPS: usize = 32;
 /// Mỗi bước trả cho ngần này byte `gvar`.
 const BYTES_PER_STEP: usize = 64;
+/// Mỗi bước trả cho ngần này trục và điểm mà các bộ delta của `gvar` đọc: số byte không chặn được, vì bộ dài 4 byte vẫn đọc
+/// mọi trục (đỉnh vùng dùng chung) và nội suy mọi điểm. Trong 6 mặt font biến thiên của Windows đo ngày 2026-12-30, nhiều
+/// nhất là 1 bước cho một glyph.
+const VARIATION_PER_STEP: usize = 1024;
 /// Trần số bước khi xét cả font cho hinting tự động.
 const MAX_FONT_STEPS: u32 = 1 << 22;
 /// Trần phần công charstring CFF của một glyph được vẽ, và của việc dựng hinting cho mọi Font DICT. Đơn vị là một lệnh
@@ -207,12 +211,18 @@ impl<'a> Outlines<'a> {
         let data = (offset(index).zip(offset(index + 1)))
             .and_then(|(start, end)| glyf.offset_data().as_bytes().get(start..end))
             .unwrap_or_default();
+        // Trước khi xét glyph rỗng: `skrifa` vẫn đọc delta cho các điểm đo của nó.
+        let mut tuples = 0;
+        if let Some(gvar) = &self.gvar
+            && let Ok(Some(deltas)) = gvar.data_for_gid(id)
+        {
+            work.step(deltas.len() / BYTES_PER_STEP)?;
+            tuples = usize::from(u16_at(deltas.as_bytes(), 0).unwrap_or(0) & 0x0FFF);
+            work.step(tuples * usize::from(gvar.axis_count()) / VARIATION_PER_STEP)?;
+        }
         let Some(contours) = u16_at(data, 0) else {
             return Ok(());
         };
-        if let Some(Ok(Some(deltas))) = self.gvar.as_ref().map(|gvar| gvar.data_for_gid(id)) {
-            work.step(deltas.len() / BYTES_PER_STEP)?;
-        }
         // Glyph đơn đọc tay: `skrifa` 0.40 (dùng ở đây) coi glyph cụt là lỗi, bản 0.44 (swash dùng) thì đi tiếp.
         if contours.cast_signed() >= 0 {
             let contours = usize::from(contours);
@@ -222,6 +232,7 @@ impl<'a> Outlines<'a> {
                 _ => 0,
             };
             work.points(points.max(contours))?;
+            work.step(tuples * points / VARIATION_PER_STEP)?;
             if u16_at(data, last + 2).is_some_and(|len| len != 0) {
                 work.step(work.program)?;
             }

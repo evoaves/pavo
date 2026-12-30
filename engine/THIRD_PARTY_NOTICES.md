@@ -2,6 +2,8 @@
 
 An application built with Pavo for Windows contains code from three crates of [AccessKit](https://github.com/AccessKit/accesskit): `accesskit`, `accesskit_consumer` and `accesskit_windows`. They are licensed under MIT or Apache-2.0, and parts of them are derived from Chromium, under the licence below. Ship this notice with your application, for example in its "About" window or next to its executable. Applications for other systems do not contain these crates.
 
+**This file covers only the parts of AccessKit that come from Chromium, and `rfd` (see [File dialogs](#file-dialogs)). It is not the full list of notices for your application.** On every system the program contains many more crates, and most of their licences ask you to ship their notice too: for example `harfrust` and `fontdb` (MIT), `winit` and `codespan-reporting` (Apache-2.0) and `libloading` (ISC). Collect those from your own `Cargo.lock`, for example with [`cargo about`](https://github.com/EmbarkStudios/cargo-about). This is a hint, not legal advice.
+
 | Crate | Part derived from Chromium |
 |---|---|
 | `accesskit` | Copyright 2018 The Chromium Authors. All rights reserved. |
@@ -39,4 +41,32 @@ DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
 THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## File dialogs
+
+An application built with the Cargo feature `file-dialog`, for any desktop system, also contains the crate [`rfd`](https://github.com/PolyMeilex/rfd), under this licence:
+
+```text
+MIT License
+
+Copyright (c) 2022 Bartłomiej Maryńczak
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

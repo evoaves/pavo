@@ -713,3 +713,28 @@ fn retry_book_random_matches_second_implementation() {
 fn retry_book_random_full() {
     random_chains(100_000);
 }
+
+/// Phần tử hết lượt mà lịch chạy lại: có hạn mới sau 0,5 s và đủ sáu lượt nữa. Quá lớn, hay không thiếu, thì không có hạn.
+#[test]
+fn a_renewed_element_gets_its_six_tries_again() {
+    let mut sim = Sim::new();
+    let missing = [short(1, 150), too_large(2, 150)];
+    for at in [0].into_iter().chain(HITS) {
+        sim.frame(at, &missing);
+    }
+    assert_eq!(sim.wake(true), None, "tiền đề: hết lượt");
+    sim.go_to(30_000);
+    for id in [2, 3] {
+        sim.book.renew(LayerOrdinal(id), sim.clock.now());
+        assert_eq!(sim.wake(true), None, "phần tử {id}");
+    }
+    sim.book.renew(LayerOrdinal(1), sim.clock.now());
+    for hit in HITS {
+        let wake = sim.wake(true).expect("còn lượt");
+        assert_eq!(wake, 30_000 + hit);
+        // `Sim::frame` đếm lượt trong cả đợt thiếu, còn lịch chạy lại thì đếm lại.
+        sim.per.now.clear();
+        sim.frame(wake, &missing);
+    }
+    assert_eq!(sim.wake(true), None);
+}

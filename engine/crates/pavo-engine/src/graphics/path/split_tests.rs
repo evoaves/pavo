@@ -11,6 +11,7 @@ use crate::error::Error;
 use crate::geometry::Point;
 use crate::graphics::path_ref::{Mode, Raster, Target};
 use lyon_tessellation as lyon;
+use lyon_tessellation::Orientation;
 use lyon_tessellation::math::point;
 use lyon_tessellation::path::PathEvent;
 use lyon_tessellation::path::iterator::PathIterator;
@@ -427,7 +428,7 @@ fn staggered_bricks_above_the_pair_cap_are_filled_in_parts() {
     assert!(prepared.has_convex_contours());
     let first = prepared.check_parts(0.05, limits, Tees::Refuse, &mut None, &mut meter);
     assert!(matches!(first, Ok(None)), "không gặp đỉnh chữ T");
-    let whole = prepared.check_fill(0.05, limits, &mut meter);
+    let whole = prepared.check_fill(0.05, Orientation::Vertical, limits, &mut meter);
     assert!(
         matches!(&whole, Err(Stop::Failed(Error::Budget(_)))),
         "tô chung không vượt trần"
@@ -679,7 +680,11 @@ fn a_wall_that_cannot_be_welded_is_still_split() {
         .prepare_fill(1.0, 0.05, &mut without)
         .expect("prepared");
     let limits = MeshLimits::DEFAULT;
-    assert!(prepared.check_fill(0.05, limits, &mut without).is_err());
+    assert!(
+        prepared
+            .check_fill(0.05, Orientation::Vertical, limits, &mut without)
+            .is_err()
+    );
     let kept = prepared.check_parts(0.05, limits, Tees::Keep, &mut None, &mut without);
     assert!(matches!(kept, Ok(Some(_))));
     assert_eq!(meter.path_units(), without.path_units());
@@ -731,9 +736,12 @@ fn walls_under_every_limit_are_still_filled_as_a_whole() {
         assert!(matches!(plan, Ok((Plan::Fill { .. }, _))), "{rule:?}");
         let prepared = path.prepare_fill(1.0, 0.05, &mut WorkMeter::unlimited());
         let mut whole = WorkMeter::unlimited();
-        let checked = prepared
-            .expect("prepared")
-            .check_fill(0.05, MeshLimits::DEFAULT, &mut whole);
+        let checked = prepared.expect("prepared").check_fill(
+            0.05,
+            Orientation::Vertical,
+            MeshLimits::DEFAULT,
+            &mut whole,
+        );
         assert!(checked.is_ok());
         let front = fill_front_units(path.segment_count() as u64);
         assert_eq!(meter.path_units(), front + whole.path_units());
@@ -938,7 +946,7 @@ fn in_parts(path: &Path, rule: FillRule) -> (Parts, Mesh) {
     mesh.append(&parts.convex, limits).expect("append");
     for part in &parts.rest {
         let part = part
-            .fill(&mut tessellator, &options, 0.05, limits, &mut meter)
+            .fill(&mut tessellator, &options, limits, &mut meter)
             .expect("fill");
         mesh.append(&part, limits).expect("append");
     }
@@ -956,13 +964,7 @@ fn in_one(path: &Path, rule: FillRule) -> Mesh {
     let mut tessellator = lyon::FillTessellator::new();
     let mut meter = WorkMeter::uncapped();
     prepared
-        .fill(
-            &mut tessellator,
-            &options,
-            0.05,
-            MeshLimits::DEFAULT,
-            &mut meter,
-        )
+        .fill(&mut tessellator, &options, MeshLimits::DEFAULT, &mut meter)
         .expect("fill")
 }
 
@@ -1266,7 +1268,7 @@ fn a_path_that_fits_only_as_a_whole_is_still_filled() {
         .charge(fill_front_units(path.segment_count() as u64))
         .expect("front");
     let lyon_units = prepared
-        .check_fill(0.05, MeshLimits::DEFAULT, &mut meter)
+        .check_fill(0.05, Orientation::Vertical, MeshLimits::DEFAULT, &mut meter)
         .expect("check");
     let whole = meter.path_units() + lyon_units;
     let mut capped = WorkMeter {
@@ -1440,5 +1442,171 @@ fn measure_tees() {
              TEE tương đương {:.0}",
             tee / contour * weights::CONTOUR as f64
         );
+    }
+}
+
+/// Lưới của một lượt lyon quét hướng `sweep`, không trần công.
+fn swept(path: &Path, rule: FillRule, sweep: Orientation) -> Mesh {
+    let rule = match rule {
+        FillRule::NonZero => lyon::path::FillRule::NonZero,
+        FillRule::EvenOdd => lyon::path::FillRule::EvenOdd,
+    };
+    let options = lyon::FillOptions::tolerance(0.05)
+        .with_fill_rule(rule)
+        .with_sweep_orientation(sweep);
+    let prepared = path.prepare(1.0, 0.05).expect("prepared");
+    let mut tessellator = lyon::FillTessellator::new();
+    let mut meter = WorkMeter::uncapped();
+    prepared
+        .fill(&mut tessellator, &options, MeshLimits::DEFAULT, &mut meter)
+        .expect("fill")
+}
+
+/// Path mọi cạnh ngang hoặc dọc, đỉnh ở mép hay giữa pixel, cạnh trùng nhau và tự cắt; dời đi `shift`.
+fn random_boxes(state: &mut u64, shift: f32) -> Path {
+    let mut b = PathBuilder::new();
+    for _ in 0..2 + (random(state) * 6.0) as usize {
+        let n = 2 + (random(state) * 4.0) as usize;
+        let mut at = [0.0, 0.0].map(|_: f32| (random(state) * 40.0).floor() / 2.0 + shift);
+        let start = at;
+        b.move_to(Point::new(at[0], at[1]));
+        for _ in 0..n {
+            for axis in [0, 1] {
+                at[axis] = (random(state) * 40.0).floor() / 2.0 + shift;
+                b.line_to(Point::new(at[0], at[1]));
+            }
+        }
+        b.line_to(Point::new(start[0], at[1])).close();
+    }
+    b.finish().expect("path")
+}
+
+/// Số mẫu mà lưới `mesh` (dời về gốc `-shift`) phủ khác số vòng quấn của biên, ở xa biên hơn một nút snap.
+fn wrong_samples(path: &Path, rule: FillRule, mesh: &Mesh, shift: f32, target: Target) -> usize {
+    let positions: Vec<[f64; 2]> = mesh
+        .positions
+        .iter()
+        .map(|p| p.map(|v| f64::from(v) - f64::from(shift)))
+        .collect();
+    let got = Raster::from_pixels(&positions, &mesh.indices, target).multiplicity(Mode::Aliased);
+    let offset = Mode::Aliased.offsets()[0];
+    let width = target.width as usize;
+    let wrong = |&(k, &covers): &(usize, &u16)| {
+        let p = [k % width, k / width];
+        let p = [0, 1].map(|c| p[c] as f64 + offset[c] as f64 / 256.0 + f64::from(shift));
+        let (distance, turns) = winding(path, p);
+        let inside = match rule {
+            FillRule::NonZero => turns != 0,
+            FillRule::EvenOdd => turns % 2 != 0,
+        };
+        covers != u16::from(inside) && distance >= 1.0 / 128.0
+    };
+    got.iter().enumerate().filter(wrong).count()
+}
+
+/// Quét ngang phủ đúng các mẫu nằm trong biên với cả hai luật tô, không tệ hơn quét dọc: path tự cắt, có lỗ, cong, cạnh ngang và
+/// dọc trùng mép pixel, và toạ độ lớn.
+#[test]
+fn a_horizontal_sweep_covers_the_samples_inside_the_outline() {
+    let mut state = 0x0b5e_55ed_cafe_u64;
+    let mut wrong = [[0; 2]; 2];
+    for case in 0..48 {
+        let shift = [0.0, 0.0, 65_536.0, 900_000.0][case % 4];
+        let cases = [
+            (case % 4 == 0).then(|| (random_path(&mut state), 0.0, Target::new(128, 128))),
+            Some((random_boxes(&mut state, shift), shift, Target::new(24, 24))),
+        ];
+        for (kind, (path, shift, target)) in cases
+            .into_iter()
+            .enumerate()
+            .filter_map(|(k, c)| Some((k, c?)))
+        {
+            for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+                for (i, sweep) in [Orientation::Vertical, Orientation::Horizontal]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let mesh = swept(&path, rule, sweep);
+                    let faults = wrong_samples(&path, rule, &mesh, shift, target);
+                    if faults > 0 {
+                        eprintln!(
+                            "ca {case} loại {kind} {rule:?} {sweep:?} dời {shift}: {faults} mẫu sai"
+                        );
+                    }
+                    wrong[kind][i] += faults;
+                }
+            }
+        }
+    }
+    eprintln!("mẫu sai [path, hộp] × [dọc, ngang]: {wrong:?}");
+    assert!(
+        wrong.iter().all(|[down, across]| across <= down),
+        "{wrong:?}"
+    );
+}
+
+/// Dải giữa hai đường nhiễu cắt nhau nhiều lần (tự cắt), `n` đoạn mỗi đường.
+fn crossing_band(n: usize, shift: f32) -> Path {
+    let mut state = 0x5eed_ba4d_u64;
+    let mut b = PathBuilder::new();
+    let x = |i: usize| shift + 2.0 + 1_200.0 * i as f32 / n as f32;
+    b.move_to(Point::new(x(0), shift + 200.0));
+    for i in 1..=n {
+        b.line_to(Point::new(x(i), shift + 150.0 + 100.0 * random(&mut state)));
+    }
+    for i in (0..=n).rev() {
+        let wave = (i as f32 / n as f32 * 40.0).sin();
+        let y = 200.0 + 160.0 * wave + 40.0 * random(&mut state);
+        b.line_to(Point::new(x(i), shift + y));
+    }
+    b.close();
+    b.finish().expect("path")
+}
+
+/// Path thật sự bị quét dọc từ chối, tự cắt: `fill_mesh` chọn quét ngang và phủ đúng.
+#[test]
+fn a_self_crossing_band_above_the_cap_is_filled_correctly() {
+    for shift in [0.0, 8_192.0] {
+        let path = crossing_band(6_000, shift);
+        for rule in [FillRule::NonZero, FillRule::EvenOdd] {
+            let mut meter = WorkMeter::unlimited();
+            let plan = path.plan(
+                &MeshStyle::Fill(rule),
+                1.0,
+                0.05,
+                MeshLimits::DEFAULT,
+                &mut meter,
+            );
+            let Ok((Plan::Fill { options, .. }, _)) = &plan else {
+                panic!("{rule:?} dời {shift}: không tô chung");
+            };
+            assert_eq!(options.sweep_orientation, Orientation::Horizontal);
+            let mesh = path.fill_mesh(rule, 1.0, 0.05).expect("mesh");
+            let positions: Vec<[f64; 2]> = mesh
+                .positions
+                .iter()
+                .map(|p| p.map(|v| f64::from(v) - f64::from(shift)))
+                .collect();
+            let target = Target::new(1_210, 420);
+            let got =
+                Raster::from_pixels(&positions, &mesh.indices, target).multiplicity(Mode::Aliased);
+            let mut wrong = 0;
+            for k in (0..got.len()).step_by(1_009) {
+                let offset = Mode::Aliased.offsets()[0];
+                let p = [k % 1_210, k / 1_210];
+                let p = [0, 1].map(|c| p[c] as f64 + offset[c] as f64 / 256.0 + f64::from(shift));
+                let (distance, turns) = winding(&path, p);
+                let inside = match rule {
+                    FillRule::NonZero => turns != 0,
+                    FillRule::EvenOdd => turns % 2 != 0,
+                };
+                wrong += usize::from(got[k] != u16::from(inside) && distance >= 1.0 / 128.0);
+            }
+            eprintln!(
+                "dải tự cắt {rule:?} dời {shift}: {wrong} mẫu sai / {}",
+                got.len() / 1_009
+            );
+            assert_eq!(wrong, 0, "{rule:?} dời {shift}");
+        }
     }
 }

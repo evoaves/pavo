@@ -9,6 +9,8 @@ pub(crate) struct FakeWindow {
     pub(crate) calls: RefCell<Vec<String>>,
     pub(crate) maximized: Cell<bool>,
     pub(crate) minimized: Cell<bool>,
+    /// Mở lại có hiệu ứng (macOS) hay qua trình quản lý cửa sổ (X11): `unminimize` trả về mà cửa sổ còn thu nhỏ.
+    pub(crate) reopens_late: Cell<bool>,
     /// Hệ thống từ chối kéo (`drag_window` trả `Err`).
     pub(crate) refuses_drag: Cell<bool>,
     /// Số lần đọc `is_maximized`.
@@ -23,6 +25,7 @@ impl Default for FakeWindow {
             calls: RefCell::default(),
             maximized: Cell::default(),
             minimized: Cell::default(),
+            reopens_late: Cell::default(),
             refuses_drag: Cell::default(),
             reads: Cell::default(),
             size: Cell::new(PhysicalSize::new(100, 100)),
@@ -70,10 +73,18 @@ impl FrameWindow for FakeWindow {
 
     fn unminimize(&self) {
         self.log("unminimize");
+        if !self.reopens_late.get() {
+            self.minimized.set(false);
+        }
     }
 
     fn focus(&self) {
-        self.log("focus");
+        // Như `focus_window` của winit 0.30.13 trên Windows, macOS và X11.
+        self.log(if self.minimized.get() {
+            "focus ignored"
+        } else {
+            "focus"
+        });
     }
 
     fn set_maximized(&self, maximized: bool) {
@@ -180,7 +191,7 @@ fn a_minimized_window_only_accepts_minimize_and_raise() {
     ] {
         assert!(!state.run(&window, command));
     }
-    assert_eq!(window.take(), ["minimize", "unminimize"]);
+    assert_eq!(window.take(), ["minimize", "unminimize", "focus"]);
 }
 
 /// Cửa sổ giả mở lại như winit 0.30.13 thật trên Windows (đã dò).
@@ -195,7 +206,7 @@ fn raising_a_window_minimized_while_maximized_keeps_it_maximized() {
     assert_eq!(state.resized(&window, (0, 0).into()).1, None);
 
     state.run(&window, WindowCommand::Raise);
-    assert_eq!(window.take(), ["unminimize"]);
+    assert_eq!(window.take(), ["unminimize", "focus"]);
     window.reopen(true);
     let (_, event) = state.resized(&window, (2576, 1408).into());
     assert_eq!(event, None, "trạng thái phóng to không đổi");
@@ -203,6 +214,73 @@ fn raising_a_window_minimized_while_maximized_keeps_it_maximized() {
 
     state.run(&window, WindowCommand::ToggleMaximize);
     assert_eq!(window.take(), ["maximized false"], "vẫn bỏ phóng to được");
+}
+
+/// Cửa sổ thu nhỏ mà lần mở lại chưa xong khi `unminimize` trả về.
+fn raised_late() -> (FakeWindow, FrameState) {
+    let window = FakeWindow::default();
+    window.minimized.set(true);
+    window.reopens_late.set(true);
+    let mut state = FrameState::default();
+    state.run(&window, WindowCommand::Raise);
+    assert_eq!(window.take(), ["unminimize"], "chưa xin focus được");
+    (window, state)
+}
+
+#[test]
+fn a_raised_window_gets_the_focus_once_it_has_opened() {
+    let (window, mut state) = raised_late();
+    state.finish_raise(&window, SystemClock.now());
+    assert!(window.take().is_empty(), "còn thu nhỏ");
+    window.reopen(false);
+    state.finish_raise(&window, SystemClock.now());
+    assert_eq!(window.take(), ["focus"]);
+    state.finish_raise(&window, SystemClock.now());
+    assert!(window.take().is_empty(), "chỉ xin một lần");
+}
+
+#[test]
+fn a_raise_does_not_ask_again_for_a_focus_that_came_by_itself() {
+    let (window, mut state) = raised_late();
+    // Sự kiện mất focus của chính lần thu nhỏ có thể tới sau lệnh: không huỷ gì.
+    state.focused(false);
+    window.reopen(false);
+    state.focused(true);
+    state.finish_raise(&window, SystemClock.now());
+    assert!(window.take().is_empty());
+}
+
+#[test]
+fn minimizing_again_cancels_the_waiting_raise() {
+    let (window, mut state) = raised_late();
+    state.run(&window, WindowCommand::Minimize);
+    assert_eq!(window.take(), ["minimize"]);
+    // Người dùng tự mở lại sau đó: engine không giành focus.
+    window.reopen(false);
+    state.finish_raise(&window, SystemClock.now());
+    assert!(window.take().is_empty());
+}
+
+/// Hệ thống từ chối mở lại (X11): lệnh cũ không được giành focus khi cửa sổ hiện ra rất lâu sau đó, vd. cùng mọi cửa sổ khác.
+#[test]
+fn a_refused_raise_does_not_take_the_focus_much_later() {
+    let (window, mut state) = raised_late();
+    let later = SystemClock.now() + std::time::Duration::from_secs(60);
+    window.reopen(false);
+    state.finish_raise(&window, later);
+    assert!(window.take().is_empty(), "ứng dụng không còn xin nữa");
+    state.finish_raise(&window, SystemClock.now());
+    assert!(window.take().is_empty(), "đã bỏ hẳn");
+}
+
+#[test]
+fn a_window_that_was_not_minimized_leaves_no_raise_waiting() {
+    let window = FakeWindow::default();
+    let mut state = FrameState::default();
+    state.run(&window, WindowCommand::Raise);
+    assert_eq!(window.take(), ["focus"]);
+    state.finish_raise(&window, SystemClock.now());
+    assert!(window.take().is_empty());
 }
 
 #[test]

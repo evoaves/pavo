@@ -2,6 +2,26 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.2.0 (2026-12-30)
+
+The file dialogs, the pasted files and pictures, the window material and `Raise` on a minimized window have not been tried in a
+real window.
+
+- **Files and pictures from the clipboard**, experimental: `UiCx::request_clipboard_files` and
+  `UiCx::request_clipboard_image`, answered with `PlatformEvent::ClipboardFiles` and `PlatformEvent::ClipboardImage`. Ask while
+  a key or a mouse button is handled. Pictures work on Windows only. `Harness::put_clipboard_files` and
+  `Harness::put_clipboard_image` are for tests. See [the guide](docs/GUIDE.md#files-and-pictures-from-the-clipboard).
+- **Dialogs for files and folders**, experimental, behind the new Cargo feature `file-dialog`, which is off by default:
+  `UiCx::open_file_dialog`, with `pavo::app::FileDialog` and `pavo::app::FileDialogError`. The answer is
+  `PlatformEvent::FileDialogClosed`. See [the guide](docs/GUIDE.md#choosing-files-and-folders).
+- **Mica and Acrylic on Windows 11**, experimental: `Application::material(WindowMaterial::Mica)`, with
+  `pavo::app::WindowMaterial`, and `UiCx::window_material`. The background of the theme is left out when the material can show
+  and the theme has the same light or dark mode as the system. Elsewhere nothing changes.
+- `WindowCommand::Raise` now also asks for the focus of a window that was minimized: see
+  [the steps to check it](docs/CHECK-RAISE.md).
+- pavo-engine fills long charts, such as one of 10,000 points, that were left out before.
+- Deprecated in pavo-engine: `TextStyle::family` and `TextStyle::wrapped`. Use `with_family` and `with_max_width`.
+
 ## 1.1.1 (2026-12-29)
 
 Bug fixes, documentation and tests only. Nothing in the API of the SDK is new or changed.

@@ -103,6 +103,7 @@ fn style_builders() {
 
 /// Tên cũ (`wrapped`, `family`) còn dùng được và cho đúng kết quả của tên `with_*`.
 #[test]
+#[allow(deprecated)]
 fn old_style_builder_names_match_the_with_builders() {
     assert_eq!(
         TextStyle::new(12.0)

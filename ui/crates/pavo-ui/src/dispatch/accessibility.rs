@@ -143,9 +143,7 @@ fn tab<Msg: Clone>(
         (Part::Close(key), AccessAction::Press) => find(key).map(|at| bar.close_keyed(at, key)),
         _ => None,
     };
-    response.map_or_else(Vec::new, |response| {
-        apply_tab_response(env.runtime, env.host, &node.id, response)
-    })
+    response.map_or_else(Vec::new, |response| apply_tab_response(env, node, response))
 }
 
 fn row<Msg: Clone>(

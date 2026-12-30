@@ -1,5 +1,7 @@
 //! Test đơn vị của path: dựng, giới hạn, lưới tô và nét, mô hình công.
 
+use lyon_tessellation::Orientation;
+
 use super::mesh::MeshLimits;
 use super::prepare::flatten_steps;
 use super::work::{
@@ -1420,6 +1422,115 @@ fn tessellate_charges_exactly_the_work_split() {
     }
 }
 
+/// Vùng tô dưới một biểu đồ nhiễu `lines` đoạn, 1.200 × 600 px: hình đơn điệu theo `x`, nên ở mỗi `y` có hàng nghìn cạnh.
+fn chart(lines: usize) -> Path {
+    let mut state = 0x5eed_c4a7_u64;
+    let mut b = PathBuilder::new();
+    for i in 0..=lines {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        let noise = (state >> 40) as f32 / (1u64 << 24) as f32 * 2.0 - 1.0;
+        let t = i as f32 / lines as f32;
+        let p = pt(
+            40.0 + 1200.0 * t,
+            60.0 + 600.0 * (0.5 + 0.3 * (t * 37.0).sin() + 0.15 * noise),
+        );
+        if i == 0 {
+            b.move_to(p);
+        } else {
+            b.line_to(p);
+        }
+    }
+    b.line_to(pt(1240.0, 660.0))
+        .line_to(pt(40.0, 660.0))
+        .close();
+    b.finish().expect("path")
+}
+
+/// Vùng tô dưới `curves` cubic nối nhau chạy ngang, mỗi đoạn uốn mạnh theo chiều dọc.
+fn wave(curves: usize) -> Path {
+    let mut b = PathBuilder::new();
+    b.move_to(pt(40.0, 300.0));
+    for i in 0..curves {
+        let x = |k: f32| 40.0 + 1200.0 * (i as f32 + k) / curves as f32;
+        let bend = 40.0 + (i * 7 % 13) as f32 * 2.0;
+        b.cubic_to(
+            pt(x(1.0 / 3.0), 300.0 - bend),
+            pt(x(2.0 / 3.0), 300.0 + bend),
+            pt(x(1.0), 300.0),
+        );
+    }
+    b.line_to(pt(1240.0, 660.0))
+        .line_to(pt(40.0, 660.0))
+        .close();
+    b.finish().expect("path")
+}
+
+/// Diện tích có hướng của biên đã làm phẳng ở tolerance 0,05.
+fn outline_area(path: &Path) -> f64 {
+    use lyon_tessellation::path::iterator::PathIterator;
+    let prepared = path.prepare(1.0, 0.05).expect("prepared");
+    let cross = |a: lyon_tessellation::math::Point, b: lyon_tessellation::math::Point| {
+        f64::from(a.x) * f64::from(b.y) - f64::from(b.x) * f64::from(a.y)
+    };
+    let twice: f64 = (prepared.path.iter().flattened(0.05))
+        .map(|event| match event {
+            lyon_tessellation::path::PathEvent::Line { from, to } => cross(from, to),
+            lyon_tessellation::path::PathEvent::End { last, first, .. } => cross(last, first),
+            _ => 0.0,
+        })
+        .sum();
+    (twice / 2.0).abs()
+}
+
+/// Hình dày cạnh theo một trục mà thưa theo trục kia thì tô được trong [`U_PATH`], đủ diện tích, không thủng, không chồng.
+#[test]
+fn long_charts_are_filled_within_the_work_cap() {
+    for (name, path) in [("chart 10000", chart(10_000)), ("cubic 300", wave(300))] {
+        let prepared = path.prepare(1.0, 0.05).expect("prepared");
+        let down = prepared.sweep_activity(0.05, Orientation::Vertical);
+        assert!(
+            weights::ACTIVITY * down > U_PATH,
+            "{name}: quét dọc đã vừa trần"
+        );
+        let mut meter = WorkMeter::unlimited();
+        meter.begin_path(false);
+        let style = MeshStyle::Fill(FillRule::NonZero);
+        let mesh = path.tessellate(&style, 1.0, 0.05, &mut meter);
+        println!(
+            "MEASURED {name}: {} đơn vị của path, {} của khung",
+            meter.path_units(),
+            meter.used()
+        );
+        let mesh = mesh.unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        assert!(meter.path_units() <= U_PATH, "{name}");
+        let want = outline_area(&path);
+        let unsigned: f64 = (mesh.indices.as_chunks::<3>().0.iter())
+            .map(|t| {
+                let [a, b, c] = t.map(|i| mesh.positions[i as usize].map(f64::from));
+                ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+            })
+            .sum();
+        // Tổng diện tích không dấu bằng diện tích biên: không tam giác nào chồng, không chỗ nào hở.
+        assert!(
+            (unsigned - want).abs() < want * 1e-4,
+            "{name}: lưới {unsigned}, biên {want}"
+        );
+    }
+}
+
+/// Giới hạn còn lại: 1.000 cubic vượt trần chỉ vì số bước làm phẳng ước lượng, chưa kể hoạt động quét, nên đổi hướng quét
+/// không giúp được.
+#[test]
+fn a_thousand_cubics_exceed_the_work_cap_in_any_direction() {
+    let path = wave(1_000);
+    let steps = path.prepare(1.0, 0.05).expect("prepared").steps;
+    assert!((weights::ACTIVITY_COUNT + weights::STEP_FILL) * steps > U_PATH);
+    let error = path.fill_mesh(FillRule::NonZero, 1.0, 0.05);
+    assert!(matches!(error, Err(Error::Budget(_))), "{error:?}");
+}
+
 /// `A` đếm thô (O(V·E)) theo định nghĩa: Σ qua đỉnh, số cạnh có `y_min < y < y_max`.
 fn brute_activity(points: &[(f32, f32)]) -> u64 {
     let mut a = 0;
@@ -1439,7 +1550,7 @@ fn sweep_activity_matches_a_brute_force_count() {
     let triangle = [(0.0, 0.0), (10.0, 5.0), (0.0, 10.0)];
     let path = polyline(&triangle, true);
     let prepared = path.prepare(1.0, 0.1).expect("prepared");
-    assert_eq!(prepared.sweep_activity(0.1), 1);
+    assert_eq!(prepared.sweep_activity(0.1, Orientation::Vertical), 1);
     let mut state = 0x5eed_a11c_u64;
     let mut next = move || {
         state ^= state << 13;
@@ -1455,9 +1566,15 @@ fn sweep_activity_matches_a_brute_force_count() {
         let path = polyline(&points, true);
         let prepared = path.prepare(1.0, 0.1).expect("prepared");
         assert_eq!(
-            prepared.sweep_activity(0.1),
+            prepared.sweep_activity(0.1, Orientation::Vertical),
             brute_activity(&points),
             "ca {case}"
+        );
+        let turned: Vec<(f32, f32)> = points.iter().map(|&(x, y)| (y, x)).collect();
+        assert_eq!(
+            prepared.sweep_activity(0.1, Orientation::Horizontal),
+            brute_activity(&turned),
+            "ca {case}, quét ngang"
         );
     }
 }

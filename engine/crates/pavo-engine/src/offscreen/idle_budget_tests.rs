@@ -20,6 +20,7 @@ use crate::display_list::{
 use crate::geometry::{Point, Rect};
 use crate::gpu::admit_log::{self, Step};
 use crate::gpu::damage_tests::FONT;
+use crate::gpu::share_hooks;
 use crate::graphics::effect::BoxShadow;
 use crate::graphics::gradient::{GradientStop, LinearGradient, Spread};
 use crate::graphics::path::{FillRule, PathBuilder};
@@ -87,10 +88,11 @@ impl Bench {
         self.r.release_idle_targets();
     }
 
-    /// Byte GPU mà `scene` cần khi không có gì thừa: phần giữ cố định, đích, instance và texture viewport.
+    /// Byte GPU mà `scene` cần khi không có gì thừa: phần giữ cố định, đích, instance và texture viewport. Lúc dựng, mỗi viewport
+    /// giữ chỗ một texture riêng, nên byte cần là byte của khung không dùng chung texture.
     fn need(&mut self, scene: &Scene, size: (u32, u32)) -> u64 {
         self.forget();
-        let seen = self.draw(scene, size);
+        let seen = share_hooks::without_sharing(|| self.draw(scene, size));
         assert_eq!(seen.dropped, [0; 10], "ngân sách rộng mà vẫn bỏ");
         assert!(seen.image.is_ok(), "{:?}", seen.image.err());
         fixed_bytes(&self.r) + target_bytes(size) + seen.instance_bytes + self.r.gpu.pool_bytes().1

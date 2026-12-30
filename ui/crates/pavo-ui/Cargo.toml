@@ -9,5 +9,9 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Hộp chọn tệp của hệ điều hành (`UiCx::open_file_dialog`). Tắt mặc định vì engine kéo thêm crate `rfd`.
+file-dialog = ["pavo-engine/file-dialog"]
+
 [dependencies]
 pavo-engine = { workspace = true }

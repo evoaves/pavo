@@ -90,18 +90,18 @@ pub enum WindowCommand {
     /// Maximizes if not maximized (ignored in the same cases as [`Maximize`](WindowCommand::Maximize)), otherwise
     /// leaves the maximized state.
     ToggleMaximize,
-    /// Opens a minimized window again and brings it to the front. A window that is not minimized comes to the front and gets
-    /// the focus.
+    /// Opens a window again if it is minimized, brings it to the front and asks for the focus.
     ///
     /// For an application that has to ask something, e.g. about unsaved work when
     /// [`CloseRequested`](crate::platform::PlatformEvent::CloseRequested) arrives while its window is minimized. It takes the
     /// focus from the application in use, so send it only in answer to the user.
     ///
-    /// The system may refuse to put the window in front (Windows, X11 window managers), and macOS may restore a
-    /// minimized window without putting it in front. Wayland, Android and iOS do
+    /// The system may refuse to put the window in front (Windows, X11 window managers). Where a minimized window needs time
+    /// to open (macOS), the engine asks for the focus once it is open, if that takes no more than
+    /// a few seconds. Wayland, Android and iOS do
     /// nothing; on the web the canvas gets the focus. The engine does not report a refusal and does not ask for attention
-    /// instead (no flashing task bar button). On Windows, bringing a window that is not minimized to the front simulates a
-    /// press of Alt.
+    /// instead (no flashing task bar button). On Windows, bringing a window to the front simulates a press of Alt, unless
+    /// it is already in front.
     Raise,
     /// Opens the system menu of the window (Windows, Wayland; elsewhere nothing happens). Build it with
     /// [`WindowCommand::show_menu`]. Ignored if the coordinates are not finite.

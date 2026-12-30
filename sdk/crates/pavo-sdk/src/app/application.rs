@@ -9,7 +9,9 @@ use pavo_ui::engine::geometry::Size;
 use pavo_ui::engine::graphics::image::DecodedImage;
 use pavo_ui::engine::graphics::msaa::Msaa;
 use pavo_ui::engine::input::Key;
-use pavo_ui::engine::platform::{self, Context, PlatformEvent, WindowConfig, WindowFrame};
+use pavo_ui::engine::platform::{
+    self, Context, PlatformEvent, WindowConfig, WindowFrame, WindowMaterial,
+};
 use pavo_ui::engine::{self, FrameOutcome};
 use pavo_ui::layouts::LayoutError;
 use pavo_ui::runtime::{EventFlow, KeyPress, Ui};
@@ -194,6 +196,49 @@ where
     /// no silent way back to `Off`.
     pub fn msaa(mut self, msaa: Msaa) -> Self {
         self.window.msaa = msaa;
+        self
+    }
+
+    /// **Experimental.** The material that Windows 11 draws behind the window: [`WindowMaterial::Mica`], a faint tint of the
+    /// wallpaper, or [`WindowMaterial::Acrylic`], frosted glass. Without this call the window has the background of the
+    /// theme.
+    ///
+    /// The background of the theme is then left out, so the material shows wherever the view paints nothing. **A surface
+    /// that fills the view covers it:** give surfaces to cards and panels, not to the root of the view.
+    ///
+    /// The material follows the light or dark mode of the system, not the theme. When the two differ, the background of the
+    /// theme stays, because text would be hard to read on the material. An application without [`Ui::theme`] is light, so on
+    /// a dark system it shows no material: choose the theme with [`UiCx::system_theme`](super::UiCx::system_theme).
+    ///
+    /// It needs Windows 11 22H2 or newer and a GPU driver that can blend the window. Elsewhere this is not an error: the
+    /// window has the opaque background of the theme, and [`UiCx::window_material`](super::UiCx::window_material) returns
+    /// `None`. Not checked in a real window through the SDK.
+    ///
+    /// ```no_run
+    /// use pavo::app::WindowMaterial;
+    /// use pavo::prelude::*;
+    /// use pavo::theme::SurfaceRole;
+    ///
+    /// struct Notes;
+    ///
+    /// impl Ui for Notes {
+    ///     type Msg = ();
+    ///
+    ///     fn update(&mut self, (): ()) {}
+    ///
+    ///     fn view(&self) -> Element<()> {
+    ///         column([label("A card").surface(SurfaceRole::Surface)])
+    ///     }
+    /// }
+    ///
+    /// fn main() -> Result<(), pavo::Error> {
+    ///     Application::new("Notes", Notes)
+    ///         .material(WindowMaterial::Mica)
+    ///         .run()
+    /// }
+    /// ```
+    pub fn material(mut self, material: WindowMaterial) -> Self {
+        self.window.material = Some(material);
         self
     }
 

@@ -149,8 +149,7 @@ mod color_matrix;
 mod entry;
 
 #[cfg(test)]
-pub(crate) use color_matrix::ColorMatrix;
-pub(crate) use color_matrix::LUMA;
+pub(crate) use color_matrix::{ColorMatrix, LUMA};
 #[cfg(test)]
 pub(crate) use entry::Noise;
 pub(crate) use entry::{BackdropFilter, EffectEntry, EffectList};

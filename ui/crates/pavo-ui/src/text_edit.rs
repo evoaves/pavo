@@ -1113,9 +1113,20 @@ fn floor_grapheme_in(text: &str, byte: usize, multiline: bool) -> usize {
     p.start + floor_grapheme(&text[p.clone()], at - p.start)
 }
 
-/// Ranh giới từ (UAX #29) kế tiếp theo `dir` (như `text_index::word_boundary`, `at` là ranh giới grapheme). `multiline`:
-/// chỉ duyệt đoạn chứa `at`; `\n` là một đoạn từ riêng (WB3a, WB3b), nên kết quả bằng phép trên cả chuỗi.
+/// Ranh giới từ (UAX #29) kế tiếp theo `dir`, làm tròn ra ngoài tới ranh giới grapheme (`at` cũng là một): UAX #29 có ranh
+/// giới từ nằm **giữa** một grapheme (trước U+0E33 của chữ Thái, U+0EB3 của chữ Lào), nơi con trỏ không đứng được: lùi về đó
+/// thì con trỏ bị kẹp lại chỗ cũ, tới đó rồi thì mũi tên không đi tiếp. Luôn đi khỏi `at`, trừ khi ở đầu mút.
 fn word_step(text: &str, at: usize, dir: Direction, multiline: bool) -> usize {
+    let to = word_break(text, at, dir, multiline);
+    match dir {
+        Direction::Forward => ceil_grapheme(text, to, multiline),
+        Direction::Backward => floor_grapheme_in(text, to, multiline),
+    }
+}
+
+/// Ranh giới từ của `text_index::word_boundary`. `multiline`: chỉ duyệt đoạn chứa `at`; `\n` là một đoạn từ riêng (WB3a,
+/// WB3b), nên kết quả bằng phép trên cả chuỗi.
+fn word_break(text: &str, at: usize, dir: Direction, multiline: bool) -> usize {
     if !multiline {
         return text_index::word_boundary(text, at, dir).unwrap_or(at);
     }

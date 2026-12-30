@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 
 use lyon_tessellation as lyon;
+use lyon_tessellation::Orientation;
 use lyon_tessellation::math::point;
 use lyon_tessellation::path::PathEvent;
 use lyon_tessellation::path::iterator::PathIterator;
@@ -457,9 +458,21 @@ impl Prepared {
         Ok(())
     }
 
-    /// Mọi kiểm trước khi tô: trần bước, đếm cặp và hoạt động quét (công tiêu vào `meter` khi nó xảy ra). Trả công phần
-    /// lyon, chưa tiêu.
+    /// Mọi kiểm trước khi tô bằng lượt quét hướng `sweep`: trần bước, đếm cặp và hoạt động quét (công tiêu vào `meter` khi
+    /// nó xảy ra). Trả công phần lyon, chưa tiêu.
     pub(super) fn check_fill(
+        &self,
+        tolerance: f32,
+        sweep: Orientation,
+        limits: MeshLimits,
+        meter: &mut WorkMeter,
+    ) -> Result<u64, Stop> {
+        let far = self.check_pairs(tolerance, limits, meter)?;
+        self.sweep_units(tolerance, sweep, far, meter)
+    }
+
+    /// Phần của [`Self::check_fill`] không phụ thuộc hướng quét: trần bước và đếm cặp. Trả số cặp xa.
+    pub(super) fn check_pairs(
         &self,
         tolerance: f32,
         limits: MeshLimits,
@@ -467,9 +480,20 @@ impl Prepared {
     ) -> Result<u64, Stop> {
         self.check_work(tolerance, 0)?;
         let pairs = self.pair_count::<false>(limits.max_crossing_pairs, meter)?;
+        Ok(pairs.far)
+    }
+
+    /// Đếm hoạt động quét theo hướng `sweep` (công tiêu vào `meter`) và trả công phần lyon, chưa tiêu.
+    pub(super) fn sweep_units(
+        &self,
+        tolerance: f32,
+        sweep: Orientation,
+        far: u64,
+        meter: &mut WorkMeter,
+    ) -> Result<u64, Stop> {
         meter.charge(self.steps.saturating_mul(weights::ACTIVITY_COUNT))?;
-        let activity = self.sweep_activity(tolerance);
-        Ok(fill_lyon_units(self.steps, activity, pairs.far))
+        let activity = self.sweep_activity(tolerance, sweep);
+        Ok(fill_lyon_units(self.steps, activity, far))
     }
 
     /// Đếm cặp đoạn có hộp bao chồng nhau khi TÔ bằng quét theo trục dài hơn. Đoạn gồm cả cạnh đóng của mọi đường
@@ -601,7 +625,7 @@ impl Prepared {
                 edges * edges
             } else {
                 meter.charge(part.steps.saturating_mul(weights::ACTIVITY_COUNT))?;
-                part.sweep_activity(tolerance)
+                part.sweep_activity(tolerance, Orientation::Vertical)
             };
             units = units.saturating_add(fill_lyon_units(part.steps, activity, pairs.far));
             meter.check_path(units)?;
@@ -611,20 +635,25 @@ impl Prepared {
 
     /// Hoạt động quét `A` của path đã làm phẳng ở `tolerance`: Σ qua mọi đỉnh, số cạnh
     /// (cả cạnh đóng ngầm của mọi đường con) có `y_min < y_đỉnh < y_max`. Tính bằng Σ qua cạnh, số đỉnh nằm hẳn
-    /// trong khoảng `y` của cạnh: một lần sắp xếp, hai tìm kiếm nhị phân mỗi cạnh. Bão hoà.
-    pub(super) fn sweep_activity(&self, tolerance: f32) -> u64 {
+    /// trong khoảng `y` của cạnh: một lần sắp xếp, hai tìm kiếm nhị phân mỗi cạnh. Bão hoà. `Horizontal`: như thế với `x` thay
+    /// cho `y` (lyon quét path đã xoay 90°).
+    pub(super) fn sweep_activity(&self, tolerance: f32, sweep: Orientation) -> u64 {
+        let along = |p: lyon::math::Point| match sweep {
+            Orientation::Vertical => p.y,
+            Orientation::Horizontal => p.x,
+        };
         let mut ys: Vec<f32> = Vec::new();
         let mut edges: Vec<(f32, f32)> = Vec::new();
         for event in self.path.iter().flattened(tolerance) {
             match event {
-                PathEvent::Begin { at } => ys.push(at.y),
+                PathEvent::Begin { at } => ys.push(along(at)),
                 PathEvent::Line { from, to } => {
-                    ys.push(to.y);
-                    edges.push((from.y, to.y));
+                    ys.push(along(to));
+                    edges.push((along(from), along(to)));
                 }
                 PathEvent::End { last, first, .. } => {
                     if last != first {
-                        edges.push((last.y, first.y));
+                        edges.push((along(last), along(first)));
                     }
                 }
                 // `flattened` chỉ sinh đoạn thẳng.

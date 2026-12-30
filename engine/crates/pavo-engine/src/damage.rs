@@ -38,7 +38,8 @@
 //! hộp cũ của texture đổi vào damage. Hộp của khung trước là đủ: texture không đổi cỡ, và texture đã huỷ hay `Failed` không
 //! vẽ lại được. Vì lý do đó biên của một nhánh dùng lại cũng chỉ có thể thừa, không thiếu.
 //!
-//! Ô 3D theo cùng cách (`cells`): lưới đổi trạng thái, và số mẫu mà ô thực nhận.
+//! Ô 3D theo cùng cách (`cells`): lưới đổi trạng thái, và số mẫu mà ô thực nhận. Lớp cũng vậy (`quality`): lùi hay hạ bậc
+//! hiệu ứng vì ngân sách, rồi có lại chất lượng.
 //!
 //! # Khoá trùng
 //! Khoá trùng trong một mức ([`duplicate_keys`], ĐIỂM DUY NHẤT định nghĩa) được đếm lúc ghi, mỗi mức một
@@ -62,6 +63,8 @@ use clips::ClipInterner;
 pub(crate) use clips::{ClipKey, ClipShapeId};
 use images::ImageRecord;
 use merge::MergeConfig;
+pub(crate) use quality::LayerQuality;
+use quality::LayerRecord;
 
 use crate::display_list::{DisplayList, Primitive, SegmentKey, SegmentPrimitive};
 use crate::geometry::Color;
@@ -501,6 +504,9 @@ pub(crate) struct DamageTracker {
     /// Như `shown` và `drawn`, cho ô 3D.
     cells_shown: CellRecord,
     cells_drawn: CellRecord,
+    /// Như trên, cho chất lượng của lớp.
+    layers_shown: LayerRecord,
+    layers_drawn: LayerRecord,
     /// Tham số gộp vùng của damage từng phần.
     pub(crate) merge: MergeConfig,
     /// Số nhánh được dùng lại từ khi tạo (chỉ test).
@@ -533,6 +539,7 @@ impl DamageTracker {
         self.displaced.clear();
         self.drawn.clear();
         self.cells_drawn.clear();
+        self.layers_drawn.clear();
         self.stack.clear();
         self.stack.push(Open {
             old: reuse.then_some(OldLevel::Root),
@@ -822,6 +829,13 @@ impl DamageTracker {
         self.cells_drawn.set_samples(cell, samples);
     }
 
+    /// Một lớp có target hay lùi, vùng pixel của nó và chất lượng đã dùng. Gọi ở mọi nơi như [`Self::image`]; độc lập với
+    /// [`Self::leaf`].
+    pub(crate) fn layer(&mut self, area: PixelBox, quality: LayerQuality) {
+        debug_assert!(self.env.is_some(), "layer ngoài begin/finish");
+        self.layers_drawn.insert(area, quality);
+    }
+
     /// `mesh` đổi trạng thái từ khung trước, tức ảnh của mọi ô vẽ nó đổi. Dấu giữ như [`Self::texture_changed`].
     pub(crate) fn mesh_changed(&mut self, mesh: MeshHandle) {
         #[cfg(test)]
@@ -845,7 +859,9 @@ impl DamageTracker {
         self.shown.clear();
         self.drawn.clear();
         self.cells_shown.clear();
+        self.layers_shown.clear();
         self.cells_drawn.clear();
+        self.layers_drawn.clear();
         self.stack.clear();
         self.clips.clear();
     }
@@ -944,6 +960,14 @@ impl DamageTracker {
                     cells
                 };
                 diff.rects.extend(cells);
+                let layers = self.layers_shown.changed_areas(&self.layers_drawn);
+                #[cfg(test)]
+                let layers = if mutated(Mutation::NoLayerDamage) {
+                    Vec::new()
+                } else {
+                    layers
+                };
+                diff.rects.extend(layers);
                 Damage {
                     resource_rects: u32::try_from(changed.len()).unwrap_or(u32::MAX),
                     ..diff.into_damage(physical, duplicates)
@@ -953,6 +977,7 @@ impl DamageTracker {
         // Bản ghi cũ được dọn ở `begin` kế tiếp.
         std::mem::swap(&mut self.shown, &mut self.drawn);
         std::mem::swap(&mut self.cells_shown, &mut self.cells_drawn);
+        std::mem::swap(&mut self.layers_shown, &mut self.layers_drawn);
         self.pending = pending;
         let (root_skeleton, root, mut spare) = match prev {
             Some(p) => {
@@ -1425,6 +1450,8 @@ pub(crate) enum Mutation {
     NoMeshDamage,
     /// Không so ô 3D ngoài danh sách (lưới đổi, số mẫu đổi).
     NoCellDamage,
+    /// Không so chất lượng của lớp.
+    NoLayerDamage,
     /// Gộp vùng: bỏ cột pixel cuối của hình đầu ra đầu tiên (mất pixel biên).
     MergeDropsEdge,
     /// Gộp vùng: bỏ pha K (có thể ra hơn K hình).
@@ -1461,5 +1488,6 @@ mod images;
 pub(crate) mod merge;
 #[cfg(test)]
 pub(crate) mod model;
+mod quality;
 #[cfg(test)]
 mod tests;

@@ -29,6 +29,7 @@ use super::path::{FRAME_TESSELLATION_UNITS, PathState};
 use super::pipeline::{PerSamples, create_rect_pipeline};
 use super::plan::{PassGroup, PlanPhase, PlanStep};
 use super::retained::{Retained, SceneHold, ScenePool};
+use super::retry::{LayerRetry, Room};
 use super::samples::{AttachmentRetry, requested_samples};
 use super::shadow::ShadowState;
 use super::targets::book::{FramePins, pinned_over_quota};
@@ -136,6 +137,8 @@ pub(crate) struct Gpu {
     pub(super) msaa_layers: Vec<bool>,
     /// Chờ sau khi cấp attachment nhiều mẫu lỗi.
     pub(super) attachment_retry: AttachmentRetry,
+    /// Lịch thử lại của các lớp thiếu chất lượng (QĐ-15).
+    pub(crate) layer_retry: LayerRetry,
     /// Bản ghi damage của lớp chính (ADR 0017 QĐ-8): khung trước và khung đang dựng.
     pub(super) damage: DamageTracker,
     /// Render target bền vững `R` (ADR 0017 QĐ-9). Chỉ bộ vẽ offscreen bật; byte của nó nằm trong
@@ -177,7 +180,8 @@ pub(crate) struct Gpu {
     /// Năng lực đường P, C mà bộ chọn nhận (chỉ test: tắt P, C để ép F).
     #[cfg(test)]
     pub(crate) path_caps: super::retained::policy::PathCaps,
-    /// Việc GPU của lớp chính ở lần vẽ gần nhất (chỉ test): vẽ cả list, và thật sự vẽ theo đường đã đi.
+    /// Việc GPU của lớp chính và nội dung các nút có target ở lần vẽ gần nhất (chỉ test): vẽ cả list, và thật sự vẽ theo
+    /// đường đã đi.
     /// Chỉ đếm khi test đặt `Some` trước: phép đếm duyệt mọi instance, và bản test cũng là bản dùng để đo thời gian khung.
     #[cfg(test)]
     pub(crate) draw_cost: Option<[super::partial::Cost; 2]>,
@@ -293,6 +297,7 @@ impl Gpu {
             msaa: Msaa::Off,
             msaa_layers: Vec::new(),
             attachment_retry: AttachmentRetry::default(),
+            layer_retry: LayerRetry::default(),
             damage: DamageTracker::default(),
             retained: Retained::new(output),
             partial: super::partial::ClearState::new(format),
@@ -505,6 +510,8 @@ impl Gpu {
         self.targets.note_submit(&self.frame_pins);
         self.advance(PlanStep::Submit);
         self.path.submitted();
+        let room = self.layer_headroom();
+        self.layer_retry.submitted(room, now);
         if let (Some(resolved), Some(timer)) = (resolved, &mut self.frame_timer) {
             timer.after_submit(resolved);
         }
@@ -709,6 +716,39 @@ impl Gpu {
         let targets = self.targets.maintenance_deadline(&self.core.queue, now);
         let scene = self.retained.release_at(now);
         targets.into_iter().chain(scene).min()
+    }
+
+    /// Chỗ của target lớp, nhìn từ lịch thử lại.
+    fn layer_headroom(&self) -> Room {
+        let max = self.acct.budget.max_gpu_bytes;
+        Room {
+            limits: self.budget_key(),
+            headroom: max.saturating_sub(self.held_outside_pool()),
+        }
+    }
+
+    /// Đầu mỗi lần thử khung của cửa sổ, trước khi vẽ: lớp nào còn bị giữ mức thấp (`gpu/retry/frame.rs`).
+    pub(crate) fn open_layer_retry(&mut self, now: &dyn Fn() -> Instant) {
+        let room = self.layer_headroom();
+        self.layer_retry.open(room, now);
+    }
+
+    /// Cuối mỗi lần thử khung của cửa sổ, mọi đường ra: khung thử lại không được gửi thì tính là một lần thử hỏng.
+    pub(crate) fn close_layer_retry(&mut self, now: &dyn Fn() -> Instant) {
+        self.layer_retry.close(now);
+    }
+
+    /// Mốc vòng lặp cửa sổ phải thức để xin một khung thử lại lớp thiếu chất lượng; `visible`: cửa sổ đang hiện. `None`: không
+    /// lớp nào thiếu, đã hết lượt, hoặc đã xin.
+    pub(crate) fn retry_deadline(&mut self, visible: bool, now: Instant) -> Option<Instant> {
+        let room = self.layer_headroom();
+        self.layer_retry.deadline(room, visible, now)
+    }
+
+    /// Mốc của [`Gpu::retry_deadline`] đã tới: vòng lặp phải xin một khung. Không trả `true` lần nữa trước khi có khung.
+    pub(crate) fn retry_due(&mut self, visible: bool, now: Instant) -> bool {
+        let room = self.layer_headroom();
+        self.layer_retry.due(room, visible, now)
     }
 
     /// Hẹn bảo trì đã tới: hỏi GPU một lần, không chờ, và trả byte của target đã thả mà GPU đã xong. Chưa tới thì không làm gì.
@@ -1201,8 +1241,7 @@ impl Gpu {
     /// Tổng các bộ đếm "đã bỏ" (cộng dồn, chỉ tăng trong một lần vẽ): khác nhau trước/sau một lần vẽ nghĩa
     /// là lần vẽ đó có primitive/glyph bị bỏ vì ngân sách, atlas hoặc cache glyph đầy, hoặc gradient vẽ bằng
     /// màu lùi vì ngân sách hay vì trần stop của khung, hoặc path bị hoãn (hết công của khung) hay bị bỏ vì chỗ của lớp
-    /// (buffer paint, `max_buffer_size`), hoặc lớp lùi vì ngân sách (lùi vì `TooLarge` không tính) (khung
-    /// coi như thiếu: damage toàn khung, `R` Cũ).
+    /// (buffer paint, `max_buffer_size`) (khung coi như thiếu: damage toàn khung, `R` Cũ).
     /// Ngân sách phụ thuộc trạng thái ngoài list. Trần stop phụ thuộc số stop mà các hình TRƯỚC đã tải trong
     /// cả khung, nên gradient trong một nhánh không đổi (damage dùng lại nguyên nhánh) vẫn đổi giữa `fill`
     /// và gradient khi nhánh khác đổi; damage theo nhánh không thấy điều đó. KHÔNG gồm `glyphs_unsupported`,
@@ -1211,7 +1250,7 @@ impl Gpu {
     /// device không có storage buffer (tất định theo từng hình và device, không làm ảnh lệch giữa hai khung).
     ///
     /// Không gồm ô 3D bị bỏ hay hạ mẫu vì thiếu chỗ: ô được thử lại ở mỗi khung, và damage so số mẫu của nó giữa hai khung
-    /// (`damage/cells.rs`).
+    /// (`damage/cells.rs`). Cũng không gồm lớp lùi hay hạ bậc hiệu ứng: damage so chất lượng của nó (`damage/quality.rs`).
     pub(super) fn drop_mark(&self) -> u64 {
         let d = &self.acct.diagnostics;
         d.over_budget
@@ -1224,7 +1263,6 @@ impl Gpu {
             .saturating_add(self.shadow.budget_fallbacks())
             .saturating_add(d.paths_deferred)
             .saturating_add(self.path.room_drops)
-            .saturating_add(self.layer_counts.budget_fallbacks)
     }
 
     /// Đặt công tessellation tối đa mỗi khung (đơn vị của path) cho các lần vẽ sau; `None`: không giới hạn.

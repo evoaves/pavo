@@ -258,6 +258,13 @@ impl FramePins {
         scene: false,
     };
 
+    /// Bỏ pin của ô `slot` (chỗ đã giữ mà kế hoạch không dùng).
+    fn remove(&mut self, slot: PoolSlot) {
+        if let Some(pinned) = self.slots.get_mut(slot.index()) {
+            *pinned = false;
+        }
+    }
+
     /// Pin ô `slot`.
     pub(crate) fn insert(&mut self, slot: PoolSlot) {
         let i = slot.index();
@@ -340,6 +347,30 @@ pub(crate) struct Slot {
     /// này sau mỗi lần sổ thả hay dồn ô.
     serial: u64,
     pub(crate) state: SlotState,
+    /// Ô đang được giữ chỗ ([`PoolBook::claim`]); `None` sau [`PoolBook::settle_claims`].
+    claim: Option<Claim>,
+}
+
+/// Ô được giữ chỗ trong lúc dựng khung, trước khi kế hoạch chốt target nào dùng chung ô.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Claim {
+    /// Ô mới, chưa có texture: chỉ được tạo khi kế hoạch dùng nó.
+    New,
+    /// Ô vốn rảnh; giữ loại và tuổi cũ để trả lại y nguyên khi kế hoạch không dùng.
+    Idle {
+        kind: TargetKind,
+        idle: u32,
+        since: Instant,
+    },
+}
+
+/// Một ô đang được giữ chỗ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct Claimed {
+    pub(crate) slot: PoolSlot,
+    pub(crate) desc: TargetDesc,
+    /// Ô đã có texture.
+    pub(crate) made: bool,
 }
 
 impl Slot {
@@ -349,12 +380,18 @@ impl Slot {
             kind,
             serial: 0,
             state,
+            claim: None,
         }
     }
 
     /// Số thứ tự lần tạo của ô (xem trường `serial`).
     pub(crate) fn serial(&self) -> u64 {
         self.serial
+    }
+
+    /// Ô mới giữ chỗ, chưa có texture.
+    pub(super) fn is_unmade(&self) -> bool {
+        self.claim == Some(Claim::New)
     }
 
     /// Vòng đời của ô.
@@ -654,6 +691,108 @@ impl<Q: Quota> PoolBook<Q> {
         kind: TargetKind,
         pins: &mut FramePins,
     ) -> Result<Acquired, TooLarge> {
+        let acquired = self.take(desc, kind, pins)?.0;
+        if acquired.created {
+            self.count_created(kind);
+        }
+        Ok(acquired)
+    }
+
+    /// Như [`Self::acquire`] (cùng ô, cùng byte, cùng pin) nhưng chỉ giữ chỗ: ô mới chưa có texture và chưa được đếm. Mọi chỗ
+    /// phải qua [`Self::settle_claims`] trước khi khung được encode.
+    pub(crate) fn claim(
+        &mut self,
+        desc: TargetDesc,
+        kind: TargetKind,
+        pins: &mut FramePins,
+    ) -> Result<Acquired, TooLarge> {
+        let (acquired, claim) = self.take(desc, kind, pins)?;
+        if let Some(slot) = self.slots[acquired.slot.index()].as_mut() {
+            slot.claim = Some(claim);
+        }
+        Ok(acquired)
+    }
+
+    /// Các ô đang giữ chỗ, theo chỉ số.
+    pub(crate) fn claims(&self) -> Vec<Claimed> {
+        let claimed = |(i, slot): (usize, &Option<Slot>)| {
+            let slot = slot.as_ref()?;
+            slot.claim.map(|claim| Claimed {
+                slot: PoolSlot::at(i),
+                desc: slot.desc,
+                made: claim != Claim::New,
+            })
+        };
+        self.slots.iter().enumerate().filter_map(claimed).collect()
+    }
+
+    /// Chốt mọi chỗ đã giữ: ô mà `used` nhận thành ô của khung như vừa được [`Self::acquire`]; ô không dùng trở lại như trước
+    /// khi giữ (ô mới biến mất, ô vốn rảnh rảnh lại với tuổi cũ) và mất pin. Trả các ô người gọi phải tạo texture.
+    pub(crate) fn settle_claims(
+        &mut self,
+        used: impl Fn(PoolSlot) -> bool,
+        pins: &mut FramePins,
+    ) -> Vec<PoolSlot> {
+        debug_assert!(self.in_frame, "settle_claims chỉ gọi trong khung");
+        let mut unmade = Vec::new();
+        for i in 0..self.slots.len() {
+            let Some(slot) = self.slots[i].as_mut() else {
+                continue;
+            };
+            let Some(claim) = slot.claim.take() else {
+                continue;
+            };
+            let at = PoolSlot::at(i);
+            let new_kind = slot.kind;
+            if used(at) {
+                if claim == Claim::New {
+                    self.count_created(new_kind);
+                    unmade.push(at);
+                }
+                continue;
+            }
+            pins.remove(at);
+            match claim {
+                Claim::New => self.unclaim_new(i),
+                Claim::Idle { kind, idle, since } => {
+                    slot.kind = kind;
+                    let reserved = slot.state == (SlotState::InUse { reserved: true });
+                    let state = SlotState::Idle {
+                        idle,
+                        since,
+                        reserved,
+                    };
+                    self.set_state(i, state);
+                    self.idle_slots += 1;
+                }
+            }
+        }
+        self.check_ledger();
+        unmade
+    }
+
+    /// Bỏ ô mới giữ chỗ `i`. Nó chưa từng có texture, nên byte rời sổ ngay, không chờ GPU.
+    fn unclaim_new(&mut self, i: usize) {
+        if let Some(slot) = self.slots[i].take() {
+            self.msaa_slots -= usize::from(slot.desc.samples > 1);
+            self.live_bytes.remove(&slot);
+            self.shadow.cancel(i);
+        }
+    }
+
+    /// Một texture sắp được tạo cho ô loại `kind`.
+    fn count_created(&mut self, kind: TargetKind) {
+        self.created += 1;
+        self.viewport_created += u64::from(kind == TargetKind::Viewport);
+    }
+
+    /// Lấy ô tạm cho `desc` và pin nó; kèm trạng thái trước đó của ô. Không đếm texture.
+    fn take(
+        &mut self,
+        desc: TargetDesc,
+        kind: TargetKind,
+        pins: &mut FramePins,
+    ) -> Result<(Acquired, Claim), TooLarge> {
         debug_assert!(self.in_frame, "acquire chỉ gọi trong khung");
         if desc.checked_bytes().is_none() {
             return Err(TooLarge);
@@ -676,9 +815,18 @@ impl<Q: Quota> PoolBook<Q> {
         if let Some((_, i)) = best
             && let Some(slot) = self.slots[i].as_mut()
         {
-            let reserved = match slot.state {
-                SlotState::Idle { reserved, .. } => reserved,
-                _ => false,
+            let SlotState::Idle {
+                idle,
+                since,
+                reserved,
+            } = slot.state
+            else {
+                unreachable!("ô vừa chọn là ô rảnh");
+            };
+            let before = Claim::Idle {
+                kind: slot.kind,
+                idle,
+                since,
             };
             slot.kind = kind;
             self.set_state(i, SlotState::InUse { reserved });
@@ -687,20 +835,19 @@ impl<Q: Quota> PoolBook<Q> {
             self.check_totals();
             let slot = PoolSlot::at(i);
             pins.insert(slot);
-            return Ok(Acquired {
+            let acquired = Acquired {
                 slot,
                 created: false,
-            });
-        }
-        if kind == TargetKind::Viewport {
-            self.viewport_created += 1;
+            };
+            return Ok((acquired, before));
         }
         let slot = self.create(Slot::new(desc, kind, SlotState::InUse { reserved: false }));
         pins.insert(slot);
-        Ok(Acquired {
+        let acquired = Acquired {
             slot,
             created: true,
-        })
+        };
+        Ok((acquired, Claim::New))
     }
 
     /// Giữ chỗ cho một depth 1 mẫu cỡ `size` tới [`Self::unhold_depth`]: một ô depth rảnh cùng cỡ đứng thay nếu có, không thì
@@ -796,6 +943,7 @@ impl<Q: Quota> PoolBook<Q> {
             self.free(i);
         }
         let slot = self.create(Slot::new(desc, owner.kind(), SlotState::Persistent(owner)));
+        self.count_created(owner.kind());
         Ok(Ensured::Ready(Acquired {
             slot,
             created: true,
@@ -968,6 +1116,7 @@ impl<Q: Quota> PoolBook<Q> {
     pub(crate) fn end_frame(&mut self, now: impl FnOnce() -> Instant, pins: FramePins) -> FrameEnd {
         debug_assert!(self.in_frame, "end_frame không có begin_frame");
         debug_assert!(!self.holds_depth(), "còn chỗ giữ cho depth ở cuối khung");
+        debug_assert!(self.claims().is_empty(), "còn ô giữ chỗ ở cuối khung");
         self.in_frame = false;
         // Bước 0: nợ đo khi pin còn hiệu lực (ô `InUse` là ô bị pin).
         let debt = self.pinned_debt();
@@ -1174,7 +1323,6 @@ impl<Q: Quota> PoolBook<Q> {
 
     /// Đặt ô mới vào chỗ trống đầu tiên (chỉ số các ô khác không đổi), không có thì thêm vào cuối.
     fn create(&mut self, mut slot: Slot) -> PoolSlot {
-        self.created += 1;
         slot.serial = self.next_serial;
         self.next_serial += 1;
         self.msaa_slots += usize::from(slot.desc.samples > 1);

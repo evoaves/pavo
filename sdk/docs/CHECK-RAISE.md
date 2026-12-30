@@ -1,8 +1,10 @@
 # Check by hand: a question in a minimized window
 
 Status: **partly done**. Steps 1 to 3 passed for `form` on one Windows 11 machine, on an earlier development build. Steps
-4 to 9 and the example `header` were not checked. The tests show that the examples send `WindowCommand::Raise` when they
+4 to 10 and the example `header` were not checked. The tests show that the examples send `WindowCommand::Raise` when they
 ask; only a real window shows what the system makes of it.
+
+Since then the engine also asks for the focus after it has opened a minimized window. **Do all steps again**, steps 1 to 3 too.
 
 Run in the directory `sdk`, once for each example:
 
@@ -21,6 +23,7 @@ cargo run -p pavo-sdk --example header
 | 6 | Click **Keep editing**. Cover the window completely with another one, and close it from the task bar | It comes to the front and asks. When Windows refuses, it stays behind and its title asks: write that down |
 | 7 | Click **Keep editing**. Maximize the window, minimize it, and close it from the task bar | It opens maximized, not in its smaller size, and asks |
 | 8 | Click **Discard** | The window closes and the command ends without an error |
-| 9 | Start again, change nothing, minimize, and close from the task bar | The window closes at once, without opening first |
+| 9 | Start again, make a change as in step 1 and minimize. Click into another application and type a few letters there. Point at the button in the task bar and click the **X** of the preview. In `form`, then press Enter without a click into the window. In `header`, only look | The window is in front of the other application. In `form`, Enter answers the question and does not reach the other application. Write it down when the button in the task bar only flashes, or when a menu of the other application lights up |
+| 10 | Start again, change nothing, minimize, and close from the task bar | The window closes at once, without opening first |
 
 If step 2 fails, look at the title in the task bar. When it asks, the message arrived and only the window did not open.

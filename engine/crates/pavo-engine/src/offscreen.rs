@@ -13,8 +13,8 @@ pub(crate) use crate::gpu::{Card, CreateError}; // Cho `headless`, vốn không 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) use crate::gpu::{Fault, FaultPoint, REFUSE_DROP, arm_fault}; // Cho test của `headless`, vốn không import `gpu`.
 use crate::gpu::{
-    Gpu, Released, check_card, checked_target_size, lock_gpu, lock_gpu_unless_stuck, require_msaa,
-    safe_to_drop, scene_readers, wgpu_instance,
+    Gpu, Released, check_card, checked_target_size, lock_gpu, lock_gpu_unless_stuck, memory_hints,
+    require_msaa, safe_to_drop, scene_readers, wgpu_instance,
 };
 use crate::graphics::image::DecodedImage;
 use crate::graphics::msaa::Msaa;
@@ -426,6 +426,7 @@ impl OffscreenRenderer {
         let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: timestamps,
             required_limits: required_limits(),
+            memory_hints: memory_hints(),
             ..Default::default()
         }))
         .map_err(|e| Error::Device(e.to_string()))?;

@@ -112,3 +112,48 @@ Lệnh: `cargo test -p pavo-engine --release --lib text::bench_first_use -- --ig
   Với font nhúng, chuỗi như vậy tốn khoảng 2,3 tới 2,6 lần chữ thường, ở mỗi chuỗi mới. Chuỗi đã có trong bộ nhớ đệm thì không shape lại.
 - Ở bảng font hệ thống, cả chữ Việt không có chữ Hán cũng shape ba lần. Nguyên nhân có thể là mặt đậm hay nghiêng của máy đó không phủ hết chữ; chưa kiểm.
 - **Chưa đo:** Windows và macOS, máy có hàng trăm mặt font, và máy rảnh.
+
+## Bỏ chữ ngoài vùng nhìn: giá của phép kiểm và phần lợi (đo 2026-12-29)
+
+Lệnh: `cargo test -p pavo-engine --release --lib long_list_time_bench -- --ignored --nocapture`. Máy Linux dùng chung, GPU giả lập trên CPU (lavapipe),
+tải trung bình khoảng 6. Danh sách dòng cao 20 dp, thấy 30 dòng. Thời gian khung là cả lượt vẽ offscreen, có đọc ảnh về; trung vị của 40 khung (khung đầu: một
+lần đo).
+
+Một lần hỏi `text_misses`: 18 ns với chữ trong khung, khoảng 270 ns với chữ ở xa.
+
+| dòng | cách vẽ | khung đầu, ms | khung y hệt, ms | khung cuộn một dòng, ms | dàn mỗi khung cuộn |
+|---:|---|---:|---:|---:|---:|
+| 30 | bỏ chữ ẩn | 19,3 | 1,20 | 1,39 | 0 |
+| 30 | dàn tất cả | 24,4 | 1,67 | 1,70 | 0 |
+| 1.000 | bỏ chữ ẩn | 28,1 | 2,89 | 2,95 | 1 |
+| 1.000 | dàn tất cả | 37,4 | 2,41 | 2,97 | 0 |
+| 10.000 | bỏ chữ ẩn | 30,9 | 6,00 | 7,18 | 1 |
+| 10.000 | dàn tất cả | 197,3 | 149,8 | 153,9 | 10.000 |
+
+- 10.000 dòng: khung cuộn nhanh khoảng 21 lần. Phép kiểm chiếm khoảng 2,7 ms trong 7,2 ms (10.000 lần hỏi).
+- 1.000 dòng: không thấy lợi ở các khung sau, vì bố cục của mọi dòng còn nằm trong bộ nhớ đệm; chênh lệch cỡ nửa mili giây là mức dao động của máy.
+- Chữ đang thấy gần như không tốn thêm.
+- **Chưa đo:** GPU thật, Windows.
+
+## Vì sao chữ mềm và mảnh ở tỉ lệ 100 % (đo 2026-12-29)
+
+Lệnh: `cargo test -p pavo-engine --lib text::sharpness_probe -- --ignored --nocapture` (thêm `TEXT_PROBE_DIR=<thư mục>` để có ảnh). Be Vietnam Pro 12 tới 20 dp,
+tỉ lệ 1, offscreen. Mỗi hàng đổi đúng một thứ so với cách vẽ mặc định (`enhanced`). Độ đậm: tổng tương phản nhìn thấy; lõi đặc: phần pixel có mực đạt trên 0,9; mép
+dọc: càng lớn thì mép càng gọn.
+
+| nền | cách vẽ | độ đậm | lõi đặc | mép dọc |
+|---|---|---:|---:|---:|
+| sáng | trộn tuyến tính, không bù (bản 1.0) | 3830 | 0,185 | 1,073 |
+| sáng | mặc định | 4797 | 0,205 | 0,918 |
+| sáng | mặc định, bút ngang ở pixel nguyên | 4799 | 0,207 | 0,926 |
+| sáng | mặc định, tắt hinting | 4612 | 0,182 | 0,919 |
+| tối | trộn tuyến tính, không bù (bản 1.0) | 6212 | 0,358 | 0,761 |
+| tối | mặc định | 6212 | 0,358 | 0,761 |
+| tối | mặc định, bút ngang ở pixel nguyên | 6197 | 0,375 | 0,764 |
+| tối | mặc định, tắt hinting | 6091 | 0,319 | 0,766 |
+
+- **Trộn tuyến tính** là nguyên nhân lớn nhất trong ba thứ đã thử: bù độ phủ cho chữ tối làm chữ đậm thêm 25 %. Đã có từ 1.1.0 (`TextContrast::Enhanced`).
+- **Vị trí lẻ:** chiều dọc luôn ở pixel nguyên (`pens_are_fractional_only_across`). Chiều ngang theo bước 1/4 pixel; làm tròn chỉ đổi các số dưới 1 % trên nền sáng và
+  lõi đặc 5 % trên nền tối, lại làm khoảng cách chữ không đều. Không đổi.
+- **Hinting** đang bật, chỉ theo chiều dọc; tắt đi thì chữ nhạt hơn. Không đổi.
+- **Còn lại:** khử răng cưa là thang xám, không có ClearType. Phép đo này không dùng Segoe UI; chữ có đủ sắc hay không cần mắt người.

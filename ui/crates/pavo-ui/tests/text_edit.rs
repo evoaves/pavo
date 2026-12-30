@@ -216,6 +216,72 @@ fn word_left_walks_vietnamese_back_to_each_word_start() {
     }
 }
 
+/// Ranh giới từ nằm giữa một chữ cái (Thái U+0E33, Lào U+0EB3) thì con trỏ dời ra ngoài chữ cái đó, và không bao giờ kẹt.
+#[test]
+fn word_moves_and_deletes_never_stop_inside_a_letter() {
+    let texts = [
+        "aทำ",
+        "ทำงาน น้ำ ทำ",
+        "ນ້ຳ ຄຳ aຄຳ",
+        "ខ្ញុំ ស្រុក កាំ",
+        "ทำ\u{301}x ที่นี่",
+        "a👨‍👩‍👧‍👦 👍🏽b 🇻🇳🇻🇳x 1️⃣2",
+        "שלום עולם مَرْحَبًا كِتَابٌ abc",
+        "e\u{302}\u{301}e \u{301}a\u{200d}\u{200d}ທຳ",
+        VI_NFC,
+        VI_NFD,
+    ];
+    for text in texts {
+        for multiline in [false, true] {
+            let new = || {
+                if multiline {
+                    TextEditState::multiline(text)
+                } else {
+                    TextEditState::new(text)
+                }
+            };
+            let count = text_index::grapheme_count(text);
+            for i in 0..=count {
+                let from = text_index::grapheme_to_byte(text, i).expect("ranh giới");
+                for motion in [Motion::WordLeft, Motion::WordRight] {
+                    let what = format!("{text:?} @ {from} {motion:?}, nhiều dòng {multiline}");
+                    let mut s = new();
+                    caret_at(&mut s, from);
+                    mv(&mut s, motion, false);
+                    let to = s.caret();
+                    assert_eq!(
+                        text_index::is_grapheme_boundary(text, to),
+                        Ok(true),
+                        "{what}: {to}"
+                    );
+                    let (moved, end, delete) = if motion == Motion::WordLeft {
+                        (to < from, 0, EditCommand::DeleteWordBackward)
+                    } else {
+                        (to > from, text.len(), EditCommand::DeleteWordForward)
+                    };
+                    assert!(moved || from == end, "{what}: kẹt");
+                    let mut s = new();
+                    caret_at(&mut s, from);
+                    s.apply(delete);
+                    let left = [&text[..from.min(to)], &text[from.max(to)..]].concat();
+                    assert_eq!(s.text(), left, "{what}: xoá");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn ctrl_left_from_a_thai_letter_leaves_the_arrows_and_backspace_working() {
+    for text in ["aทำ", "aຄຳ"] {
+        let mut s = TextEditState::new(text);
+        mv(&mut s, Motion::WordLeft, false);
+        assert_eq!(s.caret(), 1, "{text}");
+        s.apply(EditCommand::Backspace);
+        assert_eq!(s.text(), &text[1..]);
+    }
+}
+
 #[test]
 fn delete_word_backward_removes_trailing_word_only() {
     let mut s = TextEditState::new("xin chào Việt");

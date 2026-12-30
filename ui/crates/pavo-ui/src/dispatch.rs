@@ -1311,7 +1311,7 @@ pub(crate) struct InputState {
     radio_sent: sent::Sent<usize>,
     /// Giá trị mà mỗi `slider` đã phát từ lần `view` gần nhất ([`sent`]).
     slider_sent: sent::Sent<f64>,
-    /// Focus theo bảng vừa được xin dời, chờ lần dựng khung kế ([`dock::follow_focus`]).
+    /// Focus khi một bảng vừa được xin dời hay đóng, chờ lần dựng khung kế ([`dock::follow_focus`]).
     dock_focus: Option<dock::FocusMove>,
     /// `Resized` của khung vừa vẽ còn chờ giao ([`next_transition`]); `UiApp` đặt sau `draw`.
     pub sizes: Option<PendingSizes>,
@@ -2561,18 +2561,21 @@ pub(crate) fn commit_hover<Msg>(
     runtime.set_hover_part(part);
 }
 
-/// Áp kết quả của thanh tab: trả thông điệp phát ra; `Scroll` ghi độ lệch cuộn qua setter và xin khung nếu đổi.
+/// Áp kết quả của thanh tab `node`: trả thông điệp phát ra (đóng tab: [`dock::expect_close`] nhớ chỗ của focus); `Scroll` ghi độ lệch cuộn qua setter và xin khung nếu đổi.
 fn apply_tab_response<Msg>(
-    runtime: &mut UiRuntime,
-    host: &mut dyn UiHost,
-    id: &WidgetId,
+    env: &mut Env<'_, Msg>,
+    node: &InputNode<Msg>,
     response: TabResponse<Msg>,
 ) -> Vec<Msg> {
     match response {
-        TabResponse::Select { msg, .. } | TabResponse::Close { msg, .. } => vec![msg],
+        TabResponse::Select { msg, .. } => vec![msg],
+        TabResponse::Close { msg, .. } => {
+            dock::expect_close(env, node);
+            vec![msg]
+        }
         TabResponse::Scroll(offset) => {
-            if runtime.set_scroll_offset(id, offset) {
-                host.request_redraw();
+            if env.runtime.set_scroll_offset(&node.id, offset) {
+                env.host.request_redraw();
             }
             Vec::new()
         }
@@ -2612,7 +2615,7 @@ fn tab_click<Msg: Clone>(
     // Nút cuộn: bước từ độ lệch **hiện hành** (hai cú nhấp trước một khung mới vẫn cộng dồn).
     let strip = frame.strip.rescrolled(scroll_offset(env.runtime, &node.id));
     let response = bar.respond(hit, &strip);
-    apply_tab_response(env.runtime, env.host, &node.id, response)
+    apply_tab_response(env, node, response)
 }
 
 /// Nút giữa (mục "Thanh tab" ở `//!`): trên thân một tab đóng được **của khung đã vẽ** thì thanh nhận cả lần nhấn lẫn
@@ -2649,7 +2652,7 @@ fn middle_button<Msg: Clone>(
             PressSlot::Idle => Routed::forward(),
             PressSlot::Cancelled => Routed::consumed(),
             PressSlot::Armed { bar: id, target } => {
-                let response = bar_under.filter(|node| node.id == id).and_then(|node| {
+                let closed = bar_under.filter(|node| node.id == id).and_then(|node| {
                     let Behavior::TabBar(bar) = &node.behavior else {
                         return None;
                     };
@@ -2657,12 +2660,12 @@ fn middle_button<Msg: Clone>(
                         return None;
                     };
                     match env.frames.get(&id)?.release_at(&target, position)? {
-                        TabHit::Tab(i) => Some(bar.close_keyed(i, key)),
+                        TabHit::Tab(i) => Some((node, bar.close_keyed(i, key))),
                         TabHit::Close(_) | TabHit::ScrollPrev | TabHit::ScrollNext => None,
                     }
                 });
-                let messages = response.map_or_else(Vec::new, |r| {
-                    apply_tab_response(env.runtime, env.host, &id, r)
+                let messages = closed.map_or_else(Vec::new, |(node, response)| {
+                    apply_tab_response(env, node, response)
                 });
                 Routed::messages(messages)
             }
@@ -3576,10 +3579,7 @@ fn key_action<Msg: Clone>(
     }
     show_focus_ring(env, true);
     Some(match &node.behavior {
-        Behavior::TabBar(bar) => match bar.key(key, &modifiers) {
-            TabResponse::Select { msg, .. } | TabResponse::Close { msg, .. } => vec![msg],
-            TabResponse::Scroll(_) | TabResponse::Ignored => Vec::new(),
-        },
+        Behavior::TabBar(bar) => apply_tab_response(env, node, bar.key(key, &modifiers)),
         Behavior::Scroll(_) => {
             scroll_key(env, node, key);
             Vec::new()

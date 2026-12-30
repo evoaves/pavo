@@ -18,5 +18,10 @@ name = "pavo"
 [lints]
 workspace = true
 
+[features]
+# The dialogs of the system for files and folders (`UiCx::open_file_dialog`). Off by default, because the engine needs the
+# crate `rfd` for them.
+file-dialog = ["pavo-ui/file-dialog"]
+
 [dependencies]
 pavo-ui = { workspace = true }

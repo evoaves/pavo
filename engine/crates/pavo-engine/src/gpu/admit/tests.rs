@@ -90,6 +90,24 @@ fn a_gpu_shortfall_sheds_the_scene_target_before_denying() {
     assert_eq!(steps(&log::take()), [Step::Shed, Step::Deny(Item::Rect)]);
 }
 
+/// Target của lớp không vừa kể cả khi thả `R` ⇒ giữ `R`; vừa khi thả `R` ⇒ thả như mọi bước khác.
+#[test]
+fn a_layer_that_fits_neither_way_keeps_the_scene_target() {
+    let a = acct(1000, 1000);
+    for (held, ok) in [(990, false), (600, true)] {
+        let mut scene = FakeScene { bytes: 300 };
+        log::start();
+        let got = Admit::new(&a, &mut scene, held, 0).admit(Item::Layer, VIEWPORT);
+        assert_eq!((got, scene.bytes), (ok, if ok { 0 } else { 300 }), "{held}");
+        let want: &[Step] = if ok {
+            &[Step::Shed, Step::Grant(Item::Layer)]
+        } else {
+            &[Step::Deny(Item::Layer)]
+        };
+        assert_eq!(steps(&log::take()), want, "{held}");
+    }
+}
+
 /// Chỉ thiếu CPU: thả `R` không giúp gì ⇒ giữ `R`, bỏ bước.
 #[test]
 fn a_cpu_shortfall_keeps_the_scene_target() {
@@ -145,11 +163,12 @@ impl Rng {
     }
 }
 
-const ITEMS: [Item; 6] = [
+const ITEMS: [Item; 7] = [
     Item::Rect,
     Item::Glyph,
     Item::ColorAtlas,
     Item::Viewport,
+    Item::Layer,
     Item::Target,
     Item::Frame,
 ];
@@ -163,7 +182,7 @@ fn random_demand(rng: &mut Rng, item: Item, max_gpu: u64) -> Demand {
             gpu: gpu(rng),
             instance: 64 * (1 + rng.below(4)),
         },
-        Item::Viewport => Demand {
+        Item::Viewport | Item::Layer => Demand {
             gpu: gpu(rng),
             instance: 64,
         },
@@ -216,7 +235,8 @@ fn run_seed(seed: u64, cov: &mut Coverage) -> Result<(), String> {
             let r = scene.bytes;
             let fits_without = gpu_total <= max_gpu && cpu_total <= max_cpu;
             let expect_ok = fits_without;
-            let expect_shed = r > 0 && gpu_total + r > max_gpu;
+            let expect_shed =
+                r > 0 && gpu_total + r > max_gpu && (item != Item::Layer || expect_ok);
             let mut expect_steps = Vec::new();
             if expect_shed {
                 expect_steps.push(Step::Shed);
@@ -322,7 +342,8 @@ fn run_session_seed(seed: u64, cov: &mut Coverage) -> Result<(), String> {
             let cpu_total = a.reserved_cpu + live;
             let r = shared.get();
             let expect_ok = gpu_total <= max_gpu && cpu_total <= max_cpu;
-            let expect_shed = r > 0 && gpu_total + r > max_gpu;
+            let expect_shed =
+                r > 0 && gpu_total + r > max_gpu && (item != Item::Layer || expect_ok);
             if r == 0 {
                 cov.absent += 1;
             }

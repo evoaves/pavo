@@ -6,13 +6,14 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.1.1.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.2.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
 system, and copy, cut and paste in text fields). The size limits and the icon of the window, and the theme of the system,
 were checked in a real window on Windows 11 only, on an earlier development build. The clipboard has been tested without a window only, not with the
-clipboard of an operating system. See [ROADMAP.md](ROADMAP.md).
+clipboard of an operating system. The dialogs of the system for files and folders are behind the Cargo feature `file-dialog`
+([how to use them](docs/GUIDE.md#choosing-files-and-folders)). See [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
 
@@ -218,7 +219,8 @@ into a field that nobody chose. The key is part of the path to a widget: `cx.foc
 
 `.min_size(320.0, 200.0)` stops the user from making the window smaller, `.resizable(false)` keeps its size fixed, and
 `.icon(image)` takes a square `DecodedImage` of 16 to 256 pixels. `.msaa(Msaa::Auto)` smooths the
-[paths in a canvas](#drawing-of-your-own). All four are experimental. A value that cannot be used is an error of `run`.
+[paths in a canvas](#drawing-of-your-own). `.material(WindowMaterial::Mica)`, with `pavo::app::WindowMaterial`, shows the
+material of Windows 11 behind the view, if the theme has the light or dark mode of the system; elsewhere the window keeps its background. All five are experimental. A value that cannot be used is an error of `run`.
 
 `cx.system_theme()` returns the light or dark mode of the system. Keep it in the state, and let `theme` answer with it:
 
@@ -671,7 +673,8 @@ fn chart(values: [u8; 4]) -> Element<()> {
   that cannot be built is an error**, for example with a value that is not a number: leave it out and draw the rest.
 - The edges of a path are jagged. `Application::msaa` with `pavo::app::Msaa::Auto` makes them smooth. While a path is
   drawn, that costs memory of the GPU for the whole window: 31.6 MiB at 1920 x 1080, 56.3 MiB at 2560 x 1440, and twice as
-  much where a pixel has 8 bytes instead of 4. Not checked on a real window.
+  much where a pixel has 8 bytes instead of 4. Not checked on a real window. The check mark of a checked `Checkbox` is a
+  path too, so with `Auto` a window that shows one pays this memory even without a canvas.
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md#what-a-canvas-can-draw) says what is left out, and why.
 - To zoom or move the picture with the wheel, match on the `pavo::app::ScrollDelta` (experimental) in
   `CanvasEvent::Scroll`: `Lines { x, y }` from a mouse wheel, `Points { x, y }` from a touchpad.
@@ -702,8 +705,9 @@ fn name_field(name: &str) -> Element<String> {
 - **No one has listened to it with a real screen reader yet**, except to a trial version for a short time with Narrator. The
   [steps](../engine/docs/CHECK-ACCESSIBILITY.md) say what to try. On other systems a screen reader finds nothing.
 - Other programs of the user can read what a screen reader can read. A masked text field gives them dots only.
-- A program for Windows contains parts of AccessKit and Chromium: ship
-  [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) with it.
+- A program for Windows contains parts of AccessKit and Chromium, and a program with the feature `file-dialog` contains
+  `rfd`: ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) with it. That file covers only those parts; the
+  notices of all other crates are yours to collect, on every system, for example with `cargo about`.
 
 ## Fluent API
 

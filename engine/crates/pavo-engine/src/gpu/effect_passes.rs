@@ -30,6 +30,15 @@ pub(crate) struct NodeEffects {
 }
 
 impl NodeEffects {
+    /// Đổi ô của mọi target trung gian bằng `to`.
+    pub(crate) fn move_slots(&mut self, to: impl Fn(PoolSlot) -> PoolSlot) {
+        let targets = &mut self.targets;
+        let pairs = targets.low.iter_mut().flat_map(|(_, pair)| pair);
+        for (_, slot) in targets.x.iter_mut().chain(&mut targets.z).chain(pairs) {
+            *slot = to(*slot);
+        }
+    }
+
     /// Ô giữ ảnh cuối, `content` là ô của target nội dung: mỗi bóng đổi vai hai ảnh.
     pub(crate) fn shown(&self, content: PoolSlot) -> PoolSlot {
         let shadows = self

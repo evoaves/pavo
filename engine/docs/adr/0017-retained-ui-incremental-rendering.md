@@ -501,7 +501,7 @@ R tồn tại    ⇔  R được muốn  ∧  qua trần cứng  ∧  MemoryLedg
 | Đổi định dạng bề mặt | `R` phải cùng định dạng để trộn y hệt (QĐ-10) |
 | Mất device | Mất mọi tài nguyên; engine không tự tạo lại device (`runtime/frame.rs:42-44`). Cửa sổ và headless tạo bộ vẽ mới (ADR 0014 9.13; đã có mã): `R` của nó bắt đầu ở Vắng |
 | Hạn mức `GpuLayer` của `R` tụt dưới `bytes(R)` (áp lực/ẩn theo Q8, đổi profile, cache khác đăng ký: QĐ-12) | Engine là chủ cache `R` nên tự đuổi (QĐ-12.3 bước 2) |
-| Trần cứng `ResourceBudget` không còn chỗ | `R` là tối ưu, nên bị thả **trước** khi engine bỏ bất kỳ primitive nào. Khung có pass đọc cảnh: giữ `R` khi còn backdrop đọc nó; hết thì thả bằng một lần dựng lại (ADR 0015 QĐ-4 bước 3) |
+| Trần cứng `ResourceBudget` không còn chỗ | `R` là tối ưu, nên bị thả **trước** khi engine bỏ bất kỳ primitive nào. Khung có pass đọc cảnh: giữ `R` khi còn backdrop đọc nó; hết thì thả bằng một lần dựng lại (ADR 0015 QĐ-4 bước 3). **Ngoại lệ:** target của lớp hay hiệu ứng không vừa **kể cả khi bỏ `R`** thì giữ `R` (cả ở khung có pass đọc cảnh): lớp đó không bị bỏ mà vẽ kiểu đơn giản, nên thả `R` không cứu được gì và khung sau lại phải vẽ đủ. Nội dung của lớp vẫn tự xin chỗ và vẫn thả được `R` |
 | Tắt cờ damage rendering, **và** đã hết `K_SCENE` khung hoặc hết `T_SCENE` kể từ pass đọc cảnh cuối, mốc nào đến trước (ADR 0015 QĐ-9) | `R` không còn được muốn. Cờ tắt mà còn pass đọc cảnh thì `R` vẫn được muốn và giữ lại |
 | Cờ tắt và khung có backdrop chạy gặp OOM thật | Backdrop lùi tới hạn thử lại (ADR 0019 mục 8.2), nên không ai đọc `R` |
 
@@ -586,6 +586,7 @@ Hệ quả, tính với lần chép giá 0,1 khung: mọi chuỗi lặp dài t�
   - Một pass trên `R` với `LoadOp::Load`.
   - Với mỗi vùng: đặt scissor = vùng; vẽ quad màu xoá bằng pipeline **không trộn** (ghi đè; `ALPHA_BLENDING` sẽ trộn lên pixel cũ); rồi vẽ, đúng thứ tự list, mọi primitive cắt vùng đó với scissor = vùng ∩ clip của nó.
   - Chỉ primitive cắt vùng hỏng mới phải dựng instance (E-P1 thêm dùng lại).
+  - Lớp nằm trực tiếp trong khung và không có hiệu ứng: target của nó cũng chỉ vẽ phần nội dung trong vùng hỏng nới 1 px (`gpu/partial.rs`, `keep_region`). Lớp có hiệu ứng và lớp lồng trong lớp vẽ đủ.
 - **Đường F (toàn khung lên `R`):** như hôm nay nhưng vẽ lên `R` với `LoadOp::Clear`. Dùng khi cần gieo lại `R`, khi khung có backdrop và `a > 0`, khi cờ tắt mà khung có pass đọc cảnh, và khi MSAA bật với `a > 0`. Damage lớn kéo dài đi D, trừ khung có backdrop.
 - **Chép sang swapchain (đường F, P, C):**
   - Nếu `SurfaceCapabilities::usages` có `COPY_DST` và cùng định dạng thì dùng `copy_texture_to_texture`;

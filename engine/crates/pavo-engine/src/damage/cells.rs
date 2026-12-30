@@ -11,6 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use super::PixelBox;
+use super::quality::changed_boxes;
 use crate::graphics::scene3d::{MeshHandle, Object3d, Scene3dPrimitive};
 
 #[derive(Debug)]
@@ -78,10 +79,6 @@ impl CellRecord {
     }
 
     /// Vùng của khung này mà ảnh khung `now` có thể khác dù danh sách không đổi: ô có lưới đổi, và ô đổi số mẫu.
-    ///
-    /// Số mẫu được so theo từng hộp, là dãy theo thứ tự vẽ. Danh sách không đổi trong một hộp thì hai dãy ghép đúng từng ô
-    /// với chính nó. Danh sách đổi ở một ô của hộp thì phép so theo segment đã tính cả hộp đó, nên ghép lệch ở đây không
-    /// làm sót.
     pub(super) fn changed_areas(&self, now: &Self) -> Vec<PixelBox> {
         let marked = self.cells.iter().filter(|cell| cell.changed);
         let mut areas: Vec<PixelBox> = marked.map(|cell| cell.area).collect();
@@ -89,21 +86,7 @@ impl CellRecord {
             let cells = record.cells.iter();
             cells.map(|cell| (cell.area, cell.samples)).collect()
         };
-        let (mut old, mut new) = (quality(self), quality(now));
-        if old != new {
-            // Sắp ổn định: trong một hộp vẫn là thứ tự vẽ.
-            old.sort_by_key(|&(area, _)| area);
-            new.sort_by_key(|&(area, _)| area);
-            let of = |cells: &[(PixelBox, u32)], area| {
-                let from = cells.partition_point(|&(a, _)| a < area);
-                let to = cells.partition_point(|&(a, _)| a <= area);
-                cells[from..to].to_vec()
-            };
-            let mut boxes: Vec<PixelBox> = old.iter().chain(&new).map(|&(area, _)| area).collect();
-            boxes.sort_unstable();
-            boxes.dedup();
-            areas.extend(boxes.into_iter().filter(|&a| of(&old, a) != of(&new, a)));
-        }
+        areas.extend(changed_boxes(quality(self), quality(now)));
         areas.sort_unstable();
         areas.dedup();
         areas

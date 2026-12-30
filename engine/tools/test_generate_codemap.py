@@ -1103,9 +1103,11 @@ class Shaders(unittest.TestCase):
             want = parts.get(path, {"vertex", "fragment"})
             self.assertEqual(stages, want, path)
             self.assertTrue(all(e["name"].startswith(("vs_", "fs_")) for e in s["entry_points"]), path)
-            # Chỉ biên dịch trong test, bỏ ngoại lệ khi có chỗ dùng: lượt ghép lớp có hình tới khi có bộ vẽ lớp.
+            # Chỉ biên dịch trong test, bỏ ngoại lệ khi có chỗ dùng: lượt ghép lớp có hình (layer.wgsl) tới khi có bộ vẽ lớp,
+            # lượt ghép tầng nền và bộ lọc (compose.wgsl) tới khi có đường mờ.
+            test_only = {"src/gpu/layer.wgsl", "src/gpu/compose.wgsl"}
             in_production = any(u["class"] == "production" for u in s["used_by"])
-            self.assertEqual(in_production, path != "src/gpu/layer.wgsl", path)
+            self.assertEqual(in_production, path not in test_only, path)
 
     def test_nested_block_comments_hide_entry_points(self):
         # lỗi đã sửa: WGSL cho phép comment khối lồng nhau; regex `/\*.*?\*/` dừng ở `*/` đầu tiên

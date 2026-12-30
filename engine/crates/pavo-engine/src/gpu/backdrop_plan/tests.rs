@@ -8,9 +8,15 @@ use crate::graphics::backdrop_ref;
 use crate::graphics::blur_ref::{self, IRect};
 use crate::graphics::effect::{Blur, DropShadow, Effect};
 
-use super::super::effect_plan::{effect_target, effective_chain};
+use super::super::blur_plan;
+use super::super::effect_bounds::Insets;
+use super::super::effect_plan::{EffectLimits, effect_target, effective_chain};
 use super::super::layer_bounds::layer_shape_box;
-use super::super::layer_decide::{ContentBounds, Ink};
+use super::super::layer_decide::{
+    ContentBounds, Ink, LayerFacts, LayerShapeBox, OpacityClass, Step,
+};
+use super::super::targets::book::TargetFormat;
+use crate::resource::Demand;
 
 const FORMAT: TargetFormat = TargetFormat::Output { bytes_per_pixel: 4 };
 const STRIDE: u64 = 768;

@@ -7,6 +7,8 @@
 //!
 //! [`ClearState`] vẽ lượt xoá: quad phủ cả đích, KHÔNG trộn (ghi đè cả alpha), màu đúng từng bit với `LoadOp::Clear`.
 //!
+//! Lớp có target chạm vùng hỏng cũng chỉ vẽ phần nội dung nằm trong vùng hỏng ([`keep_region`]).
+//!
 //! Instance của cả list vẫn được dựng và tải lên: bỏ dựng nhánh không đổi là bước sau.
 
 use crate::damage::PixelBox;
@@ -185,6 +187,47 @@ pub(super) fn prepare(
     }
 }
 
+/// Phần của target một lớp mà lượt ghép trong vùng hỏng `region` có thể đọc: vùng nới 1 px mỗi phía.
+pub(super) fn sampled(region: PixelBox) -> PixelBox {
+    let lost = 0;
+    #[cfg(test)]
+    let lost = if mutated(Mutation::LayerLosesColumns) {
+        4
+    } else {
+        lost
+    };
+    PixelBox {
+        x0: region.x0 - 1,
+        y0: region.y0 - 1,
+        x1: region.x1 + 1 - lost,
+        y1: region.y1 + 1,
+    }
+}
+
+/// Bỏ khỏi các lượt vẽ `batches` của nội dung một lớp phần ngoài `region` (toạ độ target của lớp). Target của lớp sống trong một
+/// khung, và lượt ghép của khung P chỉ đọc nó trong `region`, nên phần ngoài giữ màu xoá cũng không ai thấy. Lượt ghép ô 3D
+/// giữ nguyên: số thứ tự của nó trong lớp chỉ target nào được ghép.
+pub(super) fn keep_region(batches: &mut Vec<Batch>, quads: &Quads<'_>, region: PixelRect) {
+    batches.retain_mut(|batch| {
+        if batch.kind == BatchKind::Viewport {
+            return true;
+        }
+        let Some(scissor) = batch.scissor.intersect(region) else {
+            return false;
+        };
+        let Some((first, count)) = quads.trim(batch, scissor.pixel_box()) else {
+            return false;
+        };
+        *batch = Batch {
+            first,
+            count,
+            scissor,
+            ..*batch
+        };
+        true
+    });
+}
+
 /// Trạng thái đường P của một bộ vẽ.
 pub(super) struct ClearState {
     format: wgpu::TextureFormat,
@@ -343,6 +386,26 @@ pub(crate) struct Cost {
 }
 
 #[cfg(test)]
+impl std::ops::Add for Cost {
+    type Output = Self;
+
+    fn add(self, other: Self) -> Self {
+        Self {
+            draws: self.draws + other.draws,
+            instances: self.instances + other.instances,
+            pixels: self.pixels + other.pixels,
+        }
+    }
+}
+
+#[cfg(test)]
+impl std::iter::Sum for Cost {
+    fn sum<I: Iterator<Item = Self>>(parts: I) -> Self {
+        parts.fold(Self::default(), |a, b| a + b)
+    }
+}
+
+#[cfg(test)]
 impl Cost {
     pub(super) fn of(batches: &[Batch], quads: &Quads<'_>) -> Self {
         let mut cost = Self::default();
@@ -387,6 +450,8 @@ pub(crate) enum Mutation {
     ViewportsInSequence,
     /// Bỏ pass của viewport nằm trong vùng hỏng (texture pool còn nội dung cũ).
     KeepOldViewports,
+    /// Nội dung lớp thiếu các cột cuối của vùng hỏng.
+    LayerLosesColumns,
     /// Đi P, C dù `R` vẽ ở khung có đáp án số mẫu khác.
     IgnoreDegraded,
     /// Giữ texture màu xoá tạo trong một khung lỗi.

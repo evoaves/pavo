@@ -14,8 +14,9 @@
 //! thường xuyên) xen kẽ chèn chữ, xoá, di chuyển, chọn, preedit, nhấn, kéo, nhả và (thỉnh thoảng) vẽ. Đo giả 0,5 em (7
 //! dp/ký tự).
 //!
-//! Giá trị do app đổi: `view` chạy lười ở `RedrawRequested`, nên giá trị mới chỉ vào state ở khung kế, cùng lúc với
-//! khung đã vẽ mới; giữa hai khung state giữ chuỗi do người dùng sửa (hàng "app đổi giá trị").
+//! Giá trị do app đổi: `view` chạy lười ở `RedrawRequested`, nên giá trị mới vào state ở khung kế, cùng lúc với
+//! khung đã vẽ mới, hoặc sớm hơn ở lần gõ kế (`tests/text_before_redraw.rs`); chuột thì không đưa nó vào, state giữ
+//! chuỗi do người dùng sửa (hàng "app đổi giá trị").
 
 use pavo_engine::text_index;
 use pavo_ui::components::Element;

@@ -26,6 +26,14 @@ impl Maintained for PoolWindow {
     fn maintain_idle(&mut self, now: Instant) -> u64 {
         self.gpu.maintain_idle(now)
     }
+
+    fn retry_deadline(&mut self, visible: bool, now: Instant) -> Option<Instant> {
+        self.gpu.retry_deadline(visible, now)
+    }
+
+    fn retry_due(&mut self, visible: bool, now: Instant) -> bool {
+        self.gpu.retry_due(visible, now)
+    }
 }
 
 /// Đếm lời đánh thức vòng lặp.

@@ -2,9 +2,9 @@
 //! khai: [`BackdropFilter`], [`ColorMatrix`] và [`Noise`]. Rust không cho một biến thể của enum công khai visibility riêng,
 //! nên hiệu ứng chưa vẽ được nằm ở đây tới bước công khai của nó, không nằm trong [`Effect`].
 //!
-//! Chỉ là dữ liệu: bộ vẽ chưa đọc ba hiệu ứng này.
+//! Bộ vẽ mới chỉ đọc màu nền đặc của [`BackdropFilter`] (`gpu/draw/layer.rs`); [`ColorMatrix`] và [`Noise`] chưa được vẽ.
 
-// Hiện chỉ test dựng và đọc.
+// Chưa công khai nên ngoài test không ai dựng được chúng.
 #![cfg_attr(not(test), allow(dead_code))]
 
 use super::color_matrix::ColorMatrix;

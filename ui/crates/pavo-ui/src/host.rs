@@ -9,11 +9,13 @@ use std::time::Duration;
 use crate::engine::accessibility::AccessTree;
 use crate::engine::clipboard::ClipboardError;
 use crate::engine::display_list::DisplayList;
-use crate::engine::geometry::{Rect, Size};
-use crate::engine::graphics::image::DecodedImage;
+#[cfg(feature = "file-dialog")]
+use crate::engine::file_dialog::FileDialog;
+use crate::engine::geometry::{Color, Rect, Size};
+use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::graphics::texture::TextureHandle;
 use crate::engine::input::CursorIcon;
-use crate::engine::platform::{Context, RedrawMode, SystemTheme, WindowCommand};
+use crate::engine::platform::{Context, RedrawMode, SystemTheme, WindowCommand, WindowMaterial};
 use crate::engine::scheduler::{Proxy, TimerId};
 use crate::engine::text::{FontFamily, FontId, TextStyle, TextSystem};
 use crate::engine::{Diagnostics, Error};
@@ -134,6 +136,25 @@ pub trait UiHost {
     /// yet) as arriving first, in request order; if a host **skips** one request (never answers it) but still answers
     /// later ones, all later answers are considered late and dropped, until the host changes (safe: no text is lost).
     fn request_clipboard_text(&mut self) {}
+    /// Experimental: Asks for the files copied in a file manager, like the engine's
+    /// `Context::request_clipboard_files`: the answer is `PlatformEvent::ClipboardFiles`, right after the current event.
+    /// A request made while handling an answer of the clipboard is dropped. Does nothing by default (no answer).
+    fn request_clipboard_files(&mut self) {}
+    /// Experimental: Asks for the image on the clipboard, like the engine's `Context::request_clipboard_image`: the
+    /// answer is `PlatformEvent::ClipboardImage`, and an image can arrive after other events. A request made while
+    /// handling an answer of the clipboard is dropped. Does nothing by default (no answer).
+    fn request_clipboard_image(&mut self, limits: DecodeLimits) {
+        let _ = limits;
+    }
+    /// Experimental: Opens a file dialog of the system after the current event, like the engine's
+    /// `Context::open_file_dialog`. `true`: exactly one `PlatformEvent::FileDialogClosed` follows when it closes. `false`
+    /// (the default): nothing opens and no event follows. A host that wraps another one must forward this method. Needs the
+    /// Cargo feature `file-dialog`.
+    #[cfg(feature = "file-dialog")]
+    fn open_file_dialog(&mut self, dialog: FileDialog) -> bool {
+        let _ = dialog;
+        false
+    }
     /// Turns IME on or off for the window (the engine's `Context::set_ime_allowed`). `UiApp` turns it off when a
     /// field's composing session is interrupted (focus change, mouse click, field removed) so the operating system
     /// drops that session, then turns it back on at the **next** event: the engine merges one event's commands (the
@@ -153,6 +174,18 @@ pub trait UiHost {
     /// unknown. Default `None`.
     fn system_theme(&self) -> Option<SystemTheme> {
         None
+    }
+    /// Experimental: The material that shows through the transparent parts of the window, like the engine's
+    /// `Context::window_material`. While it is `Some` and [`UiHost::system_theme`] does not contradict the mode of the theme,
+    /// `UiApp` does not paint the background of the theme and calls [`UiHost::clear`] before [`UiHost::draw`]. Default `None`: an opaque background. A host that wraps another one must
+    /// forward both this method and `clear`.
+    fn window_material(&self) -> Option<WindowMaterial> {
+        None
+    }
+    /// Experimental: Clears the frame with `color` before the list of [`UiHost::draw`] is drawn, like the engine's
+    /// `Context::clear`. `UiApp` only calls it in a frame that shows the material of [`UiHost::window_material`]. Does nothing by default.
+    fn clear(&mut self, color: Color) {
+        let _ = color;
     }
     /// Experimental: Loads a font file (TTF, OTF, TTC) from memory like the engine's `Context::load_font`: takes effect
     /// immediately, and [`UiHost::text_generation`] changes. The id is that of the first face of a TTC. Default `Err(Error::Font(..))`: the host loads no fonts.
@@ -232,7 +265,13 @@ fn no_fonts() -> Error {
     Error::Font("this UI host cannot load fonts".into())
 }
 
+// Thiếu một method ở đây thì app chạy thật nhận giá trị mặc định thay vì của engine.
+#[warn(clippy::missing_trait_methods)]
 impl UiHost for Context<'_> {
+    fn caret_metrics(&mut self) -> Option<&mut dyn CaretMetrics> {
+        // `Context` chưa có API layout chữ: `UiApp` tự đo.
+        None
+    }
     fn measure_text(&mut self, text: &str, style: &TextStyle) -> Size {
         Context::measure_text(self, text, style)
     }
@@ -275,6 +314,16 @@ impl UiHost for Context<'_> {
     fn request_clipboard_text(&mut self) {
         Context::request_clipboard_text(self);
     }
+    fn request_clipboard_files(&mut self) {
+        Context::request_clipboard_files(self);
+    }
+    fn request_clipboard_image(&mut self, limits: DecodeLimits) {
+        Context::request_clipboard_image(self, limits);
+    }
+    #[cfg(feature = "file-dialog")]
+    fn open_file_dialog(&mut self, dialog: FileDialog) -> bool {
+        Context::open_file_dialog(self, dialog)
+    }
     fn set_ime_allowed(&mut self, allowed: bool) {
         Context::set_ime_allowed(self, allowed);
     }
@@ -283,6 +332,12 @@ impl UiHost for Context<'_> {
     }
     fn system_theme(&self) -> Option<SystemTheme> {
         Context::system_theme(self)
+    }
+    fn window_material(&self) -> Option<WindowMaterial> {
+        Context::window_material(self)
+    }
+    fn clear(&mut self, color: Color) {
+        Context::clear(self, color);
     }
     fn load_font(&mut self, font_data: Vec<u8>) -> Result<FontId, Error> {
         Context::load_font(self, font_data)

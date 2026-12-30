@@ -13,6 +13,8 @@ struct Node<'a> {
     first_child: Option<usize>,
     next: Option<usize>,
     attributes: Range<usize>,
+    /// Số byte của thẻ mở: tên và mọi thuộc tính.
+    size: usize,
 }
 
 /// Cây phần tử; phần tử là chỉ số, gốc là 0.
@@ -76,6 +78,7 @@ impl<'a> Document<'a> {
                     first_child: None,
                     next: None,
                     attributes,
+                    size: tag.len() - rest.len(),
                 });
                 last_child.push(None);
                 if let Some(parent) = open {
@@ -131,6 +134,11 @@ impl<'a> Document<'a> {
     pub(super) fn name(&self, node: usize) -> &'a str {
         let name = self.nodes[node].name;
         name.strip_prefix("svg:").unwrap_or(name)
+    }
+
+    /// Số byte phải đọc để biết hết về phần tử (không kể con).
+    pub(super) fn size(&self, node: usize) -> usize {
+        self.nodes[node].size
     }
 
     pub(super) fn attributes(&self, node: usize) -> &[(&'a str, &'a str)] {

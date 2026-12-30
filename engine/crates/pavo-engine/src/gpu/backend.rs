@@ -16,6 +16,23 @@ pub(super) fn window_instance(attempt: Attempt) -> Result<wgpu::Instance, Error>
     Ok(wgpu::Instance::new(descriptor))
 }
 
+/// Gợi ý cấp phát của mọi device mà engine tạo. Mặc định của wgpu (`Performance`) giữ sẵn khối 128 tới 256 MiB; `MemoryUsage`
+/// giữ khối 8 tới 64 MiB. Số đo: `memory_report_tests.rs`.
+pub(crate) fn memory_hints() -> wgpu::MemoryHints {
+    #[cfg(test)]
+    if let Some(hints) = TEST_HINTS.with(|h| h.borrow().clone()) {
+        return hints;
+    }
+    wgpu::MemoryHints::Performance
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Gợi ý thay thế cho device tạo trên luồng này, để phép đo so nhiều gợi ý trong cùng một tệp chạy.
+    pub(super) static TEST_HINTS: std::cell::RefCell<Option<wgpu::MemoryHints>> =
+        const { std::cell::RefCell::new(None) };
+}
+
 /// Cách đưa hình lên cửa sổ (ADR 0025 QĐ-3). DX12 mặc định chỉ có `Opaque`, nên bề mặt trong suốt nào cũng đi qua visual ở đó.
 fn backend_options(attempt: Attempt) -> wgpu::BackendOptions {
     let mut options = wgpu::BackendOptions::default();
