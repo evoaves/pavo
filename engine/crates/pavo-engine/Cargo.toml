@@ -95,12 +95,12 @@ accesskit_consumer = "0.39.3"
 
 # Khay trên Linux (cờ `tray`): `platform/tray/linux.rs` tự viết giao thức khay và menu trên D-Bus (ADR 0024 QĐ-2).
 [target.'cfg(target_os = "linux")'.dependencies]
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"], optional = true }
+zbus = { version = "6.10", default-features = false, features = ["default-rt", "proxy", "service"], optional = true }
 
 # Khay giả trên D-Bus của `tests/tray_dbus.rs`; cùng bản với khay thật. Dev-dependency không theo cờ được, nên test engine trên Linux luôn
 # biên dịch nó; ứng dụng dùng engine thì không.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
-zbus = { version = "6.9", default-features = false, features = ["default-rt", "proxy", "service"] }
+zbus = { version = "6.10", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 # Chỉ Android: winit bắt chọn một loại Activity, thiếu thì `android-activity` dừng bằng `compile_error!`.
 # NativeActivity không cần Java hay Kotlin. Cargo gộp feature này với khai báo `winit` ở trên.
