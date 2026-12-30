@@ -1052,6 +1052,15 @@ fn is_plain(modifiers: Modifiers) -> bool {
     !modifiers.ctrl && !modifiers.alt && !modifiers.logo
 }
 
+/// Ô có thể dùng phím này không. `false`: [`respond`] không làm gì, dù giá trị hay mô tả của ô là gì, nên không cần đọc lại
+/// giá trị của app.
+pub(crate) fn uses_key(key: &Key, modifiers: Modifiers, repeat: bool) -> bool {
+    match key {
+        Key::Named(NamedKey::Enter | NamedKey::Escape) => !repeat && is_plain(modifiers),
+        _ => clipboard_key(key, modifiers).is_some() || command_for_key(key, modifiers).is_some(),
+    }
+}
+
 /// Áp một đầu vào lên ô `id` (mô tả `spec`): đổi state qua setter `set_edit`, trả thông điệp. Chỗ **duy nhất** gọi
 /// `on_change`, và chỉ khi chuỗi đã chốt đổi. Nhấn và kéo chuột chỉ đọc khung đã chốt của ô ([`TextFrames::hit`], không
 /// đo chữ); mỗi lần chuỗi đã chốt đổi được ghi vào `frames` ([`TextFrames::record`], neo tại chỗ sửa) để lần nhấn tới

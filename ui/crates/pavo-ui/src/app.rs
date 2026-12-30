@@ -2245,12 +2245,27 @@ where
     ///
     /// Chữ, phím và IME sửa giá trị **hiện tại** của app: app vừa đổi trạng thái mà khung kế chưa tới (Enter gửi tin rồi làm
     /// rỗng ô, và chữ kế tới ngay) thì ô nhận giá trị mới trước ([`refresh_field`](Self::refresh_field)). Chuột thì không:
-    /// nó chỉ theo khung đang thấy.
+    /// nó chỉ theo khung đang thấy. Phím mà ô không dùng tới thì bỏ ngay, không gọi `view`.
     ///
     /// Chữ, preedit hay phím vừa đổi state của ô đang focus thì dòng con trỏ được giữ trong tầm nhìn (
     /// [`reveal_caret`](Self::reveal_caret)). Xin trước khi chạy thông điệp: `scroll_into_view` của app trong `on_change` tới
     /// sau nên thắng.
     fn respond_text(&mut self, owned: WidgetId, event: TextEvent, host: &mut dyn UiHost) {
+        if let TextEvent::Key {
+            key,
+            modifiers,
+            repeat,
+        } = &event
+        {
+            let used = if dispatch::text_area_of(&self.index, &owned).is_some() {
+                text_area::uses_key(key, *modifiers)
+            } else {
+                text_input::uses_key(key, *modifiers, *repeat)
+            };
+            if !used {
+                return;
+            }
+        }
         let typed = match event {
             TextEvent::Key { .. }
             | TextEvent::Commit(_)

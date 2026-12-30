@@ -481,3 +481,35 @@ fn text_for_a_field_the_app_just_disabled_is_dropped() {
     h.render();
     assert!(h.app().changes.is_empty(), "{:?}", h.app().changes);
 }
+
+/// Phím mà ô không dùng tới (Ctrl với chữ không gán, phím chức năng, phím của một chữ) không đọc lại giá trị, dù app vừa đổi:
+/// chỉ chữ tới sau nó mới đọc.
+#[test]
+fn a_key_the_field_does_not_use_does_not_call_view() {
+    let ctrl = Modifiers::new().with_ctrl(true);
+    let alt = Modifiers::new().with_alt(true);
+    let plain = Modifiers::default();
+    for area in [false, true] {
+        let mut h = start(chat("hi", area));
+        submit_now(&mut h);
+        let views = h.view_count();
+        for (key, modifiers) in [
+            (InputKey::Character("b".to_owned()), ctrl),
+            (InputKey::Character("ж".to_owned()), ctrl),
+            (InputKey::Character("b".to_owned()), plain),
+            (InputKey::Named(NamedKey::F5), plain),
+            (InputKey::Named(NamedKey::Enter), alt),
+            (InputKey::Named(NamedKey::ArrowUp), ctrl),
+        ] {
+            let what = format!("{key:?} {modifiers:?}, nhiều dòng {area}");
+            for state in [ButtonState::Pressed, ButtonState::Released] {
+                let event = PlatformEvent::key(key.clone(), state, false, modifiers);
+                h.send_before_redraw(event);
+            }
+            assert_eq!(h.view_count(), views, "{what}");
+        }
+        letter_now(&mut h, "x");
+        assert_eq!(h.view_count(), views + 1, "nhiều dòng {area}");
+        assert_eq!(h.app().value, "x", "nhiều dòng {area}");
+    }
+}

@@ -90,7 +90,7 @@ use std::sync::Arc;
 use crate::components::{BorderRole, Element, ElementKind, SurfaceRole};
 use crate::engine::display_list::{RectPrimitive, TextPrimitive};
 use crate::engine::geometry::{Point, Rect, Size};
-use crate::engine::input::{Key, NamedKey};
+use crate::engine::input::{Key, Modifiers, NamedKey};
 use crate::engine::text::TextStyle;
 use crate::id::WidgetId;
 use crate::layout_types::intersect;
@@ -1388,6 +1388,18 @@ fn line_edge(
     let (d, upstream) = if home { (start, false) } else { (end, soft) };
     let byte = frame.committed_of(d, !home);
     Some((frames.to_current(id, byte, edit.text())?, upstream))
+}
+
+/// Như [`uses_key`](crate::widgets::text_input::uses_key) của `TextInput`, cho ô nhiều dòng.
+pub(crate) fn uses_key(key: &Key, modifiers: Modifiers) -> bool {
+    let plain = !modifiers.ctrl && !modifiers.alt && !modifiers.logo;
+    match key {
+        Key::Named(NamedKey::Enter) => !modifiers.alt && !modifiers.logo,
+        Key::Named(
+            NamedKey::ArrowUp | NamedKey::ArrowDown | NamedKey::PageUp | NamedKey::PageDown,
+        ) => plain,
+        _ => clipboard_key(key, modifiers).is_some() || command_for_key(key, modifiers).is_some(),
+    }
 }
 
 /// Áp một đầu vào lên ô nhiều dòng `id`: đổi state qua setter, trả thông điệp. Chỗ **duy nhất** gọi `on_change` của ô, và

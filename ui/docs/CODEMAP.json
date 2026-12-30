@@ -513,7 +513,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 3901,
+          "line": 3916,
           "name": "run",
           "path": "src/app.rs",
           "vis": "pub"
@@ -929,7 +929,7 @@
             },
             {
               "class": "production",
-              "line": 2795,
+              "line": 2810,
               "name": "post",
               "vis": "pub"
             }
@@ -1123,11 +1123,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 3765,
+          "line": 3780,
           "methods": [
             {
               "class": "production",
-              "line": 3769,
+              "line": 3784,
               "name": "event",
               "vis": ""
             }
@@ -1395,7 +1395,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_generation_observe.rs",
@@ -3862,7 +3862,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_generation_observe.rs",
@@ -5750,7 +5750,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_edit.rs",
@@ -6762,7 +6762,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_input.rs",
@@ -8239,7 +8239,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_generation_observe.rs",
@@ -9737,7 +9737,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_generation_observe.rs",
@@ -11648,7 +11648,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_generation_observe.rs",
@@ -14519,11 +14519,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 1169,
+          "line": 1178,
           "methods": [
             {
               "class": "production",
-              "line": 1170,
+              "line": 1179,
               "name": "default",
               "vis": ""
             }
@@ -14916,7 +14916,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_generation_observe.rs",
@@ -18196,7 +18196,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_undo.rs",
@@ -18293,11 +18293,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 1169,
+          "line": 1178,
           "methods": [
             {
               "class": "production",
-              "line": 1170,
+              "line": 1179,
               "name": "default",
               "vis": ""
             }
@@ -18414,7 +18414,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/text_mask.rs",
@@ -18678,7 +18678,7 @@
           {
             "file": "tests/text_before_redraw.rs",
             "match": "import",
-            "tests": 11
+            "tests": 12
           },
           {
             "file": "tests/variable_list.rs",

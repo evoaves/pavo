@@ -6,7 +6,7 @@ Pavo UI: public API and component library. Applications only need `cargo add pav
 
 ## Số liệu và giới hạn
 
-Số liệu: 29 module cấp cao, 119 tệp nguồn, 25 widget, 9 seam (trait), 582 `#[test]` trong `src/`, 101 tệp test tích hợp (1857 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
+Số liệu: 29 module cấp cao, 119 tệp nguồn, 25 widget, 9 seam (trait), 582 `#[test]` trong `src/`, 101 tệp test tích hợp (1858 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
 
 Giới hạn đã biết của bản đồ (đọc trước khi dựa vào nó):
 
@@ -175,11 +175,11 @@ Không thiếu `//!` trong các tệp được kiểm.
 - API (mục `pub` cấp tệp gốc `src/app.rs`):
   - struct: `EventScope` L1436, `UiApp` L1531, `UiFrameStats` L814
   - enum: `UiError` L738
-  - fn: `run` L3901
+  - fn: `run` L3916
   - `pub use`: `InvalidationCounts` L59, `PaintError` L67, `UiCx` L90, `UiHost` L89
 - Phương thức (`impl Type`):
   - `UiCx` (`src/app.rs:96`): `request_redraw` L99, `request_redraw_after` L106, `set_timer_after` L112, `cancel_timer` L117, `invalidate` L122, `proxy` L127, `exit` L134, `window_command` L142, `system_theme` L151, `load_font` L208, `system_font` L217, `set_generic` L224, `create_texture` L247, `update_texture` L253, `destroy_texture` L269, `max_texture_dimension` L274, `diagnostics` L287, `scale_factor` L292, `viewport` L297, `focused` L305, `event_target` L316, `focus` L348, `focus_next` L370, `focus_prev` L375, `scroll_into_view` L404, `scroll_to_end` L417, `blur` L427, `set_ime_cursor_area` L436, `set_clipboard_text` L445, `selected_text` L452, `select_all_text` L459, `request_clipboard_text` L479, `request_clipboard_files` L539, `request_clipboard_image` L609, `window_material` L655, `open_file_dialog` L725
-  - `UiApp` (`src/app.rs:1662`): `new` L1668, `with_draw` L1725, `with_focus_escape` L1735, `app` L1741, `app_mut` L1747, `into_app` L1788, `runtime` L1793, `layout` L1798, `click_count` L1804, `interactive_ids` L1812, `view_count` L1829, `frame_stats` L1835, `last_error` L1910, `settle_error` L1918, `handle` L1925, `post` L2795
+  - `UiApp` (`src/app.rs:1662`): `new` L1668, `with_draw` L1725, `with_focus_escape` L1735, `app` L1741, `app_mut` L1747, `into_app` L1788, `runtime` L1793, `layout` L1798, `click_count` L1804, `interactive_ids` L1812, `view_count` L1829, `frame_stats` L1835, `last_error` L1910, `settle_error` L1918, `handle` L1925, `post` L2810
 - `impl Trait for Type`:
   - `fmt::Display for UiError` (`src/app.rs:757`): `fmt`
   - `std::error::Error for UiError` (`src/app.rs:773`): `source`
@@ -192,7 +192,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `LayoutText for HostText` (`src/app.rs:1023`): `caret_stops`
   - `list::RowHost for HostText` (`src/app.rs:1029`): `caret_stops`, `text_width`
   - `fmt::Debug for UiApp` (`src/app.rs:1648`): `fmt`
-  - `App for UiApp` (`src/app.rs:3765`): `event`
+  - `App for UiApp` (`src/app.rs:3780`): `event`
 - Phụ thuộc: `accessibility`, `components`, `dispatch`, `engine`, `host`, `id`, `invalidation`, `layouts`, `paint`, `runtime`, `shortcuts`, `themes`, `widget_state`, `widgets`
 - Được dùng bởi: `testing`
 - Test đơn vị trong module (`#[test]`): 23
@@ -247,7 +247,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `system_theme.rs` (theo import; 4 test)
   - `tabs.rs` (theo import; 58 test)
   - `text_area.rs` (theo import; 62 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_generation_observe.rs` (theo import; 4 test)
   - `text_input.rs` (theo import; 55 test)
   - `text_input_model.rs` (theo import; 2 test)
@@ -453,7 +453,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `tabs.rs` (theo import; 58 test)
   - `text_area.rs` (theo import; 62 test)
   - `text_area_model.rs` (theo import; 1 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_generation_observe.rs` (theo import; 4 test)
   - `text_input.rs` (theo import; 55 test)
   - `text_input_model.rs` (theo import; 2 test)
@@ -631,7 +631,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `tabs.rs` (theo import; 58 test)
   - `text_area.rs` (theo import; 62 test)
   - `text_area_model.rs` (theo import; 1 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_edit.rs` (theo import; 67 test)
   - `text_generation_observe.rs` (theo import; 4 test)
   - `text_input.rs` (theo import; 55 test)
@@ -766,7 +766,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `tabs.rs` (theo import; 58 test)
   - `text_area.rs` (theo import; 62 test)
   - `text_area_model.rs` (theo import; 1 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_input.rs` (theo import; 55 test)
   - `text_input_model.rs` (theo import; 2 test)
   - `text_input_stale_frame.rs` (theo import; 3 test)
@@ -954,7 +954,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `tabs.rs` (theo import; 58 test)
   - `text_area.rs` (theo import; 62 test)
   - `text_area_model.rs` (theo import; 1 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_generation_observe.rs` (theo import; 4 test)
   - `text_input.rs` (theo import; 55 test)
   - `text_input_model.rs` (theo import; 2 test)
@@ -1160,7 +1160,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `tabs.rs` (theo import; 58 test)
   - `text_area.rs` (theo import; 62 test)
   - `text_area_model.rs` (theo import; 1 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_generation_observe.rs` (theo import; 4 test)
   - `text_input.rs` (theo import; 55 test)
   - `text_input_model.rs` (theo import; 2 test)
@@ -1354,7 +1354,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `tabs.rs` (theo import; 58 test)
   - `text_area.rs` (theo import; 62 test)
   - `text_area_model.rs` (theo import; 1 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_generation_observe.rs` (theo import; 4 test)
   - `text_input.rs` (theo import; 55 test)
   - `text_input_model.rs` (theo import; 2 test)
@@ -1583,7 +1583,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `RowMeasure for Measuring` (`src/widgets/list.rs:1112`): `with_stops`, `run_width`, `head_width`
   - `RowMeasure for Reading` (`src/widgets/list.rs:1136`): `with_stops`, `run_width`, `head_width`
   - `std::fmt::Debug for ClipboardRequest` (`src/widgets/text_input.rs:967`): `fmt`
-  - `Default for CaretBlink` (`src/widgets/text_input.rs:1169`): `default`
+  - `Default for CaretBlink` (`src/widgets/text_input.rs:1178`): `default`
   - `fmt::Display for VirtualListError` (`src/widgets/virtual_list.rs:198`): `fmt`
   - `std::error::Error for VirtualListError` (`src/widgets/virtual_list.rs:212`): (không có `fn`)
   - `RowSource<Msg> for VirtualRows` (`src/widgets/virtual_list.rs:838`): `len`, `key`, `facts`, `position`, `first_selected`
@@ -1653,7 +1653,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `tabs.rs` (theo import; 58 test)
   - `text_area.rs` (theo import; 62 test)
   - `text_area_model.rs` (theo import; 1 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_generation_observe.rs` (theo import; 4 test)
   - `text_input.rs` (theo import; 55 test)
   - `text_input_model.rs` (theo import; 2 test)
@@ -2094,7 +2094,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `font_weight.rs` (theo import; 7 test)
   - `ime_focus.rs` (theo import; 12 test)
   - `scroll_row.rs` (theo import; 17 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_undo.rs` (theo import; 20 test)
   - `virtual_rows.rs` (theo import; 8 test)
 
@@ -2111,7 +2111,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Element` (`src/widgets/text_input.rs:175`): `text_input` L181
 - `impl Trait for Type`:
   - `std::fmt::Debug for ClipboardRequest` (`src/widgets/text_input.rs:967`): `fmt`
-  - `Default for CaretBlink` (`src/widgets/text_input.rs:1169`): `default`
+  - `Default for CaretBlink` (`src/widgets/text_input.rs:1178`): `default`
 - Test đơn vị trong module (`#[test]`): 32
 - Test tích hợp (`tests/`):
   - `text_input.rs` (theo tên; 55 test)
@@ -2134,7 +2134,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `scroll_row.rs` (theo import; 17 test)
   - `split_input.rs` (theo import; 37 test)
   - `text_area.rs` (theo import; 62 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `text_mask.rs` (theo import; 17 test)
   - `text_undo.rs` (theo import; 20 test)
   - `virtual_rows.rs` (theo import; 8 test)
@@ -2181,7 +2181,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `table_columns.rs` (theo import; 25 test)
   - `table_golden.rs` (theo import; 5 test)
   - `table_widgets.rs` (theo import; 13 test)
-  - `text_before_redraw.rs` (theo import; 11 test)
+  - `text_before_redraw.rs` (theo import; 12 test)
   - `variable_list.rs` (theo import; 38 test)
   - `virtual_rows.rs` (theo import; 8 test)
 
