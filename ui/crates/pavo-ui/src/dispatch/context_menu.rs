@@ -40,7 +40,7 @@ pub(super) fn pointer<Msg: Clone>(
                 Some(view) => index.position(&view.id),
                 None => top,
             }?;
-            message(index, from, position)
+            pointer_message(index, from, position)
         }
     }?;
     env.input.context_press = true;
@@ -94,6 +94,18 @@ fn message<Msg>(index: &InputIndex<Msg>, from: usize, at: Point) -> Option<Msg> 
     climb(index, from)
         .filter(|node| !node.disabled)
         .find_map(|node| own_message(node, at))
+}
+
+/// Như [`message`] cho nút phải, nhưng không leo quá phần của cửa sổ (`crate::dispatch::window`): thanh tiêu đề có menu của cửa sổ, không
+/// phải menu của thứ chứa nó.
+fn pointer_message<Msg>(index: &InputIndex<Msg>, from: usize, at: Point) -> Option<Msg> {
+    for node in climb(index, from).filter(|node| !node.disabled) {
+        let message = own_message(node, at);
+        if message.is_some() || node.window.is_some() {
+            return message;
+        }
+    }
+    None
 }
 
 /// Thông điệp của đăng ký trên chính `node`, không hỏi tổ tiên.

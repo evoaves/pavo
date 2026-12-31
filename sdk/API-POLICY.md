@@ -153,7 +153,7 @@ application comes first every time. These rules are part of the API:
 | Order | `Ui::on_key` of the application, the shortcuts, then the widgets. So shortcuts work in a text field, which gets no text, and over a modal |
 | Errors | A chord that cannot be read or is bound twice, and a character without Ctrl, Alt or the logo key. Accepting such a character later would be compatible. `focus_escape`, which is experimental, reads its chord by the same rules |
 | `on_start` | Once, at the first size of the window and before the first `view`, whatever `Ui::on_platform_event` answers to that size |
-| `on_close` | Each time the user asks, unless `Ui::on_platform_event` handled the request. The window closes only by `UiCx::exit`. Without `on_close` it closes when `Ui::on_platform_event` answers `Continue`, and stays open when that handled the request. `UiCx::exit` is no request and sends nothing, so a close button of the application sends the message itself. It sends no command to the window: an application that asks sends `WindowCommand::Raise` itself |
+| `on_close` | Each time the user asks, also with the close button of `Element::window_buttons`, unless `Ui::on_platform_event` handled the request. The window closes only by `UiCx::exit`. Without `on_close` it closes when `Ui::on_platform_event` answers `Continue`, and stays open when that handled the request. `UiCx::exit` is no request and sends nothing, so a close button of the application sends the message itself. It sends no command to the window: an application that asks sends `WindowCommand::Raise` itself |
 
 Not promised: which character a keyboard layout reports. Some systems report AltGr as Ctrl and Alt, and a digit or a sign
 with Shift can arrive as another character.
@@ -199,6 +199,7 @@ After a change of the public API of pavo-ui:
 | 1.1.1 | 1.1.1 | 1.1.1 | 1.101.0 |
 | 1.2.0 | 1.2.0 | 1.2.0 | 1.101.0 |
 | 1.3.0 | 1.3.0 | 1.3.0 | 1.101.0 |
+| 1.4.0 | 1.4.0 | 1.4.0 | 1.101.0 |
 
 The Rust column is the minimum supported version, `rust-version` in `Cargo.toml`. It is the toolchain of
 `rust-toolchain.toml`, the only one that is tested, and `tests/policy.rs` checks that the two are the same. Cargo refuses

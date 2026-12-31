@@ -293,7 +293,7 @@ impl<A: App> ApplicationHandler for Runner<A> {
             WindowEvent::Focused(focused) => {
                 // Cập nhật trước khi phát: lệnh clipboard trong chính `FocusChanged` thấy trạng thái mới.
                 self.focused = focused;
-                self.frame.focused(focused);
+                self.frame.focused(&*gfx.window, focused);
                 // Chỉ lúc MẤT focus: trên Windows lần nhấn giả có thể tới trước `Focused(true)`.
                 if !focused {
                     self.held_keys.clear();

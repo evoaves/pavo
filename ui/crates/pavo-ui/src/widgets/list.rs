@@ -82,7 +82,8 @@
 //!   what will be drawn is the **contiguous** measurement of the primitive's own string (span run)
 //!   (`UiHost::measure_text`); the cursor position table (same measure as the text input) only proposes where to
 //!   cut. Each text run keeps a prefix **cut at a grapheme boundary** whose contiguous (measured) width fits its area:
-//!   the longest fitting prefix when the host's prefix width is monotonic, a local maximum for any host (no "…"; if no
+//!   the longest fitting prefix when the host's prefix width is monotonic, a local maximum for any host (no "…",
+//!   except in a table cell with [`TableCell::text_overflow`](crate::widgets::table::TableCell::text_overflow); if no
 //!   prefix is confirmed to fit, nothing is drawn), and it is still clipped to the area. Primary + secondary text are
 //!   always contiguous (one run; the secondary text is cut first). Calling [`crate::paint::paint`] directly (no host)
 //!   measures a nominal 0.5 em per character.
@@ -100,8 +101,9 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::components::kinds::list::{ENTRY_TAG, LIST_TAG};
+use crate::components::kinds::table::TableCell;
 use crate::components::kinds::virtual_list::VIRTUAL_TAG;
-use crate::components::{Element, ElementKind, TextRole};
+use crate::components::{Element, ElementKind, TextOverflow, TextRole};
 use crate::engine::display_list::{RectPrimitive, TextPrimitive};
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::input::{Key as InputKey, Modifiers, NamedKey};
@@ -116,6 +118,7 @@ use crate::layouts::{
 use crate::painter::{NodeCtx, Painter, has_area, scale_alpha, visible};
 use crate::runtime::UiRuntime;
 use crate::themes::Theme;
+use crate::widgets::label::ellipsis::Ellipsis;
 use crate::widgets::menu;
 use crate::widgets::tabs::paint_icon;
 use crate::widgets::text_input::{CaretStops, MeasureCaret, grapheme_boundaries, single_line};
@@ -1775,9 +1778,14 @@ impl RowGeometry {
                 // Số ô sẽ đẩy vào đã biết trước: cấp phát đúng một lần.
                 let shown = columns.map_or(1, <[_]>::len);
                 geometry.cells = Vec::with_capacity(row.cells.len().min(shown));
-                let mut cell = |text: &str, left: f32, right: f32, end: bool| {
+                let mut cell = |cell: &TableCell, left: f32, right: f32, end: bool| {
+                    let text = cell.text.as_str();
                     let mut slot = slot(left, right, &body);
-                    if end && let Some(flush) = flush_right(m, grid, (text, &body), slot) {
+                    // Chữ sẽ có "…" cần cả bề rộng cột, không phải phần đã co theo tiền tố.
+                    if end
+                        && let Some(flush) = flush_right(m, grid, (text, &body), slot)
+                        && (flush.keep == text.len() || cell.overflow == TextOverflow::Plain)
+                    {
                         slot = flush;
                         slot.keep_within(m, (text, &body), clip);
                         geometry.cells.push(slot);
@@ -1793,12 +1801,12 @@ impl RowGeometry {
                 match columns {
                     Some(columns) => {
                         for (text, column) in row.cells.iter().zip(columns) {
-                            cell(&text.text, column.left, column.right, column.end);
+                            cell(text, column.left, column.right, column.end);
                         }
                     }
                     None => {
                         if let Some(first) = row.cells.first() {
-                            cell(&first.text, grid.up(rect.origin.x + pad), right, false);
+                            cell(first, grid.up(rect.origin.x + pad), right, false);
                         }
                     }
                 }
@@ -1907,7 +1915,7 @@ pub(crate) fn paint_row_surface(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, ba
         let alpha = if ctx.pressed {
             colors.state_layers.pressed
         } else if ctx.hovered {
-            colors.state_layers.hover
+            colors.state_layers.over_row()
         } else {
             0.0
         };
@@ -1936,6 +1944,7 @@ pub(crate) fn paint_entry<Msg>(
     ctx: &NodeCtx<'_>,
     entry: &ListEntry<Msg>,
     (texts, index): (Option<&RowTexts>, usize),
+    ellipsis: Ellipsis<'_>,
 ) {
     let rect = ctx.node.rect;
     if !has_area(rect) {
@@ -1985,7 +1994,7 @@ pub(crate) fn paint_entry<Msg>(
         ListEntry::Cells(row) => {
             let color = painter.fade(colors.on_surface, disabled);
             for (cell, &slot) in row.cells.iter().zip(&geometry.cells) {
-                if let Some(text) = kept(&cell.text, slot) {
+                if let Some(text) = cell_text(cell, slot, &body, ellipsis) {
                     text_run(
                         painter,
                         node_clip,
@@ -2086,6 +2095,24 @@ pub(crate) fn paint_entry<Msg>(
 /// Phần được vẽ của `text` theo `slot` (`text[skip..keep]`); rỗng (không đủ chỗ) hay không ở ranh giới ký tự: `None`.
 fn kept(text: &str, slot: TextSlot) -> Option<&str> {
     text.get(slot.skip..slot.keep).filter(|s| !s.is_empty())
+}
+
+/// Phần được vẽ của một ô chữ: [`kept`], hoặc chữ có "…" khi ô bật nó và chữ rộng hơn cột (không phải chỉ bị clip của tổ tiên
+/// cắt).
+fn cell_text<'t>(
+    cell: &'t TableCell,
+    slot: TextSlot,
+    style: &TextStyle,
+    ellipsis: Ellipsis<'_>,
+) -> Option<Cow<'t, str>> {
+    let avail = slot.avail();
+    if cell.overflow != TextOverflow::Plain && slot.keep < cell.text.len() && avail > 0.0 {
+        let shown = ellipsis.shorten(&cell.text, style, avail, cell.overflow);
+        if let Cow::Owned(shown) = shown {
+            return (!shown.is_empty()).then_some(Cow::Owned(shown));
+        }
+    }
+    kept(&cell.text, slot).map(Cow::Borrowed)
 }
 
 /// Một đoạn chữ cắt theo `zone` ∩ hàng ∩ clip của tổ tiên (clip hiệu lực; phần giữ đã chọn để vừa nó:
@@ -4378,7 +4405,9 @@ mod tests {
             outer_clip: None,
         };
         let mut painter = Painter::new(theme, scale);
-        paint_entry(&mut painter, &ctx, entry, (Some(&texts), 0));
+        let cuts = crate::widget_state::ellipsis::Cuts::default();
+        let ellipsis = Ellipsis::begin(crate::widgets::canvas::NOMINAL_METER, &cuts, 0);
+        paint_entry(&mut painter, &ctx, entry, (Some(&texts), 0), ellipsis);
         painter.finish().expect("display list hợp lệ")
     }
 

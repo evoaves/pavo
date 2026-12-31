@@ -50,6 +50,7 @@ fn legacy_paint_into<Msg>(
     painter: &mut Painter<'_>,
 ) -> Result<TabFrames, PaintError> {
     let env = input.env();
+    let ellipsis = Ellipsis::begin(NOMINAL_METER, runtime.cuts(), input.text_generation);
     let mut frames = TabFrames::default();
     let nodes = layout.nodes();
     let Some(root_node) = nodes.first() else {
@@ -107,15 +108,19 @@ fn legacy_paint_into<Msg>(
                     if let Some(role) = surface {
                         ctx.backdrop = painter.backdrop_over(role, ctx.backdrop);
                     }
-                    label::paint(painter, &ctx, text);
+                    label::paint(painter, &ctx, text, ellipsis);
                     surface
                 }
                 ElementKind::Button { label, .. } => {
-                    button::paint(painter, &ctx, label);
+                    button::paint(painter, &ctx, label, ellipsis);
                     None
                 }
                 ElementKind::IconButton(spec) => {
                     icon_button::paint(painter, &ctx, spec);
+                    None
+                }
+                ElementKind::WindowButton(spec) => {
+                    window_buttons::paint(painter, &ctx, spec, input.window_maximized);
                     None
                 }
                 ElementKind::Panel => {
@@ -152,7 +157,7 @@ fn legacy_paint_into<Msg>(
                         input.theme,
                         input.scale_factor,
                     );
-                    tabs::paint(painter, &ctx, bar, &frame);
+                    tabs::paint(painter, &ctx, bar, &frame, ellipsis);
                     frames.push(node.id.clone(), frame);
                     None
                 }
@@ -197,7 +202,7 @@ fn legacy_paint_into<Msg>(
                     None
                 }
                 ElementKind::ListEntry(entry) => {
-                    list::paint_entry(painter, &ctx, entry, (input.row_texts, i));
+                    list::paint_entry(painter, &ctx, entry, (input.row_texts, i), ellipsis);
                     None
                 }
             };

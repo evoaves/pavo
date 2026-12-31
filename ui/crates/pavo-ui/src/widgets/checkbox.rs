@@ -121,11 +121,19 @@ pub(crate) fn paint<Msg>(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, checkbox:
 
 /// Lớp phủ lên hình của ô khi hover hay nhấn; `None` khi thường hoặc vô hiệu. Dùng chung với các widget biểu mẫu khác.
 pub(super) fn state_layer(painter: &Painter<'_>, ctx: &NodeCtx<'_>) -> Option<Color> {
-    let layers = painter.theme.colors.state_layers;
+    state_layer_with(painter, ctx, painter.theme.colors.state_layers.hover)
+}
+
+/// Như [`state_layer`], với độ đậm `hover` riêng khi rê chuột.
+pub(super) fn state_layer_with(
+    painter: &Painter<'_>,
+    ctx: &NodeCtx<'_>,
+    hover: f32,
+) -> Option<Color> {
     let alpha = match (ctx.style.disabled, ctx.pressed, ctx.hovered) {
         (true, ..) | (false, false, false) => 0.0,
-        (false, true, _) => layers.pressed,
-        (false, false, true) => layers.hover,
+        (false, true, _) => painter.theme.colors.state_layers.pressed,
+        (false, false, true) => hover,
     };
     (alpha > 0.0).then(|| scale_alpha(painter.on_color_over(ctx.backdrop), alpha))
 }

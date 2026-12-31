@@ -12,7 +12,7 @@ use crate::engine::scheduler::TimerId;
 use crate::id::WidgetId;
 use crate::themes::Theme;
 
-/// Khoá bộ nhớ đệm: mọi đầu vào của painter (K2, K3, K4, K5, K6, K7, `window_focused` và nguồn đo chữ).
+/// Khoá bộ nhớ đệm: mọi đầu vào của painter (K2, K3, K4, K5, K6, K7, `window_focused`, `focus_visible` và nguồn đo chữ).
 ///
 /// `text_generation` (K6) là giá trị không trong suốt của engine: chỉ so bằng/khác với lần painter chạy gần nhất.
 #[derive(Debug, Clone, PartialEq)]
@@ -29,6 +29,7 @@ pub(crate) struct CacheKey {
     pub(crate) hovered: bool,
     pub(crate) pressed: bool,
     pub(crate) window_focused: bool,
+    pub(crate) focus_visible: bool,
 }
 
 /// Một **đời** của widget: id cùng thế hệ mà `UiRuntime::reconcile` cấp khi widget xuất hiện hoặc bị đặt lại (đổi
@@ -605,6 +606,7 @@ mod tests {
             hovered: false,
             pressed: false,
             window_focused: true,
+            focus_visible: false,
         }
     }
 

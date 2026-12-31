@@ -6,7 +6,7 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.3.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.4.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
@@ -267,16 +267,17 @@ fn main() -> Result<(), pavo::Error> {
 
 ### A title bar of your own
 
-`WindowFrame::Custom` opens a window without the title bar of the system. The application draws one with ordinary widgets
-and sends commands to the window:
+`WindowFrame::Custom` opens a window without the title bar of the system. The application draws one with ordinary widgets.
+Two of them, both experimental, know the window: `window_drag` turns a `row` or a `column` into a title bar, and
+`Element::window_buttons` makes the three buttons:
 
 ```rust,no_run
-use pavo::app::{UiCx, WindowCommand, WindowFrame};
+use pavo::app::{UiCx, WindowFrame};
 use pavo::prelude::*;
+use pavo::widgets::WindowButtons;
 
 #[derive(Clone)]
 enum Msg {
-    Minimize,
     Close,
 }
 
@@ -289,13 +290,20 @@ impl Ui for App {
 
     fn on_message(&mut self, msg: Msg, cx: &mut UiCx<'_>) {
         match msg {
-            Msg::Minimize => cx.window_command(WindowCommand::Minimize),
-            Msg::Close => cx.exit(),
+            Msg::Close => cx.exit(), // or ask about unsaved work first
         }
     }
 
     fn view(&self) -> Element<Msg> {
-        row([button("Minimize", Msg::Minimize), button("Close", Msg::Close)])
+        let title_bar = row([
+            label("App").fill_width(),
+            Element::window_buttons(WindowButtons::new()).with_key("buttons"),
+        ])
+        .fill_width()
+        .height(Length::Fixed(40.0))
+        .align_center()
+        .window_drag(true);
+        column([title_bar.with_key("title-bar"), label("Hello")]).fill()
     }
 }
 
@@ -308,14 +316,47 @@ fn main() -> Result<(), pavo::Error> {
 }
 ```
 
-- Give `on_close` the message of your close button. The system asks to close too, for example with Alt+F4, and both then
-  reach the same place in `on_message`. `cx.exit()` closes at once and does not send that message, so ask about unsaved
-  work before you call it, and send `WindowCommand::Raise` with the question.
+- The bar moves the window once the pointer has gone 4 dp with the button held. A double click maximizes the window or
+  restores it, and the right button opens the menu of the system, where there is one: on Windows and Wayland. A button, a
+  field or another widget with its own input inside the bar keeps its clicks.
+- The three buttons need no message. The close button asks like the system does, for example with Alt+F4: the application gets
+  the message of `on_close`, and without `on_close` the window closes. `cx.exit()` closes at once and asks nobody. When you ask
+  about unsaved work, send `WindowCommand::Raise` with the question.
+- Both work while an `Element::modal` is open, except where the dialog itself covers them. An open menu or popup takes the
+  click first.
+- A screen reader says "Minimize", "Maximize" or "Restore", and "Close"; `WindowButtons::with_names` takes other words.
+- **On macOS** the system keeps its own three buttons at the top left, over the view, and `window_buttons` is empty. Leave about
+  80 dp free there. This was not checked on a Mac.
+- The Snap Layouts panel of Windows 11 does not appear over the maximize button.
 - `.title(..)` still sets the title that the task bar shows. Your title bar draws its own text.
-- Dragging the window needs `WindowCommand::Drag` while the mouse button is held, so not the message of a button. The
-  example [`header`](crates/pavo-sdk/examples/header.rs) does it with a `Canvas`, together with the double click and the menu
-  of the system.
-- On Windows and Linux the outer 4 logical pixels of the window change its size, so keep buttons out of them.
+- On Windows and Linux the outer 4 logical pixels of the window change its size, also at the top of the title bar, so keep
+  small buttons out of them.
+- For a title bar that works in another way, send the commands yourself with `cx.window_command`.
+
+The example [`header`](crates/pavo-sdk/examples/header.rs) has such a title bar and asks about unsaved changes. None of this was
+tried in a real window yet.
+
+### Asking for attention
+
+`cx.window_command(WindowCommand::RequestAttention)`, experimental, tells the user that something is ready while another
+application is in use, for example at the end of a long task. It does not take the focus:
+
+```rust
+use pavo::app::{EventFlow, PlatformEvent, UiCx, WindowCommand};
+
+/// For `Ui::on_platform_event`: a thread woke the application because its work is done.
+fn work_is_done(event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+    if let PlatformEvent::Woken = event {
+        cx.window_command(WindowCommand::RequestAttention);
+        cx.request_redraw();
+    }
+    EventFlow::Continue
+}
+```
+
+The system shows it in its own way: Windows and most desktops with X11 mark the button in the task bar, macOS bounces the icon
+in the Dock once, and on Wayland it depends on the desktop. It ends when the window gets the focus. In a window that has
+the focus already, and on Android, iOS and the web, nothing happens. None of this was tried on a real desktop yet.
 
 ### Tables and split panes
 
@@ -687,7 +728,30 @@ fn chart(values: [u8; 4]) -> Element<()> {
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md#what-a-canvas-can-draw) says what is left out, and why.
 - To zoom or move the picture with the wheel, match on the `pavo::app::ScrollDelta` (experimental) in
   `CanvasEvent::Scroll`: `Lines { x, y }` from a mouse wheel, `Points { x, y }` from a touchpad.
-- `canvas.text_size(text, &style)` measures a text, to centre it or align it to the right.
+- `canvas.text_size(text, &style)` measures a text, to centre it or align it to the right, and `canvas.cell_size(&style)` one
+  character, for a grid of characters.
+- A canvas that can have the focus gets a focus ring from Pavo. To draw your own, turn that one off and ask
+  `canvas.focus_visible` (experimental). It is true after the Tab key and false after a click (a focus set with `cx.focus` is visible unless the last input was the pointer, so also at the start), by the rules of all other
+  widgets, and the function runs again when it changes, without a new `paint_key`:
+
+  ```rust
+  use pavo::drawing::{DisplayList, RectPrimitive};
+  use pavo::prelude::*;
+  use pavo::theme::Color;
+  use pavo::widgets::Canvas;
+
+  fn dial() -> Element<()> {
+      let canvas = Canvas::new(|canvas| {
+          let mut list = DisplayList::new();
+          if canvas.focus_visible {
+              let ring = RectPrimitive::new(canvas.rect, Color::new(0.0, 0.0, 0.0, 0.0));
+              list.push_rect(ring.rounded(12.0).bordered(2.0, canvas.theme.colors.focus_ring));
+          }
+          list
+      });
+      Element::canvas(canvas.focusable(true)).focus_ring(false).with_key("dial")
+  }
+  ```
 - A screen reader does not find what a canvas draws, only the name that `accessible_name` gives it. Say what matters in a
   label too, as the example
   [`meter`](crates/pavo-sdk/examples/meter.rs) does.

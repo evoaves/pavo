@@ -1,6 +1,13 @@
-# Pavo Engine `1.3.0` (phát hành 2026-12-31): giới hạn đã biết
+# Pavo Engine `1.4.0` (phát hành 2026-12-31): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-31. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.4.0 (2026-12-31)
+
+API chỉ thêm.
+
+- Thêm `WindowCommand::RequestAttention` (Experimental): xin chú ý ở thanh tác vụ hay Dock mà không lấy focus, tự hết khi cửa sổ có focus. Android, iOS, web và headless không làm gì. **Mức đã kiểm:** test tự động với cửa sổ giả; chưa thử trên desktop thật nào.
+- Sửa lỗi: trên Windows, thư mục gợi ý của `FileDialog::with_directory` viết với `/` có thể bị hệ thống bỏ qua. Nay engine đổi thành `\` trước khi mở hộp thoại. **Mức đã kiểm:** test tự động cho phép đổi; chưa mở hộp thoại thật.
 
 ## 1.3.0 (2026-12-31)
 

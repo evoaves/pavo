@@ -122,31 +122,33 @@ fn both_ways_to_close_the_header_example_ask_about_changes() {
     }
     let ways: [(&str, Close); 2] = [
         ("the button", |stage| {
-            click(stage, &["title-bar", "buttons", "close"]);
+            click(stage, &["window", "title-bar", "buttons", "close"]);
         }),
         ("the system", |stage| {
             stage.send(PlatformEvent::CloseRequested);
         }),
     ];
-    for (way, close) in ways {
+    // The system draws the buttons on macOS.
+    let first = usize::from(cfg!(target_os = "macos"));
+    for (way, close) in ways.into_iter().skip(first) {
         let mut stage = Stage::of(header_example::application());
         close(stage.open());
         assert!(stage.window.host.exited(), "{way}: nothing to lose");
 
         let mut stage = Stage::of(header_example::application());
-        click(stage.open(), &["content", "edit"]);
+        click(stage.open(), &["window", "content", "edit"]);
         assert!(stage.state().unsaved);
         close(&mut stage);
         assert!(!stage.window.host.exited(), "{way}: the changes are lost");
         let painted = dump_display_list(stage.painted.as_ref().expect("a frame"));
         assert!(painted.contains("Discard the changes?"), "{way}");
-        click(&mut stage, &["content", "keep"]);
+        click(&mut stage, &["question", "body", "answers", "keep"]);
         assert!(!stage.state().asking && !stage.window.host.exited());
 
         // It asks again, and the answer closes the window.
         close(&mut stage);
         assert!(stage.state().asking && !stage.window.host.exited(), "{way}");
-        click(&mut stage, &["content", "discard"]);
+        click(&mut stage, &["question", "body", "answers", "discard"]);
         assert!(stage.window.host.exited(), "{way}: not discarded");
     }
 }

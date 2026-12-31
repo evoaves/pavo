@@ -3,15 +3,16 @@
 
 use std::time::Duration;
 
-use pavo_ui::components::{Element, SurfaceRole};
+use pavo_ui::app::UiCx;
+use pavo_ui::components::{Element, KeyCapture, PressKeys, SurfaceRole};
 use pavo_ui::engine::accessibility::{AccessAction, AccessActionKind, AccessRole};
 use pavo_ui::engine::display_list::{DisplayList, Primitive, RectPrimitive};
 use pavo_ui::engine::geometry::{Color, Point, Rect, Size};
-use pavo_ui::engine::input::{ButtonState, CursorIcon, NamedKey, PointerButton};
+use pavo_ui::engine::input::{ButtonState, CursorIcon, Key, Modifiers, NamedKey, PointerButton};
 use pavo_ui::engine::platform::PlatformEvent;
 use pavo_ui::id::WidgetId;
 use pavo_ui::layouts::{Insets, Length};
-use pavo_ui::runtime::Ui;
+use pavo_ui::runtime::{EventFlow, Ui};
 use pavo_ui::testing::{Harness, dump_display_list};
 use pavo_ui::themes::Theme;
 
@@ -27,6 +28,8 @@ enum Msg {
 struct Demo {
     view: fn() -> El,
     said: Vec<Msg>,
+    /// Phím, chữ và IME chuyển tiếp cho app, kèm đích.
+    passed: Vec<(String, Option<WidgetId>)>,
 }
 
 impl Ui for Demo {
@@ -34,6 +37,19 @@ impl Ui for Demo {
 
     fn update(&mut self, msg: Msg) {
         self.said.push(msg);
+    }
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+        let what = match event {
+            PlatformEvent::Key {
+                key, state, repeat, ..
+            } => format!("{key:?} {state:?}{}", if *repeat { " again" } else { "" }),
+            PlatformEvent::TextInput(text) => format!("text {text:?}"),
+            PlatformEvent::ImePreedit { text, .. } => format!("preedit {text:?}"),
+            _ => return EventFlow::Continue,
+        };
+        self.passed.push((what, cx.event_target().cloned()));
+        EventFlow::Continue
     }
 
     fn view(&self) -> El {
@@ -44,8 +60,12 @@ impl Ui for Demo {
 }
 
 fn start(view: fn() -> El) -> Harness<Demo> {
-    let said = Vec::new();
-    Harness::builder(Demo { view, said }, Size::new(400.0, 300.0))
+    let demo = Demo {
+        view,
+        said: Vec::new(),
+        passed: Vec::new(),
+    };
+    Harness::builder(demo, Size::new(400.0, 300.0))
         .accessibility(true)
         .start()
 }
@@ -158,6 +178,145 @@ fn enter_and_space_press_the_focused_row() {
     assert_eq!(h.focused(), Some(row()));
     h.key(NamedKey::Enter).key(NamedKey::Space);
     assert_eq!(h.app().said, [Msg::Open, Msg::Open]);
+}
+
+/// Nhấn, chữ đi kèm, một lần lặp với chữ của nó, rồi nhả: như engine gửi khi giữ một phím.
+fn hold(h: &mut Harness<Demo>, key: &Key, text: Option<&str>) {
+    let steps = [
+        (ButtonState::Pressed, false),
+        (ButtonState::Pressed, true),
+        (ButtonState::Released, false),
+    ];
+    for (state, repeat) in steps {
+        let none = Modifiers::default();
+        h.send(PlatformEvent::key(key.clone(), state, repeat, none));
+        if let Some(text) = text.filter(|_| state == ButtonState::Pressed) {
+            h.type_text(text);
+        }
+    }
+}
+
+fn space() -> Key {
+    Key::Named(NamedKey::Space)
+}
+
+fn passed(h: &Harness<Demo>) -> Vec<&str> {
+    let passed = h.app().passed.iter();
+    passed.map(|(what, _)| what.as_str()).collect()
+}
+
+const HELD_SPACE: [&str; 5] = [
+    "Named(Space) Pressed",
+    "text \" \"",
+    "Named(Space) Pressed again",
+    "text \" \"",
+    "Named(Space) Released",
+];
+
+#[test]
+fn with_enter_only_a_held_space_goes_on_to_the_application() {
+    let mut h = start(|| file().press_keys(PressKeys::NONE.with_enter(true)));
+    h.key(NamedKey::Tab);
+    assert_eq!(h.focused(), Some(row()));
+    hold(&mut h, &space(), Some(" "));
+    assert_eq!(h.app().said, []);
+    assert_eq!(passed(&h), HELD_SPACE);
+    let targets = h.app().passed.iter().map(|(_, target)| target);
+    assert!(targets.into_iter().all(|target| *target == Some(row())));
+    h.app_mut().passed.clear();
+    hold(&mut h, &Key::Named(NamedKey::Enter), None);
+    assert_eq!(h.app().said, [Msg::Open], "lần lặp không bấm lại");
+    assert_eq!(passed(&h), [""; 0], "phím đã dùng không đi tiếp");
+}
+
+#[test]
+fn chosen_keys_let_letters_and_input_methods_through_too() {
+    let mut h = start(|| file().press_keys(PressKeys::ALL));
+    h.key(NamedKey::Tab);
+    hold(&mut h, &space(), Some(" "));
+    assert_eq!(h.app().said, [Msg::Open]);
+    assert_eq!(passed(&h), [""; 0], "dấu cách của lần bấm không thành chữ");
+    h.press("a").ime_preedit("xi", None);
+    let want = [
+        "Character(\"a\") Pressed",
+        "Character(\"a\") Released",
+        "preedit \"xi\"",
+    ];
+    assert_eq!(passed(&h), want);
+}
+
+#[test]
+fn an_enter_that_is_not_chosen_goes_on_like_the_enter_of_a_plain_element() {
+    // Như phần tử chỉ focus được: Enter là phím điều hướng, tới app chỉ khi phần tử giữ nó.
+    let views: [(fn() -> El, usize); 4] = [
+        (|| file().press_keys(PressKeys::NONE.with_space(true)), 0),
+        (
+            || {
+                Element::row(vec![Element::label("Plain")])
+                    .with_key("file")
+                    .focusable(true)
+            },
+            0,
+        ),
+        (
+            || {
+                file()
+                    .press_keys(PressKeys::NONE.with_space(true))
+                    .key_capture(KeyCapture::NONE.with_enter(true))
+            },
+            2,
+        ),
+        (
+            || {
+                Element::row(vec![Element::label("Plain")])
+                    .with_key("file")
+                    .focusable(true)
+                    .key_capture(KeyCapture::NONE.with_enter(true))
+            },
+            2,
+        ),
+    ];
+    for (i, (view, want)) in views.into_iter().enumerate() {
+        let mut h = start(view);
+        h.key(NamedKey::Tab).key(NamedKey::Enter);
+        assert_eq!(h.focused(), Some(row()), "{i}");
+        assert_eq!(h.app().said, [], "{i}");
+        assert_eq!(h.app().passed.len(), want, "{i}: {:?}", h.app().passed);
+    }
+}
+
+#[test]
+fn without_chosen_keys_the_row_keeps_every_key_as_before() {
+    let mut h = start(file);
+    h.key(NamedKey::Tab);
+    hold(&mut h, &space(), Some(" "));
+    h.press("a").type_text("pasted").ime_preedit("xi", None);
+    assert_eq!(h.app().said, [Msg::Open]);
+    assert_eq!(passed(&h), [""; 0]);
+}
+
+#[test]
+fn a_screen_reader_and_the_pointer_press_a_row_without_keys() {
+    let mut h = start(|| file().press_keys(PressKeys::NONE));
+    let name = "notes.txt, Changed today";
+    let (id, node) = h.accessible(AccessRole::Button, name).expect("hàng");
+    assert!(node.supports(AccessActionKind::Press));
+    h.accessibility_action(id, AccessAction::Press);
+    let at = words(&h);
+    h.click_at(at);
+    assert_eq!(h.app().said, [Msg::Open, Msg::Open]);
+    h.key(NamedKey::Enter).key(NamedKey::Space);
+    assert_eq!(h.app().said.len(), 2);
+}
+
+#[test]
+fn a_button_inside_keeps_its_own_keys() {
+    let mut h = start(|| file().press_keys(PressKeys::NONE));
+    h.key(NamedKey::Tab).key(NamedKey::Tab);
+    assert_eq!(h.focused(), Some(remove()));
+    hold(&mut h, &space(), Some(" "));
+    assert_eq!(h.app().said, [Msg::Remove]);
+    assert_eq!(passed(&h), [""; 0]);
 }
 
 #[test]

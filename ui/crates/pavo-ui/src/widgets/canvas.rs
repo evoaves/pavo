@@ -23,8 +23,9 @@
 //! | K7 | the canvas's `focused`, `hovered` or `pressed` changes | cache key |
 //! | K8 | the full path runs (oracle, test) | the cache is only an optimization: results must be equal |
 //!
-//! The key also has `window_focused`: the painter receives that field ([`CanvasPaint::window_focused`]) so changing
-//! it must also rerun the painter. The ADR's table K1–K8 does not list this row yet. The
+//! The key also has `window_focused` and `focus_visible`: the painter receives these fields
+//! ([`CanvasPaint::window_focused`], [`CanvasPaint::focus_visible`]) so changing one must also rerun the painter. The ADR's
+//! table K1–K8 does not list them yet. The
 //! key also records the text measurement source (host or nominal): [`paint`](crate::paint::paint) called directly on
 //! a `UiApp`'s runtime does not exchange paint commands with its real frames.
 //!
@@ -198,6 +199,7 @@ pub(crate) fn paint<Msg>(
         hovered: ctx.hovered,
         pressed: ctx.pressed,
         window_focused: env.window_focused,
+        focus_visible: env.shows_focus(ctx, false),
     };
     // Widget không có trong runtime (người gọi `paint` chưa `reconcile` cây này) thì không có đời để giữ bộ nhớ đệm,
     // và painter sẽ chạy mỗi lần vẽ: từ chối, không gọi painter.
@@ -218,6 +220,7 @@ pub(crate) fn paint<Msg>(
                 focused: key.focused,
                 hovered: key.hovered,
                 window_focused: key.window_focused,
+                focus_visible: key.focus_visible,
                 meter,
             };
             let list = Arc::new((canvas.painter.0)(&args));

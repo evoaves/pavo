@@ -2,6 +2,37 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.4.0 (2026-12-31)
+
+Nothing new in this version was tried in a real window or on a real desktop; the automatic tests cover it without a window.
+An application that compiles with 1.3.0 compiles with this version.
+
+- **A canvas knows when to show the focus**, experimental: `CanvasPaint::focus_visible` is true when Pavo would draw its own
+  focus ring, so after the Tab key and not after a click. See [the README](README.md#drawing-of-your-own).
+- **The keys that press a row**, experimental: `Element::press_keys`, with `pavo::widgets::PressKeys`. The keys that are not
+  chosen reach `Ui::on_platform_event`. Without it Enter and Space press the row, as before. See
+  [the guide](docs/GUIDE.md#rows-that-act-as-buttons).
+- **A hover layer of its own for rows**, experimental: `theme.colors.state_layers.row_hover`, for the rows of lists, tables and
+  menus and for rows and columns with `on_press`. `None`, the default, is the layer of a button, as before. See
+  [the guide](docs/GUIDE.md#rows-under-the-pointer).
+- **The size of a text**, experimental: `UiCx::measure_text`, and `UiCx::cell_size` for one character of a grid.
+  `CanvasPaint::cell_size` is the same for a painter. They work in `pavo::testing` too. See
+  [the guide](docs/GUIDE.md#the-size-of-a-text).
+- **Text shortened with "…"**, experimental: `Element::text_overflow` for labels, buttons and the labels of a tab bar, and
+  `TableCell::text_overflow`, with `pavo::widgets::TextOverflow`: `Ellipsis` keeps the start, `EllipsisStart` the end. A screen
+  reader reads the whole text. See [the guide](docs/GUIDE.md#text-that-is-too-long) and the example `tree`.
+- New names for types that the API already used, experimental: `pavo::theme::TextStyle`, `pavo::theme::FontStyle` and
+  `pavo::drawing::LineCap`.
+- **A title bar of your own with less code**, experimental: `Element::window_drag` makes a `row` or `column` move the window,
+  maximize it with a double click and open the menu of the system with the right button. `Element::window_buttons`, with
+  `pavo::widgets::WindowButtons`, adds the minimize, maximize and close buttons, with names for screen readers. The close button
+  goes through `on_close`. Both work while a `Modal` is open. On macOS the system keeps its own buttons, so the row is empty.
+  The example `header` uses them; see [the README](README.md#a-title-bar-of-your-own).
+- **Asking for attention**, experimental: `WindowCommand::RequestAttention` marks the button in the task bar, or bounces the icon in
+  the Dock, without taking the focus. It ends when the window gets the focus. See
+  [the README](README.md#asking-for-attention).
+- On Windows, a folder given to `FileDialog::with_directory` may be written with `/`. The system could ignore such a folder.
+
 ## 1.3.0 (2026-12-31)
 
 The new parts were tried with a mouse in a real window, on one Windows 11 machine: pressing a whole row and a whole column,

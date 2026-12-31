@@ -6,8 +6,8 @@ use super::dock::Docked;
 use super::rich::RichLayout;
 use super::split::Split;
 use super::{
-    Anchored, Item, LayoutInput, LayoutTree, Mode, cell_boxes, effective_padding, kind_layout,
-    line_height,
+    Anchored, Item, LayoutInput, LayoutTree, Mode, cell_boxes, effective_padding, elides,
+    kind_layout, line_height,
 };
 use crate::components::kinds::list::ListEntry;
 use crate::components::kinds::virtual_list::RowGrid;
@@ -133,6 +133,7 @@ pub(super) fn prepare<'a, Msg>(
                 text_style,
                 wrap: k.wrap && (k.rich.is_some() || element.style_props().wrap),
                 shrinkable: k.shrinkable,
+                elides: elides(element),
                 pad,
                 floor: sane(floor),
                 clips: k.clips || (props.clip_children && !k.contains),

@@ -297,10 +297,12 @@ where
     ///
     /// The system still asks to close such a window, for example with Alt+F4. The button does not go that way, and
     /// [`UiCx::exit`](super::UiCx::exit) closes the window without a request, so only the shared message asks about
-    /// unsaved work both times. The example `header` shows a complete title bar.
+    /// unsaved work both times. The close button of
+    /// [`Element::window_buttons`](crate::widgets::Element::window_buttons) does go that way: it needs no message, and
+    /// `on_close` sends its own. The example `header` shows a complete title bar.
     ///
     /// On macOS the system keeps its three buttons, over the top left corner of the view: leave room for them and draw none
-    /// of your own there. This was not checked on a Mac.
+    /// of your own there; `window_buttons` is empty. This was not checked on a Mac.
     pub fn frame(mut self, frame: WindowFrame) -> Self {
         self.window.frame = frame;
         self

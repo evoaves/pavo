@@ -8,6 +8,7 @@ use crate::id::Key;
 use crate::text_edit::TextEditState;
 
 pub(crate) mod canvas;
+pub(crate) mod ellipsis;
 pub(crate) mod rich_text;
 pub(crate) mod scroll;
 pub(crate) mod virtual_list;

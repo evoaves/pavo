@@ -2,9 +2,9 @@
 //! hàng vẽ ở `crate::widgets::list`.
 
 use crate::callback::Callback;
-use crate::components::Element;
 use crate::components::kinds::split::{DEFAULT_MIN, PaneFact, PaneSize};
 use crate::components::kinds::virtual_list::VirtualList;
+use crate::components::{Element, TextOverflow};
 use crate::engine::geometry::Point;
 use crate::id::Key;
 
@@ -135,12 +135,25 @@ impl<Msg> Table<Msg> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct TableCell {
     pub(crate) text: String,
+    pub(crate) overflow: TextOverflow,
 }
 
 impl TableCell {
     /// Experimental: A text cell.
     pub fn new(text: impl Into<String>) -> Self {
-        Self { text: text.into() }
+        Self {
+            text: text.into(),
+            overflow: TextOverflow::default(),
+        }
+    }
+
+    /// Experimental: Shortens a text that is wider than the column with "…", see
+    /// [`Element::text_overflow`](crate::components::Element::text_overflow). A shortened text starts at the left edge of the
+    /// column, also in a column with [`TableColumn::align_end`].
+    #[must_use]
+    pub fn text_overflow(mut self, overflow: TextOverflow) -> Self {
+        self.overflow = overflow;
+        self
     }
 
     /// Experimental: The cell's text.

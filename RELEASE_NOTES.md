@@ -1,5 +1,51 @@
 # Release notes
 
+## 1.4.0 (2026-12-31)
+
+`pavo-ui` and the SDK get what an application with its own title bar and its own terminal-like views needs: a title bar and window buttons with less code, text shortened with "…", the size of a text, a choice of the keys that press a row, and asking for attention. An application that compiles with 1.3.0 compiles with this version.
+
+**Tried by hand, on one Windows 11 machine only**, in an application for testing built from the code of this version:
+
+- pressing whole rows, and changing the strength of their layer under the pointer;
+- asking for attention after a few seconds;
+- opening the folder dialog at a suggested folder written with `/`;
+- the question of the application when closing with text that is not saved, in a window with the drawn title bar.
+
+In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.3.0" }
+```
+
+### Added
+
+Every new name is experimental.
+
+- **A canvas knows when to show the focus** (`pavo-ui` and the SDK): the new field `CanvasPaint::focus_visible` is true exactly when Pavo would draw its own focus ring around the canvas, so after the Tab key and not after a click. A focus that the application sets with `cx.focus` follows the same rule: it shows the ring unless the last input was the pointer, so also at the start, before the user has done anything. With `Element::focus_ring(false)` an application draws a ring of its own by the same rules. The painter runs again when the value changes, without a new `paint_key`.
+- **The keys that press a row or a column** (`pavo-ui` and the SDK): `Element::press_keys` takes a `PressKeys`, for example `PressKeys::NONE.with_enter(true)` for Enter only. Every other key, with its text, then goes on to the application as if the row did nothing with keys: a button in the frame of a terminal leaves the space to the terminal. Without the call nothing changes: Enter and Space press, and the row keeps the other characters. Screen readers can always press the row.
+- **A hover layer of its own for rows** (`pavo-ui` and the SDK): `theme.colors.state_layers.row_hover` is the opacity of the layer on a row under the pointer: in lists, tables and menus, and a `row` or `column` with `on_press`. Buttons keep `hover`. It is `None` in the built-in themes, and then rows use `hover`, as before.
+- **The size of a text in `pavo-ui` and the SDK**: `UiCx::measure_text` returns the width and height of a text in a `TextStyle`, and `UiCx::cell_size` those of one character, for a grid of characters such as a terminal. `CanvasPaint::cell_size` is the same for the painter of a canvas, which could already measure with `text_size`. The numbers are those of the layout, also in a test with `Harness`.
+- **Text shortened with "…" in `pavo-ui` and the SDK**: `Element::text_overflow` with `TextOverflow::Ellipsis` keeps the start of a text that is too wide, and `TextOverflow::EllipsisStart` keeps the end, for paths. It works on labels, buttons and the labels of a tab bar, and `TableCell::text_overflow` does it for a table cell. The cut never splits a character such as `ế` or an emoji of several parts, and a screen reader still reads the whole text. Without the call nothing changes. The SDK example `tree` uses it.
+- **More names in the SDK**: `pavo::theme::TextStyle`, `pavo::theme::FontStyle`, `pavo::drawing::LineCap` and `pavo::widgets::TextOverflow`.
+- **Title bars that the application draws, in `pavo-ui` and the SDK**: `Element::window_drag` makes a `row` or `column` move the window once the pointer has gone 4 dp, maximize or restore it with a double click, and open the menu of the system with the right button. Buttons and fields inside keep their clicks. `Element::window_buttons` takes a `WindowButtons` and adds the minimize, maximize and close buttons, with names for screen readers; the second one follows the state of the window. The close button asks the application like the system does, so `Application::on_close` covers it. Both work while a `Modal` is open.
+- **Asking for attention**: `WindowCommand::RequestAttention` marks the button in the task bar, or bounces the icon in the Dock, without taking the focus. It ends when the window gets the focus. It does nothing on Android, iOS and the web.
+
+### Fixed
+
+- **A suggested folder written with `/` on Windows** (`FileDialog::with_directory`, feature `file-dialog`): the system could ignore it. The engine now writes it with `\`.
+
+### Known limits
+
+- **Not tried by hand:** dragging the window by the drawn title bar, its double click and menu, a button inside the bar, the bar while a dialog is open, and everything on Linux and macOS. The automatic tests cover these without a window.
+- **On macOS** the system keeps its own three buttons, over the top left corner of the view, and `window_buttons` is empty. The application leaves room for them.
+- The Snap Layouts panel of Windows 11 does not appear over the maximize button of `window_buttons`.
+- The limits of 1.3.0 and earlier below still apply.
+
 ## 1.3.0 (2026-12-31)
 
 `pavo-ui` and the SDK get rows and columns that act as one button, buttons with only an icon, and dragging an element. The tray icon on Linux no longer needs `zbus`. An application that compiles with 1.2.0 compiles with this version.
@@ -11,7 +57,7 @@
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 

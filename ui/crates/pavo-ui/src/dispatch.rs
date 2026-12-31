@@ -24,6 +24,8 @@
 //! `row` và `column` có `Element::on_press` mang `Behavior::Button` ([`behavior_of`]), nên chuột, Enter, Space và trình đọc đi
 //! đúng đường của nút. Con bên trong thắng vì hit-test leo từ con trên cùng tới đích **gần nhất** ([`InputIndex::hit`]): nút
 //! con là đích, nhãn thì không, kể cả nhãn có `cursor_icon` (nó chỉ đổi hình con trỏ). Hover và nhấn cũng chỉ ở đích đó.
+//! Khi app chọn phím bấm (`Element::press_keys`), mọi phím không được chọn, chữ và IME đi như ở widget "app đóng vai"
+//! ([`forwards_unhandled`]), không bị nuốt; trình đọc màn hình không xét các phím đó.
 //!
 //! # Thứ tự xử lý phím
 //!
@@ -342,6 +344,13 @@
 //! [`tooltip`] đọc mọi sự kiện nhưng không nhận, nuốt hay đổi sự kiện nào; chú thích đang hiện không có trong chỉ mục nên không
 //! trúng hit-test và không focus được. Đích, pha và lý do ẩn ở `//!` của module đó.
 //!
+//! # Thanh tiêu đề của app (`Element::window_drag`, `Element::window_buttons`)
+//!
+//! Lần nhấn trên vùng kéo mà không phần tử nào bên trong nhận là của [`window`]: nó dời, phóng to hay mở menu của cửa sổ, không đổi
+//! focus, không có chủ capture. Vùng kéo và các nút của cửa sổ là ngoại lệ **duy nhất** của "Phạm vi modal": một hộp thoại (không
+//! phải `Popup`) chỉ che chúng bằng nội dung, không bằng scrim ([`InputIndex::top_at`], [`InputIndex::reachable`]). Nút đóng không có
+//! thông điệp: `UiApp` xử lý nó như `PlatformEvent::CloseRequested`.
+//!
 //! # Kéo phần tử của app (`Element::on_drag`, `Element::drop_target`)
 //!
 //! Lần nhấn trên phần tử kéo được thành lần kéo khi con trỏ rời điểm nhấn quá ngưỡng; từ đó lần nhả không phải cú bấm. Trạng thái,
@@ -401,7 +410,7 @@ use crate::components::kinds::radio::{RadioKey, RadioSpec};
 use crate::components::kinds::slider::Slider;
 use crate::components::kinds::split::{SplitAxis, SplitSpec};
 use crate::components::kinds::virtual_list::VirtualList;
-use crate::components::{Element, ElementKind, KeyCapture, StyleProps};
+use crate::components::{Element, ElementKind, KeyCapture, PressKeys, StyleProps};
 use crate::engine::Error;
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::input::{
@@ -443,6 +452,7 @@ mod sent;
 mod slider;
 pub(crate) mod split;
 pub(crate) mod tooltip;
+pub(crate) mod window;
 
 /// Khoảng chờ nhận diện nhấp đúp (đếm bằng hẹn giờ của UI).
 pub(crate) const DOUBLE_CLICK: Duration = Duration::from_millis(500);
@@ -460,13 +470,19 @@ const DEFAULT_FOCUS_ESCAPE: &str = "Ctrl+Shift+F6";
 pub(crate) enum Behavior<Msg> {
     /// Không có hành vi riêng (vùng chứa, nhãn).
     Inert,
-    /// Nút: nhấp hoặc Enter/Space phát `on_press`.
-    Button { on_press: Option<Msg> },
+    /// Nút: nhấp hoặc Enter/Space phát `on_press`. `keys` (`Element::press_keys`) thay Enter/Space, và phím không có trong đó
+    /// được chuyển tiếp thay vì bị nuốt.
+    Button {
+        on_press: Option<Msg>,
+        keys: Option<PressKeys>,
+    },
     /// Lớp phủ (`Modal`, `Popup`: cùng một hành vi, chỉ khác chỗ đặt và vẽ): nhấp lên scrim (chính nút `modal`) phát `on_dismiss`; Esc cũng vậy.
     Modal {
         on_dismiss: Option<Msg>,
         /// Khóa của widget nhận focus khi modal mở.
         initial_focus: Option<WidgetKey>,
+        /// Là `Popup`: nó che cả các phần của cửa sổ ([`window`]).
+        popup: bool,
     },
     /// Canvas: sự kiện đi tới bộ nhận của nó (mục "Canvas" ở `//!`).
     Canvas(Canvas<Msg>),
@@ -521,26 +537,39 @@ fn behavior_of<Msg: Clone>(element: &Element<Msg>) -> Behavior<Msg> {
         ElementKind::Row | ElementKind::Column if element.press_message().is_some() => {
             Behavior::Button {
                 on_press: element.press_message().cloned(),
+                keys: element.chosen_press_keys(),
             }
         }
         ElementKind::Button { on_press, .. } => Behavior::Button {
             on_press: on_press.clone(),
+            keys: None,
         },
         ElementKind::IconButton(button) => Behavior::Button {
             on_press: Some(button.on_press.clone()),
+            keys: None,
+        },
+        // Không có thông điệp: `window::activate` làm việc của nó.
+        ElementKind::WindowButton(_) => Behavior::Button {
+            on_press: None,
+            keys: None,
         },
         ElementKind::Modal {
-            on_dismiss,
-            initial_focus,
-            ..
-        }
-        | ElementKind::Popup {
             on_dismiss,
             initial_focus,
             ..
         } => Behavior::Modal {
             on_dismiss: on_dismiss.clone(),
             initial_focus: initial_focus.clone(),
+            popup: false,
+        },
+        ElementKind::Popup {
+            on_dismiss,
+            initial_focus,
+            ..
+        } => Behavior::Modal {
+            on_dismiss: on_dismiss.clone(),
+            initial_focus: initial_focus.clone(),
+            popup: true,
         },
         ElementKind::ScrollView => Behavior::Scroll(SplitAxis::Column),
         ElementKind::ScrollRow => Behavior::Scroll(SplitAxis::Row),
@@ -639,6 +668,8 @@ pub(crate) struct InputNode<Msg> {
     drop_target: bool,
     /// Chữ của chú thích ([`tooltip`]).
     tooltip: Option<Arc<str>>,
+    /// Phần của cửa sổ ([`window`]).
+    window: Option<window::WindowPart>,
 }
 
 /// **Định nghĩa duy nhất của vùng hit-test** của một widget: `rect` giao `clip` của chỉ
@@ -718,6 +749,8 @@ pub(crate) struct InputIndex<Msg> {
     end_reports: Vec<(usize, Callback<bool, Msg>)>,
     /// Có nút nào mang chú thích không: không thì [`tooltip::sync`] không tìm gì.
     has_tooltips: bool,
+    /// Có vùng kéo hay nút nào của cửa sổ không: không thì [`window`] không làm gì.
+    has_window_parts: bool,
 }
 
 impl<Msg> Default for InputIndex<Msg> {
@@ -731,6 +764,7 @@ impl<Msg> Default for InputIndex<Msg> {
             ordinals: Vec::new(),
             end_reports: Vec::new(),
             has_tooltips: false,
+            has_window_parts: false,
         }
     }
 }
@@ -966,6 +1000,7 @@ fn scan<Msg: Clone>(
             on_drag,
             drop_target: element.is_drop_target(),
             tooltip: element.tooltip_text().cloned(),
+            window: window::WindowPart::of(element),
         });
     }
     let len = nodes.len();
@@ -1035,6 +1070,7 @@ impl<Msg> InputIndex<Msg> {
     /// [`focus_scope_root`]; test truyền phạm vi tuỳ ý.
     fn with_scope(nodes: Vec<InputNode<Msg>>, scope: Option<Range<usize>>) -> Self {
         let has_tooltips = nodes.iter().any(|node| node.tooltip.is_some());
+        let has_window_parts = Self::any_window_part(&nodes);
         let focus = focus_order(&nodes, scope.as_ref());
         let rows = focus_rows(&nodes, scope.as_ref());
         let by_id = nodes
@@ -1051,6 +1087,7 @@ impl<Msg> InputIndex<Msg> {
             ordinals: Vec::new(),
             end_reports: Vec::new(),
             has_tooltips,
+            has_window_parts,
         }
     }
 
@@ -1143,8 +1180,18 @@ impl<Msg> InputIndex<Msg> {
     }
 
     /// Chỉ số của nút trên cùng chứa `p` (theo thứ tự vẽ ngược, trong phạm vi), kể cả nút không phải đích con
-    /// trỏ. Cuộn (con lăn, thanh cuộn) leo lên từ đây để tìm `ScrollView`.
+    /// trỏ. Cuộn (con lăn, thanh cuộn) leo lên từ đây để tìm `ScrollView`. Phần của cửa sổ nằm dưới scrim của hộp thoại
+    /// ([`InputIndex::behind_dialog`]) thay scrim ở đó: nút của cửa sổ là nút trên cùng, còn ở vùng kéo thì không có gì.
     fn top_at(&self, p: Point) -> Option<usize> {
+        let top = self.top_in_scope(p);
+        match self.behind_dialog(top, p) {
+            Some(at) => Some(at).filter(|&at| self.is_free_button(at)),
+            None => top,
+        }
+    }
+
+    /// Nút trên cùng chứa `p` trong phạm vi.
+    fn top_in_scope(&self, p: Point) -> Option<usize> {
         #[cfg(test)]
         TOP_SCANS.with(|n| n.set(n.get() + 1));
         self.range().rev().find(|&i| self.nodes[i].contains(p))
@@ -1192,10 +1239,10 @@ impl<Msg> InputIndex<Msg> {
 
     /// Mọi widget nhận click hoặc focus (không vô hiệu, không có vùng rỗng: phần thấy được trong cửa sổ không rỗng)
     /// trong phạm vi modal (cả cây nếu không có modal), theo thứ tự cây. Nhãn chỉ có `cursor_icon` không tính. Widget
-    /// nằm dưới một modal hay hoàn toàn ngoài cửa sổ không tính: người dùng không với tới được.
+    /// nằm dưới một modal hay hoàn toàn ngoài cửa sổ không tính: người dùng không với tới được ([`InputIndex::reachable`]).
     pub fn interactive_ids(&self) -> Vec<WidgetId> {
-        self.nodes[self.range()]
-            .iter()
+        self.reachable()
+            .map(|at| &self.nodes[at])
             .filter(|n| n.interactive && !n.disabled && !n.empty)
             .map(|n| n.id.clone())
             .collect()
@@ -1237,15 +1284,18 @@ impl<Msg> InputIndex<Msg> {
                 format!("{by_id:?}"),
                 format!("{:?}", self.focus),
                 format!("{:?} {}", self.scope, self.has_tooltips),
+                format!("{}", self.has_window_parts),
                 format!("{:?} {:?}", self.list_rows, self.ordinals),
                 format!("{:?}", self.end_reports),
             ])
             .collect()
     }
 
-    /// Widget `id` nằm trong phạm vi focus và hit-test hiện tại (cả cây nếu không có modal).
+    /// Widget `id` nằm trong phạm vi focus và hit-test hiện tại (cả cây nếu không có modal), hay là nút của cửa sổ dưới một hộp thoại.
     fn in_scope(&self, id: &WidgetId) -> bool {
-        self.by_id.get(id).is_some_and(|i| self.range().contains(i))
+        self.by_id
+            .get(id)
+            .is_some_and(|&i| self.range().contains(&i) || self.is_free_button(i))
     }
 }
 
@@ -1358,6 +1408,8 @@ pub(crate) struct InputState {
     slider: Option<slider::SliderDrag>,
     /// Lần kéo chọn chữ đang giữ ([`rich_text`]).
     rich_drag: Option<rich_text::RichDrag>,
+    /// Lần nhấn đang giữ trên vùng kéo cửa sổ, và nút đóng vừa được bấm ([`window`]).
+    window: window::Bar,
     /// Mục mà mỗi `radio_group` đã phát từ lần `view` gần nhất ([`sent`]).
     radio_sent: sent::Sent<usize>,
     /// Giá trị mà mỗi `slider` đã phát từ lần `view` gần nhất ([`sent`]).
@@ -1484,6 +1536,7 @@ impl Default for InputState {
             drag_end: None,
             slider: None,
             rich_drag: None,
+            window: window::Bar::default(),
             radio_sent: sent::Sent::default(),
             slider_sent: sent::Sent::default(),
             dock_focus: None,
@@ -2082,6 +2135,7 @@ pub(crate) fn pointer_moved<Msg: Clone>(
     dock::drag_to(env, position);
     rich_text::drag_to(env, position);
     drag::advance(env.input, position);
+    window::moved(env, position);
     sync_and_redraw(env);
     Routed::messages(messages).with_canvas(CanvasInput::Pointer {
         event: event.clone(),
@@ -2093,12 +2147,13 @@ pub(crate) fn pointer_moved<Msg: Clone>(
 pub(crate) fn pointer_left<Msg: Clone>(env: &mut Env<'_, Msg>) -> Routed<Msg> {
     env.input.pointer = None;
     env.input.outside = true;
+    window::cancel_menu(env.input);
     sync_and_redraw(env);
     Routed::consumed()
 }
 
 /// `PointerButton` (`event`): nút chính được xử lý ở đây, nút giữa trên thanh tab ở [`middle_button`]; nút phụ mà
-/// thanh tab không nhận được đưa (nút phải) qua menu ngữ cảnh ([`context_menu::pointer`]), rồi tới canvas có bộ nhận (chủ
+/// thanh tab không nhận được đưa (nút phải) qua menu ngữ cảnh ([`context_menu::pointer`]) và menu của cửa sổ ([`window::secondary`]), rồi tới canvas có bộ nhận (chủ
 /// capture hoặc dưới con trỏ), không có thì chuyển tiếp cho app. Lần
 /// nhấn nút phụ không phải nút giữa là "nhấn nút khác": huỷ lần nhấn đang giữ trên thanh tab.
 pub(crate) fn pointer_button<Msg: Clone>(
@@ -2110,6 +2165,7 @@ pub(crate) fn pointer_button<Msg: Clone>(
 ) -> Routed<Msg> {
     if button != PointerButton::Primary && state == ButtonState::Pressed {
         drag::abandon(env.input);
+        window::forget(env);
     }
     if button == PointerButton::Middle {
         let routed = middle_button(env, state, position);
@@ -2127,6 +2183,7 @@ pub(crate) fn pointer_button<Msg: Clone>(
         }
         if button == PointerButton::Secondary
             && let Some(routed) = context_menu::pointer(env, state, position)
+                .or_else(|| window::secondary(env, state, position))
         {
             return routed;
         }
@@ -2324,6 +2381,7 @@ fn press<Msg: Clone>(
     drag::forget(env.input);
     env.input.slider = None;
     env.input.rich_drag = None;
+    window::forget(env);
     let mut messages = Vec::new();
     // Lần nhả trước bị mất (nhả ngoài cửa sổ): bỏ capture cũ trước khi bắt đầu cái mới.
     let stale = env.runtime.capture_mut().press_while_captured();
@@ -2370,7 +2428,10 @@ fn press<Msg: Clone>(
         return press_scrollbar(env, owner, position, changed);
     }
     drag::press(env, position);
+    // Vùng kéo cửa sổ: lần nhấn không đổi focus và không có chủ capture.
+    let on_window = window::press(env, position);
     match hit {
+        _ if on_window => {}
         None => {
             click_step(env, ClickStep::Cut);
         }
@@ -2465,6 +2526,7 @@ fn cancel_hold<Msg>(env: &mut Env<'_, Msg>, owner: Option<&WidgetId>) {
     env.input.slider = None;
     env.input.rich_drag = None;
     drag::forget(env.input);
+    window::forget(env);
     split::cancel(env.runtime, env.input);
     if let Some(owner) = owner {
         set_pressed(env.runtime, owner, false);
@@ -2482,6 +2544,7 @@ fn release<Msg: Clone>(
     let index = env.index;
     env.input.scroll_drag = None;
     env.input.text_drag = None;
+    window::release(env, position);
     let mut messages = split::release(env, position);
     messages.extend(slider::release(env, position));
     rich_text::release(env, position);
@@ -2523,6 +2586,9 @@ fn release<Msg: Clone>(
             None
         }
     };
+    if let Some(node) = clicked {
+        window::activate(env, node);
+    }
     let activated = match clicked {
         None => Vec::new(),
         Some(node) => match &node.behavior {
@@ -2787,7 +2853,7 @@ fn activation_messages<Msg: Clone>(node: &InputNode<Msg>) -> Vec<Msg> {
         return Vec::new();
     }
     match &node.behavior {
-        Behavior::Button { on_press } => on_press.iter().cloned().collect(),
+        Behavior::Button { on_press, .. } => on_press.iter().cloned().collect(),
         Behavior::Modal { on_dismiss, .. } => on_dismiss.iter().cloned().collect(),
         Behavior::Checkbox { on_toggle } => vec![on_toggle.clone()],
         // Nhấp vào thanh tab phụ thuộc vị trí (`tab_click`); phím đi qua `key_action`. `ScrollView` và canvas không
@@ -2818,6 +2884,7 @@ fn activation_messages<Msg: Clone>(node: &InputNode<Msg>) -> Vec<Msg> {
 pub(crate) fn window_focus_lost<Msg>(env: &mut Env<'_, Msg>) {
     let owner = env.runtime.capture_mut().window_focus_lost();
     cancel_hold(env, owner.as_ref());
+    window::cancel_menu(env.input);
     env.input.presses.cancel(TabButton::Middle);
     // Lần nhả của các phím đang giữ có thể không bao giờ tới; yêu cầu focus đang chờ cũng bị huỷ.
     env.input.keyboard.window_focus_lost();
@@ -3548,10 +3615,12 @@ fn is_plain(modifiers: Modifiers) -> bool {
 /// Widget này có cách xử lý riêng cho phím đó không (để nuốt, không chuyển tiếp cho app).
 fn handles_key<Msg: Clone>(node: &InputNode<Msg>, key: &Key, modifiers: Modifiers) -> bool {
     match &node.behavior {
-        Behavior::Button { .. } => {
+        Behavior::Button { keys, .. } => {
+            let keys = keys.unwrap_or(PressKeys::ALL);
             is_plain(modifiers)
                 && match key {
-                    Key::Named(NamedKey::Enter | NamedKey::Space) => true,
+                    Key::Named(NamedKey::Enter) => keys.enter,
+                    Key::Named(NamedKey::Space) => keys.space,
                     Key::Named(NamedKey::ArrowDown) => node.down_activates,
                     _ => false,
                 }
@@ -3606,9 +3675,10 @@ fn forwards_unhandled<Msg>(node: &InputNode<Msg>) -> bool {
         | Behavior::Canvas(_)
         | Behavior::TextInput { .. }
         | Behavior::TextArea { .. } => true,
+        // App chọn phím bấm (`Element::press_keys`): phím khác đi như ở phần tử không có hành vi riêng.
+        Behavior::Button { keys, .. } => keys.is_some(),
         // Nút `modal` không focus được nên không bao giờ là đích của phím; chọn `false` cho đủ nhánh.
-        Behavior::Button { .. }
-        | Behavior::Checkbox { .. }
+        Behavior::Checkbox { .. }
         | Behavior::Slider(_)
         | Behavior::RichText
         | Behavior::RadioGroup(_)
@@ -4758,6 +4828,7 @@ mod tests {
             on_drag: None,
             drop_target: false,
             tooltip: None,
+            window: None,
         }
     }
 
@@ -4833,6 +4904,7 @@ mod tests {
             ordinals: Vec::new(),
             end_reports: Vec::new(),
             has_tooltips: false,
+            has_window_parts: false,
         };
         assert_eq!(index.hit(Point::new(3.5, 3.5)).map(|n| &n.id), Some(&id(2)));
         assert!(
@@ -5065,6 +5137,7 @@ mod tests {
         nodes[2].behavior = Behavior::Modal {
             on_dismiss: None,
             initial_focus: None,
+            popup: false,
         };
         let runtime = UiRuntime::new();
         let input = InputState::default();

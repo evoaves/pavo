@@ -673,6 +673,8 @@ pub struct UiRuntime {
     /// Mọi trạng thái gắn theo đời canvas (bộ nhớ đệm lệnh vẽ, cỡ, vùng IME, focus/hover/capture đã báo, chuỗi nhấp);
     /// mỗi bản clone có bảng riêng.
     canvas: crate::widget_state::canvas::CanvasLife,
+    /// Chữ đã cắt bằng "…" ở lần vẽ gần nhất.
+    cuts: crate::widget_state::ellipsis::Cuts,
     /// Yêu cầu cuộn vào tầm nhìn đang chờ lần chốt khung kế tiếp (do focus hay do app); chỉ bộ phân xử
     /// [`ScrollIntent::arbitrate`] đổi nó (`scroll_intent`).
     scroll_pending: PendingScroll,
@@ -1460,6 +1462,11 @@ impl UiRuntime {
     /// Thế hệ của đời hiện tại của widget `id`: cấp mới mỗi khi `reconcile` thấy nó xuất hiện hoặc đặt lại nó.
     pub(crate) fn generation(&self, id: &WidgetId) -> Option<u64> {
         self.node(id).map(|n| n.generation)
+    }
+
+    /// Chữ đã cắt bằng "…" (`paint` ghi bộ nhớ đệm qua `&UiRuntime`).
+    pub(crate) fn cuts(&self) -> &crate::widget_state::ellipsis::Cuts {
+        &self.cuts
     }
 
     /// Trạng thái theo đời canvas (`paint` ghi bộ nhớ đệm qua `&UiRuntime`).

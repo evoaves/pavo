@@ -32,6 +32,16 @@ pub struct CanvasPaint<'a> {
     pub hovered: bool,
     /// The window has focus.
     pub window_focused: bool,
+    /// Experimental: The canvas should show that it has the focus: true exactly when pavo-ui itself would draw a focus ring
+    /// around it. That is while the canvas has the focus, the window too, and the focus came from the keyboard (or
+    /// [`ControlTokens::focus_ring_always`](crate::themes::ControlTokens::focus_ring_always) is set); never while the canvas
+    /// is disabled or the theme has a ring width of 0. The rules are at
+    /// [`Element::focusable`](crate::components::Element::focusable).
+    ///
+    /// [`Element::focus_ring(false)`](crate::components::Element::focus_ring) does not change it: turn the ring of pavo-ui off
+    /// that way, and draw your own while this is true. The painter runs again when it changes, without a new
+    /// [`Canvas::paint_key`].
+    pub focus_visible: bool,
     /// Bản đo chữ của [`CanvasPaint::text_size`].
     pub(crate) meter: TextMeter<'a>,
 }
@@ -73,6 +83,21 @@ impl CanvasPaint<'_> {
         let size = (self.meter.measure)(text, style);
         Size::new(sane(size.width), sane(size.height))
     }
+
+    /// Experimental: Width and height (dp) of one character cell in `style`, for a painter that draws a grid of characters.
+    /// The same numbers as [`UiCx::cell_size`](crate::app::UiCx::cell_size), which says when they hold; the rules of
+    /// [`text_size`](Self::text_size) apply.
+    pub fn cell_size(&self, style: &TextStyle) -> Size {
+        let (text, style) = one_cell(style);
+        self.text_size(text, &style)
+    }
+}
+
+/// Chữ và kiểu chữ mà số đo là cỡ một ô ký tự (`CanvasPaint::cell_size`, `UiCx::cell_size`).
+pub(crate) fn one_cell(style: &TextStyle) -> (&'static str, TextStyle) {
+    let mut style = *style;
+    style.max_width = None;
+    ("0", style)
 }
 
 /// Bản đo chữ mà một lượt vẽ cho painter của canvas mượn (chưa làm sạch số đo). Là `Fn` chứ không phải `&mut dyn

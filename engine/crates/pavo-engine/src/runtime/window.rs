@@ -62,8 +62,8 @@ pub enum SystemTheme {
 /// **Experimental.**
 ///
 /// It only holds actions that happen once; lasting properties of the window are not here. While the window is
-/// minimized, every command except [`Minimize`](WindowCommand::Minimize) and [`Raise`](WindowCommand::Raise) is
-/// ignored. A command that the platform does not support does nothing.
+/// minimized, every command except [`Minimize`](WindowCommand::Minimize), [`Raise`](WindowCommand::Raise) and
+/// [`RequestAttention`](WindowCommand::RequestAttention) is ignored. A command that the platform does not support does nothing.
 ///
 /// `#[non_exhaustive]`: outside the crate, a `match` needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -99,10 +99,24 @@ pub enum WindowCommand {
     /// The system may refuse to put the window in front (Windows, X11 window managers). Where a minimized window needs time
     /// to open (macOS), the engine asks for the focus once it is open, if that takes no more than
     /// a few seconds. Wayland, Android and iOS do
-    /// nothing; on the web the canvas gets the focus. The engine does not report a refusal and does not ask for attention
-    /// instead (no flashing task bar button). On Windows, bringing a window to the front simulates a press of Alt, unless
+    /// nothing; on the web the canvas gets the focus. The engine does not report a refusal; to ask for attention without
+    /// taking the focus, send [`RequestAttention`](WindowCommand::RequestAttention). On Windows, bringing a window to the front simulates a press of Alt, unless
     /// it is already in front.
     Raise,
+    /// Asks the user to look at the window, without taking the focus: for something that ended or arrived while another
+    /// application is in use.
+    ///
+    /// Ignored while the window has the focus. The engine ends the request by itself when the window gets the focus, so
+    /// there is no command to end it. It also works while the window is minimized.
+    ///
+    /// - Windows: the button in the task bar flashes, then stays highlighted.
+    /// - Linux: with X11 the window is marked urgent, with Wayland the compositor is asked to activate it (`xdg_activation_v1`);
+    ///   how that looks, or whether it shows at all, is up to the desktop.
+    /// - macOS: the icon in the Dock bounces once.
+    /// - Web, Android and iOS: nothing happens.
+    ///
+    /// Checked with a fake window only, not on a real desktop.
+    RequestAttention,
     /// Opens the system menu of the window (Windows, Wayland; elsewhere nothing happens). Build it with
     /// [`WindowCommand::show_menu`]. Ignored if the coordinates are not finite.
     ///

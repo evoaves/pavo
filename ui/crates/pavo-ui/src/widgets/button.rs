@@ -22,9 +22,15 @@ use crate::components::{BorderRole, Elevation, SurfaceRole, Tone};
 use crate::engine::display_list::{RectPrimitive, TextPrimitive};
 use crate::engine::geometry::{Color, Point};
 use crate::painter::{NodeCtx, Painter, corner_radius, has_area, non_negative, scale_alpha};
+use crate::widgets::label::ellipsis::Ellipsis;
 
 /// Vẽ nút với chữ `label`.
-pub(crate) fn paint(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, label: &str) {
+pub(crate) fn paint(
+    painter: &mut Painter<'_>,
+    ctx: &NodeCtx<'_>,
+    label: &str,
+    ellipsis: Ellipsis<'_>,
+) {
     let theme = painter.theme;
     let colors = &theme.colors;
     let disabled = ctx.style.disabled;
@@ -101,6 +107,10 @@ pub(crate) fn paint(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, label: &str) {
         painter.snap(content.origin.y + dy),
     );
     let style = ctx.style.text_style(&theme.typography);
+    let label = ellipsis.node_text(ctx, label, &style, painter.scale);
+    if label.is_empty() {
+        return;
+    }
     painter.text(TextPrimitive::new(
         origin,
         label,

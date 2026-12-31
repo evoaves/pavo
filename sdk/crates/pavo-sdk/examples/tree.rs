@@ -9,7 +9,9 @@ use pavo::app::EngineError;
 use pavo::drawing::{FillRule, PathBuilder, Point};
 use pavo::prelude::*;
 use pavo::theme::SurfaceRole;
-use pavo::widgets::{Anchor, DragEvent, DropTarget, Icon, IconButton, Menu, MenuItem, PathIcon};
+use pavo::widgets::{
+    Anchor, DragEvent, DropTarget, Icon, IconButton, Menu, MenuItem, PathIcon, TextOverflow,
+};
 
 /// What the user did.
 #[derive(Clone, Debug)]
@@ -255,7 +257,9 @@ impl Tree {
 
     /// Two lines of text, and a button that does not select the row.
     fn file_row(&self, at: usize, file: &File) -> Element<Msg> {
-        let words = column([label(file.name), label(file.note).caption()]);
+        // In a narrow window a line ends with "…" and leaves the button alone.
+        let line = |text| label(text).text_overflow(TextOverflow::Ellipsis);
+        let words = column([line(file.name), line(file.note).caption()]);
         let name = format!("Remove {}", file.name);
         let remove = match &self.bin {
             Some(bin) => IconButton::with_path(bin.clone(), name, Msg::Remove(at)),

@@ -154,6 +154,14 @@ impl<W: FrameWindow> FrameWindow for MenuWindow<'_, W> {
         self.window.focus();
     }
 
+    fn has_focus(&self) -> bool {
+        self.window.has_focus()
+    }
+
+    fn set_attention(&self, on: bool) {
+        self.window.set_attention(on);
+    }
+
     fn set_maximized(&self, maximized: bool) {
         self.window.set_maximized(maximized);
     }

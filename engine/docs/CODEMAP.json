@@ -15972,36 +15972,48 @@
             {
               "class": "production",
               "line": 157,
-              "name": "set_maximized",
+              "name": "has_focus",
               "vis": ""
             },
             {
               "class": "production",
               "line": 161,
-              "name": "is_maximized",
+              "name": "set_attention",
               "vis": ""
             },
             {
               "class": "production",
               "line": 165,
-              "name": "is_minimized",
+              "name": "set_maximized",
               "vis": ""
             },
             {
               "class": "production",
               "line": 169,
-              "name": "inner_size",
+              "name": "is_maximized",
               "vis": ""
             },
             {
               "class": "production",
               "line": 173,
-              "name": "show_menu",
+              "name": "is_minimized",
               "vis": ""
             },
             {
               "class": "production",
               "line": 177,
+              "name": "inner_size",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 181,
+              "name": "show_menu",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 185,
               "name": "leave_modal",
               "vis": ""
             }
@@ -16418,71 +16430,83 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 45,
+          "line": 51,
           "methods": [
             {
               "class": "production",
-              "line": 46,
+              "line": 52,
               "name": "drag",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 50,
+              "line": 56,
               "name": "drag_resize",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 55,
+              "line": 61,
               "name": "minimize",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 59,
+              "line": 65,
               "name": "unminimize",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 63,
+              "line": 69,
               "name": "focus",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 67,
+              "line": 73,
+              "name": "has_focus",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 77,
+              "name": "set_attention",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 82,
               "name": "set_maximized",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 71,
+              "line": 86,
               "name": "is_maximized",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 75,
+              "line": 90,
               "name": "is_minimized",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 80,
+              "line": 95,
               "name": "inner_size",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 89,
+              "line": 104,
               "name": "show_menu",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 96,
+              "line": 111,
               "name": "leave_modal",
               "vis": ""
             }
@@ -16553,7 +16577,7 @@
             "tests": 22
           }
         ],
-        "unit": 491
+        "unit": 496
       },
       "used_by": [],
       "visibility": "pub"
@@ -19479,11 +19503,11 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 125,
+          "line": 139,
           "methods": [
             {
               "class": "production",
-              "line": 136,
+              "line": 150,
               "name": "show_menu",
               "vis": "pub"
             }
@@ -22137,7 +22161,7 @@
       ]
     }
   ],
-  "src_tests": 3064,
+  "src_tests": 3069,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",

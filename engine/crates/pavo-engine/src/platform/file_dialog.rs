@@ -34,7 +34,9 @@ pub(super) use desktop::show;
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
 mod desktop {
+    use std::borrow::Cow;
     use std::future::Future;
+    use std::path::Path;
     use std::pin::Pin;
     use std::time::Duration;
 
@@ -75,7 +77,7 @@ mod desktop {
             request = request.set_title(title);
         }
         if let Some(directory) = &dialog.directory {
-            request = request.set_directory(directory);
+            request = request.set_directory(native_directory(directory));
         }
         if let Some(name) = &dialog.file_name {
             request = request.set_file_name(name);
@@ -84,6 +86,30 @@ mod desktop {
             request = request.add_filter(&filter.name, &filter.extensions);
         }
         request
+    }
+
+    /// Thư mục theo cách viết của hệ thống. Trên Windows `rfd` đưa nguyên chuỗi cho `SHCreateItemFromParsingName`, hàm không
+    /// nhận dấu `/`, rồi bỏ qua lỗi: hộp thoại mở ở chỗ khác.
+    fn native_directory(directory: &Path) -> Cow<'_, Path> {
+        #[cfg(windows)]
+        {
+            use std::ffi::OsString;
+            use std::os::windows::ffi::{OsStrExt, OsStringExt};
+            let mut path: Vec<u16> = directory.as_os_str().encode_wide().collect();
+            native_separators(&mut path);
+            Cow::Owned(OsString::from_wide(&path).into())
+        }
+        #[cfg(not(windows))]
+        Cow::Borrowed(directory)
+    }
+
+    /// Đổi `/` thành `\` trong đường dẫn Windows (UTF-16). Cả với tiền tố `\\?\`, nơi `/` không phải dấu ngăn: `rfd` bỏ tiền tố đó.
+    #[cfg(any(windows, test))]
+    fn native_separators(path: &mut [u16]) {
+        let (slash, backslash) = (u16::from(b'/'), u16::from(b'\\'));
+        for unit in path.iter_mut().filter(|unit| **unit == slash) {
+            *unit = backslash;
+        }
     }
 
     async fn one(file: impl Future<Output = Option<FileHandle>>) -> Option<Vec<FileHandle>> {
@@ -132,6 +158,30 @@ mod desktop {
                 format!("{plain:?}"),
                 format!("{:?}", AsyncFileDialog::new())
             );
+        }
+
+        #[test]
+        fn a_suggested_folder_gets_the_separators_of_windows() {
+            for (written, expected) in [
+                ("C:/Người dùng/ảnh", r"C:\Người dùng\ảnh"),
+                (r"C:\a/b\c/", r"C:\a\b\c\"),
+                ("//server/share", r"\\server\share"),
+                (r"C:\a", r"C:\a"),
+                ("", ""),
+                (r"\\?\C:\a/b", r"\\?\C:\a\b"),
+            ] {
+                let mut path: Vec<u16> = written.encode_utf16().collect();
+                native_separators(&mut path);
+                assert_eq!(String::from_utf16_lossy(&path), expected, "{written}");
+            }
+        }
+
+        #[test]
+        fn the_dialog_gets_the_folder_in_the_form_of_the_system() {
+            let folder = if cfg!(windows) { r"a\b" } else { "a/b" };
+            let expected = AsyncFileDialog::new().set_directory(folder);
+            let asked = request(&FileDialog::open_folder().with_directory("a/b"));
+            assert_eq!(format!("{asked:?}"), format!("{expected:?}"));
         }
 
         #[test]

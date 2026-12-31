@@ -149,6 +149,8 @@ fn names_outside_the_prelude_are_the_upstream_items() {
     let _: fn(pavo::widgets::IconButton<u8>) -> pavo_ui::widgets::icon_button::IconButton<u8> =
         |x| x;
     let _: fn(pavo::widgets::PathIcon) -> pavo_ui::icons::PathIcon = |x| x;
+    let _: fn(pavo::widgets::WindowButtons) -> pavo_ui::widgets::window_buttons::WindowButtons =
+        |x| x;
     let _: fn(pavo::widgets::DragEvent) -> pavo_ui::widgets::drag::DragEvent = |x| x;
     let _: fn(pavo::widgets::DropTarget) -> pavo_ui::widgets::drag::DropTarget = |x| x;
     let _: fn(pavo::widgets::ListItem<u8>) -> pavo_ui::widgets::list::ListItem<u8> = |x| x;
@@ -240,6 +242,10 @@ fn drawing_names_are_the_upstream_items() {
     let _: fn(drawing::PathBuilder) -> engine::graphics::path::PathBuilder = |x| x;
     let _: fn(drawing::StrokeStyle) -> engine::graphics::path::StrokeStyle = |x| x;
     let _: fn(drawing::FillRule) -> engine::graphics::path::FillRule = |x| x;
+    let _: fn(drawing::LineCap) -> engine::graphics::path::LineCap = |x| x;
+    let round =
+        |width| drawing::StrokeStyle::new(width).map(|s| s.with_cap(drawing::LineCap::Round));
+    assert!(round(2.0).is_ok());
     let _: fn(drawing::Point) -> engine::geometry::Point = |x| x;
     let _: fn(drawing::Rect) -> engine::geometry::Rect = |x| x;
     let _: for<'a> fn(pavo::widgets::CanvasPaint<'a>) -> pavo_ui::widgets::canvas::CanvasPaint<'a> =
@@ -314,6 +320,8 @@ fn font_and_elevation_names_are_the_upstream_items() {
     let _: fn(theme::FontFamily) -> engine::text::FontFamily = |x| x;
     let _: fn(theme::FontId) -> engine::text::FontId = |x| x;
     let _: fn(theme::FontWeight) -> engine::text::FontWeight = |x| x;
+    let _: fn(theme::FontStyle) -> engine::text::FontStyle = |x| x;
+    let _: fn(theme::TextStyle) -> engine::text::TextStyle = |x| x;
     let _: fn(theme::Elevation) -> pavo_ui::components::Elevation = |x| x;
     let _: fn(theme::ElevationLevel) -> pavo_ui::themes::ElevationLevel = |x| x;
     let _: fn(theme::BoxShadow) -> engine::graphics::effect::BoxShadow = |x| x;
@@ -321,6 +329,9 @@ fn font_and_elevation_names_are_the_upstream_items() {
     let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> Result<theme::FontId, app::EngineError> =
         |cx| cx.load_font(Vec::new());
     let _: prelude::Element<u8> = prelude::label("").font_weight(theme::FontWeight::BOLD);
+    let _: prelude::Element<u8> = prelude::label("").font_style(theme::FontStyle::Italic);
+    let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>, &theme::TextStyle) -> prelude::Size =
+        |cx, style| cx.cell_size(style);
 }
 
 /// The name for `Element::popup`.
@@ -345,9 +356,11 @@ fn argument_names_are_the_upstream_items() {
     use pavo_ui::widgets::{list, modal, text_area};
 
     let _: fn(widgets::Placement) -> modal::Placement = |x| x;
+    let _: fn(widgets::TextOverflow) -> pavo_ui::components::TextOverflow = |x| x;
     let _: fn(widgets::Wrap) -> text_area::Wrap = |x| x;
     let _: fn(widgets::ListHeader<u8>) -> list::ListHeader<u8> = |x| x;
     let _: fn(widgets::KeyCapture) -> pavo_ui::components::KeyCapture = |x| x;
+    let _: fn(widgets::PressKeys) -> pavo_ui::components::PressKeys = |x| x;
     let _: fn(widgets::CursorIcon) -> engine::input::CursorIcon = |x| x;
     let _: fn(theme::SurfaceRole) -> pavo_ui::components::SurfaceRole = |x| x;
     let _: fn(theme::BorderRole) -> pavo_ui::components::BorderRole = |x| x;
@@ -362,7 +375,10 @@ fn argument_names_are_the_upstream_items() {
         .surface(theme::SurfaceRole::Surface)
         .border(theme::BorderRole::Outline)
         .cursor_icon(widgets::CursorIcon::Pointer)
-        .key_capture(widgets::KeyCapture::NONE.with_tab(true));
+        .key_capture(widgets::KeyCapture::NONE.with_tab(true))
+        .press_keys(widgets::PressKeys::NONE.with_enter(true));
+    let _: prelude::Element<u8> = prelude::label("").text_overflow(widgets::TextOverflow::Ellipsis);
+    let _ = widgets::TableCell::new("").text_overflow(widgets::TextOverflow::EllipsisStart);
     let _ = widgets::Modal::<u8>::new(prelude::label(""))
         .placement(widgets::Placement::TopCenter { offset: 48.0 });
     let _ = widgets::TextArea::new("", |_| 0u8).wrap(widgets::Wrap::None);

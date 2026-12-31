@@ -28,6 +28,7 @@ use crate::components::kinds::tabs::TabBar;
 use crate::components::kinds::text_area::TextArea;
 use crate::components::kinds::text_input::TextInput;
 use crate::components::kinds::virtual_list::VirtualList;
+use crate::components::kinds::window_buttons::WindowButton;
 use crate::engine::geometry::{Point, Size};
 use crate::engine::input::{CursorIcon, Key as InputKey, NamedKey};
 use crate::engine::text::{FontStyle, FontWeight, TextStyle};
@@ -52,6 +53,20 @@ pub enum Tone {
     Danger,
     /// Button with no background and no border (`primary` text).
     Ghost,
+}
+
+/// Experimental: What happens to a text of one line that is wider than its place, see [`Element::text_overflow`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TextOverflow {
+    /// Nothing marks it: the text of a label or a button is drawn whole, also outside its place, and the label of a tab and
+    /// the text of a table cell are cut off at the edge.
+    #[default]
+    Plain,
+    /// The start stays and the end becomes "…": `Annual rep…`.
+    Ellipsis,
+    /// The end stays and the start becomes "…": `…/2026/report.pdf`. For paths, whose last part says the most.
+    EllipsisStart,
 }
 
 /// Experimental: Element-level style properties (set with builders). The default style depends on the kind:
@@ -80,6 +95,8 @@ pub struct StyleProps {
     pub tone: Tone,
     /// Lets the label text wrap according to the width.
     pub wrap: bool,
+    /// What a text of one line does when it is too wide (see [`Element::text_overflow`]).
+    pub text_overflow: TextOverflow,
     /// Disabled: painted dimmed and with no hover/pressed state layer.
     pub disabled: bool,
 }
@@ -220,6 +237,9 @@ pub enum ElementKind<Msg> {
     /// Experimental: Button that shows only an icon (see [`crate::widgets::icon_button`]): a leaf element; built with
     /// [`Element::icon_button`].
     IconButton(IconButton<Msg>),
+    /// Experimental: One of the minimize, maximize and close buttons of the window (see
+    /// [`crate::widgets::window_buttons`]): a leaf element; built with [`Element::window_buttons`].
+    WindowButton(WindowButton),
 }
 
 /// Dữ liệu của phần tử mà chỉ trình đọc màn hình dùng.
@@ -277,6 +297,7 @@ impl<Msg> ElementKind<Msg> {
             Self::Popup { .. } => "popup",
             Self::RichText(_) => "rich_text",
             Self::IconButton(_) => "icon_button",
+            Self::WindowButton(_) => "window_button",
         }
     }
 }
@@ -410,6 +431,48 @@ impl KeyCapture {
     }
 }
 
+/// Experimental: The keys that press a [`row`](Element::row) or [`column`](Element::column) with [`Element::on_press`], for
+/// [`Element::press_keys`].
+///
+/// The struct is `#[non_exhaustive]`: start from [`PressKeys::NONE`] or [`PressKeys::ALL`] and change it with the `with_*`,
+/// for example `PressKeys::NONE.with_enter(true)` for Enter only.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct PressKeys {
+    /// Enter.
+    pub enter: bool,
+    /// Space.
+    pub space: bool,
+}
+
+impl PressKeys {
+    /// Experimental: No key. The element is still pressed with the pointer and by a screen reader.
+    pub const NONE: Self = Self {
+        enter: false,
+        space: false,
+    };
+
+    /// Experimental: Enter and Space.
+    pub const ALL: Self = Self {
+        enter: true,
+        space: true,
+    };
+
+    /// Experimental: Sets Enter.
+    #[must_use]
+    pub const fn with_enter(mut self, yes: bool) -> Self {
+        self.enter = yes;
+        self
+    }
+
+    /// Experimental: Sets Space.
+    #[must_use]
+    pub const fn with_space(mut self, yes: bool) -> Self {
+        self.space = yes;
+        self
+    }
+}
+
 /// Experimental: Element-level interaction properties (set with [`Element::focusable`], [`Element::key_capture`],
 /// [`Element::cursor_icon`], [`Element::focus_ring`]); `dispatch` reads them when hit-testing and routing keys, `paint`
 /// reads `focus_ring_hidden`.
@@ -451,10 +514,13 @@ pub struct Element<Msg> {
     on_end_change: Option<Callback<bool, Msg>>,
     /// `row`, `column`: thông điệp khi bấm cả khung. `Box`: đa số phần tử không có, `Msg` có thể lớn.
     on_press: Option<Box<Msg>>,
+    /// Phím bấm khung có `on_press`; `None`: app không chọn (Enter và Space, phím khác bị nuốt).
+    press_keys: Option<PressKeys>,
     /// `row`, `column`: `None` là app không nói gì về trạng thái chọn (trình đọc không báo).
     selected: Option<bool>,
     on_drag: Option<Callback<DragEvent, Msg>>,
     drop_target: bool,
+    window_drag: bool,
 }
 
 impl<Msg> Element<Msg> {
@@ -474,9 +540,11 @@ impl<Msg> Element<Msg> {
             accessible: None,
             on_end_change: None,
             on_press: None,
+            press_keys: None,
             selected: None,
             on_drag: None,
             drop_target: false,
+            window_drag: false,
         }
     }
 
@@ -808,7 +876,8 @@ impl<Msg> Element<Msg> {
     /// Use it for an element that shows the focus in its own way, such as a terminal with a solid caret when it has the
     /// focus and a hollow one when not. **The application must then show where the focus is**: without any visible sign,
     /// keyboard users cannot tell which element gets their keys (WCAG 2.4.7). A canvas painter reads
-    /// [`CanvasPaint::focused`](crate::widgets::canvas::CanvasPaint::focused) for this.
+    /// [`CanvasPaint::focused`](crate::widgets::canvas::CanvasPaint::focused) for this, or
+    /// [`CanvasPaint::focus_visible`](crate::widgets::canvas::CanvasPaint::focus_visible) for a ring by the same rules.
     #[must_use]
     pub fn focus_ring(mut self, yes: bool) -> Self {
         self.interaction.focus_ring_hidden = !yes;
@@ -865,7 +934,8 @@ impl<Msg> Element<Msg> {
     /// Experimental: Makes a whole [`row`](Self::row) or [`column`](Self::column) act as one button that sends `message`:
     /// a row with two lines of text, a row of a file tree, the header of a panel. Other kinds ignore it.
     ///
-    /// - **Input:** a click, Enter and Space, like [`button`](Self::button). Releasing the mouse button outside the element
+    /// - **Input:** a click, Enter and Space, like [`button`](Self::button); [`press_keys`](Self::press_keys) chooses other
+    ///   keys. Releasing the mouse button outside the element
     ///   sends nothing. It takes the focus unless [`focusable`](Self::focusable) is `false`.
     /// - **Children keep their own input.** A button, a checkbox or selectable text inside it gets the click, and the
     ///   element around it does not. While the pointer is on such a child, only the child is highlighted.
@@ -899,6 +969,34 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Experimental: The keys that press an element with [`on_press`](Self::on_press), instead of Enter and Space. Without
+    /// `on_press`, and on other kinds than [`row`](Self::row) and [`column`](Self::column), it does nothing.
+    ///
+    /// **Every key that is not chosen goes on as if the element did nothing with keys**, like the keys of an element that only
+    /// has [`focusable(true)`](Self::focusable): letters, Space with its text, pasted text and input methods reach
+    /// [`Ui::on_platform_event`](crate::runtime::Ui::on_platform_event), where
+    /// [`UiCx::event_target`](crate::app::UiCx::event_target) is this element. Tab, Escape, the arrows and an Enter that is not
+    /// chosen reach it only with [`key_capture`](Self::key_capture). Without this call the element keeps all of them to
+    /// itself, like a [`button`](Self::button).
+    ///
+    /// Use it for a button in the frame of a terminal: Enter presses the button, and the space goes to the terminal. A screen
+    /// reader and the pointer press the element whatever the keys are. With [`PressKeys::NONE`], give keyboard users another
+    /// way to do the same.
+    ///
+    /// ```
+    /// use pavo_ui::components::{Element, PressKeys};
+    /// let restart = Element::row(vec![Element::label("Restart")])
+    ///     .with_key("restart")
+    ///     .on_press(())
+    ///     .press_keys(PressKeys::NONE.with_enter(true));
+    /// assert_eq!(restart.tag(), "row");
+    /// ```
+    #[must_use]
+    pub fn press_keys(mut self, keys: PressKeys) -> Self {
+        self.press_keys = Some(keys);
+        self
+    }
+
     /// Experimental: Draws a [`row`](Self::row) or [`column`](Self::column) with the selection background when `yes`, in
     /// place of its [`surface`](Self::surface). Other kinds ignore it. The application keeps the state.
     ///
@@ -913,6 +1011,11 @@ impl<Msg> Element<Msg> {
     /// Thông điệp của [`Element::on_press`]; `None` ở loại không nhận nó. Chỗ duy nhất quyết định loại nào nhận.
     pub(crate) fn press_message(&self) -> Option<&Msg> {
         self.on_press.as_deref().filter(|_| self.takes_press())
+    }
+
+    /// Xem [`Element::press_keys`]; `None` khi app không chọn.
+    pub(crate) fn chosen_press_keys(&self) -> Option<PressKeys> {
+        self.press_keys
     }
 
     /// Trạng thái của [`Element::selected`]; `None` khi app không đặt, hay ở loại không nhận nó.
@@ -944,6 +1047,47 @@ impl<Msg> Element<Msg> {
     pub fn drop_target(mut self, yes: bool) -> Self {
         self.drop_target = yes;
         self
+    }
+
+    /// Experimental: Makes a [`row`](Self::row) or [`column`](Self::column) act as the title bar of the window when `yes`;
+    /// default `false`. For a window without the title bar of the system (`WindowFrame::Custom`). Other kinds, and a row with
+    /// [`on_press`](Self::on_press), ignore it.
+    ///
+    /// - **Dragging** it moves the window, once the pointer has moved more than 4 dp. Only a mouse can do this.
+    /// - **A double click** maximizes the window, or restores it.
+    /// - **The secondary (right) button** opens the system menu, where the system has one (Windows, Wayland).
+    ///   [`on_context_menu`](Self::on_context_menu) on the element itself, or on something inside it, comes first.
+    /// - **Buttons, text fields and everything else that takes a press keep it.** Labels and empty space belong to the bar.
+    ///   Something inside with [`on_drag`](Self::on_drag) is dragged itself; `on_drag` on the bar, or around it, gets nothing
+    ///   from a press on the bar.
+    /// - **It works while a dialog is open** ([`Modal`](crate::widgets::modal::Modal)), where the dialog does not cover it, and
+    ///   a press on it does not dismiss the dialog. An open menu or [`Popup`](crate::widgets::popup::Popup) takes the press
+    ///   first.
+    /// - It does not take the focus from the element that has it.
+    ///
+    /// For the buttons of the window see [`window_buttons`](Self::window_buttons). On Windows and Linux the 4 dp at the edge
+    /// of the window resize it and do not reach the element.
+    ///
+    /// ```
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::layouts::Length;
+    /// # fn view() -> Element<()> {
+    /// Element::row(vec![Element::label("Notes")])
+    ///     .with_key("title-bar")
+    ///     .width(Length::Fill(1.0))
+    ///     .window_drag(true)
+    /// # }
+    /// # let _ = view();
+    /// ```
+    #[must_use]
+    pub fn window_drag(mut self, yes: bool) -> Self {
+        self.window_drag = yes;
+        self
+    }
+
+    /// Phần tử là vùng kéo cửa sổ ([`Element::window_drag`]). Khung bấm được thì không: lần nhấn là của nó.
+    pub(crate) fn drags_window(&self) -> bool {
+        self.window_drag && self.takes_press() && self.on_press.is_none()
     }
 
     /// Bộ nhận của [`Element::on_drag`], nếu có.
@@ -1080,6 +1224,7 @@ impl<Msg> Element<Msg> {
                 | ElementKind::Image(_)
                 | ElementKind::Dock(_)
                 | ElementKind::Table
+                | ElementKind::WindowButton(_)
                 | ElementKind::Popup { .. }
                 | ElementKind::Modal { .. } => false,
             })
@@ -1182,6 +1327,40 @@ impl<Msg> Element<Msg> {
         self
     }
 
+    /// Experimental: Shortens a text that is wider than its place with "…", at the end or at the start; default
+    /// [`TextOverflow::Plain`], which changes nothing.
+    ///
+    /// ```
+    /// use pavo_ui::components::{Element, TextOverflow};
+    /// use pavo_ui::layouts::Length;
+    ///
+    /// let path = "/home/an/projects/2026/report.pdf";
+    /// let row: Element<()> = Element::row(vec![
+    ///     Element::label(path)
+    ///         .text_overflow(TextOverflow::EllipsisStart)
+    ///         .width(Length::Fill(1.0))
+    ///         .tooltip(path),
+    ///     Element::label("2 MB"),
+    /// ]);
+    /// # let _ = row;
+    /// ```
+    ///
+    /// - Works on labels, buttons, and the labels of a `tab_bar`. A cell of a table has
+    ///   [`TableCell::text_overflow`](crate::widgets::table::TableCell::text_overflow). Other kinds ignore it, and child
+    ///   elements do not inherit it.
+    /// - The element has to be narrower than its text: a size (`width`, `max_size`), or a parent without room. With "…" a
+    ///   label or a button also shrinks to the width of a column or a stack, which it does not do without.
+    /// - Only what is drawn is shorter. A screen reader reads the whole text; for the other users add a
+    ///   [`tooltip`](Self::tooltip) when the rest matters.
+    /// - The cut never falls inside a character that is written with several code points, such as `ế` or a family emoji. Where
+    ///   not even "…" fits, nothing is drawn.
+    /// - A label with [`wrap`](Self::wrap) and a text with a line break are drawn as before.
+    #[must_use]
+    pub fn text_overflow(mut self, overflow: TextOverflow) -> Self {
+        self.style.text_overflow = overflow;
+        self
+    }
+
     /// Experimental: Turns disabled on/off. On a `list` node (see [`Element::list`]) it sets disabled on all the
     /// **existing** rows of the list (rows are separate widgets and do not inherit disabled from the parent); rows
     /// added later with `with_child` are not set. On a `radio_group` node ([`Element::radio_group`]) it disables every
@@ -1256,9 +1435,11 @@ mod tests {
             tooltip: _,
             on_end_change: _,
             on_press: _,
+            press_keys: _,
             selected: _,
             on_drag: _,
             drop_target: _,
+            window_drag: _,
             accessible: _,
         } = Element::<Msg>::label("x");
     }

@@ -16,7 +16,7 @@
 //! or press layer in the text color of that background. The children are painted over both, and get the background role for
 //! their own text color.
 
-use super::checkbox::state_layer;
+use super::checkbox::state_layer_with;
 use crate::components::{BorderRole, StyleProps, SurfaceRole};
 use crate::engine::display_list::RectPrimitive;
 use crate::engine::geometry::Color;
@@ -82,7 +82,8 @@ pub(crate) fn paint_pressable(
     if let Some(role) = surface {
         ctx.backdrop = painter.backdrop_over(role, ctx.backdrop);
     }
-    if let Some(layer) = state_layer(painter, &ctx) {
+    let hover = painter.theme.colors.state_layers.over_row();
+    if let Some(layer) = state_layer_with(painter, &ctx, hover) {
         let radius = corner_radius(ctx.style, default_radius);
         painter.rect(RectPrimitive::new(ctx.node.rect, layer).rounded(radius));
     }

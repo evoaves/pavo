@@ -364,6 +364,31 @@ for dark in [false, true] {
 - One colour is rarely right for both themes. `#0B6E4F` is too dark for the dark one, as text on a surface and below the
   dark `on_primary`. Take a lighter one there, as above, or change `on_primary` too.
 
+### Rows under the pointer
+
+A row is much larger than a button, so the same layer under the pointer catches the eye more. When a row under the pointer
+stands out more than the selected one, give rows a fainter layer:
+
+```rust
+use pavo::prelude::*;
+
+// Call it from `Ui::theme`.
+fn theme(dark: bool) -> Theme {
+    let mut theme = if dark { Theme::dark() } else { Theme::light() };
+    if dark {
+        theme.colors.state_layers.row_hover = Some(0.015);
+    }
+    theme
+}
+```
+
+- It applies to the rows of lists, tables and menus and to a `row` or `column` with `on_press`. Buttons, tabs and all others
+  keep `state_layers.hover`, and a pressed row keeps `state_layers.pressed`.
+- The value is an opacity from 0 to 1. `None`, as in both themes, is the same as `state_layers.hover`: 0.08 in the light theme
+  and 0.03 in the dark one. With 0 the user does not see which row is under the pointer.
+
+`row_hover` is experimental and was not tried in a real window.
+
 ### A font of your own
 
 Load the font file once, for the message of `on_start`, which comes before the first view. Keep the `FontId` that you get,
@@ -457,7 +482,53 @@ fn file(chosen: bool) -> Element<Msg> {
 - A screen reader finds a button with the words of its labels as the name. `accessible_name` replaces them.
 - Each such row is a stop of the Tab key. For a long list with arrow keys use `Element::list` or `Element::virtual_list`.
 
-The example `tree` has all of this. Pressing a whole row and a whole column was tried with a mouse in a real window, on one
+`press_keys` chooses the keys. In the frame of a terminal the space belongs to the terminal, so only Enter may press the
+button there:
+
+```rust
+use pavo::app::{EventFlow, PlatformEvent, UiCx};
+use pavo::prelude::*;
+use pavo::widgets::PressKeys;
+
+#[derive(Default)]
+struct Pane {
+    restarts: usize,
+    /// What the terminal gets.
+    typed: String,
+}
+
+impl Ui for Pane {
+    type Msg = ();
+
+    fn update(&mut self, (): ()) {
+        self.restarts += 1;
+    }
+
+    fn view(&self) -> Element<()> {
+        row([label("Restart")])
+            .with_key("restart")
+            .on_press(())
+            .press_keys(PressKeys::NONE.with_enter(true))
+    }
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, _cx: &mut UiCx<'_>) -> EventFlow {
+        if let PlatformEvent::TextInput(text) = event {
+            self.typed.push_str(text);
+        }
+        EventFlow::Continue
+    }
+}
+```
+
+- After this call every other key goes on to the application, as from an element that only has `focusable(true)`: Space,
+  letters, pasted text and input methods. `cx.event_target()` says which element had the focus. Tab, Escape, the arrows and an
+  Enter that is not chosen need `key_capture` too.
+- Without the call Enter and Space press the row, and it keeps the other characters to itself, like a button.
+- The mouse and a screen reader press the row whatever the keys are.
+
+`press_keys` was not tried in a real window.
+
+The example `tree` has the rest. Pressing a whole row and a whole column was tried with a mouse in a real window, on one
 Windows 11 machine. A button inside such a row, the keyboard, touch and a screen reader were not tried there.
 
 ### Buttons with only an icon
@@ -578,6 +649,39 @@ impl Ui for Files {
 Dragging a file onto a folder was tried with a mouse in a real window, on one Windows 11 machine. Escape and Alt+Tab during a
 drag, and a real finger, were not tried there.
 
+### Text that is too long
+
+A label without `wrap` is drawn whole, also where it does not fit. `text_overflow` shortens it with "…":
+
+```rust
+use pavo::prelude::*;
+use pavo::widgets::TextOverflow;
+
+fn file(name: &str, path: &str) -> Element<()> {
+    row([
+        // "Annual rep…"
+        label(name).text_overflow(TextOverflow::Ellipsis).fill_width(),
+        // "…/2026/report.pdf"
+        label(path)
+            .caption()
+            .text_overflow(TextOverflow::EllipsisStart)
+            .fill_width()
+            .tooltip(path),
+    ])
+    .gap(8.0)
+}
+```
+
+- `Ellipsis` keeps the start. `EllipsisStart` keeps the end, for a path, whose last part says the most.
+- It works on labels, on buttons, and on `Element::tab_bar` for the labels of its tabs. A cell of a table has a method of its
+  own: `TableCell::new(path).text_overflow(TextOverflow::EllipsisStart)`. The rows of `Element::list`, menus and the titles of
+  a table do not have it.
+- A character with several parts, such as `ế` or an emoji of a family, stays whole.
+- Only the picture is shorter. A screen reader reads the whole text. Other users see the rest only where the application shows
+  it, for example in a `tooltip`.
+
+Not checked on a real window.
+
 ### Raised cards
 
 `Element::elevation` lifts an element above what is behind it. The element says how far, and the theme says what that looks
@@ -621,6 +725,55 @@ Not checked on a real window.
 
 **After an event in `on_platform_event` call `cx.request_redraw()` when the state changed.** A message from a widget
 draws a new frame by itself. These events do not.
+
+### The size of a text
+
+`UiCx::measure_text` gives the width and height of a text, and `UiCx::cell_size` those of one character, for a grid of
+characters such as a terminal. `view` has no `UiCx`, so measure before it and keep the result in the state:
+
+```rust
+use pavo::app::{EventFlow, PlatformEvent, UiCx};
+use pavo::prelude::*;
+use pavo::theme::TextStyle;
+
+#[derive(Default)]
+struct Terminal {
+    cell: Option<Size>,
+}
+
+fn mono() -> TextStyle {
+    Theme::light().typography.style_for(TextRole::Mono)
+}
+
+impl Ui for Terminal {
+    type Msg = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+        if matches!(event, PlatformEvent::Resized { .. }) {
+            self.cell = Some(cx.cell_size(&mono()));
+            cx.request_redraw();
+        }
+        EventFlow::Continue
+    }
+
+    fn view(&self) -> Element<()> {
+        // Room for 80 characters.
+        let width = self.cell.map_or(0.0, |cell| cell.width * 80.0);
+        column([label("$ cargo test").mono()]).width(Length::Fixed(width))
+    }
+}
+```
+
+- The style comes from the theme, and `TextStyle` names it. The layout of labels uses the same numbers.
+- Measure again after the application loads a font or changes the style.
+- In a monospaced font each character has the width of one cell, except wide ones, such as Chinese characters and most emoji,
+  and those that come from another font.
+- The painter of a `Canvas` asks its `CanvasPaint`: `canvas.text_size(text, &style)` and `canvas.cell_size(&style)`.
+- In a test with `pavo::testing` each character is half as wide as the font size.
+
+Not checked on a real window.
 
 ### A timer
 
@@ -902,10 +1055,18 @@ complete example with its test.
 
 - The call returns `false` when no dialog opens, for example because one is open already. Then no event follows.
 - The window keeps drawing while the dialog is open, and timers still run.
+- The folder of `with_directory` may be written with `/` on Windows too.
 - `save_file` only returns a path. Your application writes the file.
 - On Linux the dialog comes from the portal of the desktop, or from `zenity`.
 - Choosing a folder, several files and a place to save was tried on one Windows 11 machine. Cancelling was not tried by hand,
   and nothing was tried on Linux or macOS.
+
+### Asking for attention
+
+A long task is done and the user is in another application: `cx.window_command(WindowCommand::RequestAttention)`, with
+`pavo::app::WindowCommand`, marks the button in the task bar without taking the focus. Send it from `on_platform_event`, for example at
+`PlatformEvent::Woken`. It ends when the window gets the focus; see
+[the README](../README.md#asking-for-attention).
 
 ## Test your application
 

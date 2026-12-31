@@ -34,7 +34,9 @@
 //!   of the **topmost** modal (the last modal in preorder). Widgets underneath receive no hover, click, or focus,
 //!   including `UiCx::focus`. Pressing and releasing on the scrim (the modal area outside the content) emits
 //!   `on_dismiss`; clicking empty space in the content does nothing. This blocking does not depend on [`Modal::scrim`]:
-//!   `scrim(false)` only removes the dimming background.
+//!   `scrim(false)` only removes the dimming background. The only exception is the title bar that the application draws:
+//!   [`Element::window_drag`] and the buttons of [`Element::window_buttons`] still work where the content of the modal does
+//!   not cover them, and a press on them does not dismiss it.
 //! - **Focus scope.** Tab/Shift+Tab cycles only within the subtree of the topmost modal.
 //! - **Open.** When a modal appears in a frame, the currently focused widget is **saved** (a stack in `UiRuntime`) and
 //!   focus moves to [`Modal::initial_focus`], or if absent (or not found, or not focusable) to the first focusable

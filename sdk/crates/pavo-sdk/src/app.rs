@@ -17,9 +17,14 @@
 //! `file-dialog`, `UiCx::open_file_dialog` is answered with `PlatformEvent::FileDialogClosed`. None of these events draws a frame: call [`UiCx::request_redraw`] when the state
 //! changed. The example `todo` does all of it.
 //!
-//! An application that draws its own title bar opens its window with [`Application::frame`], and moves, minimizes or
-//! maximizes the window with [`UiCx::window_command`]. Its close button sends the message that it gave to
-//! [`Application::on_close`], because [`UiCx::exit`] does not ask. The example `header` shows a complete one.
+//! An application that draws its own title bar opens its window with [`Application::frame`].
+//! [`Element::window_drag`](crate::widgets::Element::window_drag) makes the bar move the window, and
+//! [`Element::window_buttons`](crate::widgets::Element::window_buttons) adds the three buttons; the close button sends the
+//! message of [`Application::on_close`]. A button of your own sends that message too, because [`UiCx::exit`] does not ask,
+//! and uses [`UiCx::window_command`] for the rest. The example `header` shows a complete title bar.
+//!
+//! [`WindowCommand::RequestAttention`], experimental, marks the button in the task bar when something is ready while the user
+//! is in another application.
 //!
 //! An application that asks before it closes sends [`WindowCommand::Raise`] with the question, because a minimized window
 //! draws nothing: see [`Application::on_close`].
@@ -182,7 +187,7 @@ pub use pavo_ui::shortcuts::Shortcuts;
 pub use pavo_ui::engine::platform::WindowConfig;
 
 // The arguments of `Application::frame` and `UiCx::window_command`, for a title bar that the application draws. `Raise` is
-// also for a question in a minimized window.
+// also for a question in a minimized window, `RequestAttention` for news while another application has the focus.
 // Defined by the engine, reached through pavo-ui.
 #[doc(inline)]
 pub use pavo_ui::engine::platform::WindowCommand;

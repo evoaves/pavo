@@ -58,6 +58,10 @@ fn source_at<Msg>(index: &InputIndex<Msg>, p: Point) -> Option<&InputNode<Msg>> 
     let mut current = index.top_at(p);
     while let Some(at) = current {
         let node = &index.nodes[at];
+        // Vùng kéo cửa sổ nhận lần nhấn: nó không kéo thứ chứa vùng đó.
+        if node.window.is_some() {
+            return None;
+        }
         if node.on_drag.is_some() && !node.disabled {
             return Some(node);
         }

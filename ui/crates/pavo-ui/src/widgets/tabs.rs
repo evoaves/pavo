@@ -33,8 +33,8 @@
 //! | close button | `Icon::Close`, shown only on the selected or hovered tab, when it lies entirely within the visible part of **that** tab (tab ∩ tab strip ∩ ancestor clip; a tab too narrow has no button, the button does not shrink) ([`TabBar::close_visible`], hit-test uses the same frame); the hit area is the whole button, ≥ 24×24 dp, not intersecting another tab's hit area |
 //! | scroll buttons | glyph ◂ / ▸ `text_secondary`; a button at an end that cannot scroll further, or clipped by an ancestor's clip, is **not painted** and cannot be clicked |
 //!
-//! Labels have no "…" mark: paint has no text measurements, so a long label is **clipped** to the tab's label area
-//! (clip). The vertical position of text and the width of the badge rely on nominal measurements
+//! A long label is **clipped** to the tab's label area (clip), or shortened with "…" by the measure of the host when the bar
+//! has [`Element::text_overflow`]. The vertical position of text and the width of the badge rely on nominal measurements
 //! (`FixedAdvanceMeasure` 0.5 em, 1.25 em tall), which may be off by about 1 dp from real text; more accurate when
 //! `PaintInput` carries a real `TextMeasure`.
 //!
@@ -75,6 +75,7 @@ use crate::layouts::{FixedAdvanceMeasure, Length, TextMeasure, snap_to_pixel};
 use crate::painter::{NodeCtx, Painter, has_area, scale_alpha};
 use crate::runtime::WidgetState;
 use crate::themes::Theme;
+use crate::widgets::label::ellipsis::Ellipsis;
 use core::ops::Range;
 
 pub use crate::components::kinds::tabs::{StatusBadge, Tab, TabBar};
@@ -1012,6 +1013,7 @@ pub(crate) fn paint<Msg>(
     ctx: &NodeCtx<'_>,
     bar: &TabBar<Msg>,
     frame: &TabFrame,
+    ellipsis: Ellipsis<'_>,
 ) {
     let theme = painter.theme;
     let colors = &theme.colors;
@@ -1091,7 +1093,7 @@ pub(crate) fn paint<Msg>(
         }
     }
 
-    // Lượt 2: nhãn, mỗi nhãn cắt theo vùng nhãn của tab (không có "…": xem tài liệu module).
+    // Lượt 2: nhãn, mỗi nhãn cắt theo vùng nhãn của tab (và ngắn lại theo `text_overflow`).
     for index in frame.tabs.iter().map(|t| t.index) {
         let Some(tab) = bar.tabs.get(index) else {
             break;
@@ -1099,6 +1101,15 @@ pub(crate) fn paint<Msg>(
         let slots = strip.slots(index, tab);
         let region = clip_to(ctx.node.clip, intersect(strip.strip_rect(), slots.label));
         if !has_area(region) || tab.label.is_empty() {
+            continue;
+        }
+        let label = ellipsis.shorten(
+            &tab.label,
+            &strip.text,
+            slots.label.size.width,
+            ctx.style.text_overflow,
+        );
+        if label.is_empty() {
             continue;
         }
         let tab_rect = strip.tab_rect(index);
@@ -1116,12 +1127,7 @@ pub(crate) fn paint<Msg>(
             painter.snap(tab_rect.origin.y + (tab_rect.size.height - measured.height) / 2.0),
         );
         painter.set_clip(Some(region));
-        painter.text(TextPrimitive::new(
-            origin,
-            tab.label.as_str(),
-            color,
-            strip.text,
-        ));
+        painter.text(TextPrimitive::new(origin, label, color, strip.text));
     }
 
     // Lượt 3: nút cuộn, đúng các nút của khung (nút không dùng được hay bị clip cắt thì không vẽ, không bấm được).
@@ -1300,7 +1306,9 @@ mod tests {
                 painter.set_clip(node.clip);
                 let frame =
                     TabFrame::compute(tab_bar, node.rect, node.clip, 0.0, hovered, &theme, 1.0);
-                paint(&mut painter, &ctx, tab_bar, &frame);
+                let cuts = crate::widget_state::ellipsis::Cuts::default();
+                let ellipsis = Ellipsis::begin(crate::widgets::canvas::NOMINAL_METER, &cuts, 0);
+                paint(&mut painter, &ctx, tab_bar, &frame, ellipsis);
                 painter.finish().unwrap()
             };
             let plain = count(None);

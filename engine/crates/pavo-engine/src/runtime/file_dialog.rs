@@ -80,7 +80,7 @@ impl FileDialog {
         self
     }
 
-    /// The folder to start in. If it does not exist, the system chooses one.
+    /// The folder to start in. If it does not exist, the system chooses one. On Windows it may be written with `/`.
     pub fn with_directory(mut self, directory: impl Into<PathBuf>) -> Self {
         self.directory = Some(directory.into());
         self

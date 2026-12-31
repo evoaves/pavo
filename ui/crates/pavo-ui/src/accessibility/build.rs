@@ -39,6 +39,8 @@ pub(crate) struct Scene<'a, Msg> {
     pub fields: &'a TextFrames,
     pub areas: &'a AreaFrames,
     pub viewport: Size,
+    /// Cửa sổ đang phóng to: tên của nút phóng to.
+    pub window_maximized: bool,
 }
 
 /// Một node đã dựng, chưa có danh sách con.
@@ -95,9 +97,9 @@ pub(super) fn tree<Msg>(ids: &mut Accessibility, scene: &Scene<'_, Msg>) -> Acce
         current: HashMap::new(),
         cell_of: HashMap::new(),
     };
-    // Dưới lớp phủ trên cùng không có gì tới được, nên trình đọc cũng không thấy.
+    // Dưới lớp phủ trên cùng chỉ có các nút của cửa sổ là tới được, nên trình đọc cũng chỉ thấy chúng.
     let range = scene.index.range();
-    for at in range.clone() {
+    for at in scene.index.reachable() {
         if let Some(parent) = scene.index.nodes[at].parent.filter(|p| range.contains(p)) {
             builder.owner[at] = builder.owner[parent];
             let scrolls = scene.layout.nodes()[parent].scroll.is_some();
@@ -348,6 +350,10 @@ impl<Msg> Builder<'_, Msg> {
             }
             ElementKind::IconButton(button) => {
                 (self.named(AccessRole::Button, element, &button.name), true)
+            }
+            ElementKind::WindowButton(button) => {
+                let name = button.name(self.scene.window_maximized);
+                (self.named(AccessRole::Button, element, name), true)
             }
             ElementKind::Checkbox(checkbox) => {
                 let state = match checkbox.state {

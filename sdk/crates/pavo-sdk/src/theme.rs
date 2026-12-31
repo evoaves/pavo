@@ -61,6 +61,21 @@ pub use pavo_ui::engine::text::FontId;
 #[doc(inline)]
 pub use pavo_ui::engine::text::FontWeight;
 
+/// **Experimental.** Whether a text is upright or italic: the argument of
+/// [`Element::font_style`](crate::widgets::Element::font_style) and [`TextStyle::with_style`]. A family without an italic
+/// font draws the upright one slanted.
+// Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::text::FontStyle;
+
+/// **Experimental.** The size, the family, the weight and the slant of a text together. `Theme::typography` makes the one of
+/// a [`TextRole`] with `style_for`; `with_size` and its neighbours change it.
+/// [`UiCx::measure_text`](crate::app::UiCx::measure_text), [`CanvasPaint`](crate::widgets::CanvasPaint) and
+/// [`TextPrimitive`](crate::drawing::TextPrimitive) take it.
+// An application writes functions that take one, so it has to name the type. Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::text::TextStyle;
+
 // `Element::elevation`: how far an element is raised. Experimental.
 #[doc(inline)]
 pub use pavo_ui::components::Elevation;

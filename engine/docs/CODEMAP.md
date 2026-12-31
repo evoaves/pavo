@@ -1010,7 +1010,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Maintained for Renderer` (`src/platform/maintenance.rs:21`): `maintenance_deadline`, `maintain_idle`, `retry_deadline`, `retry_due`
   - `Clone for MenuQueue` (`src/platform/menu.rs:33`): `clone`
   - `Default for MenuQueue` (`src/platform/menu.rs:41`): `default`
-  - `FrameWindow for MenuWindow` (`src/platform/menu.rs:136`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
+  - `FrameWindow for MenuWindow` (`src/platform/menu.rs:136`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
   - `Waker for WinitWaker` (`src/platform/mod.rs:165`): `wake`
   - `std::task::Wake for WinitWaker` (`src/platform/mod.rs:175`): `wake`
   - `Drop for Gfx` (`src/platform/runner.rs:85`): `drop`
@@ -1033,10 +1033,10 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for Finish` (`src/platform/tray/worker.rs:397`): `drop`
   - `Drop for Ended` (`src/platform/web.rs:148`): `drop`
   - `Drop for WheelPosition` (`src/platform/web.rs:212`): `drop`
-  - `FrameWindow for Window` (`src/platform/window_frame.rs:45`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
+  - `FrameWindow for Window` (`src/platform/window_frame.rs:51`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
 - Phụ thuộc: `accessibility`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: (không module nào trong crate)
-- Test đơn vị trong module (`#[test]`): 491
+- Test đơn vị trong module (`#[test]`): 496
 - Test tích hợp (`tests/`):
   - `alpha_pixels.rs` (theo import; 11 test)
   - `api_hygiene.rs` (theo import; 18 test)
@@ -1179,7 +1179,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Scheduler` (`src/runtime/scheduler.rs:30`): `new` L32, `after` L37, `at` L45, `cancel` L59, `next_deadline` L78, `peek` L84, `pop_next` L95, `issued` L103, `take_due` L108, `len` L125, `is_empty` L130
   - `Timers` (`src/runtime/scheduler.rs:151`): `after` L152, `at` L163, `cancel` L169, `next_deadline` L174, `peek` L179, `pop_next` L184, `issued` L190, `take_due` L196, `fire` L201
   - `Proxy` (`src/runtime/scheduler.rs:257`): `new` L258, `wake` L339, `request_redraw` L344, `device_lost` L349, `gpu_done` L355, `accessibility` L361, `answered` L366, `stop` L373, `stop_requested` L387, `take` L392, `close` L405
-  - `WindowCommand` (`src/runtime/window.rs:125`): `show_menu` L136
+  - `WindowCommand` (`src/runtime/window.rs:139`): `show_menu` L150
 - `impl Trait for Type`:
   - `fmt::Display for ClipboardError` (`src/runtime/clipboard.rs:104`): `fmt`
   - `std::error::Error for ClipboardError` (`src/runtime/clipboard.rs:125`): (không có `fn`)

@@ -26,6 +26,13 @@ pub use pavo_ui::widgets::modal::Placement;
 #[doc(inline)]
 pub use pavo_ui::components::KeyCapture;
 
+// The argument of `Element::press_keys`: the keys that press a row or a column with `Element::on_press`. Experimental.
+#[doc(inline)]
+pub use pavo_ui::components::PressKeys;
+// The argument of `Element::text_overflow` and `TableCell::text_overflow`. Experimental.
+#[doc(inline)]
+pub use pavo_ui::components::TextOverflow;
+
 // The argument of `Element::cursor_icon` and `Canvas::cursor`. Defined by the engine, reached through pavo-ui.
 #[doc(inline)]
 pub use pavo_ui::engine::input::CursorIcon;
@@ -48,6 +55,11 @@ pub use pavo_ui::widgets::tabs::StatusBadge;
 pub use pavo_ui::icons::PathIcon;
 #[doc(inline)]
 pub use pavo_ui::widgets::icon_button::IconButton;
+
+// The argument of `Element::window_buttons`, the buttons of a window whose title bar the application draws with
+// `Element::window_drag`. Experimental.
+#[doc(inline)]
+pub use pavo_ui::widgets::window_buttons::WindowButtons;
 
 // What the closure of `Element::on_drag` receives, and the element with `Element::drop_target` in it. The application matches
 // on the first and can keep the second in its state. Experimental.

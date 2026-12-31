@@ -24,8 +24,8 @@ use crate::components::kinds::rich_text::RichText;
 use crate::components::kinds::split::SplitAxis;
 use crate::components::kinds::switch::track_slot;
 use crate::components::kinds::virtual_list::RowGrid;
-use crate::components::kinds::{progress, slider};
-use crate::components::{Element, ElementKind};
+use crate::components::kinds::{progress, slider, window_buttons};
+use crate::components::{Element, ElementKind, TextOverflow};
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::text::{MAX_FONT_DP, TextStyle};
 use crate::id::{Segment, WidgetId};
@@ -746,6 +746,12 @@ fn kind_layout<'a, Msg>(kind: &'a ElementKind<Msg>, theme: &Theme) -> KindLayout
                 ..base
             }
         }
+        ElementKind::WindowButton(_) => KindLayout {
+            shrinkable: false,
+            min_height: theme.controls.control_height,
+            lead: window_buttons::WIDTH,
+            ..base
+        },
         ElementKind::Slider(_) => KindLayout {
             padding: Insets::symmetric(theme.spacing.xs, 0.0),
             min_height: theme.controls.control_height,
@@ -787,6 +793,17 @@ pub(crate) fn effective_padding<Msg>(element: &Element<Msg>, theme: &Theme) -> I
     sane_insets(pad)
 }
 
+/// Chữ của phần tử ngắn lại bằng "…" khi thiếu chỗ (`widgets::label::ellipsis`), nên phần tử hẹp hơn chữ được.
+fn elides<Msg>(element: &Element<Msg>) -> bool {
+    let style = element.style_props();
+    style.text_overflow != TextOverflow::Plain
+        && match element.kind() {
+            ElementKind::Label { .. } => !style.wrap,
+            ElementKind::Button { .. } => true,
+            _ => false,
+        }
+}
+
 /// Mọi thứ layout cần biết về một phần tử, đã làm sạch.
 struct Item<'a> {
     /// Xếp con về cuối trục ngang bất kể `props.justify`: ô của một cột căn phải.
@@ -799,6 +816,8 @@ struct Item<'a> {
     /// Chữ xuống dòng theo bề rộng: nhãn có `StyleProps::wrap`.
     wrap: bool,
     shrinkable: bool,
+    /// Xem [`elides`].
+    elides: bool,
     /// Padding hiệu lực (đã kẹp vào `[0, MAX_DIMENSION]`).
     pad: Insets,
     /// Sàn chiều cao khi không `Fixed`.

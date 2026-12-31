@@ -26,3 +26,4 @@ pub(crate) mod tabs;
 pub(crate) mod text_area;
 pub(crate) mod text_input;
 pub(crate) mod virtual_list;
+pub(crate) mod window_buttons;

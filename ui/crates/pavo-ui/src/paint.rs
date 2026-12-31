@@ -70,13 +70,14 @@ use crate::painter::{
 use crate::runtime::UiRuntime;
 use crate::themes::Theme;
 use crate::widgets::canvas::{NOMINAL_METER, TextMeter};
+use crate::widgets::label::ellipsis::Ellipsis;
 use crate::widgets::tabs::{TabFrame, TabFrames};
 use crate::widgets::text_area::{self, AreaFrames};
 use crate::widgets::text_input::{self, TextFrames};
 use crate::widgets::tooltip::{self, TooltipFrame};
 use crate::widgets::{
     button, canvas, checkbox, dock, icon_button, image, label, list, modal, panel, progress, radio,
-    rich_text, scroll, slider, split, switch, tabs,
+    rich_text, scroll, slider, split, switch, tabs, window_buttons,
 };
 
 pub use crate::painter::PaintError;
@@ -117,6 +118,8 @@ pub struct PaintInput<'a> {
     pub(crate) tooltip: Option<&'a TooltipFrame>,
     /// Vật liệu của cửa sổ lộ ra được (`UiHost::window_material`): không vẽ nền gốc của theme, vì nó đặc và che vật liệu.
     pub(crate) see_through: bool,
+    /// Cửa sổ đang phóng to (`PlatformEvent::MaximizedChanged`): hình của nút phóng to.
+    pub(crate) window_maximized: bool,
 }
 
 impl<'a> PaintInput<'a> {
@@ -134,6 +137,7 @@ impl<'a> PaintInput<'a> {
             area_frames: None,
             tooltip: None,
             see_through: false,
+            window_maximized: false,
         }
     }
 
@@ -172,6 +176,13 @@ impl<'a> PaintInput<'a> {
         self
     }
 
+    /// Cửa sổ đang phóng to (`UiApp`).
+    #[must_use]
+    pub(crate) fn with_window_maximized(mut self, maximized: bool) -> Self {
+        self.window_maximized = maximized;
+        self
+    }
+
     /// Phần mà hàm vẽ canvas đọc ([`PaintEnv`]).
     fn env(&self) -> PaintEnv<'a> {
         PaintEnv {
@@ -179,6 +190,7 @@ impl<'a> PaintInput<'a> {
             scale_factor: self.scale_factor,
             focused: self.focused,
             window_focused: self.window_focused,
+            focus_visible: self.focus_visible,
             text_generation: self.text_generation,
         }
     }
@@ -315,6 +327,7 @@ fn paint_into<'p, Msg>(
     mut painter: Painter<'p>,
 ) -> Result<(Painter<'p>, TabFrames), PaintError> {
     let env = input.env();
+    let ellipsis = Ellipsis::begin(meter, runtime.cuts(), input.text_generation);
     let mut frames = TabFrames::default();
     let nodes = layout.nodes();
     let Some(root_node) = nodes.first() else {
@@ -400,15 +413,19 @@ fn paint_into<'p, Msg>(
                     if let Some(role) = surface {
                         ctx.backdrop = painter.backdrop_over(role, ctx.backdrop);
                     }
-                    label::paint(&mut painter, &ctx, text);
+                    label::paint(&mut painter, &ctx, text, ellipsis);
                     surface
                 }
                 ElementKind::Button { label, .. } => {
-                    button::paint(&mut painter, &ctx, label);
+                    button::paint(&mut painter, &ctx, label, ellipsis);
                     None
                 }
                 ElementKind::IconButton(spec) => {
                     icon_button::paint(&mut painter, &ctx, spec);
+                    None
+                }
+                ElementKind::WindowButton(spec) => {
+                    window_buttons::paint(&mut painter, &ctx, spec, input.window_maximized);
                     None
                 }
                 ElementKind::Panel => {
@@ -465,7 +482,7 @@ fn paint_into<'p, Msg>(
                         input.theme,
                         input.scale_factor,
                     );
-                    tabs::paint(&mut painter, &ctx, bar, &frame);
+                    tabs::paint(&mut painter, &ctx, bar, &frame, ellipsis);
                     frames.push(node.id.clone(), frame);
                     None
                 }
@@ -489,7 +506,7 @@ fn paint_into<'p, Msg>(
                     None
                 }
                 ElementKind::ListEntry(entry) => {
-                    list::paint_entry(&mut painter, &ctx, entry, (input.row_texts, i));
+                    list::paint_entry(&mut painter, &ctx, entry, (input.row_texts, i), ellipsis);
                     None
                 }
                 ElementKind::Switch(spec) => {
@@ -603,10 +620,9 @@ impl FocusRing {
     }
 }
 
-/// Vòng focus của nút thứ `at` (`ctx`, phần tử `element`) trong khung này, `None` nếu nó không vẽ vòng: chỗ **duy nhất** quyết
-/// định có vòng hay không. Vòng chỉ có ở widget đang focus, không vô hiệu, trong cửa sổ đang focus, khi theme không tắt nó (độ dày
-/// 0), khi app không tắt nó cho phần tử này (`Element::focus_ring`), và khi focus đến từ bàn phím (`PaintInput::focus_visible`) hay theme bảo luôn vẽ. Ô nhập văn bản luôn vẽ: con trỏ nhấp
-/// nháy và viền ô không đổi khi focus, nên không có vòng thì có lúc không biết chữ sẽ vào ô nào.
+/// Vòng focus của nút thứ `at` (`ctx`, phần tử `element`) trong khung này, `None` nếu nó không vẽ vòng: khi widget không hiện
+/// focus ([`PaintEnv::shows_focus`]), hay app tắt vòng của phần tử này (`Element::focus_ring`). Ô nhập văn bản luôn vẽ: con trỏ
+/// nhấp nháy và viền ô không đổi khi focus, nên không có vòng thì có lúc không biết chữ sẽ vào ô nào.
 fn ring_of<Msg>(
     painter: &Painter<'_>,
     layout: &LayoutTree,
@@ -615,22 +631,15 @@ fn ring_of<Msg>(
     ctx: &NodeCtx<'_>,
     (at, element): (usize, &Element<Msg>),
 ) -> Option<FocusRing> {
+    // Ô nhập văn bản luôn vẽ.
+    let always = matches!(
+        element.kind(),
+        ElementKind::TextInput(_) | ElementKind::TextArea(_)
+    );
+    if element.interaction_props().focus_ring_hidden || !input.env().shows_focus(ctx, always) {
+        return None;
+    }
     let node = ctx.node;
-    if !input.window_focused || input.focused != Some(&node.id) || ctx.style.disabled {
-        return None;
-    }
-    if element.interaction_props().focus_ring_hidden {
-        return None;
-    }
-    let shown = input.focus_visible
-        || input.theme.controls.focus_ring_always
-        || matches!(
-            element.kind(),
-            ElementKind::TextInput(_) | ElementKind::TextArea(_)
-        );
-    if !shown || focus_ring_width(input.theme) <= 0.0 {
-        return None;
-    }
     let nodes = layout.nodes();
     match element.kind() {
         // Danh sách: vòng focus quanh **hàng hoạt động** (`list::active_row`), không quanh cả danh sách.
@@ -839,6 +848,7 @@ fn default_radius<Msg>(element: &Element<Msg>, theme: &Theme) -> f32 {
         | ElementKind::Table
         | ElementKind::TabBar(_)
         | ElementKind::ProgressBar(_)
+        | ElementKind::WindowButton(_)
         | ElementKind::Image(_) => 0.0,
     }
 }
@@ -901,26 +911,28 @@ mod tests {
     use crate::layouts::{FixedAdvanceMeasure, LayoutInput, layout};
     use crate::painter::TRACED;
 
-    /// Môi trường đưa cho canvas mang đúng năm giá trị của [`PaintInput`] (mọi trường khác giá trị mặc định của `new`).
+    /// Môi trường đưa cho canvas mang đúng sáu giá trị của [`PaintInput`] (mọi trường khác giá trị mặc định của `new`).
     #[test]
-    fn the_paint_env_carries_the_five_input_fields() {
+    fn the_paint_env_carries_the_six_input_fields() {
         let dark = Theme::dark();
         let id = WidgetId::root().positional_child(3);
         let input = PaintInput::new(&dark, 1.25)
             .with_focused(Some(&id))
             .with_window_focused(false)
+            .with_focus_visible(false)
             .with_text_generation(7);
         let PaintEnv {
             theme,
             scale_factor,
             focused,
             window_focused,
+            focus_visible,
             text_generation,
         } = input.env();
         assert!(std::ptr::eq(theme, &dark));
         assert_eq!(scale_factor, 1.25);
         assert_eq!(focused, Some(&id));
-        assert!(!window_focused);
+        assert!(!window_focused && !focus_visible);
         assert_eq!(text_generation, 7);
     }
 

@@ -25,7 +25,7 @@ was tested without a window only, not with the clipboard of an operating system 
 screenshot was pasted on one Windows 11 machine. There, choosing in the file dialogs, pressing rows, columns and icon buttons,
 and dragging a file onto a folder were tried with a mouse too. Switches, sliders,
 radio groups, progress bars, select boxes, popups, the fonts and elevation of a theme, and `Application::msaa` were not
-checked in a real window.
+checked in a real window. Nothing that 1.4.0 adds was tried in a real window.
 
 ## Open
 

@@ -27,6 +27,9 @@ const WINDOW: Size = Size::new(640.0, 400.0);
 /// A place in the empty part of the title bar.
 const BAR: Point = Point { x: 200.0, y: 20.0 };
 
+/// The system draws the three buttons there, so the example has none.
+const SYSTEM_BUTTONS: bool = cfg!(target_os = "macos");
+
 /// The `FakeHost` of pavo-ui ignores window commands; this one keeps them.
 #[derive(Default)]
 struct WindowHost {
@@ -185,56 +188,43 @@ fn a_double_click_maximizes_and_a_right_click_opens_the_menu() {
 }
 
 #[test]
-fn the_buttons_minimize_and_maximize() {
-    let mut window = Window::open();
-    window.click(&["title-bar", "buttons", "minimize"]);
-    assert_eq!(window.commands(), [WindowCommand::Minimize]);
-    window.click(&["title-bar", "buttons", "maximize"]);
-    assert_eq!(window.commands(), [WindowCommand::ToggleMaximize]);
-
-    assert!(!window.ui.app().maximized);
-    window.send(PlatformEvent::MaximizedChanged(true));
-    assert!(window.ui.app().maximized);
+fn the_buttons_minimize_and_maximize_also_while_the_question_is_shown() {
+    if SYSTEM_BUTTONS {
+        return;
+    }
+    for asking in [false, true] {
+        let mut window = Window::open();
+        window.ui.app_mut().asking = asking;
+        window.send(PlatformEvent::resized(WINDOW, 1.0));
+        window.click(&["window", "title-bar", "buttons", "minimize"]);
+        assert_eq!(window.commands(), [WindowCommand::Minimize]);
+        window.click(&["window", "title-bar", "buttons", "maximize"]);
+        assert_eq!(window.commands(), [WindowCommand::ToggleMaximize]);
+        assert_eq!(window.ui.app().asking, asking, "the question is gone");
+    }
 }
 
 #[test]
-fn the_close_button_asks_about_changes() {
-    let close = ["title-bar", "buttons", "close"];
+fn the_window_moves_while_the_question_is_shown() {
     let mut window = Window::open();
-    window.click(&close);
-    assert!(window.exited(), "nothing to lose, but the window is open");
-
-    let mut window = Window::open();
-    window.click(&["content", "edit"]);
-    assert!(window.ui.app().unsaved);
-    window.click(&close);
-    assert!(window.ui.app().asking && !window.exited());
-    window.click(&["content", "keep"]);
-    assert!(!window.ui.app().asking && !window.exited());
-    window.click(&close);
-    assert!(window.ui.app().asking && !window.exited());
-    window.click(&["content", "discard"]);
-    assert!(window.exited(), "the changes were not discarded");
-}
-
-/// This window has no `Application` around the state, so nobody sends the message of `on_close`. A state that answered the
-/// request itself would have a second way to close, beside the message of the button.
-#[test]
-fn the_state_leaves_the_close_request_of_the_system_to_on_close() {
-    let mut window = Window::open();
-    window.click(&["content", "edit"]);
-    window.send(PlatformEvent::CloseRequested);
-    assert!(!window.ui.app().asking, "the state answered the request");
-    assert!(window.exited());
+    window.ui.app_mut().asking = true;
+    window.send(PlatformEvent::resized(WINDOW, 1.0));
+    window.move_to(BAR.x, BAR.y);
+    window.button(PointerButton::Primary, ButtonState::Pressed, BAR);
+    window.move_to(BAR.x + 10.0, BAR.y);
+    assert_eq!(window.commands(), [WindowCommand::Drag]);
+    assert!(window.ui.app().asking, "the question is gone");
 }
 
 #[test]
 fn the_buttons_stay_inside_a_narrow_window() {
+    if SYSTEM_BUTTONS {
+        return;
+    }
     let mut window = Window::open();
-    // "Maximize" is wider than "Restore", so the window is not maximized.
     window.send(PlatformEvent::resized(Size::new(200.0, 120.0), 1.0));
     for key in ["minimize", "maximize", "close"] {
-        let id = WidgetId::from_keys(["title-bar", "buttons", key]);
+        let id = WidgetId::from_keys(["window", "title-bar", "buttons", key]);
         let rect = window.ui.layout().get(&id).expect(key).rect;
         let right = rect.origin.x + rect.size.width;
         assert!(
@@ -283,11 +273,14 @@ fn title_spans(
 
 #[test]
 fn the_title_ends_before_the_buttons_in_a_narrow_window() {
+    if SYSTEM_BUTTONS {
+        return;
+    }
     // 200 is the width of the report; the others leave a part of the title and all of it.
     for width in [200.0, 280.0, 640.0] {
         let mut window = Window::open();
         window.send(PlatformEvent::resized(Size::new(width, 120.0), 1.0));
-        let id = WidgetId::from_keys(["title-bar", "buttons", "minimize"]);
+        let id = WidgetId::from_keys(["window", "title-bar", "buttons", "minimize"]);
         let minimize = window.ui.layout().get(&id).expect("minimize").rect.origin.x;
         let list = window.host.inner.take_draw().expect("a frame");
         let mut spans = Vec::new();

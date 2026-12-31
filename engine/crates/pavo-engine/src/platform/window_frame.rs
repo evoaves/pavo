@@ -4,7 +4,9 @@
 use std::time::Duration;
 
 use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize};
-use winit::window::{CursorIcon as WinitCursor, ResizeDirection, Window, WindowAttributes};
+use winit::window::{
+    CursorIcon as WinitCursor, ResizeDirection, UserAttentionType, Window, WindowAttributes,
+};
 
 use super::input::map_cursor;
 use crate::geometry::{Point, Size};
@@ -31,6 +33,10 @@ pub(super) trait FrameWindow {
     fn unminimize(&self);
     /// Đưa cửa sổ lên trước và xin focus; còn thu nhỏ thì không làm gì.
     fn focus(&self);
+    /// Cửa sổ đang có focus.
+    fn has_focus(&self) -> bool;
+    /// Bật hay tắt lời xin chú ý của hệ thống (thanh tác vụ, Dock); không bao giờ lấy focus.
+    fn set_attention(&self, on: bool);
     fn set_maximized(&self, maximized: bool);
     fn is_maximized(&self) -> bool;
     fn is_minimized(&self) -> bool;
@@ -62,6 +68,15 @@ impl FrameWindow for Window {
 
     fn focus(&self) {
         self.focus_window();
+    }
+
+    fn has_focus(&self) -> bool {
+        Window::has_focus(self)
+    }
+
+    fn set_attention(&self, on: bool) {
+        // `Critical` nháy cả cửa sổ (Windows) và làm biểu tượng nảy mãi (macOS).
+        self.request_user_attention(on.then_some(UserAttentionType::Informational));
     }
 
     fn set_maximized(&self, maximized: bool) {
@@ -232,6 +247,8 @@ pub(super) struct FrameState {
     pending: Option<WindowCommand>,
     /// Lúc gửi `Raise` đã mở lại cửa sổ mà chưa xin được focus vì nó còn thu nhỏ (xem `finish_raise`).
     raising: Option<Instant>,
+    /// Đã xin chú ý mà cửa sổ chưa có focus từ lúc đó.
+    attention: bool,
 }
 
 impl FrameState {
@@ -321,7 +338,11 @@ impl FrameState {
     /// dụng, sau các sự kiện đi kèm khác của lần phát này. Lần nhả thật kế tiếp sẽ bị `button` nuốt.
     pub(super) fn run(&mut self, window: &impl FrameWindow, command: WindowCommand) -> bool {
         let minimized = command != WindowCommand::Minimize && window.is_minimized();
-        if minimized && command != WindowCommand::Raise {
+        let reaches_minimized = matches!(
+            command,
+            WindowCommand::Raise | WindowCommand::RequestAttention
+        );
+        if minimized && !reaches_minimized {
             return false;
         }
         match command {
@@ -351,6 +372,12 @@ impl FrameState {
                 let now = SystemClock.now();
                 self.raising = Some(now);
                 self.finish_raise(window, now);
+            }
+            // Windows tự bỏ lời xin của cửa sổ đang ở trước; X11 thì đánh dấu và giữ dấu đó.
+            WindowCommand::RequestAttention if window.has_focus() => {}
+            WindowCommand::RequestAttention => {
+                self.attention = true;
+                window.set_attention(true);
             }
             WindowCommand::Maximize if self.fixed => {}
             WindowCommand::Maximize => window.set_maximized(true),
@@ -426,9 +453,13 @@ impl FrameState {
     }
 
     /// Cửa sổ nhận hoặc mất focus. Mất focus thì lần nhả có thể không tới: coi như không còn nút nào giữ.
-    pub(super) fn focused(&mut self, focused: bool) {
+    /// Nhận focus thì lời xin chú ý đã xong: X11 không tự gỡ nó.
+    pub(super) fn focused(&mut self, window: &impl FrameWindow, focused: bool) {
         if focused {
             self.raising = None;
+            if std::mem::take(&mut self.attention) {
+                window.set_attention(false);
+            }
         } else {
             self.held.clear();
         }

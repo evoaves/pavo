@@ -76,10 +76,11 @@ pub(super) fn outer_widths<Msg>(pass: &mut Pass<'_, Msg>, nat: &[Size]) -> Vec<f
                 for &c in &children[i] {
                     let p = items[c].props;
                     // Chỉ nhãn (chữ xuống dòng được), ảnh và vùng chứa có con mới co lại cho vừa; nút (kể cả nút
-                    // có con) giữ bề rộng chữ.
+                    // có con) giữ bề rộng chữ. Nhãn và nút bật "…" cũng co.
                     let picture = items[c].image.is_some();
-                    let can_shrink = items[c].shrinkable
-                        && (items[c].wrap || picture || !children[c].is_empty());
+                    let can_shrink = items[c].elides
+                        || items[c].shrinkable
+                            && (items[c].wrap || picture || !children[c].is_empty());
                     // `Stretch` không giãn ảnh `Hug`: ảnh nhỏ không được phóng theo cha.
                     let hug = if stretch && !picture {
                         cw

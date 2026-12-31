@@ -65,7 +65,7 @@
 //! | `Popup.on_dismiss`, `Popup.initial_focus` | no bit (like `Modal`) |
 //! | `Canvas.paint_key`; `Canvas.focusable` (effective value: default from `on_event` already applied) | `PAINT` |
 //! | `Canvas.painter`, `Canvas.on_event` (different closure), `Canvas.cursor`, `Canvas.key_capture`, `Canvas.ime_cursor_area` | no bit (the painter reruns by K1–K8, not by closure; the other four fields are only used in dispatch) |
-//! | `StyleProps.text`, `font_weight`, `font_style`, `wrap` | `LAYOUT \| PAINT` |
+//! | `StyleProps.text`, `font_weight`, `font_style`, `wrap`, `text_overflow` | `LAYOUT \| PAINT` |
 //! | `StyleProps.color`, `border`, `radius`, `elevation`, `tone`, `disabled`, `surface` | `PAINT` |
 //! | `InteractionProps.focusable`, `key_capture`, `cursor` | no bit (see the note below) |
 //! | `InteractionProps.focus_ring_hidden` | `PAINT` |
@@ -92,7 +92,8 @@
 //! | `Element::on_end_change` | no bit (only read after a frame, to report the end of a scroll region) |
 //! | `Element::on_press`: `Some` ↔ `None`; `Element::selected` | `PAINT` (background, state layer, corners, focus ring; only a `row` or `column` reads them) |
 //! | `Element::on_press`: different `Msg` value | no bit (like `Button.on_press`) |
-//! | `Element::on_drag`, `Element::drop_target` | no bit (only dispatch reads them) |
+//! | `Element::press_keys` | no bit (only dispatch reads it) |
+//! | `Element::on_drag`, `Element::drop_target`, `Element::window_drag` | no bit (only dispatch reads them) |
 //! | `Element::on_context_menu` (and that of `ListItem`, `TableRow`) | no bit (only dispatch reads it) |
 //! | `ListEntry`: `Item.on_select`, `Item.on_activate`, `Header.on_toggle` (different `Msg` value, including `Some` ↔ `None`) | no bit (only used when routing input; does not change appearance or hit area) |
 //! | `ListEntry`: `Cells.cells`, `Cells.selected`; switching between `Cells` and another row kind | `PAINT` |
@@ -120,6 +121,8 @@
 //! | `Checkbox.on_toggle`: different `Msg` value | no bit (only dispatch reads it) |
 //! | `IconButton`: the icon | `PAINT` (the size of the button does not depend on it) |
 //! | `IconButton`: the name, `on_press` (different `Msg` value) | no bit (screen readers and dispatch read them) |
+//! | `WindowButton`: which button it is | `PAINT` |
+//! | `WindowButton`: the names | no bit (screen readers read them); when the window is maximized or restored, `UiApp::seal_invalidation` marks `PAINT` on the maximize button |
 //! | `Switch.label` | `LAYOUT \| PAINT` |
 //! | `Switch.on` | `PAINT` |
 //! | `Switch.on_toggle`: different `Msg` value | no bit (only dispatch reads it) |
@@ -308,6 +311,7 @@ use crate::components::kinds::tabs::{Tab, TabBar};
 use crate::components::kinds::text_area::TextArea;
 use crate::components::kinds::text_input::TextInput;
 use crate::components::kinds::virtual_list::{RowHeight, VirtualList};
+use crate::components::kinds::window_buttons::{WindowButton, WindowButtonPart};
 use crate::components::{Element, ElementKind, InteractionProps, StyleProps};
 use crate::engine::display_list::ImageSampling;
 use crate::engine::geometry::Size;
@@ -589,6 +593,32 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: Some(icon),
+        },
+        // Hình và tên theo trạng thái phóng to, `UiApp::seal_invalidation` lo; tên chỉ trình đọc đọc.
+        ElementKind::WindowButton(WindowButton {
+            part,
+            name: _,
+            maximized_name: _,
+        }) => KindFacts {
+            text: None,
+            pressable: None,
+            placement: None,
+            scrim: None,
+            paint_key: None,
+            focusable: None,
+            tab_bar: None,
+            input_text: None,
+            list_entry: None,
+            virtual_list: None,
+            split: None,
+            dock: None,
+            splitter: None,
+            control: Some(ControlFact::WindowButton(*part)),
+            area: None,
+            image: None,
+            popup: None,
+            rich: None,
+            icon: None,
         },
         ElementKind::TabBar(bar) => KindFacts {
             text: None,
@@ -1203,6 +1233,7 @@ enum ControlFact {
     Radio(bool),
     /// Giá trị đã kẹp, `min`, `max`.
     Slider([f64; 3]),
+    WindowButton(WindowButtonPart),
 }
 
 /// Dữ kiện phân loại của một `TextArea` ([`KindFacts::area`]).
@@ -1570,6 +1601,7 @@ fn classify_style(old: &StyleProps, new: &StyleProps) -> Invalidation {
         elevation: old_elevation,
         tone: old_tone,
         wrap: old_wrap,
+        text_overflow: old_text_overflow,
         disabled: old_disabled,
     } = old;
     let StyleProps {
@@ -1583,6 +1615,7 @@ fn classify_style(old: &StyleProps, new: &StyleProps) -> Invalidation {
         elevation: new_elevation,
         tone: new_tone,
         wrap: new_wrap,
+        text_overflow: new_text_overflow,
         disabled: new_disabled,
     } = new;
     let mut bits = Invalidation::NONE;
@@ -1591,6 +1624,7 @@ fn classify_style(old: &StyleProps, new: &StyleProps) -> Invalidation {
         || old_font_weight != new_font_weight
         || old_font_style != new_font_style
         || old_wrap != new_wrap
+        || old_text_overflow != new_text_overflow
     {
         bits |= LAYOUT_PAINT;
     }
@@ -1824,7 +1858,9 @@ pub(crate) fn classify_state(old: &WidgetState, new: &WidgetState) -> Invalidati
 mod tests {
     use super::*;
     use crate::components::kinds::virtual_list::VirtualRow;
-    use crate::components::{BorderRole, Elevation, KeyCapture, SurfaceRole, TextRole, Tone};
+    use crate::components::{
+        BorderRole, Elevation, KeyCapture, SurfaceRole, TextOverflow, TextRole, Tone,
+    };
     use crate::engine::display_list::DisplayList;
     use crate::engine::geometry::{Point, Rect, Size};
     use crate::engine::input::CursorIcon;
@@ -2070,6 +2106,18 @@ mod tests {
         Element::icon_button(IconButton::new(icon, name, msg))
     }
 
+    fn window_button(name: &str, maximized_name: &str) -> El {
+        window_button_of(WindowButtonPart::Maximize, name, maximized_name)
+    }
+
+    fn window_button_of(part: WindowButtonPart, name: &str, maximized_name: &str) -> El {
+        Element::new(ElementKind::WindowButton(WindowButton {
+            part,
+            name: name.into(),
+            maximized_name: maximized_name.into(),
+        }))
+    }
+
     /// Một phần tử mỗi biến thể của `ElementKind`.
     fn samples() -> Vec<El> {
         vec![
@@ -2103,6 +2151,7 @@ mod tests {
             dock(0.5, 120.0),
             popup("a", |p| p),
             icon_button(Icon::Reload, "a", Msg::A),
+            window_button("a", "b"),
         ]
     }
 
@@ -2159,6 +2208,15 @@ mod tests {
                 "kind.icon_button.icon",
                 "kind.icon_button.name",
                 "kind.icon_button.on_press",
+            ],
+            ElementKind::WindowButton(WindowButton {
+                part: _,
+                name: _,
+                maximized_name: _,
+            }) => &[
+                "kind.window_button.part",
+                "kind.window_button.name",
+                "kind.window_button.maximized_name",
             ],
             ElementKind::Button {
                 label: _,
@@ -2487,7 +2545,7 @@ mod tests {
         }
     }
 
-    fn style_fields(style: &StyleProps) -> [&'static str; 11] {
+    fn style_fields(style: &StyleProps) -> [&'static str; 12] {
         let StyleProps {
             text: _,
             font_weight: _,
@@ -2499,6 +2557,7 @@ mod tests {
             elevation: _,
             tone: _,
             wrap: _,
+            text_overflow: _,
             disabled: _,
         } = style;
         [
@@ -2512,6 +2571,7 @@ mod tests {
             "style.elevation",
             "style.tone",
             "style.wrap",
+            "style.text_overflow",
             "style.disabled",
         ]
     }
@@ -3218,6 +3278,12 @@ mod tests {
             ),
             row("style.wrap", base(), base().wrap(true), LAYOUT | PAINT),
             row(
+                "style.text_overflow",
+                base(),
+                base().text_overflow(TextOverflow::Ellipsis),
+                LAYOUT | PAINT,
+            ),
+            row(
                 "style.color",
                 base(),
                 base().color(ColorRole::Primary),
@@ -3920,6 +3986,22 @@ mod tests {
         Element::switch(Switch::new(label, on, on_toggle))
     }
 
+    fn window_button_rows() -> Vec<Row> {
+        let base = || window_button("a", "b");
+        let close = window_button_of(WindowButtonPart::Close, "a", "b");
+        let maximized_name = "kind.window_button.maximized_name";
+        vec![
+            row("kind.window_button.part", base(), close, PAINT),
+            row(
+                "kind.window_button.name",
+                base(),
+                window_button("c", "b"),
+                NONE,
+            ),
+            row(maximized_name, base(), window_button("a", "c"), NONE),
+        ]
+    }
+
     fn icon_button_rows() -> Vec<Row> {
         let base = || icon_button(Icon::Reload, "a", Msg::A);
         vec![
@@ -4189,6 +4271,7 @@ mod tests {
         rows.extend(checkbox_rows());
         rows.extend(switch_rows());
         rows.extend(icon_button_rows());
+        rows.extend(window_button_rows());
         rows.extend(progress_rows());
         rows.extend(radio_rows());
         rows.extend(slider_rows());
@@ -4314,7 +4397,7 @@ mod tests {
     #[test]
     fn changing_the_kind_of_any_variant_is_structure_only() {
         let all = samples();
-        assert_eq!(all.len(), 30, "mỗi biến thể ElementKind một mẫu");
+        assert_eq!(all.len(), 31, "mỗi biến thể ElementKind một mẫu");
         for (i, a) in all.iter().enumerate() {
             for (j, b) in all.iter().enumerate() {
                 let expect = if i == j { NONE } else { STRUCTURE };

@@ -119,11 +119,11 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `file_dialog::FileDialogError` | `pavo::app::FileDialogError`, experimental, feature `file-dialog` | What `PlatformEvent::FileDialogClosed` holds; the application tells a cancelled dialog from one that did not open |
 | `input::CursorIcon` | `pavo::widgets::CursorIcon` | Argument of `Element::cursor_icon` and `Canvas::cursor` |
 | `platform::WindowFrame` | `pavo::app::WindowFrame` | Argument of `Application::frame` and `WindowConfig::with_frame`, for a title bar that the application draws |
-| `platform::WindowCommand` | `pavo::app::WindowCommand` | Argument of `UiCx::window_command`, for the same title bar, and to open a minimized window that asks something |
+| `platform::WindowCommand` | `pavo::app::WindowCommand` | Argument of `UiCx::window_command`, for the same title bar, to open a minimized window that asks something, and to ask for attention in the task bar |
 | `graphics::msaa::Msaa` | `pavo::app::Msaa`, experimental | Argument of `Application::msaa` and `WindowConfig::with_msaa`. Without it the edges of paths in a `Canvas` are jagged |
 | `platform::WindowMaterial` | `pavo::app::WindowMaterial`, experimental | Argument of `Application::material` and `WindowConfig::with_material`, and what `UiCx::window_material` returns: Mica or Acrylic behind the view |
 | `platform::SystemTheme` | `pavo::app::SystemTheme`, experimental | What `UiCx::system_theme` returns and `PlatformEvent::SystemThemeChanged` holds; the application compares it and keeps it in its state |
-| `input::PointerButton`, `input::ButtonState` | `pavo::app`, same names | What `CanvasEvent::PointerButton` holds; the title bar tells a drag from a right click by them |
+| `input::PointerButton`, `input::ButtonState` | `pavo::app`, same names | What `CanvasEvent::PointerButton` holds; a canvas tells a click from a right click by them |
 | `input::ScrollDelta` | `pavo::app::ScrollDelta`, experimental | What `CanvasEvent::Scroll` and `PlatformEvent::Scroll` hold; the application matches on it for the distance and the direction, to zoom or move a picture |
 | `graphics::image::DecodedImage` | `pavo::app::DecodedImage` | Argument of `UiCx::create_texture` and `UiCx::update_texture`, and of `Application::icon` |
 | `graphics::image::decode_png`, `graphics::image::DecodeLimits` | `pavo::app`, same names | Make a `DecodedImage` from a PNG file; an application would need a decoder of its own without them. `DecodeLimits` is also the argument of `UiCx::request_clipboard_image` |
@@ -133,6 +133,7 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `display_list::RectPrimitive`, `display_list::TextPrimitive` | `pavo::drawing`, same names, experimental | Arguments of `DisplayList::push_rect` and `DisplayList::push_text`: rectangles, horizontal and vertical lines, and text |
 | `display_list::PathPrimitive` | `pavo::drawing::PathPrimitive`, experimental | Argument of `DisplayList::push_path`: slanted lines, curves and icons |
 | `graphics::path::PathBuilder`, `graphics::path::StrokeStyle`, `graphics::path::FillRule` | `pavo::drawing`, same names, experimental | Make the arguments of `PathPrimitive::stroke` and `PathPrimitive::fill` |
+| `graphics::path::LineCap` | `pavo::drawing::LineCap`, experimental | Argument of `StrokeStyle::with_cap`: an icon drawn with lines needs round ends |
 | `geometry::Point`, `geometry::Rect` | `pavo::drawing`, same names, experimental | Arguments of the drawing types above, and `CanvasPaint::rect`, where the canvas is in the window. Also the place of a system menu, that of the window of an input method, and the argument of the closure of `on_context_menu`, which `Anchor::Point` takes, and what `DragEvent` and `DropTarget` hold |
 | `graphics::texture::PixelRegion` | `pavo::widgets::PixelRegion` | Argument of `ImageSource::region` |
 | `display_list::ImageSampling` | `pavo::widgets::ImageSampling` | Argument of `Image::sampling` |
@@ -140,11 +141,12 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `text::FontId` | `pavo::theme::FontId`, experimental | What `UiCx::load_font` and `UiCx::system_font` return; the application keeps it in its state |
 | `text::FontFamily` | `pavo::theme::FontFamily`, experimental | The fields `family` and `mono` of `Theme::typography`, and the argument of `UiCx::set_generic` |
 | `text::FontWeight` | `pavo::theme::FontWeight`, experimental | The weights in `Theme::typography`, which choose the bold file of a loaded family; also the argument of `Element::font_weight` and `TextRun::weight` |
+| `text::FontStyle` | `pavo::theme::FontStyle`, experimental | Argument of `Element::font_style` and `TextStyle::with_style` |
+| `text::TextStyle` | `pavo::theme::TextStyle`, experimental | What `Typography::style_for` returns, and the argument of `UiCx::measure_text`, `UiCx::cell_size`, `CanvasPaint::text_size` and `TextPrimitive::new`; a function of the application that takes a style has to name it |
 | `graphics::effect::BoxShadow` | `pavo::theme::BoxShadow`, experimental | The two shadows of an `ElevationLevel`, which an application sets in `Theme::elevation` for a look of its own |
 | `Error` | `pavo::app::EngineError`, experimental. Also the content of `pavo::Error::Platform` | What the texture and font calls of `UiCx` and `decode_png` return, so an application can tell their failures apart; and the cause when an application cannot start, or the GPU fails |
 
-More engine types are reachable through signatures without being re-exported: the style of a text in a `Canvas`
-(`text::TextStyle`), a finished path (`graphics::path::Path`), the argument of `Element::font_style` (`text::FontStyle`), and
+More engine types are reachable through signatures without being re-exported: a finished path (`graphics::path::Path`), and
 what the other variants of `PlatformEvent` hold (physical keys, the outcome of a frame, the safe area of a phone as
 `geometry::EdgeInsets`).
 
@@ -171,13 +173,13 @@ on purpose:
 | Left out | Why |
 |---|---|
 | `graphics::path::Path` | A painter hands the result of `PathBuilder::finish` straight to `PathPrimitive`, and a function of the application can return the `PathPrimitive`. Only an application that keeps a path in its state needs the name |
-| `LineJoin`, `LineCap` | A line chart is readable with the defaults, pointed joins and flat ends. An icon with round ends can be filled instead |
+| `LineJoin` | A line chart is readable with the default, pointed joins |
 | Gradients (`Paint`) | The theme has no values for them, so each would be a look of its own |
 | Shadows | `pavo::theme::BoxShadow` has a name for the levels of a theme, and `RectPrimitive::with_shadow` takes it. A card is better raised with `Element::elevation`, because the canvas cuts off what is outside |
 | `ClipGroup` | pavo-ui already cuts a canvas off at its edge. A second area inside needs `ClipShape` and an error to handle as well |
 | `ImagePrimitive` | `Element::image` draws pictures, and a `stack` puts a canvas over one |
 | `ViewportPrimitive`, `SegmentPrimitive` | A display list inside another, with coordinates or a key of its own. pavo-ui already keeps the picture of a canvas until something changes |
-| `Border`, `TextStyle` | No name is needed: `RectPrimitive::bordered` makes the first, and `Typography::style_for` returns the second |
+| `Border` | No name is needed: `RectPrimitive::bordered` makes it |
 | `TextAlign` | Experimental in the engine. `CanvasPaint::text_size` is enough to centre one line or align it to the right |
 | `Span`: several styles in one text | Nobody asked for it yet, and it brings an error type of its own |
 | `graphics::path::Dash` | Dashed lines are experimental in the engine, and `dump_display_list` does not print the dashes |

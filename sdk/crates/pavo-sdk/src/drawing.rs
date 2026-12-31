@@ -108,7 +108,7 @@
 pub use pavo_ui::engine::display_list::DisplayList;
 
 // What `DisplayList::push_rect` and `DisplayList::push_text` take. The colours and the text style in them come from the
-// theme and need no name.
+// theme; `pavo::theme` has their names.
 #[doc(inline)]
 pub use pavo_ui::engine::display_list::RectPrimitive;
 #[doc(inline)]
@@ -120,6 +120,9 @@ pub use pavo_ui::engine::display_list::TextPrimitive;
 pub use pavo_ui::engine::display_list::PathPrimitive;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::FillRule;
+/// **Experimental.** How the ends of a line look: the argument of [`StrokeStyle::with_cap`].
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::path::LineCap;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::PathBuilder;
 #[doc(inline)]

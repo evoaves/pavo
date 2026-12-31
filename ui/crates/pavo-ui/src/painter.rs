@@ -300,7 +300,7 @@ pub(crate) struct NodeCtx<'a> {
     pub(crate) outer_clip: Option<Rect>,
 }
 
-/// Môi trường của khung mà hàm vẽ canvas đọc (`widgets::canvas::paint`): đúng năm trường cùng tên của
+/// Môi trường của khung mà hàm vẽ canvas đọc (`widgets::canvas::paint`): đúng sáu trường cùng tên của
 /// [`PaintInput`](crate::paint::PaintInput), để `widgets` không phụ thuộc `paint`. `paint` dựng nó một lần mỗi lượt vẽ.
 #[derive(Clone, Copy)]
 pub(crate) struct PaintEnv<'a> {
@@ -308,7 +308,21 @@ pub(crate) struct PaintEnv<'a> {
     pub(crate) scale_factor: f32,
     pub(crate) focused: Option<&'a WidgetId>,
     pub(crate) window_focused: bool,
+    pub(crate) focus_visible: bool,
     pub(crate) text_generation: u64,
+}
+
+impl PaintEnv<'_> {
+    /// Widget của `ctx` có hiện focus trong khung này không, chưa kể `Element::focus_ring`: chỗ **duy nhất** quyết định, cho
+    /// vòng của `paint` lẫn `CanvasPaint::focus_visible`. Chỉ widget đang focus, không vô hiệu, trong cửa sổ đang focus, khi
+    /// theme không tắt vòng (độ dày 0), và khi focus đến từ bàn phím, theme bảo luôn vẽ, hay `always` (ô nhập văn bản).
+    pub(crate) fn shows_focus(&self, ctx: &NodeCtx<'_>, always: bool) -> bool {
+        self.window_focused
+            && self.focused == Some(&ctx.node.id)
+            && !ctx.style.disabled
+            && (always || self.focus_visible || self.theme.controls.focus_ring_always)
+            && focus_ring_width(self.theme) > 0.0
+    }
 }
 
 /// Một vùng cắt bo góc và vùng bo góc bao nó (chỉ số trong `Painter::rounds`).

@@ -60,6 +60,7 @@ struct Seen {
     focused: bool,
     hovered: bool,
     window_focused: bool,
+    focus_visible: bool,
     primary: Color,
 }
 
@@ -82,6 +83,7 @@ impl Probe {
                 focused: p.focused,
                 hovered: p.hovered,
                 window_focused: p.window_focused,
+                focus_visible: p.focus_visible,
                 primary: p.theme.colors.primary,
             });
             let mut list = DisplayList::new();
@@ -287,6 +289,120 @@ fn painter_sees_focus_hover_and_window_focus() {
     scene.paint_with(Some(&id), false).expect("paint");
     let seen = probe.seen();
     assert!(seen.focused && seen.hovered && !seen.window_focused);
+}
+
+/// Một nút rồi một canvas tự vẽ vòng: vòng của Pavo tắt, `paint_key` không bao giờ đổi.
+struct OwnRing {
+    probe: Probe,
+    theme: Theme,
+    disabled: bool,
+}
+
+impl Ui for OwnRing {
+    type Msg = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn view(&self) -> El {
+        El::column(vec![
+            El::button("Before", ()).with_key("before"),
+            El::canvas(self.probe.canvas().on_event(|_| None))
+                .height(Length::Fixed(40.0))
+                .focus_ring(false)
+                .disabled(self.disabled)
+                .with_key("canvas"),
+        ])
+    }
+
+    fn theme(&self) -> Theme {
+        self.theme
+    }
+}
+
+fn own_ring(theme: Theme) -> (Probe, Harness<OwnRing>) {
+    let probe = Probe::default();
+    let app = OwnRing {
+        probe: probe.clone(),
+        theme,
+        disabled: false,
+    };
+    (probe, Harness::new(app, Size::new(200.0, 100.0)))
+}
+
+fn own_ring_canvas() -> WidgetId {
+    WidgetId::from_keys(["canvas"])
+}
+
+/// Có focus và có vòng, như painter thấy ở khung đã present.
+fn focus_seen(probe: &Probe) -> (bool, bool) {
+    let seen = probe.seen();
+    (seen.focused, seen.focus_visible)
+}
+
+#[test]
+fn the_painter_knows_whether_the_focus_came_from_the_keyboard() {
+    let (probe, mut h) = own_ring(Theme::light());
+    assert_eq!(focus_seen(&probe), (false, false));
+    h.press("Tab").press("Tab");
+    assert_eq!(h.focused(), Some(own_ring_canvas()));
+    assert_eq!(focus_seen(&probe), (true, true));
+    // Nhấn chuột trên canvas đang focus: focus đứng yên, chỉ vòng tắt.
+    h.click(&own_ring_canvas());
+    assert_eq!(focus_seen(&probe), (true, false));
+    // Gõ chữ không bật lại; rời đi rồi về bằng Tab thì có.
+    h.press("a");
+    assert_eq!(focus_seen(&probe), (true, false));
+    h.press("Shift+Tab").press("Tab");
+    assert_eq!(focus_seen(&probe), (true, true));
+}
+
+#[test]
+fn a_canvas_clicked_first_has_the_focus_without_a_ring() {
+    let (probe, mut h) = own_ring(Theme::light());
+    h.click(&own_ring_canvas());
+    assert_eq!(focus_seen(&probe), (true, false));
+}
+
+#[test]
+fn only_a_changed_ring_runs_the_painter_again() {
+    let (probe, mut h) = own_ring(Theme::light());
+    h.press("Tab").press("Tab");
+    let at = h.rect_of(&own_ring_canvas()).expect("canvas").origin;
+    h.hover(at);
+    let before = probe.calls();
+    h.render();
+    assert_eq!(probe.calls(), before, "không gì đổi thì dùng lại lệnh vẽ");
+    h.press("a");
+    assert_eq!(probe.calls(), before, "gõ chữ không đổi vòng");
+}
+
+#[test]
+fn a_window_without_the_focus_and_a_disabled_canvas_show_no_focus() {
+    let (probe, mut h) = own_ring(Theme::light());
+    h.press("Tab").press("Tab");
+    h.window_focus(false);
+    h.render();
+    assert_eq!(focus_seen(&probe), (true, false));
+    h.window_focus(true);
+    h.render();
+    assert_eq!(focus_seen(&probe), (true, true));
+    h.app_mut().disabled = true;
+    h.post([()]);
+    assert!(!probe.seen().focus_visible);
+}
+
+#[test]
+fn the_painter_follows_the_ring_rules_of_the_theme() {
+    let mut always = Theme::light();
+    always.controls.focus_ring_always = true;
+    let (probe, mut h) = own_ring(always);
+    h.click(&own_ring_canvas());
+    assert_eq!(focus_seen(&probe), (true, true));
+    let mut never = Theme::light();
+    never.controls.focus_ring_width = 0.0;
+    let (probe, mut h) = own_ring(never);
+    h.press("Tab").press("Tab");
+    assert_eq!(focus_seen(&probe), (true, false));
 }
 
 #[test]

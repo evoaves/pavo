@@ -36,6 +36,7 @@ impl<Msg: Clone> InputIndex<Msg> {
             replaced.extend(self.splice(old, part));
         }
         self.has_tooltips = self.nodes.iter().any(|node| node.tooltip.is_some());
+        self.has_window_parts = Self::any_window_part(&self.nodes);
         replaced
     }
 

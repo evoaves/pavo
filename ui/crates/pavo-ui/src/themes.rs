@@ -55,16 +55,29 @@ pub struct StateLayers {
     pub pressed: f32,
     /// When disabled (applies to the whole widget).
     pub disabled: f32,
+    /// Experimental: When the pointer is over a **row**: an item or a header of a list, a row of a table, an item of a menu, and
+    /// a `row` or `column` with [`Element::on_press`](crate::components::Element::on_press). `None`, as in the built-in themes,
+    /// uses [`hover`](Self::hover).
+    ///
+    /// A row is much larger than a button, so the same layer catches the eye more. Set it lower than `hover` when a row under
+    /// the pointer stands out more than the selected one.
+    pub row_hover: Option<f32>,
 }
 
 impl StateLayers {
-    /// Experimental: Build from three alphas (hover, pressed, disabled).
+    /// Experimental: Build from three alphas (hover, pressed, disabled); `row_hover` is `None`.
     pub const fn new(hover: f32, pressed: f32, disabled: f32) -> Self {
         Self {
             hover,
             pressed,
             disabled,
+            row_hover: None,
         }
+    }
+
+    /// Độ đậm của lớp rê chuột trên một hàng (xem [`Self::row_hover`]).
+    pub(crate) fn over_row(&self) -> f32 {
+        self.row_hover.unwrap_or(self.hover)
     }
 }
 
@@ -739,6 +752,7 @@ impl Theme {
                     hover: 0.08,
                     pressed: 0.12,
                     disabled: 0.38,
+                    row_hover: None,
                 },
                 surface_variant: hex(0xF0F0F0),
                 // Chỉnh từ #2E7D32 của kế hoạch: chỉ đạt 4,499:1 trên `surface_variant`.
@@ -782,6 +796,7 @@ impl Theme {
                     hover: 0.03,
                     pressed: 0.04,
                     disabled: 0.38,
+                    row_hover: None,
                 },
                 surface_variant: hex(0x2A2A2A),
                 success: hex(0x5FD47A),

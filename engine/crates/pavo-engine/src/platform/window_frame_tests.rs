@@ -13,6 +13,7 @@ pub(crate) struct FakeWindow {
     pub(crate) reopens_late: Cell<bool>,
     /// Hệ thống từ chối kéo (`drag_window` trả `Err`).
     pub(crate) refuses_drag: Cell<bool>,
+    pub(crate) focused: Cell<bool>,
     /// Số lần đọc `is_maximized`.
     pub(crate) reads: Cell<u32>,
     /// Cỡ mà hệ thống báo.
@@ -27,6 +28,7 @@ impl Default for FakeWindow {
             minimized: Cell::default(),
             reopens_late: Cell::default(),
             refuses_drag: Cell::default(),
+            focused: Cell::default(),
             reads: Cell::default(),
             size: Cell::new(PhysicalSize::new(100, 100)),
         }
@@ -85,6 +87,14 @@ impl FrameWindow for FakeWindow {
         } else {
             "focus"
         });
+    }
+
+    fn has_focus(&self) -> bool {
+        self.focused.get()
+    }
+
+    fn set_attention(&self, on: bool) {
+        self.log(format!("attention {on}"));
     }
 
     fn set_maximized(&self, maximized: bool) {
@@ -158,6 +168,7 @@ fn commands_call_the_window_once() {
         (WindowCommand::ToggleMaximize, "maximized false"),
         (WindowCommand::show_menu(Point::new(3.0, 4.5)), "menu 3 4.5"),
         (WindowCommand::Raise, "focus"),
+        (WindowCommand::RequestAttention, "attention true"),
     ] {
         assert!(!state.run(&window, command), "{command:?} không phải kéo");
         assert_eq!(window.take(), [call], "{command:?}");
@@ -175,7 +186,7 @@ fn a_menu_at_a_non_finite_point_is_ignored() {
 }
 
 #[test]
-fn a_minimized_window_only_accepts_minimize_and_raise() {
+fn a_minimized_window_only_accepts_minimize_raise_and_attention() {
     let window = FakeWindow::default();
     window.minimized.set(true);
     let mut state = FrameState::default();
@@ -187,11 +198,51 @@ fn a_minimized_window_only_accepts_minimize_and_raise() {
         WindowCommand::ToggleMaximize,
         WindowCommand::show_menu(Point::default()),
         WindowCommand::Minimize,
+        WindowCommand::RequestAttention,
         WindowCommand::Raise,
     ] {
         assert!(!state.run(&window, command));
     }
-    assert_eq!(window.take(), ["minimize", "unminimize", "focus"]);
+    assert_eq!(
+        window.take(),
+        ["minimize", "attention true", "unminimize", "focus"]
+    );
+}
+
+/// Trên X11 dấu "cần chú ý" ở lại tới khi có người gỡ, kể cả khi cửa sổ đã có focus.
+#[test]
+fn attention_ends_when_the_window_gets_the_focus() {
+    let window = FakeWindow::default();
+    let mut state = FrameState::default();
+    state.run(&window, WindowCommand::RequestAttention);
+    state.focused(&window, false);
+    assert_eq!(window.take(), ["attention true"], "chưa có focus");
+    state.focused(&window, true);
+    assert_eq!(window.take(), ["attention false"], "không xin focus");
+    state.focused(&window, false);
+    state.focused(&window, true);
+    assert!(window.take().is_empty(), "chỉ tắt một lần");
+}
+
+#[test]
+fn a_window_with_the_focus_does_not_ask_for_attention() {
+    let window = FakeWindow::default();
+    window.focused.set(true);
+    let mut state = FrameState::default();
+    state.run(&window, WindowCommand::RequestAttention);
+    state.focused(&window, true);
+    assert!(window.take().is_empty());
+}
+
+#[test]
+fn attention_asked_while_the_window_is_hidden_waits_until_it_shows() {
+    let window = FakeWindow::default();
+    let mut state = FrameState::default();
+    let ask = Some(WindowCommand::RequestAttention);
+    state.command(&window, ask, false);
+    assert!(window.take().is_empty());
+    state.command(&window, None, true);
+    assert_eq!(window.take(), ["attention true"]);
 }
 
 /// Cửa sổ giả mở lại như winit 0.30.13 thật trên Windows (đã dò).
@@ -243,9 +294,9 @@ fn a_raised_window_gets_the_focus_once_it_has_opened() {
 fn a_raise_does_not_ask_again_for_a_focus_that_came_by_itself() {
     let (window, mut state) = raised_late();
     // Sự kiện mất focus của chính lần thu nhỏ có thể tới sau lệnh: không huỷ gì.
-    state.focused(false);
+    state.focused(&window, false);
     window.reopen(false);
-    state.focused(true);
+    state.focused(&window, true);
     state.finish_raise(&window, SystemClock.now());
     assert!(window.take().is_empty());
 }
@@ -341,7 +392,7 @@ fn losing_focus_ends_the_held_button() {
     let window = FakeWindow::default();
     let mut state = FrameState::default();
     click(&mut state, &window, LEFT, DOWN);
-    state.focused(false);
+    state.focused(&window, false);
     assert!(!state.run(&window, WindowCommand::Drag));
     assert!(window.take().is_empty());
     assert!(

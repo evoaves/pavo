@@ -34,6 +34,7 @@ use std::time::Duration;
 
 use crate::accessibility::{Accessibility, Scene};
 use crate::callback::Callback;
+use crate::components::kinds::canvas::one_cell;
 use crate::components::kinds::drag::DragEvent;
 use crate::components::kinds::list::LIST_TAG;
 use crate::components::kinds::split::SplitAxis;
@@ -60,6 +61,7 @@ use crate::id::{Key as WidgetKey, WidgetId};
 #[doc(inline)]
 pub use crate::invalidation::InvalidationCounts;
 use crate::invalidation::{EnvChange, FRESH, Invalidation, classify_env};
+use crate::layout_types::sane;
 use crate::layouts::rich::LayoutText;
 use crate::layouts::{
     CheckedLayoutInput, LayoutError, LayoutInput, LayoutTree, TextMeasure, check_layout_input,
@@ -152,6 +154,35 @@ impl UiCx<'_> {
     /// does not change `Theme` by itself. Linux, Android and iOS are always `None` (engine).
     pub fn system_theme(&self) -> Option<SystemTheme> {
         self.host.system_theme()
+    }
+
+    /// Experimental: Width and height (dp) of `text` when laid out with `style`, for an application that has to know a size
+    /// before `view` runs, such as the width of a column. A painter of a canvas asks
+    /// [`CanvasPaint::text_size`](crate::widgets::canvas::CanvasPaint::text_size) instead; both, and the layout of labels,
+    /// use the same measure ([`UiHost::measure_text`]), so the numbers agree.
+    ///
+    /// - `style` usually comes from the theme: `theme.typography.style_for(TextRole::Body)`. With `style.max_width` the text
+    ///   wraps. The result is not snapped to physical pixels.
+    /// - Numbers that the host cannot give (no font, an invalid font size) are 0, never NaN or infinite.
+    /// - Every call measures, so keep the result in the state. It goes stale when the application loads a font or changes the
+    ///   style.
+    /// - In a test the numbers are those of the host: [`Harness`](crate::testing::Harness) and
+    ///   [`FakeHost`](crate::testing::FakeHost) give every character half the font size unless the test sets another measure.
+    pub fn measure_text(&mut self, text: &str, style: &TextStyle) -> Size {
+        let size = self.host.measure_text(text, style);
+        Size::new(sane(size.width), sane(size.height))
+    }
+
+    /// Experimental: Width and height (dp) of one character cell in `style`, for a grid of characters such as a terminal or a
+    /// hex view: the advance of `0` and the height of one line. `style.max_width` is ignored.
+    ///
+    /// In a monospaced family (`theme.typography.mono`, `TextRole::Mono`) every character that the font itself has is one
+    /// cell wide, so `n` of them are `n` cells wide. Wide characters (CJK, most emoji) and characters from a fallback font
+    /// are not: place those one by one.
+    /// Everything else is as for [`measure_text`](Self::measure_text).
+    pub fn cell_size(&mut self, style: &TextStyle) -> Size {
+        let (text, style) = one_cell(style);
+        self.measure_text(text, &style)
     }
 
     /// Experimental: Loads a font file (TTF, OTF, TTC) that the app ships, and returns its id. It can be used at once, on
@@ -935,6 +966,8 @@ struct PaintedEnv {
     paint_text_generation: u64,
     /// Focus của cửa sổ, vẽ đọc thẳng: vòng focus của nút đang focus và painter của mọi canvas.
     window_focused: bool,
+    /// Cửa sổ đang phóng to: hình của nút phóng to.
+    window_maximized: bool,
     /// Nền gốc có nhường chỗ cho vật liệu của cửa sổ không (`UiApp::see_through`).
     see_through: bool,
 }
@@ -1546,6 +1579,8 @@ pub struct UiApp<A: Ui> {
     /// engine không so được với nhau). Đây là giá trị đi vào `PaintInput::text_generation`; chỉ so bằng/khác.
     text_generation: u64,
     window_focused: bool,
+    /// `MaximizedChanged` gần nhất; engine coi cửa sổ vừa mở là không phóng to.
+    window_maximized: bool,
     dirty: bool,
     /// Hẹn giờ nội bộ của UI (nhấp đúp, và hẹn nội bộ đã huỷ chưa giao): đường huỷ duy nhất `UiTimers::cancel`.
     ui_timers: UiTimers,
@@ -1682,6 +1717,7 @@ where
             host_text_generation: None,
             text_generation: 0,
             window_focused: true,
+            window_maximized: false,
             dirty: true,
             ui_timers: UiTimers::default(),
             index: InputIndex::default(),
@@ -1773,6 +1809,7 @@ where
         self.clipboard = ClipboardWait::default();
         self.app_asked_clipboard = false;
         self.exited = false;
+        self.window_maximized = false;
         // Thế hệ chữ của engine mới không so được với của engine cũ (cùng giá trị chưa chắc cùng bộ font): coi là đã đổi.
         self.host_text_generation = None;
         self.text_generation = self.text_generation.saturating_add(1);
@@ -1980,6 +2017,7 @@ where
             fields: &self.text_frames,
             areas: &self.area_frames,
             viewport: self.size,
+            window_maximized: self.window_maximized,
         });
         // Cây luôn đúng luật; host không nhận thì lần sau gửi lại.
         if let Some(tree) = tree {
@@ -2014,6 +2052,7 @@ where
         let messages = dispatch::accessibility::act(&mut env!(self, host), &target, action);
         self.settle(host);
         self.run_messages(messages, host);
+        self.close_if_pressed(host);
     }
 
     /// Chốt chữ mà ô `id` đang soạn. `false`: nó không soạn gì.
@@ -2641,11 +2680,16 @@ where
                     self.forward(&event, None, host);
                 }
             }
-            PlatformEvent::CloseRequested => {
-                if self.forward(&event, None, host) == EventFlow::Continue {
-                    host.exit();
-                    self.exited = true;
+            PlatformEvent::CloseRequested => self.close_requested(host),
+            PlatformEvent::MaximizedChanged(maximized) => {
+                if self.window_maximized != *maximized {
+                    self.window_maximized = *maximized;
+                    // Hình và tên của nút phóng to.
+                    if self.index.maximize_buttons().next().is_some() {
+                        host.request_redraw();
+                    }
                 }
+                self.forward(&event, None, host);
             }
             PlatformEvent::FocusChanged(focused) => {
                 let changed = self.window_focused != *focused;
@@ -2867,6 +2911,21 @@ where
         self.note_app_clipboard();
     }
 
+    /// Người dùng xin đóng cửa sổ, từ hệ thống hay từ nút đóng của [`crate::widgets::window_buttons`]: app được hỏi trước.
+    fn close_requested(&mut self, host: &mut dyn UiHost) {
+        if self.forward(&PlatformEvent::CloseRequested, None, host) == EventFlow::Continue {
+            host.exit();
+            self.exited = true;
+        }
+    }
+
+    /// Nút đóng vừa được bấm trong sự kiện này.
+    fn close_if_pressed(&mut self, host: &mut dyn UiHost) {
+        if dispatch::window::take_close(&mut self.input) && !self.exited {
+            self.close_requested(host);
+        }
+    }
+
     /// Chuyển một sự kiện cho `Ui::on_platform_event` và đánh dấu dựng lại. `target`: widget mà sự kiện được
     /// gửi tới (`UiCx::event_target`).
     fn forward(
@@ -2948,6 +3007,7 @@ where
         if routed.forward {
             self.forward(event, routed.target.as_ref(), host);
         }
+        self.close_if_pressed(host);
     }
 
     /// Một khung: dựng lại nếu có đánh dấu, không thì layout lại nếu cuộn hay cỡ tạm của `split_pane` đã đổi, ghi tab hover của khung
@@ -3108,12 +3168,19 @@ where
             paint_scale: self.scale,
             paint_text_generation: self.text_generation,
             window_focused: self.window_focused,
+            window_maximized: self.window_maximized,
             see_through: self.see_through,
         };
         let (env, focus_ring) = match &self.painted_env {
             Some(before) => before.diff(&now),
             None => (FRESH, true),
         };
+        let before = self.painted_env.as_ref();
+        if before.is_some_and(|before| before.window_maximized != now.window_maximized) {
+            for id in self.index.maximize_buttons() {
+                self.runtime.mark_paint(id);
+            }
+        }
         for (id, frame) in pending.iter() {
             let changed = self
                 .text_frames
@@ -3781,6 +3848,7 @@ where
             .with_area_frames(area_frames)
             .with_tooltip(tooltip)
             .with_see_through(self.see_through)
+            .with_window_maximized(self.window_maximized)
     }
 }
 

@@ -1,6 +1,6 @@
 # Hướng dẫn dùng SDK: pavo-engine
 
-Tài liệu cho người dùng crate `pavo-engine` (`1.3.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
+Tài liệu cho người dùng crate `pavo-engine` (`1.4.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
 Tên mục trong tài liệu này khớp mã trong `crates/pavo-engine/src`. Rustdoc đầy đủ: `cargo doc -p pavo-engine --no-deps --open`. Bản đồ module: [`CODEMAP.md`](CODEMAP.md).
 
 Khối mã có dòng `use pavo_engine::...` biên dịch được khi chép vào một dự án; khối có `?` mà không có `fn` thì đặt trong một hàm trả `Result<(), pavo_engine::Error>`. Khối không có dòng đó là đoạn trích, chỉ để đọc.
@@ -92,7 +92,7 @@ Phương thức của `Context`:
 | `exit()` | Thoát vòng lặp. |
 | `set_cursor(icon)` | Đặt hình con trỏ chuột (`CursorIcon`): `Default`, `Pointer`, `Text`; **Experimental:** `ColResize` (vạch chia dọc, kéo ngang) và `RowResize` (vạch chia ngang, kéo dọc). Lệnh hoãn, lần gọi cuối trong một sự kiện thắng; hình giữ tới khi đổi lại, nên rời vạch chia thì đặt lại `Default`, còn đang kéo thì giữ hình đổi cỡ. Headless không làm gì. Xem thử: `cargo run -p pavo-engine --example input`. |
 | `set_title(title)` | Đổi tiêu đề cửa sổ sau khi `event` trả về (`impl AsRef<str>`); lần gọi cuối thắng; chỉ gọi hệ điều hành khi tiêu đề đổi. Lọc ký tự điều khiển, cắt ở 1024 ký tự và chỉ duyệt 8192 ký tự đầu vào (xem dưới); headless không làm gì. |
-| `window_command(command)` | **Experimental.** Kéo, thu nhỏ, mở lại, phóng to, khôi phục cửa sổ, mở menu hệ thống (`WindowCommand`); lệnh hoãn, lần gọi cuối trong một sự kiện thắng; headless không làm gì. Xem "Thanh tiêu đề tự vẽ" dưới. |
+| `window_command(command)` | **Experimental.** Kéo, thu nhỏ, mở lại, phóng to, khôi phục cửa sổ, mở menu hệ thống, xin chú ý ở thanh tác vụ (`WindowCommand`); lệnh hoãn, lần gọi cuối trong một sự kiện thắng; headless không làm gì. Xem "Thanh tiêu đề tự vẽ" dưới. |
 | `set_ime_cursor_area(rect)` | Báo vùng ô đang nhập cho IME (`Result`; headless không làm gì). |
 | `set_ime_allowed(bool)` | Bật/tắt IME của cửa sổ; lệnh hoãn, lần gọi cuối thắng, chỉ áp khi giá trị đổi; mặc định `true`; headless hợp lệ và không làm gì. |
 | `set_clipboard_text(text)` | Ghi văn bản vào clipboard sau khi `event` trả về; lần gọi cuối thắng; chỉ áp khi cửa sổ có focus; `Err(ClipboardError::TooLarge)` ngay nếu quá 16 MiB. Xem "Clipboard" dưới. |
@@ -321,9 +321,11 @@ fn title_bar(event: &PlatformEvent, press: &mut Option<Point>, ctx: &mut Context
 | `Minimize`, `Maximize`, `Restore`, `ToggleMaximize` | `Restore` chỉ bỏ phóng to, không mở lại cửa sổ đã thu nhỏ. |
 | `Raise` | Mở lại cửa sổ nếu nó đang thu nhỏ, đưa lên trước và xin focus. Dùng khi phải hỏi người dùng, vd. còn việc chưa lưu mà `CloseRequested` tới lúc cửa sổ thu nhỏ. Lệnh lấy focus của ứng dụng đang dùng, nên chỉ gửi để đáp lại người dùng. |
 | `WindowCommand::show_menu(điểm)` | Menu hệ thống tại điểm (dp). Windows và Wayland; nơi khác không làm gì. Gửi ở lần NHẢ nút phải: gửi lúc nhấn thì ứng dụng mất lần nhả. |
+| `RequestAttention` | Xin chú ý mà không lấy focus, vd. việc nền đã xong trong lúc người dùng ở ứng dụng khác. Tự hết khi cửa sổ có focus; cửa sổ đang có focus thì không làm gì. |
 
-- Đang thu nhỏ thì mọi lệnh trừ `Minimize` và `Raise` bị bỏ qua. Gọi `exit` trong cùng sự kiện thì lệnh bị bỏ.
-- `Raise` có thể bị hệ thống từ chối (Windows, trình quản lý cửa sổ X11) và không làm gì trên Wayland, Android, iOS; trên web thì canvas nhận focus. Engine không báo lần từ chối và không xin chú ý (nhấp nháy ở thanh tác vụ), nên đừng coi là người dùng đã thấy cửa sổ: đổi thêm tiêu đề bằng `set_title`. Suy từ mã winit; trên cửa sổ thật mới kiểm một phần, trên Windows 11 ("Cần kiểm tay", mục 9).
+- Đang thu nhỏ thì mọi lệnh trừ `Minimize`, `Raise` và `RequestAttention` bị bỏ qua. Gọi `exit` trong cùng sự kiện thì lệnh bị bỏ.
+- `Raise` có thể bị hệ thống từ chối (Windows, trình quản lý cửa sổ X11) và không làm gì trên Wayland, Android, iOS; trên web thì canvas nhận focus. Engine không báo lần từ chối và không tự xin chú ý thay cho nó, nên đừng coi là người dùng đã thấy cửa sổ: đổi thêm tiêu đề bằng `set_title`. Suy từ mã winit; trên cửa sổ thật mới kiểm một phần, trên Windows 11 ("Cần kiểm tay", mục 9).
+- `RequestAttention` hiện ra thế nào là do hệ thống: Windows đánh dấu nút ở thanh tác vụ, macOS nảy icon ở Dock một lần, X11 đặt cờ "khẩn" cho trình quản lý cửa sổ, Wayland cần `xdg-activation` và tuỳ desktop. Android, iOS, web và headless không làm gì. Suy từ mã winit, **chưa thử trên desktop thật nào**.
 - Cửa sổ chỉ hiện sau khung đầu tiên. Lệnh gửi trước đó (vd. `Maximize` ở `Resized` đầu tiên) được giữ lại, lệnh cuối thắng, và chạy ngay khi cửa sổ hiện.
 - `PlatformEvent::MaximizedChanged(bool)` đến ngay trước `Resized` khi cửa sổ được phóng to hoặc thôi phóng to: dùng nó để đổi biểu tượng nút. Cửa sổ mở ra coi như `false`. Sự kiện này có với cả khung hệ thống.
 - **Đổi cỡ do engine lo** (Windows, Linux): dải 4 dp sát mép, phần gần góc 12 dp đổi cỡ hai chiều. Chuột trong dải không tới ứng dụng: vào dải thì ứng dụng nhận `PointerLeft`, nhấn và cuộn trong dải bị bỏ. Đừng đặt thứ cần bấm ở đó; **thanh cuộn sát mép phải phải chừa lề ít nhất 4 dp**, nếu không nó bị che một phần. Không có dải khi đang phóng to, hoặc khi cửa sổ mở với `with_resizable(false)`.
@@ -389,7 +391,7 @@ PlatformEvent::FileDialogClosed(Err(FileDialogError::Cancelled)) => { /* ngườ
 PlatformEvent::FileDialogClosed(Err(error)) => { /* không mở được: báo người dùng */ }
 ```
 
-- `FileDialog::open_file()`, `open_files()`, `open_folder()`, `save_file()`; thêm `with_title`, `with_directory`, `with_file_name`, `with_filter`. `save_file` chỉ trả đường dẫn, không ghi gì.
+- `FileDialog::open_file()`, `open_files()`, `open_folder()`, `save_file()`; thêm `with_title`, `with_directory`, `with_file_name`, `with_filter`. `save_file` chỉ trả đường dẫn, không ghi gì. Trên Windows, engine đổi `/` trong đường dẫn của `with_directory` thành `\`: hộp thoại của Windows có thể bỏ qua thư mục viết với `/`.
 - Vòng lặp vẫn chạy khi hộp thoại mở. Mỗi lúc một hộp thoại.
 - **Giới hạn:** thư viện bên dưới không báo lỗi, nên engine coi "không chọn gì" tới trong 100 ms là `Failed`; hệ điều hành từ chối chậm hơn thì vẫn ra `Cancelled`. Trên Linux hộp thoại đến từ portal của desktop, không có thì từ `zenity`; thiếu cả hai là `Failed`.
 - **Giới hạn:** chọn một mục không có đường dẫn tệp (vd. ảnh trên điện thoại cắm USB ở Windows, URI từ portal không phải `file://` ở Linux) cũng ra `Cancelled`. Chọn nhiều tệp: một mục như vậy làm cả lượt ra `Cancelled` trên Windows; trên Linux mục đó bị bỏ khỏi danh sách.
@@ -1359,6 +1361,8 @@ Việc dưới đây cần người ngồi trước máy có màn hình; test t�
   2. Phóng to, thu nhỏ, rồi đóng như bước 1: cửa sổ mở lại ở cỡ phóng to, không có `MaximizedChanged` thừa. Rồi bỏ phóng to (nút trên thanh tiêu đề, và `Restore` hoặc `ToggleMaximize`): cửa sổ về cỡ trước khi phóng to.
   3. Để ứng dụng khác che cửa sổ (không thu nhỏ), rồi đóng từ thanh tác vụ: cửa sổ lên trước và nhận bàn phím.
   4. `cargo run -p pavo-engine --features tray --example tray`: thu nhỏ cửa sổ, bấm vào một ứng dụng khác và gõ vài chữ, rồi mở cửa sổ từ icon khay. Cửa sổ phải ở trước ứng dụng kia và nhận bàn phím ngay (gõ phím, không bấm chuột vào cửa sổ). Ghi lại nếu nút ở thanh tác vụ chỉ nhấp nháy, hoặc nếu menu của ứng dụng kia sáng lên (dấu hiệu của phím Alt giả).
+- **Xin chú ý (`WindowCommand::RequestAttention`)** (Windows 11, Linux X11 và Wayland, macOS). Chưa kiểm mục nào, chưa có ví dụ riêng: gọi nó từ một hẹn giờ 5 giây rồi chuyển sang ứng dụng khác. Nút ở thanh tác vụ được đánh dấu, ứng dụng kia vẫn giữ bàn phím; bấm vào cửa sổ thì dấu hết. Lặp lại khi cửa sổ đang thu nhỏ, và khi nó đang có focus (không có gì xảy ra).
+- **Thư mục gợi ý viết với `/`, Windows 11**: `with_directory("C:/Users")` mở hộp thoại ở đúng thư mục đó. Chưa kiểm.
 - **Kéo thả tệp, mã ứng dụng, tệp từ clipboard** (Windows 11, Linux X11 và Wayland, macOS), qua `cargo run -p pavo-engine --example clipboard_probe`. Chưa kiểm mục nào.
 - **Thanh tiêu đề tự vẽ (`WindowFrame::Custom`), Windows 11**, qua `cargo run -p pavo-engine --example custom_frame` (in sự kiện chuột ra console; `-- --system` để so với khung gốc). Đã đạt ngày 2026-12-24 ([`research/core-acceptance-status.md`](research/core-acceptance-status.md)): không chớp trắng lúc mở; kéo, nhấp đúp, menu chuột phải; đổi cỡ bằng mép và góc; ba nút; Alt+Space > Close. Các bước 1-4 dưới đây đạt, bước 5-6 chưa kết luận. Các điểm chi tiết khác dưới đây chưa có kết quả ghi lại:
   - Bóng, góc bo, vạch 1 px ở mép trên; hàng pixel cuối.

@@ -113,6 +113,9 @@
 //! [`tooltip`] is the tooltip of any element: a property of `Element`, not an `ElementKind`, so it
 //! has no node. When it shows is decided by `dispatch::tooltip`; this file places it and paints it after everything
 //! else.
+//!
+//! [`window_buttons`] is the minimize, maximize and close buttons of a title bar that the app draws
+//! ([`WindowButtons`](window_buttons::WindowButtons)). `dispatch::window` acts on them and on `Element::window_drag`.
 
 pub mod button;
 pub mod canvas;
@@ -141,3 +144,4 @@ pub mod text_area;
 pub mod text_input;
 pub mod tooltip;
 pub mod virtual_list;
+pub mod window_buttons;
