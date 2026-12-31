@@ -17,7 +17,7 @@ What was not tried is under [Known limits](#known-limits).
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.2.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.3.0" }
 ```
 
 ### Added
