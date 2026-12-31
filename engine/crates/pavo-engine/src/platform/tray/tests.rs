@@ -752,6 +752,35 @@ fn availability_is_reported_only_when_it_changes() {
     );
 }
 
+/// Hàm của ứng dụng đứng yên trong lúc sự kiện tới dồn dập: hàng có trần, và tin cuối về khay của desktop vẫn tới.
+#[test]
+fn events_that_nobody_takes_do_not_pile_up() {
+    let world = Arc::new(World::default());
+    let (enter, entered) = channel();
+    let (go, wait) = channel::<()>();
+    let tray = world.tray(move |event| {
+        enter.send(event).unwrap();
+        let _ = wait.recv();
+    });
+    let sink = world.sink();
+    sink.event(ACTIVATED);
+    entered.recv_timeout(LIMIT).unwrap();
+    for i in 0..5000 {
+        sink.event(ACTIVATED);
+        sink.available(i % 2 == 1);
+    }
+    sink.available(false);
+    drop(go);
+    let mut events = Vec::new();
+    while let Ok(event) = entered.recv_timeout(Duration::from_millis(300)) {
+        events.push(event);
+    }
+    assert!(events.len() <= 1100, "{}", events.len());
+    let last = TrayEvent::AvailabilityChanged { available: false };
+    assert_eq!(events.last(), Some(&last));
+    drop(tray);
+}
+
 #[test]
 fn nul_never_reaches_the_system() {
     let world = Arc::new(World::default());

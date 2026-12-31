@@ -1,6 +1,7 @@
-//! A temporary icon set (experimental): each icon is a Unicode character or a few rectangles, drawn into `DisplayList`.
+//! A small icon set (experimental): each icon is a Unicode character, a few rectangles or a path, drawn into
+//! `DisplayList`. An application that needs another one brings its own path: [`PathIcon`].
 //!
-//! This is a stand-in until there is a real vector icon set. How they are drawn:
+//! How they are drawn:
 //!
 //! - **With text** (`Icon::glyph` is `Some`): a [`TextPrimitive`] centered in `rect` by **real text measurement**:
 //!   the caller passes a [`TextMeasure`] (the same kind `Harness::with_measure` and layout use: `TextSystem`,
@@ -11,13 +12,15 @@
 //!   configuration then read `GlyphReport::missing`.
 //!   (The engine's `Diagnostics::glyphs_unsupported` counts color glyphs the rasterizer does not yet support, not
 //!   missing glyphs.)
-//! - **With rectangles** ([`Icon::Plus`], [`Icon::Menu`]): every edge is on the physical pixel grid and inside
+//! - **With a path** ([`Icon::Folder`], [`Icon::Reload`], [`Icon::Play`], [`Icon::Git`], [`Icon::ArrowUp`]): one path in
+//!   one color, scaled to the largest square in the middle of `rect` and moved by a whole number of physical pixels.
+//! - **With rectangles** ([`Icon::Plus`], [`Icon::Minus`], [`Icon::Menu`], [`Icon::More`], [`Icon::Split`]): every edge is on the physical pixel grid and inside
 //!   `rect`, the stroke is `1.5 dp` thick rounded to a whole number of pixels (minimum 1), bars do not overlap; `Menu`
 //!   keeps a minimum 1 pixel gap between bars. A `rect` containing less than one whole pixel in a direction draws
 //!   nothing; `Plus` needs at least 3 pixels in each direction (the stroke shrinks so there are always four distinct
 //!   arms, each at least 1 pixel long), `Menu` needs a height of at least 5 pixels (three 1 pixel bars and two gaps);
-//!   anything smaller draws nothing instead of drawing a solid block that is no longer a plus sign. The characters `+`
-//!   and `≡` are thin and uneven across fonts, so text is not used for these two icons.
+//!   `More` and `Split` need at least 5 pixels. Anything smaller draws nothing instead of a solid block that is no longer
+//!   the sign. The characters `+` and `≡` are thin and uneven across fonts, so text is not used for them.
 //!
 //! An icon **must not be the only signal** of a state (WCAG 1.4.1): each icon has an [`Icon::label`] as a
 //! readable name and state icons have different names. But `Icon::paint` / `Icon::paint_scaled` only emit
@@ -25,8 +28,13 @@
 //! the icon with a text label (or an accessible name for screen readers) and with a non-color state signal, especially
 //! when showing a state icon on its own.
 
-use crate::engine::display_list::{DisplayList, RectPrimitive, TextPrimitive};
-use crate::engine::geometry::{Color, Point, Rect, Size};
+use std::sync::LazyLock;
+
+use crate::engine::display_list::{DisplayList, PathPrimitive, RectPrimitive, TextPrimitive};
+use crate::engine::geometry::{Color, Point, Rect, Size, Zoom};
+use crate::engine::graphics::path::{
+    FillRule, LineJoin, Path, PathBuilder, PathStyle, StrokeStyle,
+};
 use crate::engine::text::TextStyle;
 use crate::host::TextMeasure;
 use crate::layout_types::MAX_DIMENSION;
@@ -50,6 +58,234 @@ const MENU_MIN_PX: f32 = 5.0;
 /// Cạnh tối thiểu (pixel) để vẽ `+`: nét 1 pixel và mỗi nhánh dài ít nhất 1 pixel mỗi phía.
 const PLUS_MIN_PX: f32 = 3.0;
 
+/// Cạnh một chấm và bước giữa hai chấm của `⋯`, so với cạnh ngắn của `rect` (2,5 dp và 5 dp trong ô 16 dp).
+const DOT_RATIO: f32 = 0.156_25;
+const DOT_STEP_RATIO: f32 = 0.312_5;
+
+/// Cạnh khung của [`Icon::Split`], so với cạnh ngắn của `rect` (12 dp trong ô 16 dp).
+const FRAME_RATIO: f32 = 0.75;
+
+/// Bề rộng tối thiểu (pixel) để vẽ ba chấm (ba chấm 1 pixel, hai khe) và khung chia đôi (ba nét 1 pixel, hai khe).
+const THREE_PARTS_MIN_PX: f32 = 5.0;
+
+/// Cạnh ô của các icon dựng sẵn vẽ bằng path.
+const SHAPE_SIDE: f32 = 16.0;
+
+/// Experimental: An icon of the application: one path in a square box, drawn in one color.
+///
+/// The coordinates of the path go from (0, 0) to (`side`, `side`), with y pointing down. The icon is scaled from that box to
+/// its place, stroke width included, and sharp at every scale of the window. The color comes from where it is used, such as
+/// the text color of the theme for an [`IconButton`](crate::widgets::icon_button::IconButton). An icon with several parts is
+/// one path with several `move_to`. What lies outside the box is drawn too, so leave room for half a stroke at the edges.
+///
+/// Build it once and keep a clone in the state of the application: the renderer keeps the shape of a path it has seen, and a
+/// path that is built again for each `view` is a new one for it.
+///
+/// ```
+/// use pavo_ui::engine::geometry::Point;
+/// use pavo_ui::engine::graphics::path::{PathBuilder, StrokeStyle};
+/// use pavo_ui::icons::PathIcon;
+///
+/// // A slash in a box of 24 x 24.
+/// let path = PathBuilder::new()
+///     .move_to(Point::new(7.0, 20.0))
+///     .line_to(Point::new(17.0, 4.0))
+///     .finish()?;
+/// let slash = PathIcon::stroke(path, StrokeStyle::new(2.0)?, 24.0);
+/// # Ok::<(), pavo_ui::engine::Error>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct PathIcon {
+    path: Path,
+    style: PathStyle,
+    side: f32,
+}
+
+impl PathIcon {
+    /// Experimental: An icon that fills the inside of `path`, in a box of `side` x `side`. A `side` that is not finite or
+    /// not above 0 draws nothing.
+    #[must_use]
+    pub fn fill(path: Path, rule: FillRule, side: f32) -> Self {
+        Self {
+            path,
+            style: PathStyle::Fill(rule),
+            side,
+        }
+    }
+
+    /// Experimental: An icon that draws along `path`; `style.width` is in the units of the box. See [`PathIcon::fill`].
+    #[must_use]
+    pub fn stroke(path: Path, style: StrokeStyle, side: f32) -> Self {
+        Self {
+            path,
+            style: PathStyle::Stroke(style),
+            side,
+        }
+    }
+
+    /// Icon trong hình vuông lớn nhất ở giữa `rect`, dời cho gốc ô nằm trên lưới pixel vật lý (cạnh thẳng ở toạ độ chẵn
+    /// của ô không nhoè thêm). `None` khi ô, `rect` hay `scale` không dùng được.
+    pub(crate) fn place(&self, rect: Rect, color: Color, scale: f32) -> Option<PathPrimitive> {
+        let side = rect.size.width.min(rect.size.height);
+        let factor = side / self.side;
+        let usable = |v: f32| v.is_finite() && v > 0.0;
+        if ![self.side, side, scale, factor].into_iter().all(usable) {
+            return None;
+        }
+        let snap = |start: f32, room: f32| ((start + (room - side) / 2.0) * scale).round() / scale;
+        let offset = Point::new(
+            snap(rect.origin.x, rect.size.width),
+            snap(rect.origin.y, rect.size.height),
+        );
+        if !(offset.x.is_finite() && offset.y.is_finite()) {
+            return None;
+        }
+        let path = self.path.clone();
+        let primitive = match self.style {
+            PathStyle::Fill(rule) => PathPrimitive::fill(path, rule, color),
+            PathStyle::Stroke(style) => PathPrimitive::stroke(path, style, color),
+            // Kiểu mở của engine; hàm dựng chỉ tạo hai kiểu trên.
+            _ => return None,
+        };
+        Some(primitive.with_zoom(Zoom::new(factor)).with_offset(offset))
+    }
+}
+
+/// Hình của icon dựng sẵn, dựng **một lần** để engine giữ được lưới của nó. `None` không xảy ra (toạ độ là hằng số hợp lệ;
+/// test vẽ mọi icon), nhưng thư viện không panic vì một icon.
+type Shape = LazyLock<Option<PathIcon>>;
+
+static FOLDER: Shape = LazyLock::new(|| {
+    let mut path = PathBuilder::new();
+    polygon(
+        &mut path,
+        &[
+            (2.25, 3.75),
+            (6.25, 3.75),
+            (7.75, 5.5),
+            (13.75, 5.5),
+            (13.75, 12.75),
+            (2.25, 12.75),
+        ],
+    );
+    outline(&path)
+});
+
+static PLAY: Shape = LazyLock::new(|| {
+    let mut path = PathBuilder::new();
+    polygon(&mut path, &[(5.0, 3.25), (12.75, 8.0), (5.0, 12.75)]);
+    solid(&path)
+});
+
+static ARROW_UP: Shape = LazyLock::new(|| {
+    let mut path = PathBuilder::new();
+    polygon(
+        &mut path,
+        &[
+            (8.0, 2.5),
+            (12.53, 7.03),
+            (11.47, 8.09),
+            (8.75, 5.37),
+            (8.75, 13.0),
+            (7.25, 13.0),
+            (7.25, 5.37),
+            (4.53, 8.09),
+            (3.47, 7.03),
+        ],
+    );
+    solid(&path)
+});
+
+/// Vành hở từ 20° quay theo chiều kim đồng hồ 290°, đầu mũi tên ở cuối; một đường viền duy nhất.
+static RELOAD: Shape = LazyLock::new(|| {
+    let center = Point::new(8.0, 8.0);
+    let mut path = PathBuilder::new();
+    path.move_to(on_circle(center, 5.75, 20.0));
+    arc_to(&mut path, center, 5.75, 20.0, 290.0);
+    path.line_to(Point::new(12.82, 2.25))
+        .line_to(Point::new(13.97, 6.48))
+        .line_to(Point::new(9.61, 6.08))
+        .line_to(on_circle(center, 4.25, 310.0));
+    arc_to(&mut path, center, 4.25, 310.0, -290.0);
+    path.close();
+    solid(&path)
+});
+
+/// Ba commit là ba vòng tròn. Các nét dừng ở mép vòng và mép thân, không chồng nhau: màu mờ vẫn đều.
+static GIT: Shape = LazyLock::new(|| {
+    let mut path = PathBuilder::new();
+    for (x, y) in [(4.5, 3.75), (4.5, 12.25), (11.5, 3.75)] {
+        let center = Point::new(x, y);
+        path.move_to(on_circle(center, 1.75, 0.0));
+        arc_to(&mut path, center, 1.75, 0.0, 360.0);
+        path.close();
+    }
+    path.move_to(Point::new(4.5, 6.25))
+        .line_to(Point::new(4.5, 9.75))
+        .move_to(Point::new(11.5, 6.25))
+        .cubic_to(
+            Point::new(11.5, 8.0),
+            Point::new(10.5, 8.5),
+            Point::new(8.5, 8.5),
+        )
+        .line_to(Point::new(5.25, 8.5));
+    outline(&path)
+});
+
+fn polygon(path: &mut PathBuilder, points: &[(f32, f32)]) {
+    for (i, &(x, y)) in points.iter().enumerate() {
+        let p = Point::new(x, y);
+        if i == 0 {
+            path.move_to(p);
+        } else {
+            path.line_to(p);
+        }
+    }
+    path.close();
+}
+
+/// Điểm ở góc `degrees` (0 là bên phải, tăng theo chiều kim đồng hồ vì y hướng xuống).
+fn on_circle(center: Point, radius: f32, degrees: f32) -> Point {
+    let (sin, cos) = degrees.to_radians().sin_cos();
+    Point::new(center.x + radius * cos, center.y + radius * sin)
+}
+
+/// Cung từ góc `from`, quét `sweep` độ, bằng các đoạn cubic không quá 90°. Điểm hiện tại phải là đầu cung.
+fn arc_to(path: &mut PathBuilder, center: Point, radius: f32, from: f32, sweep: f32) {
+    let parts = (sweep.abs() / 90.0).ceil().max(1.0);
+    let step = sweep / parts;
+    let pull = radius * 4.0 / 3.0 * (step.to_radians() / 4.0).tan();
+    for part in 0..parts as u32 {
+        let start = from + step * part as f32;
+        let end = start + step;
+        let (a, b) = (
+            on_circle(center, radius, start),
+            on_circle(center, radius, end),
+        );
+        let (sin_a, cos_a) = start.to_radians().sin_cos();
+        let (sin_b, cos_b) = end.to_radians().sin_cos();
+        path.cubic_to(
+            Point::new(a.x - pull * sin_a, a.y + pull * cos_a),
+            Point::new(b.x + pull * sin_b, b.y - pull * cos_b),
+            b,
+        );
+    }
+}
+
+fn solid(path: &PathBuilder) -> Option<PathIcon> {
+    Some(PathIcon::fill(
+        path.finish().ok()?,
+        FillRule::NonZero,
+        SHAPE_SIDE,
+    ))
+}
+
+/// Nét dày bằng nét của các icon chữ nhật.
+fn outline(path: &PathBuilder) -> Option<PathIcon> {
+    let style = StrokeStyle::new(STROKE_DP).ok()?.with_join(LineJoin::Round);
+    Some(PathIcon::stroke(path.finish().ok()?, style, SHAPE_SIDE))
+}
+
 /// Đặt một đoạn dài `len` (pixel, số nguyên) ở giữa `[lo, hi]` (pixel nguyên, `lo < hi`, hữu hạn và trong
 /// `[-MAX_DIMENSION, MAX_DIMENSION]`): làm tròn vào lưới, kẹp để nằm trọn trong khoảng. Làm tròn trong toạ độ CỤC
 /// BỘ của khoảng (gốc ở `lo`) rồi cộng `lo` lại: `f32::round` làm tròn nửa ra xa số 0 nên làm tròn trong toạ độ
@@ -63,12 +299,9 @@ fn place(len: f32, lo: f32, hi: f32) -> (f32, f32) {
     (lo + offset, lo + offset + len)
 }
 
-/// Declares `Icon` and `Icon::ALL` from ONE SAME variant list: adding a variant and forgetting `ALL` is impossible.
+/// Declares `Icon` and `Icon::all` from ONE SAME variant list: adding a variant and forgetting `all` is impossible.
 /// (`glyph` and `label` are exhaustive `match`es with no `_` arm, so forgetting them does not compile.)
 macro_rules! define_icons {
-    (@unit $name:ident) => {
-        ()
-    };
     ($($(#[$meta:meta])* $name:ident,)+) => {
         /// Experimental: The icon's name in the temporary set.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -80,7 +313,10 @@ macro_rules! define_icons {
         impl Icon {
             /// Experimental: Every icon of the set, in declaration order (for iteration in tests and sample sheets).
             /// Generated from the same list as `enum Icon` so it is always complete.
-            pub const ALL: [Icon; [$(define_icons!(@unit $name)),+].len()] = [$(Icon::$name),+];
+            #[must_use]
+            pub fn all() -> &'static [Icon] {
+                &[$(Icon::$name),+]
+            }
         }
     };
 }
@@ -112,11 +348,44 @@ define_icons! {
     StatusIdle,
     /// Down arrow (scroll to the end): `↓`.
     ArrowDown,
+    /// Folder.
+    Folder,
+    /// Remove one, or make smaller: a minus sign that lines up with [`Icon::Plus`].
+    Minus,
+    /// More commands: three dots in a row.
+    More,
+    /// Load again: an arrow that goes round.
+    Reload,
+    /// Run: a triangle that points to the right.
+    Play,
+    /// Split a pane: a frame with a line in the middle.
+    Split,
+    /// Git: a branch that leaves a line of commits.
+    Git,
+    /// Up arrow.
+    ArrowUp,
 }
 
 impl Icon {
-    /// Experimental: The icon's Unicode character; `None` if the icon is drawn with rectangles ([`Icon::Plus`] and
-    /// [`Icon::Menu`]).
+    /// Experimental: The 13 icons of version 1.0. The length is part of the type, so icons that came later are not in it;
+    /// [`Icon::all`] has every one.
+    pub const ALL: [Icon; 13] = [
+        Icon::Close,
+        Icon::Plus,
+        Icon::Menu,
+        Icon::ChevronRight,
+        Icon::ChevronDown,
+        Icon::Search,
+        Icon::Command,
+        Icon::StatusWorking,
+        Icon::StatusWaiting,
+        Icon::StatusDone,
+        Icon::StatusError,
+        Icon::StatusIdle,
+        Icon::ArrowDown,
+    ];
+
+    /// Experimental: The icon's Unicode character; `None` if the icon is drawn with shapes (rectangles or a path).
     pub fn glyph(self) -> Option<&'static str> {
         match self {
             Icon::Close => Some("\u{00D7}"),
@@ -130,8 +399,30 @@ impl Icon {
             Icon::StatusError => Some("\u{2715}"),
             Icon::StatusIdle => Some("\u{25CB}"),
             Icon::ArrowDown => Some("\u{2193}"),
-            Icon::Plus | Icon::Menu => None,
+            Icon::Plus
+            | Icon::Menu
+            | Icon::Folder
+            | Icon::Minus
+            | Icon::More
+            | Icon::Reload
+            | Icon::Play
+            | Icon::Split
+            | Icon::Git
+            | Icon::ArrowUp => None,
         }
+    }
+
+    /// Hình của icon vẽ bằng path.
+    fn shape(self) -> Option<&'static PathIcon> {
+        let shape = match self {
+            Icon::Folder => &FOLDER,
+            Icon::Reload => &RELOAD,
+            Icon::Play => &PLAY,
+            Icon::Git => &GIT,
+            Icon::ArrowUp => &ARROW_UP,
+            _ => return None,
+        };
+        shape.as_ref()
     }
 
     /// Experimental: The icon's readable name (for screen readers and tooltips). All names differ; state icons differ
@@ -151,6 +442,14 @@ impl Icon {
             Icon::StatusError => "Lỗi",
             Icon::StatusIdle => "Nhàn rỗi",
             Icon::ArrowDown => "Cuộn xuống",
+            Icon::Folder => "Thư mục",
+            Icon::Minus => "Bớt",
+            Icon::More => "Lệnh khác",
+            Icon::Reload => "Tải lại",
+            Icon::Play => "Chạy",
+            Icon::Split => "Chia khung",
+            Icon::Git => "Git",
+            Icon::ArrowUp => "Lên",
         }
     }
 
@@ -249,24 +548,31 @@ impl Icon {
         {
             return;
         }
+        if let Some(shape) = self.shape() {
+            if let Some(path) = shape.place(rect, color, scale) {
+                out.push_path(path);
+            }
+            return;
+        }
         let stroke = (STROKE_DP * scale).round().clamp(1.0, MAX_DIMENSION);
+        let cell = |left: f32, top: f32, rt: f32, bot: f32| {
+            let r = Rect::new(
+                Point::new(left / scale, top / scale),
+                Size::new((rt - left) / scale, (bot - top) / scale),
+            );
+            // `scale` rất nhỏ làm phép chia tràn: không phát primitive không hữu hạn.
+            let finite = [r.origin.x, r.origin.y, r.size.width, r.size.height]
+                .iter()
+                .all(|v| v.is_finite());
+            (rt > left && bot > top && finite).then_some(r)
+        };
         let mut fill = |left: f32, top: f32, rt: f32, bot: f32| {
-            if rt > left && bot > top {
-                let r = Rect::new(
-                    Point::new(left / scale, top / scale),
-                    Size::new((rt - left) / scale, (bot - top) / scale),
-                );
-                // `scale` rất nhỏ làm phép chia tràn: không phát primitive không hữu hạn.
-                let finite = [r.origin.x, r.origin.y, r.size.width, r.size.height]
-                    .iter()
-                    .all(|v| v.is_finite());
-                if finite {
-                    out.push_rect(RectPrimitive::new(r, color));
-                }
+            if let Some(r) = cell(left, top, rt, bot) {
+                out.push_rect(RectPrimitive::new(r, color));
             }
         };
         match self {
-            Icon::Plus => {
+            Icon::Plus | Icon::Minus => {
                 // Dấu cao/rộng `mark` (ít nhất `PLUS_MIN_PX`, nhiều nhất bằng ô). Nét co lại để luôn chừa ít nhất 1
                 // pixel mỗi phía: bốn nhánh luôn phân biệt, không thoái hóa thành một khối. Ô nhỏ hơn thì không vẽ.
                 // Thanh ngang ở giữa; thanh dọc tách thành hai nửa (trên, dưới) để không chồng lên thanh ngang, nên
@@ -289,8 +595,10 @@ impl Icon {
                 let v0 = v0.max(x0 + 1.0).min(x1 - 1.0 - stroke);
                 let v1 = v0 + stroke;
                 fill(x0, h0, x1, h1);
-                fill(v0, y0, v1, h0);
-                fill(v0, h1, v1, y1);
+                if self == Icon::Plus {
+                    fill(v0, y0, v1, h0);
+                    fill(v0, h1, v1, y1);
+                }
             }
             Icon::Menu => {
                 if span_y < MENU_MIN_PX {
@@ -312,7 +620,57 @@ impl Icon {
                     fill(x0, t, x1, t + bar);
                 }
             }
-            // Mọi icon còn lại có glyph và đã trả về ở trên.
+            Icon::More => {
+                if span_x < THREE_PARTS_MIN_PX {
+                    return;
+                }
+                // Cùng cách với `Menu`: chấm co lại để luôn còn khe 1 pixel.
+                let dot = (side_px * DOT_RATIO)
+                    .round()
+                    .max(1.0)
+                    .min(((span_x - 2.0) / 3.0).floor())
+                    .min(span_y);
+                let step = (side_px * DOT_STEP_RATIO)
+                    .round()
+                    .max(dot + 1.0)
+                    .min(((span_x - dot) / 2.0).floor());
+                let (left, _) = place(2.0 * step + dot, px_x0, px_x1);
+                let (top, bottom) = place(dot, px_y0, px_y1);
+                for i in 0..3 {
+                    let l = left + step * i as f32;
+                    if let Some(r) = cell(l, top, l + dot, bottom) {
+                        out.push_rect(RectPrimitive::new(r, color).rounded(r.size.width / 2.0));
+                    }
+                }
+            }
+            Icon::Split => {
+                let room = span_x.min(span_y);
+                if room < THREE_PARTS_MIN_PX {
+                    return;
+                }
+                let frame = (side_px * FRAME_RATIO)
+                    .round()
+                    .max(THREE_PARTS_MIN_PX)
+                    .min(room);
+                // Hai cạnh khung, vạch giữa và hai khe ít nhất 1 pixel.
+                let line = stroke.min(((frame - 2.0) / 3.0).floor());
+                let (x0, x1) = place(frame, px_x0, px_x1);
+                let (y0, y1) = place(frame, px_y0, px_y1);
+                if let Some(r) = cell(x0, y0, x1, y1) {
+                    let clear = Color::new(0.0, 0.0, 0.0, 0.0);
+                    out.push_rect(
+                        RectPrimitive::new(r, clear)
+                            .bordered(line / scale, color)
+                            .rounded(r.size.width / 8.0),
+                    );
+                }
+                // Vạch nằm trong viền, không chồng lên nó.
+                let (l, _) = place(line, x0, x1);
+                if let Some(r) = cell(l, y0 + line, l + line, y1 - line) {
+                    out.push_rect(RectPrimitive::new(r, color));
+                }
+            }
+            // Mọi icon còn lại có glyph hay path và đã trả về ở trên.
             _ => {}
         }
     }

@@ -1,6 +1,15 @@
-# Pavo Engine `1.2.0` (phát hành 2026-12-30): giới hạn đã biết
+# Pavo Engine `1.3.0` (phát hành 2026-12-31): giới hạn đã biết
 
-Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-30. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-31. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.3.0 (2026-12-31)
+
+Không đổi API.
+
+- **Icon khay trên Linux (cờ `tray`) không còn dùng `zbus`:** engine tự nói D-Bus, và cờ này không kéo thêm gói nào trên Linux. Thông điệp của tiến trình khác được kiểm và có trần: thân dài hơn 1 MiB bị từ chối, thông điệp hỏng bị bỏ qua mà không mất kết nối. Lúc kết nối, bus có 10 giây cho mỗi câu trả lời; bus không đọc trong 5 giây thì coi như mất kết nối. Chỉ nối tới địa chỉ `unix:`, không nối qua `tcp:`.
+- **Hàng chờ của khay có trần, cả trên Windows:** tối đa 1024 sự kiện chờ hàm của ứng dụng; quá thì cú bấm mới bị bỏ. Trạng thái có khay hay không (`AvailabilityChanged`) thì luôn giữ tin mới nhất. Trên Linux còn tối đa 64 cú bấm chờ luồng khay.
+- **Mức đã kiểm:** test tự động với `dbus-daemon`, `busctl`, `gdbus`, `dbus-send` thật và một desktop giả. **Chưa chạy trên desktop Linux thật**, và khay trên Windows chưa kiểm tay lại ở bản này ([`CHECK-TRAY.md`](CHECK-TRAY.md)).
+- Hộp thoại chọn tệp và dán ảnh chụp màn hình nay đã có người thử tay, trên một máy Windows 11 ([`CHECK-DESKTOP.md`](CHECK-DESKTOP.md), mục 3). `Raise` với cửa sổ đang thu nhỏ: ứng dụng đã gọi, chưa ai xác nhận cửa sổ lên trước.
 
 ## 1.2.0 (2026-12-30)
 
@@ -128,7 +137,7 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 - Mỗi ứng dụng một cửa sổ.
 - Kéo thả tệp không có trên Wayland, web và di động. Trên X11, sự kiện kết thúc một lần kéo có thể bị thiếu.
 - Tệp từ clipboard: trên X11, lời gọi có thể chặn khoảng 4 giây khi ứng dụng kia không trả lời.
-- Ảnh từ clipboard: chỉ đọc, chỉ Windows; ảnh chụp màn hình mới chạy bằng script, chưa thử ảnh chép từ trình duyệt.
+- Ảnh từ clipboard: chỉ đọc, chỉ Windows; ảnh chụp màn hình đã chạy bằng script và đã dán tay trên một máy Windows 11 (Win+Shift+S), chưa thử ảnh chép từ trình duyệt.
 - Dán ảnh rất lớn làm bộ nhớ tăng tạm, kể cả khi ảnh vượt giới hạn và bị từ chối: Windows chép ảnh vào tiến trình trước khi engine biết cỡ của nó. Trong một lần thử với ảnh vượt giới hạn, bộ nhớ tiến trình tăng từ 263 MB lên 629 MB rồi mới giảm.
 - Hộp thoại chọn tệp (feature `file-dialog`): hệ điều hành từ chối chậm hơn 100 ms thì ứng dụng thấy như người dùng huỷ; chưa thử trường hợp này.
 - Hộp thoại chọn tệp: chọn một mục không có đường dẫn tệp (vd. ảnh trên điện thoại cắm USB ở Windows, URI từ portal không phải `file://` ở Linux) cũng ra `Cancelled`. Chọn nhiều tệp: một mục như vậy làm cả lượt ra `Cancelled` trên Windows; trên Linux mục đó bị bỏ khỏi danh sách.

@@ -1,51 +1,41 @@
 //! Khay trên Linux (`platform/tray/linux.rs`) với một desktop giả trên D-Bus riêng (`dbus-run-session`), không chạm desktop của máy.
 //!
-//! Máy thiếu `dbus-run-session` thì test ĐỎ, không bỏ qua.
+//! Desktop gọi khay và nghe tín hiệu bằng phần mềm của người khác (`tray_support`). Chỉ phần phải là server, `StatusNotifierWatcher`,
+//! dùng mã D-Bus của chính khay; việc đăng ký với nó phải được `busctl monitor` nhìn thấy.
+//!
+//! Máy thiếu công cụ thì test ĐỎ, không bỏ qua.
 #![cfg(all(feature = "tray", target_os = "linux"))]
 
-use std::collections::HashMap;
+mod common;
+mod tray_support;
+
+#[allow(dead_code)]
+#[path = "../src/platform/tray/linux/bus.rs"]
+mod bus;
+#[allow(dead_code)]
+#[path = "../src/platform/tray/linux/wire.rs"]
+mod wire;
+
 use std::io::{BufRead, BufReader};
-use std::pin::Pin;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
-use std::task::{Context, Poll, Waker};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
+use bus::{Connection, Input};
 use pavo_engine::graphics::image::DecodedImage;
 use pavo_engine::platform::tray::{Tray, TrayConfig, TrayError, TrayEvent, TrayMenu};
-use pollster::block_on;
-use zbus::export::futures_core::Stream;
-use zbus::proxy::SignalStream;
-use zbus::{OwnedVariant, Variant};
+use serde_json::{Value, json};
+use tray_support::{
+    Body, ITEM, LIMIT, Listener, MENU, Monitor, PROPERTIES, Place, call, dbus_send,
+    expect_available, gdbus, next, owner, payload, property, run_child, run_session, wait,
+};
+use wire::{Incoming, Kind, Message, Outgoing, Writer};
 
-mod common;
-
-const LIMIT: Duration = Duration::from_secs(10);
-const ITEM: (&str, &str) = ("/StatusNotifierItem", "org.kde.StatusNotifierItem");
-const MENU: (&str, &str) = ("/MenuBar", "com.canonical.dbusmenu");
-
-/// Chạy test `name` (bị `#[ignore]`) của chính tệp này trong một tiến trình con.
-fn run_child(command: &mut Command, name: &str) {
-    let output = command
-        .args([name, "--exact", "--ignored", "--nocapture"])
-        .output()
-        .expect("không chạy được tiến trình con (thiếu dbus-run-session?)");
-    let text = String::from_utf8_lossy(&output.stdout);
-    assert!(
-        output.status.success() && text.contains("1 passed"),
-        "{text}\n{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-/// Như [`run_child`], trong một bus riêng.
-fn run_session(name: &str) {
-    let own = std::env::current_exe().unwrap();
-    let mut command = Command::new("dbus-run-session");
-    run_child(command.arg("--").arg(own), name);
-}
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const WATCHER_PATH: &str = "/StatusNotifierWatcher";
 
 #[test]
 fn the_tray_talks_to_a_desktop_over_dbus() {
@@ -118,28 +108,89 @@ fn without_a_bus() {
     );
 }
 
+/// Gọi bus và chờ nó trả lời.
+fn ask(
+    connection: &Connection,
+    input: &mut Input,
+    member: &str,
+    signature: &'static str,
+    body: impl FnOnce(&mut Writer),
+) -> Message {
+    let call = Outgoing::call(bus::BUS, bus::BUS_PATH, bus::BUS, member).with(signature, body);
+    let serial = connection.send(&call).unwrap();
+    loop {
+        if let Incoming::Message(message) = Message::read(input).unwrap()
+            && message.kind != Kind::Signal
+            && message.reply_to == serial
+        {
+            assert_eq!(message.kind, Kind::Return, "{}", message.problem());
+            return message;
+        }
+    }
+}
+
 /// Khay của desktop: ghi lại tên D-Bus của icon đăng ký, và có nơi hiển thị hay không.
 struct Watcher {
+    connection: Arc<Connection>,
+    input: Input,
     items: Arc<Mutex<Vec<String>>>,
     host: Arc<AtomicBool>,
 }
 
-#[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
 impl Watcher {
-    async fn register_status_notifier_item(&self, service: &str) {
-        self.items.lock().unwrap().push(service.to_owned());
-    }
-
-    #[zbus(property)]
-    fn is_status_notifier_host_registered(&self) -> bool {
-        self.host.load(Ordering::SeqCst)
+    /// Chạy tới khi mất kết nối.
+    fn run(mut self) {
+        while let Ok(incoming) = Message::read(&mut self.input) {
+            let Incoming::Message(call) = incoming else {
+                continue;
+            };
+            if call.kind != Kind::Call {
+                continue;
+            }
+            let member = call.member.as_deref().unwrap();
+            let reply = match (call.interface.as_deref(), member) {
+                (Some(WATCHER), "RegisterStatusNotifierItem") => {
+                    let name = call.arguments("s", |body| body.str()).unwrap();
+                    self.items.lock().unwrap().push(name.to_owned());
+                    Outgoing::reply(&call)
+                }
+                (Some(PROPERTIES), "Get") => {
+                    let asked = call.arguments("ss", |body| Ok((body.str()?, body.str()?)));
+                    assert_eq!(asked, Ok((WATCHER, "IsStatusNotifierHostRegistered")));
+                    let host = self.host.load(Ordering::SeqCst);
+                    Outgoing::reply(&call).with("v", |body| {
+                        body.signature("b");
+                        body.bool(host);
+                    })
+                }
+                _ => Outgoing::error(
+                    &call,
+                    "org.freedesktop.DBus.Error.UnknownMethod",
+                    "không có",
+                ),
+            };
+            if self.connection.send(&reply).is_err() {
+                return;
+            }
+        }
     }
 }
 
 struct Desktop {
-    connection: zbus::Connection,
+    connection: Arc<Connection>,
+    /// Tên riêng của watcher trên bus.
+    unique: String,
     items: Arc<Mutex<Vec<String>>>,
     host: Arc<AtomicBool>,
+    watcher: JoinHandle<()>,
+    monitor: Monitor,
+}
+
+/// Các tín hiệu của menu từ lúc bắt đầu nghe, theo thứ tự.
+struct Signals {
+    member: &'static str,
+    sender: String,
+    at: usize,
 }
 
 impl Desktop {
@@ -148,23 +199,36 @@ impl Desktop {
     }
 
     fn with_host(host: bool) -> Self {
+        // Nghe trước khi có watcher, để thấy cả lần đăng ký đầu tiên.
+        let monitor = Monitor::start();
+        let (connection, mut input) = Connection::session().unwrap();
+        let connection = Arc::new(connection);
+        let hello = ask(&connection, &mut input, "Hello", "", |_| {});
+        let unique = hello.arguments("s", |body| body.str()).unwrap().to_owned();
+        connection.wait_for_messages().unwrap();
+        // Watcher vừa đóng có thể còn giữ tên thêm chốc lát.
+        wait("tên của watcher", || {
+            let reply = ask(&connection, &mut input, "RequestName", "su", |body| {
+                body.str(WATCHER);
+                body.u32(4);
+            });
+            (reply.arguments("u", |body| body.u32()) == Ok(1)).then_some(())
+        });
         let items = Arc::<Mutex<Vec<String>>>::default();
         let host = Arc::new(AtomicBool::new(host));
         let watcher = Watcher {
+            connection: connection.clone(),
+            input,
             items: items.clone(),
             host: host.clone(),
         };
-        let connection = block_on(
-            zbus::connection::Builder::session()
-                .serve_at("/StatusNotifierWatcher", watcher)
-                .name("org.kde.StatusNotifierWatcher")
-                .build(),
-        )
-        .unwrap();
         Self {
             connection,
+            unique,
             items,
             host,
+            watcher: std::thread::spawn(move || watcher.run()),
+            monitor,
         }
     }
 
@@ -176,72 +240,82 @@ impl Desktop {
         } else {
             "StatusNotifierHostUnregistered"
         };
-        let watcher = "org.kde.StatusNotifierWatcher";
-        block_on(self.connection.emit_signal(
-            None::<&str>,
-            "/StatusNotifierWatcher",
-            watcher,
-            signal,
-            &(),
-        ))
-        .unwrap();
+        let signal = Outgoing::signal(WATCHER_PATH, WATCHER, signal);
+        self.connection.send(&signal).unwrap().unwrap();
     }
 
+    /// Tên của icon đăng ký gần nhất. `busctl` cũng phải thấy đúng lần đăng ký đó.
     fn item(&self) -> String {
-        wait("icon đăng ký", || {
+        let name = wait("icon đăng ký", || {
             self.items.lock().unwrap().last().cloned()
-        })
+        });
+        let registration = |message: &Value| {
+            message["type"] == "method_call"
+                && message["member"] == "RegisterStatusNotifierItem"
+                && message["path"] == WATCHER_PATH
+                && message["interface"] == WATCHER
+                && message["destination"] == WATCHER
+                && message["sender"] != *self.unique
+                && message["payload"] == json!({"type": "s", "data": [name]})
+        };
+        self.monitor.next("lần đăng ký", &mut 0, registration);
+        name
     }
 
-    fn proxy(&self, (path, interface): (&'static str, &'static str)) -> zbus::Proxy<'static> {
-        block_on(zbus::Proxy::new(
-            &self.connection,
-            self.item(),
-            path,
-            interface,
-        ))
-        .unwrap()
+    fn call(
+        &self,
+        place: Place,
+        member: &str,
+        types: &str,
+        arguments: &[&str],
+    ) -> Result<Body, String> {
+        call(&self.item(), place, member, types, arguments)
+    }
+
+    fn property(&self, place: Place, name: &str) -> Value {
+        property(&self.item(), place, name).unwrap()
     }
 
     fn tooltip(&self) -> (String, String) {
-        type ToolTip = (String, Vec<(i32, i32, Vec<u8>)>, String, String);
-        let tip: ToolTip = block_on(self.proxy(ITEM).get_property("ToolTip")).unwrap();
-        (tip.2, tip.3)
+        let tip = self.property(ITEM, "ToolTip");
+        assert_eq!(tip["type"], "(sa(iiay)ss)");
+        let text = |at: usize| tip["data"][at].as_str().unwrap().to_owned();
+        (text(2), text(3))
     }
 
     fn rows(&self) -> Vec<Row> {
-        type Layout = (i32, HashMap<String, OwnedVariant>, Vec<OwnedVariant>);
-        let query = (0i32, -1i32, Vec::<String>::new());
-        let (_revision, root): (u32, Layout) =
-            block_on(self.proxy(MENU).call("GetLayout", &query)).unwrap();
-        let row = |value: OwnedVariant| {
-            let (id, properties, _): Layout = value.try_into().unwrap();
-            let text = |key: &str| {
-                let value = properties.get(key)?.clone();
-                String::try_from(value).ok()
+        let layout = self.call(MENU, "GetLayout", "iias", &["0", "-1", "0"]);
+        let layout = layout.unwrap();
+        assert_eq!(layout.types, "u(ia{sv}av)");
+        let row = |value: &Value| {
+            assert_eq!(value["type"], "(ia{sv}av)");
+            let (id, properties) = (&value["data"][0], &value["data"][1]);
+            // Có mà sai kiểu thì khác hẳn với không có.
+            let get = |key: &str, kind: &str| {
+                let value = properties.get(key)?;
+                assert_eq!(value["type"], kind, "{key}");
+                Some(value["data"].clone())
             };
-            let number = |key: &str| i32::try_from(properties.get(key)?.clone()).ok();
-            let enabled = properties
-                .get("enabled")
-                .and_then(|value| bool::try_from(value.clone()).ok());
+            let text = |key: &str| Some(get(key, "s")?.as_str().unwrap().to_owned());
             Row {
-                id,
+                id: id.as_i64().unwrap() as i32,
                 label: text("label").unwrap_or_default(),
                 separator: text("type").as_deref() == Some("separator"),
-                enabled: enabled.unwrap_or(true),
-                checked: number("toggle-state") == Some(1),
+                enabled: get("enabled", "b").is_none_or(|value| value == true),
+                checked: get("toggle-state", "i").is_some_and(|value| value == 1),
             }
         };
-        root.2.into_iter().map(row).collect()
+        let rows = layout.data[1][2].as_array().unwrap();
+        rows.iter().map(row).collect()
     }
 
     fn give_token(&self, token: &str) {
-        let call = self.proxy(ITEM);
-        let _: () = block_on(call.call("ProvideXdgActivationToken", &(token,))).unwrap();
+        let answer = gdbus(&self.item(), ITEM, "ProvideXdgActivationToken", &[token]);
+        assert_eq!(answer.unwrap(), "()");
     }
 
     fn activate(&self) {
-        let _: () = block_on(self.proxy(ITEM).call("Activate", &(0i32, 0i32))).unwrap();
+        dbus_send(&self.item(), ITEM, "Activate", &["int32:0", "int32:0"]).unwrap();
     }
 
     fn number(&self, label: &str) -> i32 {
@@ -253,24 +327,49 @@ impl Desktop {
         self.click_number(self.number(label)).unwrap();
     }
 
-    fn click_number(&self, number: i32) -> zbus::Result<()> {
-        let event = (number, "clicked", Variant::from(0i32), 0u32);
-        block_on(self.proxy(MENU).call("Event", &event))
+    fn click_number(&self, number: i32) -> Result<(), String> {
+        let number = number.to_string();
+        let answer = self.call(MENU, "Event", "isvu", &[&number, "clicked", "i", "0", "0"])?;
+        assert_eq!(answer.types, "");
+        Ok(())
     }
 
     /// Bấm nhiều mục trong một lời gọi; trả các số không có trong menu.
-    fn click_group(&self, numbers: &[i32]) -> zbus::Result<Vec<i32>> {
-        let clicked = |number: &i32| (*number, "clicked", Variant::from(0i32), 0u32);
-        let events: Vec<_> = numbers.iter().map(clicked).collect();
-        block_on(self.proxy(MENU).call("EventGroup", &(events,)))
+    fn click_group(&self, numbers: &[i32]) -> Result<Value, String> {
+        let mut arguments = vec![numbers.len().to_string()];
+        for number in numbers {
+            arguments.push(number.to_string());
+            arguments.extend(["clicked", "i", "0", "0"].map(Into::into));
+        }
+        let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+        let answer = self.call(MENU, "EventGroup", "a(isvu)", &arguments)?;
+        assert_eq!(answer.types, "ai");
+        Ok(answer.data[0].clone())
     }
 
-    fn signals(&self, name: &'static str) -> SignalStream<'static> {
-        block_on(self.proxy(MENU).receive_signal(name)).unwrap()
+    fn signals(&self, member: &'static str) -> Signals {
+        Signals {
+            member,
+            sender: owner(&self.item()),
+            at: self.monitor.seen(),
+        }
+    }
+
+    fn next_signal(&self, signals: &mut Signals) -> Body {
+        let Signals { member, sender, at } = signals;
+        let message = self.monitor.next(member, at, |message| {
+            message["type"] == "signal"
+                && message["member"] == *member
+                && message["sender"] == **sender
+                && message["path"] == MENU.0
+                && message["interface"] == MENU.1
+        });
+        payload(&message)
     }
 
     fn stop(self) {
-        block_on(self.connection.close()).unwrap();
+        self.connection.close();
+        self.watcher.join().unwrap();
     }
 }
 
@@ -283,16 +382,6 @@ struct Row {
     checked: bool,
 }
 
-fn wait<T>(what: &str, mut ready: impl FnMut() -> Option<T>) -> T {
-    for _ in 0..LIMIT.as_millis() / 5 {
-        if let Some(value) = ready() {
-            return value;
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    panic!("chờ mãi không thấy: {what}");
-}
-
 fn config() -> TrayConfig {
     let icon = DecodedImage::from_rgba8(16, 16, [1, 2, 3, 4].repeat(256)).unwrap();
     let menu = TrayMenu::new()
@@ -303,18 +392,6 @@ fn config() -> TrayConfig {
     TrayConfig::new("org.example.App", icon)
         .with_tooltip("<b>đậm</b>")
         .with_menu(menu)
-}
-
-fn next(events: &Receiver<TrayEvent>) -> TrayEvent {
-    events.recv_timeout(LIMIT).expect("thiếu sự kiện")
-}
-
-fn expect_available(events: &Receiver<TrayEvent>, expected: bool) {
-    let event = next(events);
-    assert!(
-        matches!(event, TrayEvent::AvailabilityChanged { available, .. } if available == expected),
-        "chờ {expected}, có {event:?}"
-    );
 }
 
 fn expect_choice(events: &Receiver<TrayEvent>, expected: &str) {
@@ -331,16 +408,6 @@ fn expect_activated(events: &Receiver<TrayEvent>, expected: Option<&str>) {
         matches!(&event, TrayEvent::Activated { activation_token, .. } if activation_token.as_deref() == expected),
         "chờ {expected:?}, có {event:?}"
     );
-}
-
-fn next_signal(stream: &mut SignalStream<'static>) -> zbus::Message {
-    let mut cx = Context::from_waker(Waker::noop());
-    wait("tín hiệu", || {
-        match Pin::new(&mut *stream).poll_next(&mut cx) {
-            Poll::Ready(message) => Some(message.expect("hết tín hiệu")),
-            Poll::Pending => None,
-        }
-    })
 }
 
 fn tray() -> (Tray, Receiver<TrayEvent>) {
@@ -383,10 +450,6 @@ fn host_session() {
 #[test]
 #[ignore = "chạy trong dbus-run-session của a_changed_menu_is_announced_and_old_clicks_are_dropped"]
 fn menu_session() {
-    type Updated = (
-        Vec<(i32, HashMap<String, OwnedVariant>)>,
-        Vec<(i32, Vec<String>)>,
-    );
     let desktop = Desktop::start();
     let (tray, events) = tray();
     let mut properties = desktop.signals("ItemsPropertiesUpdated");
@@ -396,16 +459,18 @@ fn menu_session() {
     let mute = desktop.number("Tắt tiếng");
     desktop.click("Tắt tiếng");
     expect_choice(&events, "mute");
-    let (updated, removed): Updated = next_signal(&mut properties).body().deserialize().unwrap();
-    let state = |(number, values): &(i32, HashMap<String, OwnedVariant>)| {
-        let state = values.get("toggle-state")?.clone();
-        Some((*number, i32::try_from(state).ok()?))
+    let updated = desktop.next_signal(&mut properties);
+    assert_eq!(updated.types, "a(ia{sv})a(ias)");
+    let state = |row: &Value| {
+        let state = row[1].get("toggle-state")?;
+        Some((row[0].clone(), state.clone()))
     };
+    let states: Vec<_> = updated.data[0].as_array().unwrap().iter().collect();
     assert_eq!(
-        updated.iter().filter_map(state).collect::<Vec<_>>(),
-        [(mute, 1)]
+        states.into_iter().filter_map(state).collect::<Vec<_>>(),
+        [(json!(mute), json!({"type": "i", "data": 1}))]
     );
-    assert!(removed.is_empty());
+    assert_eq!(updated.data[1], json!([]));
 
     // Cùng các mục, chỉ đổi chữ và dấu: giữ mã số.
     let old = desktop.rows();
@@ -415,7 +480,7 @@ fn menu_session() {
         .separator()
         .disabled_item("Đã dừng");
     tray.set_menu(renamed).unwrap();
-    next_signal(&mut properties);
+    desktop.next_signal(&mut properties);
     let rows = desktop.rows();
     let numbers = |rows: &[Row]| rows.iter().map(|row| row.id).collect::<Vec<_>>();
     assert_eq!(numbers(&rows), numbers(&old));
@@ -428,8 +493,11 @@ fn menu_session() {
         .separator()
         .disabled_item("Đã dừng");
     tray.set_menu(other).unwrap();
-    let (_revision, parent): (u32, i32) = next_signal(&mut layout).body().deserialize().unwrap();
-    assert_eq!(parent, 0);
+    let changed = desktop.next_signal(&mut layout);
+    assert_eq!(
+        (changed.types.as_str(), &changed.data[1]),
+        ("ui", &json!(0))
+    );
     let new = numbers(&desktop.rows());
     assert!(
         new.iter().all(|number| !numbers(&old).contains(number)),
@@ -443,24 +511,34 @@ fn menu_session() {
     desktop.click_number(new[3]).unwrap();
     assert_eq!(
         desktop.click_group(&[old[0].id, new[0]]).unwrap(),
-        [old[0].id]
+        Value::from(vec![old[0].id])
     );
     assert!(desktop.click_group(&[old[0].id]).is_err());
     expect_choice(&events, "delete");
 
     // Các lời gọi còn lại mà desktop dùng để đọc menu.
-    let menu = desktop.proxy(MENU);
-    let label: OwnedVariant = block_on(menu.call("GetProperty", &(new[0], "label"))).unwrap();
-    assert_eq!(String::try_from(label).unwrap(), "Xoá hết");
-    let group: Vec<(i32, HashMap<String, OwnedVariant>)> =
-        block_on(menu.call("GetGroupProperties", &(vec![new[1]], vec!["label"]))).unwrap();
-    assert_eq!(group.len(), 1);
-    assert_eq!((group[0].0, group[0].1.len()), (new[1], 1));
-    let show: bool = block_on(menu.call("AboutToShow", &(0i32,))).unwrap();
-    assert!(!show);
-    let shown: (Vec<i32>, Vec<i32>) =
-        block_on(menu.call("AboutToShowGroup", &(vec![0, old[0].id],))).unwrap();
-    assert_eq!(shown, (vec![], vec![old[0].id]));
+    let (first, second, gone) = (
+        new[0].to_string(),
+        new[1].to_string(),
+        old[0].id.to_string(),
+    );
+    let label = desktop.call(MENU, "GetProperty", "is", &[&first, "label"]);
+    assert_eq!(
+        label.unwrap().data,
+        [json!({"type": "s", "data": "Xoá hết"})]
+    );
+    let query = ["1", &second, "1", "label"];
+    let group = desktop.call(MENU, "GetGroupProperties", "aias", &query);
+    let group = group.unwrap();
+    assert_eq!(group.types, "a(ia{sv})");
+    let label = json!({"label": {"type": "s", "data": "Tắt tiếng"}});
+    assert_eq!(group.data, [json!([[new[1], label]])]);
+    let show = desktop.call(MENU, "AboutToShow", "i", &["0"]).unwrap();
+    assert_eq!((show.types.as_str(), show.data), ("b", vec![json!(false)]));
+    let shown = desktop.call(MENU, "AboutToShowGroup", "ai", &["2", "0", &gone]);
+    let shown = shown.unwrap();
+    assert_eq!(shown.types, "aiai");
+    assert_eq!(shown.data, [json!([]), Value::from(vec![old[0].id])]);
     assert!(events.try_recv().is_err());
 }
 
@@ -542,11 +620,11 @@ fn desktop_session() {
     let desktop = Desktop::start();
     expect_available(&events, true);
 
-    let item = desktop.proxy(ITEM);
-    let id: String = block_on(item.get_property("Id")).unwrap();
-    assert_eq!(id, "org.example.App");
-    let icons: Vec<(i32, i32, Vec<u8>)> = block_on(item.get_property("IconPixmap")).unwrap();
-    assert_eq!(icons, [(16, 16, [4, 1, 2, 3].repeat(256))]);
+    let id = desktop.property(ITEM, "Id");
+    assert_eq!(id, json!({"type": "s", "data": "org.example.App"}));
+    let icons = desktop.property(ITEM, "IconPixmap");
+    assert_eq!(icons["type"], "a(iiay)");
+    assert_eq!(icons["data"], json!([[16, 16, ([4, 1, 2, 3].repeat(256))]]));
     // Chữ thuần: không nằm ở phần mô tả, nơi desktop đọc thẻ HTML.
     assert_eq!(desktop.tooltip(), ("<b>đậm</b>".into(), String::new()));
 
@@ -559,6 +637,17 @@ fn desktop_session() {
     assert!(rows[2].separator);
     assert_eq!(rows[3].label, "Đang chạy");
     assert!(!rows[3].enabled);
+
+    // GLib và libdbus đọc cùng câu trả lời như sd-bus.
+    let name = desktop.item();
+    let id = gdbus(&name, (ITEM.0, PROPERTIES), "Get", &[ITEM.1, "Id"]);
+    assert_eq!(id.unwrap(), "(<'org.example.App'>,)");
+    let layout = gdbus(&name, MENU, "GetLayout", &["0", "-1", "[]"]).unwrap();
+    assert!(layout.contains("'label': <'Mở __tệp'>"), "{layout}");
+    let query = ["int32:0", "int32:-1", "array:string:"];
+    let layout = dbus_send(&name, MENU, "GetLayout", &query).unwrap();
+    assert!(layout.contains("string \"Mở __tệp\""), "{layout}");
+    let monitor = Listener::dbus_monitor();
 
     desktop.activate();
     let event = next(&events);
@@ -586,11 +675,13 @@ fn desktop_session() {
     assert!(desktop.rows()[1].checked, "dấu là của ứng dụng");
 
     tray.set_tooltip("mới").unwrap();
+    monitor.wait_for(&["signal", "path=/StatusNotifierItem", "member=NewToolTip"]);
     wait("tooltip mới", || {
         (desktop.tooltip().0 == "mới").then_some(())
     });
     tray.set_menu(TrayMenu::new().item("quit", "Thoát"))
         .unwrap();
+    monitor.wait_for(&["signal", "path=/MenuBar", "member=LayoutUpdated"]);
     wait("menu mới", || (desktop.rows().len() == 1).then_some(()));
     desktop.click("Thoát");
     expect_choice(&events, "quit");
@@ -605,9 +696,12 @@ fn desktop_session() {
         (desktop.tooltip().0 == "đổi lúc vắng").then_some(())
     });
 
-    let item = desktop.proxy(ITEM);
+    monitor.wait_for(&["method call", "member=RegisterStatusNotifierItem"]);
+
+    let name = desktop.item();
+    property(&name, ITEM, "Id").unwrap();
     drop(tray);
-    let gone: zbus::Result<String> = block_on(item.get_property("Id"));
+    let gone = property(&name, ITEM, "Id");
     assert!(gone.is_err(), "icon còn trên D-Bus sau khi thả: {gone:?}");
     assert!(events.try_recv().is_err());
 }

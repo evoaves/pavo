@@ -4,7 +4,7 @@ Hướng dẫn cho người đóng góp vào workspace `engine/`. Câu ngắn, l
 
 ## 1. Bối cảnh
 
-- Một workspace, một crate: `crates/pavo-engine` (version `1.2.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
+- Một workspace, một crate: `crates/pavo-engine` (version `1.3.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
 - Engine là nền tảng runtime và đồ họa 2D dùng chung (wgpu, winit, cosmic-text). Không biết widget.
 - Quan hệ một chiều: `pavo-ui` phụ thuộc engine, không ngược lại.
 - `docs/ARCHITECTURE.md` là tổng quan viết tay: các tầng, đường đi một khung, vòng đời tài nguyên, ranh giới, trạng thái tính năng.
@@ -36,10 +36,10 @@ Cờ `tray` (icon khay, ADR 0024) tắt mặc định, nên các lệnh trên kh
 ```sh
 cargo clippy --workspace --all-targets --locked --features pavo-engine/tray -- -D warnings
 cargo test -p pavo-engine --locked --features tray --lib platform::tray
-cargo test -p pavo-engine --locked --features tray --test tray_dbus
+cargo test -p pavo-engine --locked --features tray --test tray_dbus --test tray_dbus_wire
 ```
 
-`tray_dbus` chỉ chạy trên Linux, cần `dbus-run-session`; thiếu thì đỏ. Trên Linux `zbus` là dev-dependency của nó, nên được biên dịch cả khi tắt cờ. Kiểm tay: `docs/CHECK-TRAY.md`.
+`tray_dbus` và `tray_dbus_wire` chỉ chạy trên Linux, cần `dbus-daemon`, `dbus-run-session`, `dbus-send`, `dbus-monitor`, `gdbus` và `busctl` (Debian, Ubuntu: `apt-get install dbus dbus-daemon dbus-bin libglib2.0-bin systemd`); thiếu một cái thì đỏ. Khay tự viết phần D-Bus, nên người chấm phải là các công cụ này, không phải mã của engine. Kiểm tay: `docs/CHECK-TRAY.md`.
 
 Job `engine-boundaries`:
 

@@ -181,7 +181,8 @@ vẽ (hình, chữ, chữ màu, ghép viewport) được giữ. Danh sách đầ
   `WindowConfig` thành thuộc tính của winit. Theme hệ thống: `platform/theme.rs`, đọc ở `Runner::start` rồi theo sự kiện của winit.
 - Icon khay (Experimental, cờ `tray`, ADR 0024): `platform/tray.rs` không đi qua `Runner` hay `Context`. Một luồng riêng
   (`tray/worker.rs`: `drive`) sở hữu icon, áp trạng thái mong muốn mới nhất và gọi hàm của ứng dụng; `tray/windows.rs` và
-  `tray/linux.rs` là phần nối (lời gọi Win32 nằm hết ở `tray/windows/win32.rs`; giao thức khay và menu của Linux tự viết trên `zbus`),
+  `tray/linux.rs` là phần nối (lời gọi Win32 nằm hết ở `tray/windows/win32.rs`; giao thức khay, menu và D-Bus của Linux tự viết,
+  không gói nào: `tray/linux/`),
   `tray/rules.rs` là luật thuần. Nơi khác trả `Unsupported`.
 - Kéo thả tệp (Experimental): `platform/file_drop.rs` gom các sự kiện từng tệp của winit; `Runner` phát danh sách trước sự kiện kế tiếp của
   cửa sổ hoặc ở `about_to_wait`.
@@ -270,7 +271,7 @@ Test tích hợp ở `crates/pavo-engine/tests/`, test đơn vị ở `src/`.
 | Ngân sách tài nguyên, áp lực bộ nhớ | Hoạt động | Trần cứng `ResourceBudget`; `MemoryLedger` hợp tác | `tests/budget.rs`, `tests/resource_snapshot.rs`, `src/memory/tests.rs`; SDK mục 7, 7.1 |
 | Hộp thoại chọn tệp | Experimental, Cargo feature `file-dialog` | Huỷ và lỗi đều là `None`; chưa thử trên Linux, macOS | ADR 0026; `CHECK-DESKTOP.md` |
 | Clipboard | Hoạt động (native) | Văn bản UTF-8, danh sách tệp; ảnh chỉ đọc, chỉ Windows (ADR 0026); `wasm32` không có clipboard hệ thống | `tests/headless_clipboard.rs`; SDK "Clipboard" |
-| Icon khay | Experimental, cờ `tray` | Windows (mới kiểm tay phần cơ bản) và Linux (mới chạy với desktop giả); chưa ẩn cửa sổ xuống khay | `src/platform/tray/tests.rs`, `tests/tray_dbus.rs`; SDK "Icon khay"; `docs/CHECK-TRAY.md` |
+| Icon khay | Experimental, cờ `tray` | Windows (mới kiểm tay phần cơ bản) và Linux (mới chạy với desktop giả); chưa ẩn cửa sổ xuống khay | `src/platform/tray/tests.rs`, `src/platform/tray/linux/tests.rs`, `tests/tray_dbus.rs`, `tests/tray_dbus_wire.rs`; SDK "Icon khay"; `docs/CHECK-TRAY.md` |
 | Trợ năng | Hoạt động (Windows), chưa nghe thử bằng trình đọc màn hình | Dữ liệu và phép kiểm ở `accessibility`, bộ nối AccessKit ở `platform/accessibility`; nền khác: không bật (ADR 0021) | `headless/accessibility_tests.rs`, `platform/accessibility/translate/tests.rs`, `tools/accessibility/`; SDK "Trợ năng" |
 | Bề mặt `PostMultiplied` | Một phần | Pass cuối `unpremultiply.wgsl`; mới kiểm trên texture đại diện, chưa xem trên cửa sổ thật | `src/gpu/window_msaa_tests.rs`, test trong `src/gpu/unpremultiply.rs` |
 | Web (`wasm32`) | Experimental, mới thử trên Windows: khởi tạo và cảnh đầu trong Chrome, bản đồ và gỡ trong Edge | `platform::run_on_canvas` (WebGPU trên canvas), `platform::stop_on_canvas` (gỡ, mới thử trong Edge chạy ẩn); CI chỉ `cargo check`; `platform::run`, `OffscreenRenderer::new`, headless thời gian thật trả lỗi trên `wasm32` | job `wasm` của CI; SDK mục 9; ví dụ `web_canvas`, `web_map` |

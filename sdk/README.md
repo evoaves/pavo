@@ -6,13 +6,13 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.2.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.3.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
 system, and copy, cut and paste in text fields). The size limits and the icon of the window, and the theme of the system,
 were checked in a real window on Windows 11 only, on an earlier development build. The clipboard has been tested without a window only, not with the
-clipboard of an operating system. The dialogs of the system for files and folders are behind the Cargo feature `file-dialog`
+clipboard of an operating system, except that a screenshot was pasted on one Windows 11 machine. The dialogs of the system for files and folders are behind the Cargo feature `file-dialog`
 ([how to use them](docs/GUIDE.md#choosing-files-and-folders)). See [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
@@ -101,6 +101,7 @@ In the directory `sdk` of a copy of this repository, for example `cargo run -p p
 | [`files`](crates/pavo-sdk/examples/files.rs) | A table of 5000 files with columns that the user sizes and sorts, beside a pane with details |
 | [`chat`](crates/pavo-sdk/examples/chat.rs) | Messages of different heights that stay at the newest one, text that can be selected, a context menu and a tooltip |
 | [`workspace`](crates/pavo-sdk/examples/workspace.rs) | Panels in tabs that the user drags, splits and closes, and a layout that is saved and reset |
+| [`tree`](crates/pavo-sdk/examples/tree.rs) | A tree of files whose rows act as buttons, with icon buttons inside. A file can be dragged into another folder |
 | [`todo`](crates/pavo-sdk/examples/todo.rs) | The application of [the guide](docs/GUIDE.md): tabs, a list that scrolls, a dialog, a timer, a thread and the clipboard |
 
 The tests run all of them but `hello` without a window. `window` and `workspace` were checked by hand in a real window on
@@ -404,9 +405,17 @@ fn show_latest(cx: &mut UiCx<'_>) {
   added above it.
 - The user can select and copy the text of an `Element::rich_text`. `Element::on_context_menu` and `Element::menu` make a menu
   for it, with `cx.selected_text` and `cx.select_all_text`.
+- `on_press` makes a whole `row` or `column` act as one button, and `selected` shows the choice; see
+  [the guide](docs/GUIDE.md#rows-that-act-as-buttons).
+- `Element::icon_button` is a button that shows only an icon, one of `Icon` or a path of your own; see
+  [the guide](docs/GUIDE.md#buttons-with-only-an-icon).
+- `Element::on_drag` lets the user drag an element, and `Element::drop_target` marks where to; see
+  [the guide](docs/GUIDE.md#dragging-an-element).
 - `Element::tooltip("..")` shows a short text when the pointer rests on an element. Touch users do not see it.
 
-The example [`chat`](crates/pavo-sdk/examples/chat.rs) has all of this. The names are experimental. Not checked on a real window.
+The example [`chat`](crates/pavo-sdk/examples/chat.rs) has the parts of a conversation. The names are experimental. Pressing
+rows, columns and icon buttons and dragging a file onto a folder were tried with a mouse in a real window, on one Windows 11
+machine. The rest was not checked on a real window.
 
 ### Docks
 
@@ -700,7 +709,7 @@ fn name_field(name: &str) -> Element<String> {
 ```
 
 - Name text fields, select boxes, sliders, progress bars, lists, tables and dialogs, and an image or a canvas that says something.
-  A button has its label as its name; one with only a symbol takes it from `accessible_name`, or from its tooltip.
+  A button has its label as its name; an `Element::icon_button` has the name it was made with.
 - `accessible_description` adds a sentence that is read after the name.
 - **No one has listened to it with a real screen reader yet**, except to a trial version for a short time with Narrator. The
   [steps](../engine/docs/CHECK-ACCESSIBILITY.md) say what to try. On other systems a screen reader finds nothing.

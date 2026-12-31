@@ -120,7 +120,8 @@ pub(crate) fn update<Msg>(env: &mut Env<'_, Msg>) {
         env.input.tooltip.keyboard = None;
     }
     let mut restart = false;
-    if hush || env.runtime.capture().owner().is_none() {
+    let dragging = super::drag::is_drag(env.input);
+    if hush || (env.runtime.capture().owner().is_none() && !dragging) {
         let target = target(env.index, env.input).map(|at| env.index.nodes[at].id.clone());
         let tip = &mut env.input.tooltip;
         if tip.target != target {

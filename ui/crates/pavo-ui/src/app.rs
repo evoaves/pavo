@@ -33,6 +33,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::accessibility::{Accessibility, Scene};
+use crate::callback::Callback;
+use crate::components::kinds::drag::DragEvent;
 use crate::components::kinds::list::LIST_TAG;
 use crate::components::kinds::split::SplitAxis;
 use crate::components::kinds::virtual_list::VIRTUAL_TAG;
@@ -1553,6 +1555,8 @@ pub struct UiApp<A: Ui> {
     /// kết thúc đời của các canvas khác nhau.
     retired: Vec<InputIndex<A::Msg>>,
     input: InputState,
+    /// Bộ nhận của phần tử đang được kéo, để báo huỷ khi nó không còn trong cây (`dispatch::drag::follow`).
+    drag_handler: Option<Callback<DragEvent, A::Msg>>,
     /// Khung đã vẽ của các thanh tab ở lần vẽ cuối (nguồn duy nhất cho hit-test của thanh tab, `dispatch`).
     frames: TabFrames,
     present: bool,
@@ -1683,6 +1687,7 @@ where
             index: InputIndex::default(),
             retired: Vec::new(),
             input: InputState::default(),
+            drag_handler: None,
             frames: TabFrames::default(),
             present: true,
             see_through: false,
@@ -1943,6 +1948,8 @@ where
         self.route(event, host);
         self.settle(host);
         self.interrupt_masked(host);
+        let dragged = dispatch::drag::follow(&mut env!(self, host), &mut self.drag_handler);
+        self.run_messages(dragged, host);
         dispatch::dock::follow(&mut env!(self, host));
         dispatch::tooltip::sync(&mut env!(self, host));
         self.sync_caret(host);
@@ -2698,7 +2705,7 @@ where
                 // Nhấn, lặp và nhả của cùng một phím được ghép bằng `physical` (`crate::keyboard`).
                 let routed = match state {
                     ButtonState::Pressed => {
-                        // Esc giữa lần kéo tab chỉ bỏ lần kéo: phím tắt của app không thấy nó.
+                        // Esc giữa lần kéo (tab, phần tử của app) chỉ bỏ lần kéo: phím tắt của app không thấy nó.
                         if dispatch::dock::escape(
                             &mut env!(self, host),
                             key,

@@ -73,6 +73,9 @@
 //! [`checkbox`] is a labelled checkbox ([`Checkbox`](checkbox::Checkbox)); the app keeps the state, the
 //! widget has no state of its own.
 //!
+//! [`icon_button`] is a button that shows only an icon ([`IconButton`](icon_button::IconButton)), built in or a path of
+//! the app; its name is required.
+//!
 //! [`switch`] is an on/off switch ([`Switch`](switch::Switch)), with the same contract and colors as
 //! `checkbox`.
 //!
@@ -97,9 +100,15 @@
 //! containing a `list` node, whose items are dedicated `list_entry` rows (`ListEntry::Menu`, `ListEntry::Separator`).
 //! A select is a button and a menu anchored to it.
 //!
+//! `panel.rs` also paints a row or column with `Element::on_press` or `Element::selected`: properties of `Element`, not an
+//! `ElementKind`; `dispatch` gives such an element the behavior of a button.
+//!
 //! [`rich_text`] is text made of styled runs ([`RichText`](rich_text::RichText)) that wraps as one flow
 //! and that the user can select and copy. Layout places its lines (`layouts/rich.rs`), so painting and hit-testing read
 //! the same lines; the selection is in `WidgetState`.
+//!
+//! [`drag`] is dragging an element of the app: properties of `Element`, not an `ElementKind`. `dispatch::drag` decides when
+//! it starts and ends and what is under the pointer; the file here has the contract with the app.
 //!
 //! [`tooltip`] is the tooltip of any element: a property of `Element`, not an `ElementKind`, so it
 //! has no node. When it shows is decided by `dispatch::tooltip`; this file places it and paints it after everything
@@ -109,6 +118,8 @@ pub mod button;
 pub mod canvas;
 pub mod checkbox;
 pub mod dock;
+pub mod drag;
+pub mod icon_button;
 pub mod image;
 pub mod label;
 pub mod list;

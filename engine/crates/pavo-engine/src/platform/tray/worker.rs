@@ -20,6 +20,9 @@ use crate::time::Instant;
 /// Thời gian thả `Tray` chờ luồng của nó kết thúc.
 pub(super) const CLOSE_LIMIT: Duration = Duration::from_secs(1);
 
+/// Số sự kiện chờ ứng dụng. Trên Linux tiến trình khác gửi được cú bấm, nên hàm của ứng dụng bận lâu cũng không được làm hàng lớn mãi.
+const MAX_SIGNALS: usize = 1024;
+
 /// Những gì ứng dụng muốn khay hiện.
 #[derive(Debug, Clone)]
 // Chỉ phần nối Linux đọc `id`; nơi không có khay thì không ai đọc gì.
@@ -219,6 +222,13 @@ impl Sink {
         let mut state = self.0.lock();
         if state.available != available {
             state.available = available;
+            if state.signals.len() >= MAX_SIGNALS {
+                // Chỉ tin cuối là còn đúng.
+                let stale = |signal: &Signal| {
+                    matches!(signal, Signal::Event(TrayEvent::AvailabilityChanged { .. }))
+                };
+                state.signals.retain(|signal| !stale(signal));
+            }
             let event = TrayEvent::AvailabilityChanged { available };
             state.signals.push_back(Signal::Event(event));
             Shared::wake(state);
@@ -227,7 +237,7 @@ impl Sink {
 
     fn push(&self, signal: Signal) {
         let mut state = self.0.lock();
-        if !state.finished {
+        if !state.finished && state.signals.len() < MAX_SIGNALS {
             state.signals.push_back(signal);
             Shared::wake(state);
         }

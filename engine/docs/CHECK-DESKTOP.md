@@ -75,5 +75,9 @@ cargo test -p pavo-engine --lib -- --ignored real_clipboard_image
 | 2026-12-29 | Windows 11 (build 26300) | P7 | Run by a script. The image was refused. **Memory rose for a moment**, from 263 MB to 629 MB: Windows copies the picture into the process before the engine knows its size |
 | 2026-12-29 | Windows 11 (build 26300) | P8 | Run by a script. Passed |
 
+Before 1.3.0 a person also used another application on one Windows 11 machine: chose a folder, several files and a place to save,
+and pasted a picture from Win+Shift+S. That worked. Cancelling a dialog and pasting files were not tried by hand. These were not
+the steps above, so they are not in the table.
+
 Still open: D3 (the list of file types was not opened), D12, P4, P2 with the whole screen, P3 from a browser, `V` on
 Linux and macOS, and the clipboard test above.

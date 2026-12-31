@@ -36,6 +36,9 @@ mod settings;
 #[path = "../examples/todo.rs"]
 mod todo;
 #[allow(dead_code)]
+#[path = "../examples/tree.rs"]
+mod tree;
+#[allow(dead_code)]
 #[path = "../examples/workspace.rs"]
 mod workspace;
 
@@ -894,4 +897,67 @@ fn a_button_of_the_chat_has_a_tooltip() {
     assert!(!painted(&mut ui).contains(tooltip), "without waiting");
     ui.advance(Duration::from_secs(1));
     assert!(painted(&mut ui).contains(tooltip), "{}", painted(&mut ui));
+}
+
+/// Dragging a file onto a folder, the menu that does the same with the keyboard, and Escape.
+#[test]
+fn a_file_of_the_tree_moves_to_another_folder() {
+    let mut ui = start_tree();
+    let folder = |ui: &Harness<tree::Tree>| ui.app().files[0].as_ref().expect("a file").folder;
+    let from = point(&ui, &find(&ui, "guide.md"), 0.2, 0.5);
+    let to = point(&ui, &find(&ui, "src"), 0.5, 0.5);
+    drag(&mut ui, from, to);
+    assert_eq!(folder(&ui), 1);
+    assert!(ui.app().dragged.is_none() && ui.app().selected.is_none());
+
+    ui.click(&find(&ui, "guide.md")).press("Shift+F10");
+    assert!(ui.app().menu.is_some());
+    ui.key(NamedKey::Enter);
+    assert_eq!(folder(&ui), 0);
+    assert!(ui.app().menu.is_none());
+
+    let button = |state, at| PlatformEvent::pointer_button(PointerButton::Primary, state, at);
+    let from = point(&ui, &find(&ui, "guide.md"), 0.2, 0.5);
+    let to = point(&ui, &find(&ui, "src"), 0.5, 0.5);
+    ui.hover(from).send(button(ButtonState::Pressed, from));
+    ui.hover(to);
+    let over = ui.app().dragged.as_ref().map(|dragged| dragged.over);
+    assert_eq!(over, Some(Some(1)));
+    ui.key(NamedKey::Escape);
+    assert!(ui.app().dragged.is_none());
+    ui.send(button(ButtonState::Released, to));
+    assert_eq!(folder(&ui), 0);
+}
+
+fn start_tree() -> Harness<tree::Tree> {
+    Harness::new(tree::Tree::default(), Size::new(420.0, 480.0))
+}
+
+#[test]
+fn a_row_of_the_tree_is_a_button_with_a_button_inside() {
+    let mut ui = start_tree();
+    let words = point(&ui, &find(&ui, "guide.md"), 0.2, 0.5);
+    ui.click_at(words);
+    assert_eq!(ui.app().selected, Some(0));
+    // The button inside the other row removes it and does not select it.
+    let notes = find(&ui, "notes.md");
+    ui.click(&inside(&ui, &notes, "icon_button")[0]);
+    assert!(ui.app().files[1].is_none());
+    assert_eq!(ui.app().selected, Some(0));
+    // The one in the title brings it back and does not close the tree.
+    ui.click(&find(&ui, "restore"));
+    assert!(ui.app().files[1].is_some() && ui.app().shown);
+    // Both kinds of icon are drawn, the one of the example as well.
+    assert!(ui.app().bin.is_some());
+    let paths = primitives(ui.render())
+        .into_iter()
+        .filter(|primitive| matches!(primitive, Primitive::Path(_)));
+    assert_eq!(paths.count(), 4);
+
+    ui.click(&find(&ui, "docs"));
+    assert!(!painted(&mut ui).contains("guide.md"));
+    ui.key(NamedKey::Enter);
+    assert!(painted(&mut ui).contains("guide.md"));
+    ui.click(&find(&ui, "title"));
+    assert!(!painted(&mut ui).contains("docs"));
 }

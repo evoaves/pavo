@@ -1,6 +1,6 @@
 # Hướng dẫn dùng SDK: pavo-engine
 
-Tài liệu cho người dùng crate `pavo-engine` (`1.2.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
+Tài liệu cho người dùng crate `pavo-engine` (`1.3.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
 Tên mục trong tài liệu này khớp mã trong `crates/pavo-engine/src`. Rustdoc đầy đủ: `cargo doc -p pavo-engine --no-deps --open`. Bản đồ module: [`CODEMAP.md`](CODEMAP.md).
 
 Khối mã có dòng `use pavo_engine::...` biên dịch được khi chép vào một dự án; khối có `?` mà không có `fn` thì đặt trong một hàm trả `Result<(), pavo_engine::Error>`. Khối không có dòng đó là đoạn trích, chỉ để đọc.
@@ -394,7 +394,7 @@ PlatformEvent::FileDialogClosed(Err(error)) => { /* không mở được: báo n
 - **Giới hạn:** thư viện bên dưới không báo lỗi, nên engine coi "không chọn gì" tới trong 100 ms là `Failed`; hệ điều hành từ chối chậm hơn thì vẫn ra `Cancelled`. Trên Linux hộp thoại đến từ portal của desktop, không có thì từ `zenity`; thiếu cả hai là `Failed`.
 - **Giới hạn:** chọn một mục không có đường dẫn tệp (vd. ảnh trên điện thoại cắm USB ở Windows, URI từ portal không phải `file://` ở Linux) cũng ra `Cancelled`. Chọn nhiều tệp: một mục như vậy làm cả lượt ra `Cancelled` trên Windows; trên Linux mục đó bị bỏ khỏi danh sách.
 - Headless, web, Android, iOS: `open_file_dialog` trả `false`. Kịch bản headless chứa được `FileDialogClosed`, để thử cách ứng dụng xử lý câu trả lời.
-- Đã chạy tự động trên Windows 11; chưa kiểm tay, chưa thử trên Linux và macOS. Các bước: [`CHECK-DESKTOP.md`](CHECK-DESKTOP.md).
+- Đã chạy bằng script trên Windows 11. Trước bản 1.3.0 đã thử tay trên một máy Windows 11: chọn thư mục, chọn nhiều tệp, chọn chỗ lưu; chưa bấm Huỷ bằng tay. Chưa thử trên Linux và macOS. Các bước: [`CHECK-DESKTOP.md`](CHECK-DESKTOP.md).
 
 ### Icon khay (Experimental)
 

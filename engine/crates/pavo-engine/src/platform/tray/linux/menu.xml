@@ -1,0 +1,51 @@
+<interface name="com.canonical.dbusmenu">
+  <annotation name="org.freedesktop.DBus.Property.EmitsChangedSignal" value="const"/>
+  <method name="GetLayout">
+    <arg name="parent_id" type="i" direction="in"/>
+    <arg name="recursion_depth" type="i" direction="in"/>
+    <arg name="property_names" type="as" direction="in"/>
+    <arg type="u" direction="out"/>
+    <arg type="(ia{sv}av)" direction="out"/>
+  </method>
+  <method name="GetGroupProperties">
+    <arg name="ids" type="ai" direction="in"/>
+    <arg name="property_names" type="as" direction="in"/>
+    <arg type="a(ia{sv})" direction="out"/>
+  </method>
+  <method name="GetProperty">
+    <arg name="id" type="i" direction="in"/>
+    <arg name="name" type="s" direction="in"/>
+    <arg type="v" direction="out"/>
+  </method>
+  <method name="Event">
+    <arg name="id" type="i" direction="in"/>
+    <arg name="event_id" type="s" direction="in"/>
+    <arg name="_data" type="v" direction="in"/>
+    <arg name="_timestamp" type="u" direction="in"/>
+  </method>
+  <method name="EventGroup">
+    <arg name="events" type="a(isvu)" direction="in"/>
+    <arg type="ai" direction="out"/>
+  </method>
+  <method name="AboutToShow">
+    <arg name="id" type="i" direction="in"/>
+    <arg type="b" direction="out"/>
+  </method>
+  <method name="AboutToShowGroup">
+    <arg name="ids" type="ai" direction="in"/>
+    <arg type="ai" direction="out"/>
+    <arg type="ai" direction="out"/>
+  </method>
+  <signal name="ItemsPropertiesUpdated">
+    <arg name="updated" type="a(ia{sv})"/>
+    <arg name="removed" type="a(ias)"/>
+  </signal>
+  <signal name="LayoutUpdated">
+    <arg name="revision" type="u"/>
+    <arg name="parent" type="i"/>
+  </signal>
+  <property name="IconThemePath" type="as" access="read"/>
+  <property name="Status" type="s" access="read"/>
+  <property name="TextDirection" type="s" access="read"/>
+  <property name="Version" type="u" access="read"/>
+</interface>

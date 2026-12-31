@@ -61,7 +61,7 @@ PLATFORM_MODULE = "platform"
 # `raw_window_handle::` (kể cả `winit::raw_window_handle::`) là handle thô của cửa sổ/display.
 OS_PATHS = (
     "windows", "windows_sys", "winapi", "objc2", "ndk", "jni", "web_sys", "raw_window_handle",
-    # Icon khay (ADR 0024): Win32 và D-Bus.
+    # Icon khay (ADR 0024): Win32 và D-Bus (`zbus` đã bỏ hẳn, vẫn canh).
     "zbus",
     # Trình đọc màn hình (ADR 0021 QĐ-4).
     "accesskit", "accesskit_windows",

@@ -761,6 +761,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `scene3d_api.rs` (theo import; 2 test)
   - `texture_context.rs` (theo import; 5 test)
   - `tray_dbus.rs` (theo import; 12 test)
+  - `tray_dbus_wire.rs` (theo import; 16 test)
   - `web_map_3d.rs` (theo import; 22 test)
 
 ## headless
@@ -965,7 +966,12 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/theme.rs`: Theme (sáng/tối) của hệ thống: đọc lúc có cửa sổ, rồi theo sự kiện của winit.
   - `src/platform/touch.rs`: Cảm ứng thành sự kiện con trỏ (Windows, Android, iOS, web): ngón chạm đầu tiên đóng vai nút chính của chuột. Ứng dụng bật chụm thì ngón thứ hai huỷ vai đó và mở cử chỉ của `pinch.rs`.
   - `src/platform/tray.rs`: **Experimental.** An icon in the system tray, with a tooltip and a small menu. Needs the `tray` feature.
-  - `src/platform/tray/linux.rs`: Khay trên Linux: giao thức StatusNotifierItem và menu `com.canonical.dbusmenu`, tự viết trên `zbus` (ADR 0024 QĐ-2).
+  - `src/platform/tray/linux.rs`: Khay trên Linux: giao thức StatusNotifierItem và menu `com.canonical.dbusmenu` trên phần D-Bus của chính engine (ADR 0024 QĐ-2).
+  - `src/platform/tray/linux/bus.rs`: Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2).
+  - `src/platform/tray/linux/objects.rs`: Các đối tượng mà desktop gọi tới: icon, menu, và ba giao diện chuẩn của D-Bus (ADR 0024 QĐ-2).
+  - `src/platform/tray/linux/sample.rs` (test-only): Thông điệp D-Bus dựng từng byte cho test, đúng và hỏng, cả hai thứ tự byte.
+  - `src/platform/tray/linux/tests.rs` (test-only): (test đơn vị)
+  - `src/platform/tray/linux/wire.rs`: Kiểu dữ liệu và thông điệp D-Bus trên dây, chỉ phần mà khay cần (ADR 0024 QĐ-2).
   - `src/platform/tray/rules.rs`: Luật thuần của khay: chữ, cú bấm, mục menu, điểm ảnh, icon có hay chưa, dấu đánh thức. Không gọi hệ điều hành, nên test được ở mọi máy.
   - `src/platform/tray/tests.rs` (test-only): (test đơn vị)
   - `src/platform/tray/tests/windows.rs` (test-only): Khay với cửa sổ ẩn, menu và ảnh thật của Windows. Explorer thì giả, trừ hai test ghi rõ: không test nào chứng minh icon hiện ra, việc đó cần người xem (`docs/CHECK-TRAY.md`).
@@ -1011,10 +1017,12 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `fmt::Display for TrayError` (`src/platform/tray.rs:310`): `fmt`
   - `std::error::Error for TrayError` (`src/platform/tray.rs:321`): (không có `fn`)
   - `Drop for Tray` (`src/platform/tray.rs:410`): `drop`
-  - `Backend for SystemBackend` (`src/platform/tray/linux.rs:609`): `block_on`, `apply`, `poll_broken`, `loss_limit`
-  - `Drop for SystemBackend` (`src/platform/tray/linux.rs:634`): `drop`
+  - `Drop for Service` (`src/platform/tray/linux.rs:429`): `drop`
+  - `Backend for SystemBackend` (`src/platform/tray/linux.rs:514`): `block_on`, `apply`, `poll_broken`, `loss_limit`
+  - `Drop for SystemBackend` (`src/platform/tray/linux.rs:540`): `drop`
+  - `From<Invalid> for Failure` (`src/platform/tray/linux/objects.rs:60`): `from`
   - `Drop for Presence` (`src/platform/tray/rules.rs:188`): `drop`
-  - `Default for ClickQueue` (`src/platform/tray/rules.rs:287`): `default`
+  - `Default for ClickQueue` (`src/platform/tray/rules.rs:291`): `default`
   - `Backend for SystemBackend` (`src/platform/tray/unsupported.rs:14`): `block_on`, `apply`
   - `Shell for Explorer` (`src/platform/tray/windows.rs:27`): `add`, `modify`, `delete`
   - `Backend for IconBackend` (`src/platform/tray/windows.rs:89`): `block_on`, `apply`, `poll_broken`, `show_menu`
@@ -1022,13 +1030,13 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for MessageWindow` (`src/platform/tray/windows/win32.rs:309`): `drop`
   - `Drop for Icon` (`src/platform/tray/windows/win32.rs:438`): `drop`
   - `Drop for Menu` (`src/platform/tray/windows/win32.rs:483`): `drop`
-  - `Drop for Finish` (`src/platform/tray/worker.rs:387`): `drop`
+  - `Drop for Finish` (`src/platform/tray/worker.rs:397`): `drop`
   - `Drop for Ended` (`src/platform/web.rs:148`): `drop`
   - `Drop for WheelPosition` (`src/platform/web.rs:212`): `drop`
   - `FrameWindow for Window` (`src/platform/window_frame.rs:45`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `set_maximized`, `is_maximized`, `is_minimized`, `inner_size`, `show_menu`, `leave_modal`
 - Phụ thuộc: `accessibility`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: (không module nào trong crate)
-- Test đơn vị trong module (`#[test]`): 476
+- Test đơn vị trong module (`#[test]`): 491
 - Test tích hợp (`tests/`):
   - `alpha_pixels.rs` (theo import; 11 test)
   - `api_hygiene.rs` (theo import; 18 test)
@@ -1038,6 +1046,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `image.rs` (theo import; 8 test)
   - `texture_context.rs` (theo import; 5 test)
   - `tray_dbus.rs` (theo import; 12 test)
+  - `tray_dbus_wire.rs` (theo import; 16 test)
   - `web_map.rs` (theo import; 23 test)
   - `web_map_3d.rs` (theo import; 22 test)
 

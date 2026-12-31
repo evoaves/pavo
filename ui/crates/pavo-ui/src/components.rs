@@ -12,6 +12,8 @@ use crate::callback::Callback;
 use crate::components::kinds::canvas::Canvas;
 use crate::components::kinds::checkbox::Checkbox;
 use crate::components::kinds::dock::DockParts;
+use crate::components::kinds::drag::DragEvent;
+use crate::components::kinds::icon_button::IconButton;
 use crate::components::kinds::image::Image;
 use crate::components::kinds::list::ListEntry;
 use crate::components::kinds::modal::Placement;
@@ -215,6 +217,9 @@ pub enum ElementKind<Msg> {
     /// Experimental: Text made of styled runs that the user can select and copy (see
     /// [`crate::widgets::rich_text`]): a leaf element; built with [`Element::rich_text`].
     RichText(RichText),
+    /// Experimental: Button that shows only an icon (see [`crate::widgets::icon_button`]): a leaf element; built with
+    /// [`Element::icon_button`].
+    IconButton(IconButton<Msg>),
 }
 
 /// Dữ liệu của phần tử mà chỉ trình đọc màn hình dùng.
@@ -271,6 +276,7 @@ impl<Msg> ElementKind<Msg> {
             Self::Dock(_) => crate::components::kinds::dock::DOCK_TAG,
             Self::Popup { .. } => "popup",
             Self::RichText(_) => "rich_text",
+            Self::IconButton(_) => "icon_button",
         }
     }
 }
@@ -443,6 +449,12 @@ pub struct Element<Msg> {
     accessible: Option<Box<Accessible>>,
     /// Vùng cuộn: báo cho app khi vị trí "đang ở cuối" đổi.
     on_end_change: Option<Callback<bool, Msg>>,
+    /// `row`, `column`: thông điệp khi bấm cả khung. `Box`: đa số phần tử không có, `Msg` có thể lớn.
+    on_press: Option<Box<Msg>>,
+    /// `row`, `column`: `None` là app không nói gì về trạng thái chọn (trình đọc không báo).
+    selected: Option<bool>,
+    on_drag: Option<Callback<DragEvent, Msg>>,
+    drop_target: bool,
 }
 
 impl<Msg> Element<Msg> {
@@ -461,6 +473,10 @@ impl<Msg> Element<Msg> {
             tooltip: None,
             accessible: None,
             on_end_change: None,
+            on_press: None,
+            selected: None,
+            on_drag: None,
+            drop_target: false,
         }
     }
 
@@ -753,9 +769,9 @@ impl<Msg> Element<Msg> {
         &self.layout
     }
 
-    /// Experimental: Allows (or forbids) the widget to take keyboard focus. By default only buttons, tab bars, text
-    /// inputs and canvases with an event handler (see [`Canvas::focusable`](crate::widgets::canvas::Canvas::focusable))
-    /// can take focus; the value set here wins over the canvas default. A disabled widget (a button with no message)
+    /// Experimental: Allows (or forbids) the widget to take keyboard focus. By default only buttons, rows and
+    /// columns with [`on_press`](Self::on_press), tab bars, text inputs and canvases with an event handler (see
+    /// [`Canvas::focusable`](crate::widgets::canvas::Canvas::focusable)) can take focus; the value set here wins over the canvas default. A disabled widget (a button with no message)
     /// never receives focus, whatever this value is. `modal` ([`Element::modal`]) and `popup` ([`Element::popup`])
     /// nodes never receive focus either, not even with `.focusable(true)`: they are focus scopes rather than a stop;
     /// focus goes to a widget inside the content (see [`Modal`](crate::widgets::modal::Modal)).
@@ -807,7 +823,8 @@ impl<Msg> Element<Msg> {
     }
 
     /// Experimental: Cursor shape on hover over the widget. Set it on the clickable widget, not on its children (a
-    /// child with its own `cursor_icon` is itself the pointer target).
+    /// child with its own `cursor_icon` is itself the pointer target). A [`row`](Self::row) or [`column`](Self::column) with
+    /// [`on_press`](Self::on_press) is the exception: it keeps the click, and the child only changes the shape.
     #[must_use]
     pub fn cursor_icon(mut self, c: CursorIcon) -> Self {
         self.interaction.cursor = Some(c);
@@ -843,6 +860,100 @@ impl<Msg> Element<Msg> {
     pub fn on_context_menu(mut self, f: impl Fn(Point) -> Msg + Send + Sync + 'static) -> Self {
         self.on_context_menu = Some(Callback::new(f));
         self
+    }
+
+    /// Experimental: Makes a whole [`row`](Self::row) or [`column`](Self::column) act as one button that sends `message`:
+    /// a row with two lines of text, a row of a file tree, the header of a panel. Other kinds ignore it.
+    ///
+    /// - **Input:** a click, Enter and Space, like [`button`](Self::button). Releasing the mouse button outside the element
+    ///   sends nothing. It takes the focus unless [`focusable`](Self::focusable) is `false`.
+    /// - **Children keep their own input.** A button, a checkbox or selectable text inside it gets the click, and the
+    ///   element around it does not. While the pointer is on such a child, only the child is highlighted.
+    /// - **Look:** a layer over the background while the pointer is on it or presses it, and a focus ring. Corners default
+    ///   to `theme.radius.small`; use `.radius(0.0)` for a row that reaches the edges. There is no padding of its own.
+    ///   [`selected`](Self::selected) shows the choice.
+    /// - [`disabled`](Self::disabled) stops it and dims its background and border, not its children.
+    /// - **Screen readers** find a button named after the labels inside it. When it has no labels, set
+    ///   [`accessible_name`](Self::accessible_name).
+    ///
+    /// Give it a key (see [`focusable`](Self::focusable)). For many rows with arrow keys and one Tab stop, use
+    /// [`list`](Self::list) or [`virtual_list`](Self::virtual_list) instead: every pressable row is a Tab stop.
+    ///
+    /// ```
+    /// use pavo_ui::components::Element;
+    /// #[derive(Clone)]
+    /// enum Msg {
+    ///     Open,
+    ///     Remove,
+    /// }
+    /// let words = Element::column(vec![Element::label("notes.txt"), Element::label("Changed today")]);
+    /// let row = Element::row(vec![words, Element::button("Remove", Msg::Remove).with_key("remove")])
+    ///     .with_key("notes")
+    ///     .on_press(Msg::Open)
+    ///     .selected(true);
+    /// assert_eq!(row.tag(), "row");
+    /// ```
+    #[must_use]
+    pub fn on_press(mut self, message: Msg) -> Self {
+        self.on_press = Some(Box::new(message));
+        self
+    }
+
+    /// Experimental: Draws a [`row`](Self::row) or [`column`](Self::column) with the selection background when `yes`, in
+    /// place of its [`surface`](Self::surface). Other kinds ignore it. The application keeps the state.
+    ///
+    /// Together with [`on_press`](Self::on_press), screen readers say whether it is selected; without a call to this method
+    /// they say nothing about it.
+    #[must_use]
+    pub fn selected(mut self, yes: bool) -> Self {
+        self.selected = Some(yes);
+        self
+    }
+
+    /// Thông điệp của [`Element::on_press`]; `None` ở loại không nhận nó. Chỗ duy nhất quyết định loại nào nhận.
+    pub(crate) fn press_message(&self) -> Option<&Msg> {
+        self.on_press.as_deref().filter(|_| self.takes_press())
+    }
+
+    /// Trạng thái của [`Element::selected`]; `None` khi app không đặt, hay ở loại không nhận nó.
+    pub(crate) fn selection(&self) -> Option<bool> {
+        self.selected.filter(|_| self.takes_press())
+    }
+
+    fn takes_press(&self) -> bool {
+        matches!(self.kind, ElementKind::Row | ElementKind::Column)
+    }
+
+    /// Experimental: Lets the user drag the element with the mouse or a finger. `f` receives a [`DragEvent`] while the pointer
+    /// moves, when the user lets go and when the drag is cancelled; the application shows and does the rest. A press that
+    /// moves less than 6 dp is still a click. Give the element a key.
+    ///
+    /// Text fields, sliders, canvases, lists and scroll areas ignore it. The rules, with an example, are at
+    /// [`widgets::drag`](crate::widgets::drag). **Offer the same change without dragging too**, for the keyboard and for screen
+    /// readers.
+    #[must_use]
+    pub fn on_drag(mut self, f: impl Fn(DragEvent) -> Msg + Send + Sync + 'static) -> Self {
+        self.on_drag = Some(Callback::new(f));
+        self
+    }
+
+    /// Experimental: Whether a [`DragEvent`] names this element when the pointer is over it; default `false`. Any kind can be
+    /// a target, and it changes nothing else. Give it a key, to know it by
+    /// [`DropTarget::key`](crate::widgets::drag::DropTarget::key).
+    #[must_use]
+    pub fn drop_target(mut self, yes: bool) -> Self {
+        self.drop_target = yes;
+        self
+    }
+
+    /// Bộ nhận của [`Element::on_drag`], nếu có.
+    pub(crate) fn drag_handler(&self) -> Option<&Callback<DragEvent, Msg>> {
+        self.on_drag.as_ref()
+    }
+
+    /// Xem [`Element::drop_target`].
+    pub(crate) fn is_drop_target(&self) -> bool {
+        self.drop_target
     }
 
     /// Như [`Element::on_context_menu`], với closure đã bọc (hàng danh sách chuyển đăng ký của nó sang phần tử).
@@ -949,16 +1060,16 @@ impl<Msg> Element<Msg> {
                 | ElementKind::Splitter(_)
                 | ElementKind::Checkbox(_)
                 | ElementKind::Switch(_)
-                | ElementKind::Slider(_) => true,
+                | ElementKind::Slider(_)
+                | ElementKind::IconButton(_) => true,
                 // Mặc định của canvas: `Canvas::focusable`, không đặt thì theo có bộ nhận sự kiện hay không.
                 ElementKind::Canvas { canvas } => canvas.is_focusable(),
                 // Nhóm rỗng không có gì để focus.
                 ElementKind::RadioGroup(spec) => spec.count > 0,
                 ElementKind::RichText(rich) => rich.can_select(),
+                ElementKind::Row | ElementKind::Column => self.on_press.is_some(),
                 ElementKind::Label { .. }
                 | ElementKind::Panel
-                | ElementKind::Row
-                | ElementKind::Column
                 | ElementKind::Stack
                 | ElementKind::ScrollView
                 | ElementKind::ScrollRow
@@ -1144,6 +1255,10 @@ mod tests {
             down_activates: _,
             tooltip: _,
             on_end_change: _,
+            on_press: _,
+            selected: _,
+            on_drag: _,
+            drop_target: _,
             accessible: _,
         } = Element::<Msg>::label("x");
     }

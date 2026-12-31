@@ -1,5 +1,47 @@
 # Release notes
 
+## 1.3.0 (2026-12-31)
+
+`pavo-ui` and the SDK get rows and columns that act as one button, buttons with only an icon, and dragging an element. The tray icon on Linux no longer needs `zbus`. An application that compiles with 1.2.0 compiles with this version.
+
+**Tried by hand, with a mouse, on one Windows 11 machine only**, in an application for testing built from the code of this version:
+
+- pressing a whole row and a whole column, and pressing a button with only an icon;
+- dragging a file and dropping it on a folder;
+- choosing a folder, several files and a place to save in the dialogs of the system;
+- pasting a screenshot made with Win+Shift+S.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.2.0" }
+```
+
+### Added
+
+Every new name is experimental.
+
+- **Rows and columns that act as one button in `pavo-ui` and the SDK**: `Element::on_press` on a `row` or `column` sends a message on a click, Enter or Space, and `Element::selected` gives it the background of a selection. It shows hover, press and the focus ring, keeps `on_context_menu` and `tooltip`, and a screen reader finds a button named after the labels inside. A button inside it takes its own clicks. Other elements ignore both calls. The new SDK example `tree` uses them.
+- **Buttons with only an icon in `pavo-ui` and the SDK**: `Element::icon_button` takes an `IconButton`: a button without a border or a background, whose name is required, because a screen reader needs it. The icon is one of `Icon` or a path of the application, a `PathIcon`, which is scaled with the window and takes the text color of the theme. `Icon` has eight new icons: `Folder`, `Minus`, `More`, `Reload`, `Play`, `Split`, `Git` and `ArrowUp`. The new `Icon::all()` lists all 21; `Icon::ALL` keeps its type and the 13 icons of 1.0. An icon drawn with a path has jagged edges without `Msaa::Auto`. A screen reader no longer reads a tooltip that is the same as the name. The SDK example `tree` uses them.
+- **Dragging an element in `pavo-ui` and the SDK**: `Element::on_drag` sends the application a `DragEvent` while the user drags the element and when the user lets go, with the position in the window and the element under the pointer. Only elements with `Element::drop_target` count; a `DropTarget` has the id, the key and the rectangle, also in a scrolled area. A press that moves less than 6 dp is still a click. Escape, a window that loses the focus, a cancelled touch, another mouse button and an element that is gone cancel the drag. Nothing can be dragged with the keyboard, so the application has to offer the same change in another way; the SDK example `tree` has a context menu for it.
+
+### Changed
+
+- **The tray icon on Linux no longer uses `zbus`** (`pavo-engine`, feature `tray`). The engine now has its own small D-Bus code, and the feature adds no crate on Linux. The API and what the application sees stay the same. Messages from other programs are checked and limited: a message over 1 MiB is refused, and a broken one is skipped without closing the connection. A bus that does not answer or does not read cannot keep the tray from closing. Only bus addresses of the kind `unix:` work; `tcp:` does not. The tests of the engine do not use `zbus` either: they check the tray with a real `dbus-daemon`, `busctl`, `gdbus` and `dbus-send`, and a simulated desktop; **not yet tried on a real Linux desktop** ([steps](engine/docs/CHECK-TRAY.md), L1 to L6).
+- **Tray events that wait for the application are limited**, on Windows too (`pavo-engine`, feature `tray`): when 1,024 of them wait because the function of the application is busy, new clicks are dropped. The newest `AvailabilityChanged` is always kept.
+
+### Known limits
+
+- **Rows, icon buttons and dragging, not tried in a real window:** a button inside a pressable row, Escape or Alt+Tab during a drag, the keyboard, screen readers and touch. The automatic tests cover them without a window.
+- **Dialogs and clipboard, not tried by hand:** cancelling the dialogs for files and for saving, and pasting files. The folder dialog, with Cancel, was tried by hand with 1.2.0 in another application.
+- **`WindowCommand::Raise` on a minimized window:** the application for testing sent it, but nobody confirmed that the window came to the front.
+- **The tray icon was not tried by hand in this version**, on Windows either. The new D-Bus code has not met a real Linux desktop.
+- **Nothing was tried by hand on Linux or macOS.**
+- The limits of 1.2.0 and earlier below still apply, except for what was tried by hand above.
+
 ## 1.2.0 (2026-12-30)
 
 `pavo-ui` and the SDK get file dialogs, pasted files and images, and Mica and Acrylic. Fonts made to break the renderer, text typed right after Enter and several other faults are fixed. An application that compiles with 1.1.1 compiles with this version, unless its build turns warnings into errors and calls one of the deprecated names below.

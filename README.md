@@ -2,7 +2,7 @@
 
 A native graphics and application stack in Rust: a GPU engine, a declarative UI framework and an SDK for building applications, in one repository. It is built on [wgpu](https://wgpu.rs), [winit](https://github.com/rust-windowing/winit) and [cosmic-text](https://github.com/pop-os/cosmic-text).
 
-Version 1.2.0 is the latest release: `pavo-ui` and the SDK get file dialogs, pasted files and images, and Mica and Acrylic, not yet tried in a real window. Version 1.1 added screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
+Version 1.3.0 is being prepared: `pavo-ui` and the SDK get rows and columns that act as one button, buttons with only an icon, and dragging an element. Their basic use with a mouse was tried on one Windows 11 machine. Version 1.2 added file dialogs, pasted files and images, and Mica and Acrylic to both. Version 1.1 added screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
 
 ## Layout
 
@@ -30,7 +30,7 @@ Each directory is a Cargo workspace of its own, with its own `Cargo.lock`. There
 
 **UI**
 
-Widgets: `button`, `canvas`, `checkbox`, `dock`, `image`, `label`, `list`, `menu`, `modal`, `panel`, `popup`, `progress`, `radio`, `rich_text`, `scroll`, `select`, `slider`, `split`, `switch`, `table`, `tabs`, `text_area`, `text_input`, `tooltip`, `virtual_list`, with light and dark themes.
+Widgets: `button`, `canvas`, `checkbox`, `dock`, `icon_button`, `image`, `label`, `list`, `menu`, `modal`, `panel`, `popup`, `progress`, `radio`, `rich_text`, `scroll`, `select`, `slider`, `split`, `switch`, `table`, `tabs`, `text_area`, `text_input`, `tooltip`, `virtual_list`, with light and dark themes.
 
 **SDK**
 

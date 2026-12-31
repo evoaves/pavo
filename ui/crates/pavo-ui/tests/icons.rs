@@ -3,7 +3,9 @@
 
 use std::collections::HashSet;
 
-use pavo_ui::engine::display_list::{DisplayList, Primitive, RectPrimitive, TextPrimitive};
+use pavo_ui::engine::display_list::{
+    DisplayList, PathPrimitive, Primitive, RectPrimitive, TextPrimitive,
+};
 use pavo_ui::engine::geometry::{Color, Point, Rect, Size};
 use pavo_ui::engine::text::TextStyle;
 use pavo_ui::icons::Icon;
@@ -54,6 +56,15 @@ fn rects(list: &DisplayList) -> Vec<&RectPrimitive> {
         .collect()
 }
 
+fn paths(list: &DisplayList) -> Vec<&PathPrimitive> {
+    list.iter()
+        .filter_map(|p| match p {
+            Primitive::Path(p) => Some(p),
+            _ => None,
+        })
+        .collect()
+}
+
 fn texts(list: &DisplayList) -> Vec<&TextPrimitive> {
     list.iter()
         .filter_map(|p| match p {
@@ -65,12 +76,19 @@ fn texts(list: &DisplayList) -> Vec<&TextPrimitive> {
 
 #[test]
 fn all_lists_every_icon_once() {
-    // `Icon::ALL` được sinh từ cùng danh sách với `enum Icon` (macro `define_icons!`) nên không thể thiếu biến thể;
+    // `Icon::all` được sinh từ cùng danh sách với `enum Icon` (macro `define_icons!`) nên không thể thiếu biến thể;
     // `glyph`/`label` là `match` đầy đủ nên biến thể mới mà thiếu chúng thì không biên dịch được. Test này giữ
     // hai điều còn lại: không trùng, và số lượng đã biết (đổi số này khi cố ý thêm/bớt icon, cùng golden).
-    let set: HashSet<Icon> = Icon::ALL.into_iter().collect();
-    assert_eq!(set.len(), Icon::ALL.len());
-    assert_eq!(Icon::ALL.len(), 13);
+    let set: HashSet<Icon> = Icon::all().iter().copied().collect();
+    assert_eq!(set.len(), Icon::all().len());
+    assert_eq!(Icon::all().len(), 21);
+}
+
+/// `ALL` là API đã phát hành: độ dài nằm trong kiểu, nên icon mới chỉ có ở `all`.
+#[test]
+fn the_released_constant_keeps_its_type_and_its_icons() {
+    let released: [Icon; 13] = Icon::ALL;
+    assert_eq!(released[..], Icon::all()[..13]);
 }
 
 #[test]
@@ -83,7 +101,7 @@ fn every_icon_paints_something_inside_its_rect() {
         rect(0.0, 0.0, 6.0, 6.0),
         rect(0.2, 0.2, 6.0, 6.0),
     ];
-    for icon in Icon::ALL {
+    for &icon in Icon::all() {
         for cell in cells {
             for scale in [1.0, 1.25, 1.5, 2.0] {
                 let list = paint(icon, cell, scale);
@@ -108,10 +126,81 @@ fn every_icon_paints_something_inside_its_rect() {
 }
 
 #[test]
+fn path_icons_scale_with_the_cell_and_keep_one_path() {
+    for icon in [
+        Icon::Folder,
+        Icon::Reload,
+        Icon::Play,
+        Icon::Git,
+        Icon::ArrowUp,
+    ] {
+        for scale in [1.0, 1.25, 1.5, 2.0] {
+            let small = paint(icon, rect(3.0, 5.0, 16.0, 16.0), scale);
+            let large = paint(icon, rect(0.0, 0.0, 32.0, 40.0), scale);
+            let (small, large) = (paths(&small)[0], paths(&large)[0]);
+            // Cùng hình: engine giữ lưới theo path, chỉ độ phóng khác.
+            assert_eq!(small.path, large.path, "{icon:?}");
+            assert_eq!(small.zoom.factor() * 2.0, large.zoom.factor(), "{icon:?}");
+            assert_eq!(small.zoom.detail(), small.zoom.factor(), "{icon:?}");
+            for v in [
+                small.offset.x,
+                small.offset.y,
+                large.offset.x,
+                large.offset.y,
+            ] {
+                let px = v * scale;
+                assert!((px - px.round()).abs() < EPS, "{icon:?} x{scale}: {v}");
+            }
+            // Ô cao hơn rộng: hình vuông nằm giữa theo chiều dọc.
+            assert!(
+                (large.offset.y - 4.0).abs() <= 0.5 / scale + EPS,
+                "{icon:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn minus_lines_up_with_the_horizontal_bar_of_plus() {
+    for scale in [1.0, 1.25, 1.5, 2.0, 3.0] {
+        for cell in [rect(0.0, 0.0, 16.0, 16.0), rect(5.3, 9.7, 20.0, 20.0)] {
+            let (plus, minus) = (
+                paint(Icon::Plus, cell, scale),
+                paint(Icon::Minus, cell, scale),
+            );
+            assert_eq!(rects(&minus).len(), 1);
+            assert_eq!(rects(&plus)[0].rect, rects(&minus)[0].rect, "x{scale}");
+        }
+    }
+}
+
+#[test]
+fn more_is_three_separate_dots() {
+    for scale in [1.0, 1.25, 1.5, 2.0, 3.0] {
+        for cell in [rect(0.0, 0.0, 16.0, 16.0), rect(5.3, 9.7, 5.0, 6.0)] {
+            let list = paint(Icon::More, cell, scale);
+            let dots = rects(&list);
+            if dots.is_empty() {
+                assert!(cell.size.width < 6.0, "x{scale}");
+                continue;
+            }
+            assert_eq!(dots.len(), 3);
+            for pair in dots.windows(2) {
+                let (a, b) = (pair[0].rect, pair[1].rect);
+                assert_eq!(a.origin.y, b.origin.y);
+                let gap = b.origin.x - a.origin.x - a.size.width;
+                assert!(gap * scale >= 1.0 - EPS, "x{scale}: khe {gap}");
+                assert_eq!(pair[0].corner_radius, a.size.width / 2.0);
+            }
+        }
+    }
+}
+
+#[test]
 fn glyph_icons_draw_one_text_and_rect_icons_draw_only_rects() {
     let cell = rect(0.0, 0.0, 16.0, 16.0);
     let theme = Theme::light();
-    for icon in Icon::ALL {
+    for &icon in Icon::all() {
         let list = paint(icon, cell, 1.0);
         match icon.glyph() {
             Some(g) => {
@@ -124,9 +213,21 @@ fn glyph_icons_draw_one_text_and_rect_icons_draw_only_rects() {
                 assert!(t[0].style.size > 0.0 && t[0].style.size <= 16.0);
             }
             None => {
-                assert!(matches!(icon, Icon::Plus | Icon::Menu));
                 assert!(texts(&list).is_empty(), "{icon:?}");
-                assert!(!rects(&list).is_empty(), "{icon:?}");
+                // Hình chữ nhật hay đúng một path, không trộn.
+                let (r, p) = (rects(&list).len(), paths(&list).len());
+                assert!((r > 0) != (p == 1), "{icon:?}: {r} hình chữ nhật, {p} path");
+                assert!(rects(&list).iter().all(|r| {
+                    r.fill == theme.colors.on_surface
+                        || r.border
+                            .as_ref()
+                            .is_some_and(|b| b.color == theme.colors.on_surface)
+                }));
+                assert!(
+                    paths(&list)
+                        .iter()
+                        .all(|p| p.color == theme.colors.on_surface)
+                );
             }
         }
     }
@@ -134,7 +235,7 @@ fn glyph_icons_draw_one_text_and_rect_icons_draw_only_rects() {
 
 #[test]
 fn glyphs_are_distinct() {
-    let glyphs: Vec<&str> = Icon::ALL.iter().filter_map(|i| i.glyph()).collect();
+    let glyphs: Vec<&str> = Icon::all().iter().filter_map(|i| i.glyph()).collect();
     assert_eq!(glyphs.len(), 11);
     let set: HashSet<&str> = glyphs.iter().copied().collect();
     assert_eq!(set.len(), glyphs.len());
@@ -142,7 +243,7 @@ fn glyphs_are_distinct() {
 
 #[test]
 fn labels_are_non_empty_and_pairwise_distinct() {
-    let labels: Vec<&str> = Icon::ALL.iter().map(|i| i.label()).collect();
+    let labels: Vec<&str> = Icon::all().iter().map(|i| i.label()).collect();
     assert!(labels.iter().all(|l| !l.trim().is_empty()));
     let set: HashSet<&str> = labels.iter().copied().collect();
     assert_eq!(set.len(), labels.len(), "nhãn trùng: {labels:?}");
@@ -166,7 +267,7 @@ fn status_icons_differ_by_label_not_only_by_colour() {
 
 #[test]
 fn rect_strokes_are_pixel_snapped_and_at_least_one_pixel() {
-    for icon in [Icon::Plus, Icon::Menu] {
+    for icon in [Icon::Plus, Icon::Menu, Icon::Minus, Icon::More] {
         for scale in [1.0_f32, 1.25, 1.5, 2.0, 3.0] {
             for cell in [
                 rect(0.0, 0.0, 16.0, 16.0),
@@ -231,7 +332,7 @@ fn rect_icon_pieces_never_overlap() {
         rect(3.0, 4.0, 24.0, 12.0),
         rect(5.3, 9.7, 20.0, 20.0),
     ];
-    for icon in [Icon::Plus, Icon::Menu] {
+    for icon in [Icon::Plus, Icon::Menu, Icon::Minus, Icon::More] {
         for cell in cells {
             for scale in [1.0, 1.25, 1.5, 2.0, 3.0] {
                 let bars: Vec<Rect> = rects(&paint(icon, cell, scale))
@@ -367,7 +468,7 @@ fn glyph_origin_that_overflows_before_clamping_draws_nothing() {
 fn coordinates_that_overflow_draw_nothing() {
     // Từng trường hữu hạn nhưng `x + width` tràn thành vô cực.
     let huge = rect(f32::MAX, 0.0, f32::MAX, 16.0);
-    for icon in Icon::ALL {
+    for &icon in Icon::all() {
         assert!(paint(icon, huge, 1.0).is_empty(), "{icon:?}");
         let tall = rect(0.0, f32::MAX, 16.0, f32::MAX);
         assert!(paint(icon, tall, 1.0).is_empty(), "{icon:?}");
@@ -386,7 +487,7 @@ fn invalid_rects_and_scales_do_not_panic() {
         rect(0.0, 0.0, f32::INFINITY, 16.0),
         rect(0.0, f32::NEG_INFINITY, 16.0, 16.0),
     ];
-    for icon in Icon::ALL {
+    for &icon in Icon::all() {
         for r in bad {
             let mut out = DisplayList::new();
             icon.paint(
@@ -411,7 +512,7 @@ fn invalid_rects_and_scales_do_not_panic() {
 
 #[test]
 fn tiny_rects_stay_inside() {
-    for icon in [Icon::Plus, Icon::Menu] {
+    for icon in [Icon::Plus, Icon::Menu, Icon::Minus, Icon::More] {
         for side in [0.5_f32, 1.0, 2.0, 3.0] {
             let cell = rect(7.0, 7.0, side, side);
             for r in rects(&paint(icon, cell, 1.0)) {
@@ -506,7 +607,7 @@ fn relative_px(list: &DisplayList, cell: Rect, scale: f32) -> Vec<[i64; 4]> {
 fn rect_icons_keep_their_shape_when_the_cell_moves_by_whole_pixels() {
     // Làm tròn nửa ra xa số 0 trong toạ độ toàn cục làm `Plus` đổi hình khi dịch ô qua mốc 0
     // (ô 16 dp, scale 2: nhánh dọc lệch 1 px). Dịch là bội của 4 dp nên `dp * scale` là số nguyên chính xác.
-    for icon in [Icon::Plus, Icon::Menu] {
+    for icon in [Icon::Plus, Icon::Menu, Icon::Minus, Icon::More] {
         for scale in [1.0_f32, 1.25, 1.5, 2.0, 3.0] {
             for (w, h) in [
                 (16.0, 16.0),
@@ -549,7 +650,7 @@ fn plus_in_a_cell_under_three_pixels_draws_nothing() {
 fn paint_matches_paint_scaled_at_scale_one() {
     let theme = Theme::dark();
     let cell = rect(2.0, 3.0, 16.0, 16.0);
-    for icon in Icon::ALL {
+    for &icon in Icon::all() {
         let (mut a, mut b) = (DisplayList::new(), DisplayList::new());
         let mut m = FixedAdvanceMeasure::default();
         icon.paint(cell, Color::WHITE, &theme, &mut m, &mut a);
@@ -605,7 +706,7 @@ fn sheet_glyph_icons_have_no_text_contrast_issues_in_both_themes() {
 fn sheet_rect_icons_meet_non_text_contrast_in_both_themes() {
     // WCAG 1.4.11: thành phần giao diện không phải chữ cần tương phản tối thiểu 3:1 với nền.
     for theme in [Theme::light(), Theme::dark()] {
-        for icon in [Icon::Plus, Icon::Menu] {
+        for icon in [Icon::Plus, Icon::Menu, Icon::Minus, Icon::More] {
             let mut list = DisplayList::new();
             let mut measure = FixedAdvanceMeasure::default();
             icon.paint_scaled(
@@ -658,6 +759,10 @@ fn assert_all_finite(list: &DisplayList, what: &str) {
                     t.origin
                 );
             }
+            Primitive::Path(p) => {
+                let v = [p.offset.x, p.offset.y, p.zoom.factor()];
+                assert!(v.iter().all(|f| f.is_finite()), "{what}: {v:?}");
+            }
             _ => {}
         }
     }
@@ -669,7 +774,7 @@ fn finite_rect_whose_pixel_extent_overflows_draws_nothing() {
     // nhận cận đảo và panic.
     let m = f32::MAX;
     let r = rect(-m / 2.0, -m / 2.0, m, m);
-    for icon in Icon::ALL {
+    for &icon in Icon::all() {
         let list = paint(icon, r, 2.0);
         assert_all_finite(&list, &format!("{icon:?}"));
         if icon.glyph().is_none() {
@@ -681,7 +786,7 @@ fn finite_rect_whose_pixel_extent_overflows_draws_nothing() {
 #[test]
 fn pixel_extent_just_over_the_limit_draws_nothing_and_just_under_still_draws() {
     use pavo_ui::layouts::MAX_DIMENSION;
-    for icon in [Icon::Plus, Icon::Menu] {
+    for icon in [Icon::Plus, Icon::Menu, Icon::Minus, Icon::More] {
         let over = rect(0.0, 0.0, MAX_DIMENSION * 2.0, MAX_DIMENSION * 2.0);
         assert!(paint(icon, over, 1.0).is_empty(), "{icon:?}");
         let under = rect(0.0, 0.0, MAX_DIMENSION, MAX_DIMENSION);
@@ -698,7 +803,7 @@ fn pixel_extent_just_over_the_limit_draws_nothing_and_just_under_still_draws() {
 fn pixel_width_or_height_over_the_limit_draws_nothing_even_when_the_edges_are_in_range() {
     // Mép `-M` và `M` đều trong khoảng nhưng chiều rộng/cao theo pixel là `2M`.
     use pavo_ui::layouts::MAX_DIMENSION as M;
-    for icon in [Icon::Plus, Icon::Menu] {
+    for icon in [Icon::Plus, Icon::Menu, Icon::Minus, Icon::More] {
         let wide = rect(-M, 0.0, 2.0 * M, M);
         assert!(paint(icon, wide, 1.0).is_empty(), "{icon:?} rộng");
         let tall = rect(0.0, -M, M, 2.0 * M);
@@ -768,7 +873,7 @@ fn fuzz_never_panics_and_emits_only_finite_primitives() {
     for i in 0..20_000 {
         let r = rect(rng.float(), rng.float(), rng.float(), rng.float());
         let scale = rng.float();
-        for icon in Icon::ALL {
+        for &icon in Icon::all() {
             let what = format!("#{i} {icon:?} {r:?} scale {scale}");
             let list = paint(icon, r, scale);
             assert_all_finite(&list, &what);

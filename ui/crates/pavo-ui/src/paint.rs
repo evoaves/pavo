@@ -27,6 +27,9 @@
 //! `ClipGroup` (clipped to the canvas rect intersected with the ancestor clips, also at the top level), and the app's
 //! painter list may carry further nested `ClipGroup`s; a total depth beyond the engine's limit is [`PaintError::Clip`].
 //!
+//! A `row` or `column` with [`Element::on_press`] or [`Element::selected`] paints its state over its background and under its
+//! children (`crate::widgets::panel`).
+//!
 //! Rounded corners ([`Element::clip_children`], and an image with a radius) are the other exception: the group of a run
 //! then lies inside one rounded `ClipGroup` for each rounded ancestor, up to the engine's limit
 //! (`MAX_ROUNDED_CLIP_DEPTH`). The focus ring and the tooltip are never cut by a rounded corner.
@@ -72,8 +75,8 @@ use crate::widgets::text_area::{self, AreaFrames};
 use crate::widgets::text_input::{self, TextFrames};
 use crate::widgets::tooltip::{self, TooltipFrame};
 use crate::widgets::{
-    button, canvas, checkbox, dock, image, label, list, modal, panel, progress, radio, rich_text,
-    scroll, slider, split, switch, tabs,
+    button, canvas, checkbox, dock, icon_button, image, label, list, modal, panel, progress, radio,
+    rich_text, scroll, slider, split, switch, tabs,
 };
 
 pub use crate::painter::PaintError;
@@ -404,12 +407,22 @@ fn paint_into<'p, Msg>(
                     button::paint(&mut painter, &ctx, label);
                     None
                 }
+                ElementKind::IconButton(spec) => {
+                    icon_button::paint(&mut painter, &ctx, spec);
+                    None
+                }
                 ElementKind::Panel => {
                     panel::paint_surface(&mut painter, &ctx, input.theme.radius.medium)
                 }
-                ElementKind::Row
-                | ElementKind::Column
-                | ElementKind::Stack
+                ElementKind::Row | ElementKind::Column => {
+                    let state = (
+                        element.press_message().is_some(),
+                        element.selection() == Some(true),
+                    );
+                    let radius = default_radius(element, input.theme);
+                    panel::paint_pressable(&mut painter, &ctx, state, radius)
+                }
+                ElementKind::Stack
                 | ElementKind::Table
                 | ElementKind::ScrollView
                 | ElementKind::ScrollRow => panel::paint_surface(&mut painter, &ctx, 0.0),
@@ -506,7 +519,7 @@ fn paint_into<'p, Msg>(
             }
             if element.layout_props().clip_children && node.clips && !element.children().is_empty()
             {
-                let default = default_radius(element.kind(), input.theme);
+                let default = default_radius(element, input.theme);
                 child_round = painter.add_round(&ctx, corner_radius(ctx.style, default));
             }
             preview = state.and_then(|s| s.drop_preview).map(|rect| (i, rect));
@@ -758,7 +771,7 @@ fn focus_ring<Msg>(
     if !has_area(rect) || clip.is_some_and(|clip| !overlaps(rect, clip)) {
         return None;
     }
-    let own_radius = corner_radius(ctx.style, default_radius(element.kind(), theme));
+    let own_radius = corner_radius(ctx.style, default_radius(element, theme));
     let radius = if pulled {
         own_radius
     } else {
@@ -789,8 +802,14 @@ fn focus_ring<Msg>(
 }
 
 /// Bán kính góc của một loại phần tử khi nó không đặt [`Element::radius`].
-fn default_radius<Msg>(kind: &ElementKind<Msg>, theme: &Theme) -> f32 {
-    match kind {
+fn default_radius<Msg>(element: &Element<Msg>, theme: &Theme) -> f32 {
+    match element.kind() {
+        // Khung bấm được hay đang chọn trông như nút; vùng chứa thường thì vuông.
+        ElementKind::Row | ElementKind::Column
+            if element.press_message().is_some() || element.selection().is_some() =>
+        {
+            theme.radius.small
+        }
         ElementKind::Panel => theme.radius.medium,
         ElementKind::Button { .. }
         | ElementKind::TextInput(_)
@@ -799,7 +818,8 @@ fn default_radius<Msg>(kind: &ElementKind<Msg>, theme: &Theme) -> f32 {
         | ElementKind::Switch(_)
         | ElementKind::RadioGroup(_)
         | ElementKind::Radio(_)
-        | ElementKind::Slider(_) => theme.radius.small,
+        | ElementKind::Slider(_)
+        | ElementKind::IconButton(_) => theme.radius.small,
         ElementKind::Label { .. }
         | ElementKind::RichText(_)
         | ElementKind::Canvas { .. }

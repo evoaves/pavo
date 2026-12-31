@@ -2,6 +2,27 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.3.0 (2026-12-31)
+
+The new parts were tried with a mouse in a real window, on one Windows 11 machine: pressing a whole row and a whole column,
+pressing an icon button, and dragging a file onto a folder. A button inside a pressable row, Escape and Alt+Tab during a drag,
+the keyboard, touch and screen readers were tested without a window only. Nothing was tried on Linux or macOS.
+
+Of the parts that came with 1.2.0, choosing a folder, several files and a place to save in the dialogs and pasting a screenshot
+were tried on the same machine. Cancelling a dialog and pasting files were not. An application sent `WindowCommand::Raise` to
+its minimized window, but nobody confirmed that the window came to the front.
+
+- **Rows and columns that act as one button**, experimental: `Element::on_press` and `Element::selected`, for a `row` or
+  `column`. See [the guide](docs/GUIDE.md#rows-that-act-as-buttons) and the example `tree`.
+- **Buttons with only an icon**, experimental: `Element::icon_button`, with `pavo::widgets::IconButton`. The icon is one of
+  `Icon`, or a path of the application as a `pavo::widgets::PathIcon`. `Icon` has eight new ones: `Folder`, `Minus`, `More`,
+  `Reload`, `Play`, `Split`, `Git` and `ArrowUp`. `Icon::all()` lists every icon; `Icon::ALL` keeps the 13 of 1.0. See
+  [the guide](docs/GUIDE.md#buttons-with-only-an-icon) and the example `tree`.
+- **Dragging an element**, experimental: `Element::on_drag` tells the application where the pointer is, with
+  `pavo::widgets::DragEvent`, and which element with `Element::drop_target` is under it, a `pavo::widgets::DropTarget`. See
+  [the guide](docs/GUIDE.md#dragging-an-element) and the example `tree`.
+- A screen reader no longer reads a tooltip that is the same as the name.
+
 ## 1.2.0 (2026-12-30)
 
 The file dialogs, the pasted files and pictures, the window material and `Raise` on a minimized window have not been tried in a

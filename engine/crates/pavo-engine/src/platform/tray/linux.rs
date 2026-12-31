@@ -1,51 +1,52 @@
-//! Khay trên Linux: giao thức StatusNotifierItem và menu `com.canonical.dbusmenu`, tự viết trên `zbus` (ADR 0024 QĐ-2).
+//! Khay trên Linux: giao thức StatusNotifierItem và menu `com.canonical.dbusmenu` trên phần D-Bus của chính engine (ADR 0024 QĐ-2).
 //!
-//! `zbus` trả lời desktop trên luồng của nó, đọc từ [`Face`]; mọi việc khác chạy trên luồng khay. Kết nối D-Bus thuộc
-//! [`SystemBackend`]: dựng lại icon là mở kết nối mới.
+//! Luồng đọc ([`Service`]) nhận mọi thông điệp của bus, trả lời desktop từ [`Face`] và theo dõi khay của desktop; mọi việc khác chạy trên
+//! luồng khay. Kết nối D-Bus thuộc [`SystemBackend`]: dựng lại icon là mở kết nối mới.
 
-use std::collections::HashMap;
-use std::pin::{Pin, pin};
+mod bus;
+mod objects;
+#[cfg(test)]
+mod sample;
+#[cfg(test)]
+mod tests;
+mod wire;
+
+use std::io;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::task::{Context, Poll, Waker};
+use std::thread::JoinHandle;
 use std::time::Duration;
 
 use pollster::block_on;
-// Trait để đọc luồng tín hiệu của `zbus`. Lấy từ chỗ macro của `zbus` lấy, để không khai thêm một phụ thuộc trực tiếp (ADR 0024 QĐ-2).
-use zbus::export::futures_core::Stream;
-use zbus::object_server::SignalEmitter;
-use zbus::proxy::{CacheProperties, OwnerChangedStream, SignalStream};
-use zbus::{Connection, ObjectPath, OwnedVariant, Proxy, Variant, fdo, interface};
 
-use super::rules::{
-    ClickQueue, MenuChange, NextClick, NumberedMenu, argb, cgroup_is_snap, menu_label,
-};
+use super::rules::{ClickQueue, MenuChange, NextClick, NumberedMenu, TOKEN_WAIT, cgroup_is_snap};
 use super::worker::{Backend, Changes, Desired, Refused, Sink};
 use super::{Item, TrayError, TrayEvent};
 use crate::graphics::image::DecodedImage;
 use crate::time::Instant;
+use bus::{BUS, BUS_PATH, Connection, Input};
+use objects::{ITEM, ITEM_PATH, MENU, MENU_PATH, PROPERTIES};
+use wire::{Incoming, Kind, Message, Outgoing, Writer};
 
-const ITEM_PATH: &str = "/StatusNotifierItem";
-const MENU_PATH: &str = "/MenuBar";
 const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+
+/// Tên phải lấy được ngay hoặc là lỗi: cho người khác lấy lại, lấy lại của người khác, không xếp hàng.
+const NAME_FLAGS: u32 = 1 | 2 | 4;
+
+/// Những tin làm đổi câu trả lời "desktop có hiện được icon không".
+const RULES: [&str; 3] = [
+    "type='signal',sender='org.freedesktop.DBus',path='/org/freedesktop/DBus',interface='org.freedesktop.DBus',\
+     member='NameOwnerChanged',arg0='org.kde.StatusNotifierWatcher'",
+    "type='signal',sender='org.kde.StatusNotifierWatcher',path='/StatusNotifierWatcher',\
+     interface='org.kde.StatusNotifierWatcher',member='StatusNotifierHostRegistered'",
+    "type='signal',sender='org.kde.StatusNotifierWatcher',path='/StatusNotifierWatcher',\
+     interface='org.kde.StatusNotifierWatcher',member='StatusNotifierHostUnregistered'",
+];
 
 /// Mất D-Bus lần nữa trong khoảng này sau khi dựng lại thì dừng, để không lặp mãi.
 const LOSS_LIMIT: Duration = Duration::from_secs(10);
-
-/// Ảnh như giao thức đòi: rộng, cao, điểm ảnh ARGB.
-type Pixmap = (i32, i32, Vec<u8>);
-
-/// Tooltip như giao thức đòi: tên icon, ảnh, tiêu đề, mô tả.
-type ToolTip = (String, Vec<Pixmap>, String, String);
-
-/// Thuộc tính của một mục menu. Thiếu nghĩa là giá trị mặc định của giao thức.
-type Properties = HashMap<&'static str, Variant<'static>>;
-
-/// Một mục menu, thuộc tính và các mục con của nó.
-type Layout = (i32, Properties, Vec<Variant<'static>>);
-
-/// Một sự kiện của menu: mã số, tên, dữ liệu, lúc xảy ra.
-type MenuEvent = (i32, String, OwnedVariant, u32);
 
 /// Những gì desktop đọc được, và những cú bấm nó gửi tới. Khoá chỉ giữ trong chốc lát.
 struct Face {
@@ -61,8 +62,10 @@ struct State {
     menu: NumberedMenu,
     /// `None`: cú bấm vào chỗ không còn trong menu. Nó vẫn ở trong hàng để nhận token đi kèm.
     clicks: ClickQueue<Option<TrayEvent>>,
-    /// Đánh thức luồng khay khi có cú bấm.
+    /// Đánh thức luồng khay khi có cú bấm, hay khi mất kết nối.
     waker: Option<Waker>,
+    /// Kết nối đã hết.
+    closed: bool,
 }
 
 /// Phần của [`Face`] thật sự đã đổi.
@@ -82,6 +85,7 @@ impl Face {
                 menu: NumberedMenu::new(&desired.menu),
                 clicks: ClickQueue::default(),
                 waker: None,
+                closed: false,
             }),
             token: Condvar::new(),
         })
@@ -111,11 +115,21 @@ impl Face {
     fn click(&self, event: Option<TrayEvent>) {
         let mut state = self.lock();
         state.clicks.click(event, Instant::now());
+        Self::wake(state);
+    }
+
+    fn wake(state: MutexGuard<'_, State>) {
         let waker = state.waker.clone();
         drop(state);
         if let Some(waker) = waker {
             waker.wake();
         }
+    }
+
+    fn close(&self) {
+        let mut state = self.lock();
+        state.closed = true;
+        Self::wake(state);
     }
 
     /// Bấm mục số `number`. `false`: menu không có số đó, thường là cú bấm của menu cũ.
@@ -137,16 +151,23 @@ impl Face {
         self.token.notify_all();
     }
 
-    /// Chuyển các cú bấm tới ứng dụng. Cú bấm chưa có token thì chờ, tối đa 20 ms: `zbus` nhận token trên luồng của nó.
+    /// Chuyển các cú bấm tới ứng dụng. Cú bấm chưa có token thì chờ, tối đa [`TOKEN_WAIT`]: luồng đọc nhận token. Cú bấm vẫn tới liên
+    /// tục thì phần còn lại để lượt sau, để luồng khay còn giao sự kiện và còn đóng được.
     fn deliver_clicks(&self, sink: &Sink, waker: &Waker) {
         let mut state = self.lock();
         state.waker = Some(waker.clone());
+        let started = Instant::now();
         loop {
             match state.clicks.next(Instant::now()) {
                 NextClick::Ready(event, token) => {
                     if let Some(event) = event {
                         sink.event(with_token(event, token));
                     }
+                }
+                NextClick::Wait(_) if started.elapsed() >= TOKEN_WAIT => {
+                    drop(state);
+                    waker.wake_by_ref();
+                    return;
                 }
                 NextClick::Wait(time) => {
                     let waited = self.token.wait_timeout(state, time);
@@ -168,441 +189,325 @@ fn with_token(mut event: TrayEvent, token: Option<String>) -> TrayEvent {
     }
     event
 }
-
-/// Icon trên D-Bus. `spawn = false`: lời gọi được xử lý đúng thứ tự tới, nên token gửi trước cú bấm luôn tới trước nó.
-struct ItemInterface(Arc<Face>);
-
-#[interface(name = "org.kde.StatusNotifierItem", spawn = false)]
-impl ItemInterface {
-    fn activate(&self, _x: i32, _y: i32) {
-        self.0.click(Some(TrayEvent::Activated {
-            activation_token: None,
-        }));
-    }
-
-    fn provide_xdg_activation_token(&self, token: String) {
-        self.0.give_token(token);
-    }
-
-    #[zbus(property)]
-    fn category(&self) -> &str {
-        "ApplicationStatus"
-    }
-
-    #[zbus(property)]
-    fn id(&self) -> String {
-        self.0.lock().id.clone()
-    }
-
-    #[zbus(property)]
-    fn title(&self) -> String {
-        self.0.lock().id.clone()
-    }
-
-    #[zbus(property)]
-    fn status(&self) -> &str {
-        "Active"
-    }
-
-    #[zbus(property)]
-    fn window_id(&self) -> i32 {
-        0
-    }
-
-    #[zbus(property)]
-    fn menu(&self) -> ObjectPath<'static> {
-        ObjectPath::from_static_str_unchecked(MENU_PATH)
-    }
-
-    /// `false`: bấm trái là `Activate`, không phải mở menu.
-    #[zbus(property)]
-    fn item_is_menu(&self) -> bool {
-        false
-    }
-
-    #[zbus(property)]
-    fn icon_name(&self) -> &str {
-        ""
-    }
-
-    #[zbus(property)]
-    fn icon_theme_path(&self) -> &str {
-        ""
-    }
-
-    #[zbus(property)]
-    fn icon_pixmap(&self) -> Vec<Pixmap> {
-        let icon = self.0.lock().icon.clone();
-        // Cạnh đã kiểm là từ 16 đến 256.
-        vec![(icon.width() as i32, icon.height() as i32, argb(icon.rgba()))]
-    }
-
-    #[zbus(property)]
-    fn overlay_icon_name(&self) -> &str {
-        ""
-    }
-
-    #[zbus(property)]
-    fn overlay_icon_pixmap(&self) -> Vec<Pixmap> {
-        Vec::new()
-    }
-
-    #[zbus(property)]
-    fn attention_icon_name(&self) -> &str {
-        ""
-    }
-
-    #[zbus(property)]
-    fn attention_icon_pixmap(&self) -> Vec<Pixmap> {
-        Vec::new()
-    }
-
-    #[zbus(property)]
-    fn attention_movie_name(&self) -> &str {
-        ""
-    }
-
-    /// Chữ nằm ở tiêu đề, không ở mô tả: chỗ đó đọc thẻ HTML.
-    #[zbus(property)]
-    fn tool_tip(&self) -> ToolTip {
-        let title = self.0.lock().tooltip.clone();
-        (String::new(), Vec::new(), title, String::new())
-    }
-
-    #[zbus(signal)]
-    async fn new_icon(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn new_tool_tip(emitter: &SignalEmitter<'_>) -> zbus::Result<()>;
+/// Đăng ký icon với khay của desktop, đăng ký lại khi khay trở lại, và báo khi desktop hiện được hay không hiện được icon.
+///
+/// Hiện được khi có cả watcher lẫn nơi hiển thị (host). Desktop trả lỗi hay chưa có khay không phải lỗi của ta: chờ nó đổi. Mỗi lúc chỉ có
+/// một câu hỏi chờ trả lời; tin tới trong lúc đó được gộp lại.
+struct Watch {
+    /// Tên D-Bus mà icon đăng ký.
+    name: String,
+    sink: Sink,
+    asked: Option<(u32, Question)>,
+    registered: bool,
+    /// Tin chưa xử lý: có watcher mới (`true`), hay watcher biến mất.
+    owner: Option<bool>,
+    /// Tin chưa xử lý: nơi hiển thị có thể đã đổi.
+    host: bool,
 }
 
-/// Menu trên D-Bus: một gốc (số 0) và một tầng mục.
-struct MenuInterface(Arc<Face>);
-
-/// Thuộc tính của mục số `number`, chỉ những tên trong `names` (rỗng là tất cả). `None`: không có mục đó.
-fn properties(menu: &NumberedMenu, number: i32, names: &[String]) -> Option<Properties> {
-    let mut properties = match number {
-        0 => HashMap::from([("children-display", "submenu".into())]),
-        _ => item_properties(menu.item(number)?),
-    };
-    if !names.is_empty() {
-        properties.retain(|name, _| names.iter().any(|wanted| wanted == name));
-    }
-    Some(properties)
-}
-
-fn item_properties(item: &Item) -> Properties {
-    let label = |text: &str| ("label", menu_label(text, '_').into());
-    match item {
-        Item::Action { label: text, .. } => HashMap::from([label(text)]),
-        Item::Check {
-            label: text,
-            checked,
-            ..
-        } => HashMap::from([
-            label(text),
-            ("toggle-type", "checkmark".into()),
-            ("toggle-state", i32::from(*checked).into()),
-        ]),
-        Item::Disabled { label: text } => HashMap::from([label(text), ("enabled", false.into())]),
-        Item::Separator => HashMap::from([("type", "separator".into())]),
-    }
-}
-
-fn unknown_item() -> fdo::Error {
-    fdo::Error::InvalidArgs("no such menu item".into())
-}
-
-#[interface(name = "com.canonical.dbusmenu", spawn = false)]
-impl MenuInterface {
-    fn get_layout(
-        &self,
-        parent_id: i32,
-        recursion_depth: i32,
-        property_names: Vec<String>,
-    ) -> fdo::Result<(u32, Layout)> {
-        let state = self.0.lock();
-        let of = |number| properties(&state.menu, number, &property_names);
-        let own = of(parent_id).ok_or_else(unknown_item)?;
-        let mut children = Vec::new();
-        // Độ sâu âm là không giới hạn. Chỉ gốc có mục con.
-        if parent_id == 0 && recursion_depth != 0 {
-            for number in state.menu.numbers() {
-                let row: Layout = (number, of(number).unwrap_or_default(), Vec::new());
-                children.push(row.into());
-            }
-        }
-        Ok((state.menu.revision(), (parent_id, own, children)))
-    }
-
-    /// `ids` rỗng là mọi mục.
-    fn get_group_properties(
-        &self,
-        ids: Vec<i32>,
-        property_names: Vec<String>,
-    ) -> Vec<(i32, Properties)> {
-        let state = self.0.lock();
-        let ids = if ids.is_empty() {
-            std::iter::once(0).chain(state.menu.numbers()).collect()
-        } else {
-            ids
-        };
-        let of = |id| Some((id, properties(&state.menu, id, &property_names)?));
-        ids.into_iter().filter_map(of).collect()
-    }
-
-    fn get_property(&self, id: i32, name: String) -> fdo::Result<OwnedVariant> {
-        let mut found = properties(&self.0.lock().menu, id, &[]).ok_or_else(unknown_item)?;
-        let value = found
-            .remove(name.as_str())
-            .ok_or_else(|| fdo::Error::InvalidArgs("the property has its default value".into()))?;
-        Ok(value.try_into_owned()?)
-    }
-
-    fn event(
-        &self,
-        id: i32,
-        event_id: &str,
-        _data: Variant<'_>,
-        _timestamp: u32,
-    ) -> fdo::Result<()> {
-        self.handle(id, event_id)
-            .then_some(())
-            .ok_or_else(unknown_item)
-    }
-
-    /// Trả các số không có trong menu; không số nào có thì là lỗi, như giao thức đòi.
-    fn event_group(&self, events: Vec<MenuEvent>) -> fdo::Result<Vec<i32>> {
-        let mut unknown = Vec::new();
-        for (id, event_id, ..) in &events {
-            if !self.handle(*id, event_id) {
-                unknown.push(*id);
-            }
-        }
-        if !events.is_empty() && unknown.len() == events.len() {
-            return Err(unknown_item());
-        }
-        Ok(unknown)
-    }
-
-    /// Luôn `false`: menu đổi thì đã có tín hiệu.
-    fn about_to_show(&self, id: i32) -> fdo::Result<bool> {
-        self.has(id).then_some(false).ok_or_else(unknown_item)
-    }
-
-    fn about_to_show_group(&self, ids: Vec<i32>) -> fdo::Result<(Vec<i32>, Vec<i32>)> {
-        let count = ids.len();
-        let unknown: Vec<_> = ids.into_iter().filter(|id| !self.has(*id)).collect();
-        if count > 0 && unknown.len() == count {
-            return Err(unknown_item());
-        }
-        Ok((Vec::new(), unknown))
-    }
-
-    #[zbus(property)]
-    fn version(&self) -> u32 {
-        3
-    }
-
-    #[zbus(property)]
-    fn text_direction(&self) -> &str {
-        "ltr"
-    }
-
-    #[zbus(property)]
-    fn status(&self) -> &str {
-        "normal"
-    }
-
-    #[zbus(property)]
-    fn icon_theme_path(&self) -> Vec<String> {
-        Vec::new()
-    }
-
-    #[zbus(signal)]
-    async fn items_properties_updated(
-        emitter: &SignalEmitter<'_>,
-        updated: Vec<(i32, Properties)>,
-        removed: Vec<(i32, Vec<String>)>,
-    ) -> zbus::Result<()>;
-
-    #[zbus(signal)]
-    async fn layout_updated(
-        emitter: &SignalEmitter<'_>,
-        revision: u32,
-        parent: i32,
-    ) -> zbus::Result<()>;
-}
-
-impl MenuInterface {
-    fn has(&self, number: i32) -> bool {
-        number == 0 || self.0.lock().menu.item(number).is_some()
-    }
-
-    /// `false`: menu không có mục đó, hay gốc bị bấm.
-    fn handle(&self, number: i32, event: &str) -> bool {
-        if event == "clicked" {
-            self.0.click_item(number)
-        } else {
-            self.has(number)
-        }
-    }
-}
-
-/// Những tin làm đổi câu trả lời "desktop có hiện được icon không".
-struct WatcherSignals {
-    owner: OwnerChangedStream<'static>,
-    hosts: [SignalStream<'static>; 2],
-}
-
-enum WatcherChange {
-    /// Có watcher mới (`true`), hay watcher biến mất.
-    Owner(bool),
+#[derive(Clone, Copy)]
+enum Question {
+    Register,
     Host,
 }
 
-impl WatcherSignals {
-    async fn subscribe(watcher: &Proxy<'static>) -> zbus::Result<Self> {
-        Ok(Self {
-            owner: watcher.receive_owner_changed().await?,
-            hosts: [
-                watcher
-                    .receive_signal("StatusNotifierHostRegistered")
-                    .await?,
-                watcher
-                    .receive_signal("StatusNotifierHostUnregistered")
-                    .await?,
-            ],
-        })
+impl Watch {
+    fn new(name: String, sink: Sink) -> Self {
+        Self {
+            name,
+            sink,
+            asked: None,
+            registered: false,
+            // Đăng ký ngay từ đầu, dù chưa biết có watcher hay không.
+            owner: Some(true),
+            host: false,
+        }
     }
 
-    /// `None`: kết nối đã đóng.
-    fn poll_next(&mut self, cx: &mut Context<'_>) -> Poll<Option<WatcherChange>> {
-        if let Poll::Ready(owner) = Pin::new(&mut self.owner).poll_next(cx) {
-            return Poll::Ready(owner.map(|owner| WatcherChange::Owner(owner.is_some())));
+    fn ask(&mut self, connection: &Connection, question: Question) -> io::Result<()> {
+        let call = match question {
+            Question::Register => {
+                Outgoing::call(WATCHER, WATCHER_PATH, WATCHER, "RegisterStatusNotifierItem")
+                    .with("s", |body| body.str(&self.name))
+            }
+            // Hỏi đúng một thuộc tính: Snap cấm `GetAll`.
+            Question::Host => {
+                Outgoing::call(WATCHER, WATCHER_PATH, PROPERTIES, "Get").with("ss", |body| {
+                    body.str(WATCHER);
+                    body.str("IsStatusNotifierHostRegistered");
+                })
+            }
+        };
+        self.asked = connection.send(&call)?.map(|serial| (serial, question));
+        Ok(())
+    }
+
+    /// Xử lý các tin đang chờ, tới khi phải hỏi desktop.
+    fn proceed(&mut self, connection: &Connection) -> io::Result<()> {
+        while self.asked.is_none() {
+            match self.owner.take() {
+                Some(true) => {
+                    self.registered = false;
+                    return self.ask(connection, Question::Register);
+                }
+                Some(false) => self.registered = false,
+                None if !std::mem::take(&mut self.host) => return Ok(()),
+                None => {}
+            }
+            if self.registered {
+                return self.ask(connection, Question::Host);
+            }
+            self.sink.available(false);
         }
-        for hosts in &mut self.hosts {
-            if let Poll::Ready(signal) = Pin::new(hosts).poll_next(cx) {
-                return Poll::Ready(signal.map(|_| WatcherChange::Host));
+        Ok(())
+    }
+
+    /// Một thông điệp không phải lời gọi.
+    fn receive(&mut self, message: &Message, connection: &Connection) -> io::Result<()> {
+        if message.kind == Kind::Signal {
+            self.signal(message);
+        } else if let Some((serial, question)) = self.asked
+            && message.reply_to == Some(serial)
+        {
+            self.asked = None;
+            let succeeded = message.kind == Kind::Return;
+            match question {
+                Question::Register => {
+                    self.registered = succeeded;
+                    // Hỏi tiếp về nơi hiển thị, trước mọi tin khác.
+                    if succeeded {
+                        return self.ask(connection, Question::Host);
+                    }
+                    self.sink.available(false);
+                }
+                Question::Host => {
+                    let host = message.arguments("v", |reader| {
+                        let boolean = reader.variant()? == b"b";
+                        if boolean { reader.bool() } else { Ok(false) }
+                    });
+                    self.sink.available(succeeded && host == Ok(true));
+                }
             }
         }
-        Poll::Pending
+        self.proceed(connection)
+    }
+
+    fn signal(&mut self, message: &Message) {
+        let member = message.member.as_deref();
+        match message.interface.as_deref() {
+            // Bus tự điền người gửi, nên không tiến trình nào giả được tin này.
+            Some(BUS) if message.sender.as_deref() == Some(BUS) => {
+                let change =
+                    message.arguments("sss", |body| Ok((body.str()?, body.str()?, body.str()?)));
+                if member == Some("NameOwnerChanged")
+                    && let Ok((WATCHER, _, owner)) = change
+                {
+                    self.owner = Some(!owner.is_empty());
+                    // Câu hỏi đang chờ là gửi cho khay cũ. Nó có thể không bao giờ trả lời mà vẫn còn nối với bus.
+                    self.asked = None;
+                }
+            }
+            // Chỉ là lời nhắc hỏi lại, nên không cần biết ai gửi.
+            Some(WATCHER) => {
+                let hosts = [
+                    Some("StatusNotifierHostRegistered"),
+                    Some("StatusNotifierHostUnregistered"),
+                ];
+                self.host |= hosts.contains(&member);
+            }
+            _ => {}
+        }
     }
 }
 
-/// Đăng ký icon với khay của desktop, đăng ký lại khi khay trở lại, và báo khi desktop hiện được hay không hiện được icon.
-///
-/// Hiện được khi có cả watcher lẫn nơi hiển thị (host). Desktop trả lỗi hay chưa có khay không phải lỗi của ta: chờ nó đổi.
-async fn watch(watcher: &Proxy<'static>, mut signals: WatcherSignals, name: &str, sink: &Sink) {
-    let register = async || {
-        let answer: zbus::Result<()> = watcher.call("RegisterStatusNotifierItem", &(name,)).await;
-        answer.is_ok()
-    };
-    let mut registered = register().await;
-    loop {
-        // Tin của host chỉ là lời nhắc hỏi lại: nó có thể đã cũ.
-        let host = watcher.get_property("IsStatusNotifierHostRegistered");
-        sink.available(registered && host.await.unwrap_or(false));
-        match std::future::poll_fn(|cx| signals.poll_next(cx)).await {
-            Some(WatcherChange::Owner(present)) => registered = present && register().await,
-            Some(WatcherChange::Host) => {}
-            None => return,
+/// Đầu đọc của kết nối. Lời gọi được trả lời đúng thứ tự tới, nên token gửi trước cú bấm luôn tới trước nó.
+struct Service {
+    face: Arc<Face>,
+    connection: Arc<Connection>,
+    input: Input,
+}
+
+impl Service {
+    /// Đọc một thông điệp và trả lời nếu nó là lời gọi. Trả những thông điệp còn lại.
+    fn receive(&mut self) -> io::Result<Option<Message>> {
+        let (message, answer) = match Message::read(&mut self.input)? {
+            Incoming::Ignored(_) => return Ok(None),
+            Incoming::Message(message) if message.kind != Kind::Call => return Ok(Some(message)),
+            Incoming::Message(message) => {
+                let answer = objects::answer(&self.face, &message);
+                (message, answer)
+            }
+            // Câu trả lời cho ta thì vẫn phải tới nơi chờ nó: thân trống không khớp chữ ký nào, nên nó được hiểu là "không".
+            Incoming::TooLarge(message) if message.kind != Kind::Call => return Ok(Some(message)),
+            Incoming::TooLarge(message) => (message, Err(objects::Failure::too_large())),
+        };
+        if message.kind != Kind::Call || message.no_reply {
+            return Ok(None);
         }
+        let reply = match answer {
+            Ok((signature, body)) => Outgoing {
+                signature,
+                body,
+                ..Outgoing::reply(&message)
+            },
+            Err(failure) => failure.reply(&message),
+        };
+        if self.connection.send(&reply)?.is_none() {
+            let failure = objects::Failure::too_large();
+            self.connection.send(&failure.reply(&message))?;
+        }
+        Ok(None)
+    }
+
+    /// Gọi một hàm của bus và chờ trả lời. Lời gọi của desktop tới trong lúc chờ vẫn được trả lời.
+    fn call_bus(
+        &mut self,
+        member: &str,
+        signature: &'static str,
+        body: impl FnOnce(&mut Writer),
+    ) -> io::Result<Message> {
+        let call = Outgoing::call(BUS, BUS_PATH, BUS, member).with(signature, body);
+        let serial = self.connection.send(&call)?;
+        let serial = serial.ok_or(io::ErrorKind::InvalidInput)?;
+        loop {
+            let Some(message) = self.receive()? else {
+                continue;
+            };
+            // Tín hiệu cũng có thể mang số trả lời; đặc tả đòi bỏ qua số đó.
+            let answers = message.kind != Kind::Signal && message.reply_to == Some(serial);
+            if !answers || message.sender.as_deref() != Some(BUS) {
+                continue;
+            }
+            return match message.kind {
+                Kind::Error => Err(io::Error::other(message.problem())),
+                _ => Ok(message),
+            };
+        }
+    }
+
+    /// Chào bus, lấy tên, nghe khay của desktop. Trả tên để đăng ký.
+    fn introduce(&mut self) -> io::Result<String> {
+        static NEXT: AtomicU32 = AtomicU32::new(1);
+        let broken = |wire::Invalid(problem)| io::Error::new(io::ErrorKind::InvalidData, problem);
+        let hello = self.call_bus("Hello", "", |_| {})?;
+        let unique = hello.arguments("s", |body| body.str()).map_err(broken)?;
+        // Giao thức đòi một tên theo tiến trình; nơi không cho lấy tên thì dùng tên riêng của kết nối.
+        let name = if is_sandboxed() {
+            unique.to_owned()
+        } else {
+            let number = NEXT.fetch_add(1, Ordering::Relaxed);
+            let name = format!("org.kde.StatusNotifierItem-{}-{number}", std::process::id());
+            let reply = self.call_bus("RequestName", "su", |body| {
+                body.str(&name);
+                body.u32(NAME_FLAGS);
+            })?;
+            // 1: vừa lấy được. 4: đã có từ trước.
+            let result = reply.arguments("u", |body| body.u32()).map_err(broken)?;
+            if !matches!(result, 1 | 4) {
+                return Err(io::Error::other(format!("the name {name} is taken")));
+            }
+            name
+        };
+        // Nghe trước rồi mới đăng ký, để không lỡ thay đổi nào ở giữa.
+        for rule in RULES {
+            self.call_bus("AddMatch", "s", |body| body.str(rule))?;
+        }
+        Ok(name)
+    }
+
+    /// Chạy tới khi kết nối hết.
+    fn run(mut self, mut watch: Watch) -> io::Result<()> {
+        watch.proceed(&self.connection)?;
+        loop {
+            if let Some(message) = self.receive()? {
+                watch.receive(&message, &self.connection)?;
+            }
+        }
+    }
+}
+
+impl Drop for Service {
+    /// Cả khi luồng đọc panic: không còn ai đọc thì kết nối coi như mất.
+    fn drop(&mut self) {
+        self.connection.close();
+        self.face.close();
     }
 }
 
 pub(super) struct SystemBackend {
     face: Arc<Face>,
     sink: Sink,
-    connection: Connection,
-    /// Phục vụ watcher; xong khi kết nối đã đóng.
-    lost: Pin<Box<dyn Future<Output = ()>>>,
+    connection: Arc<Connection>,
+    reader: Option<JoinHandle<()>>,
     send_failed: bool,
 }
 
 impl SystemBackend {
     /// Desktop chưa có khay thì vẫn thành công, và báo qua `sink`.
     pub(super) fn create(desired: &Desired, sink: Sink) -> Result<Self, TrayError> {
-        block_on(Self::connect(desired, sink))
-            .map_err(|error| TrayError::Unavailable(format!("D-Bus: {error}")))
+        Self::connect(desired, sink).map_err(|error| {
+            // Hết hạn chờ của socket.
+            if error.kind() == io::ErrorKind::WouldBlock {
+                return TrayError::Unavailable("D-Bus: the bus does not answer".into());
+            }
+            TrayError::Unavailable(format!("D-Bus: {error}"))
+        })
     }
 
-    async fn connect(desired: &Desired, sink: Sink) -> zbus::Result<Self> {
-        static NEXT: AtomicU32 = AtomicU32::new(1);
-        let face = Face::new(desired);
-        let mut builder = zbus::connection::Builder::session()
-            .serve_at(ITEM_PATH, ItemInterface(face.clone()))
-            .serve_at(MENU_PATH, MenuInterface(face.clone()));
-        // Giao thức đòi một tên theo tiến trình; nơi không cho lấy tên thì dùng tên riêng của kết nối.
-        let own_name = (!is_sandboxed()).then(|| {
-            let number = NEXT.fetch_add(1, Ordering::Relaxed);
-            format!("org.kde.StatusNotifierItem-{}-{number}", std::process::id())
-        });
-        if let Some(name) = &own_name {
-            builder = builder.name(name.clone());
-        }
-        let connection = builder.build().await?;
-        let unique = || connection.unique_name().map(ToString::to_string);
-        let name = own_name.or_else(unique).unwrap_or_default();
-
-        let watcher: Proxy<'static> = zbus::proxy::Builder::new(&connection)
-            .destination(WATCHER)
-            .path("/StatusNotifierWatcher")
-            .interface(WATCHER)
-            // Bộ nhớ đệm gọi `GetAll`, mà Snap cấm.
-            .cache_properties(CacheProperties::No)
-            .build()
-            .await?;
-        // Nghe trước rồi mới đăng ký, để không lỡ thay đổi nào ở giữa.
-        let signals = WatcherSignals::subscribe(&watcher).await?;
-        let lost = {
-            let (connection, sink) = (connection.clone(), sink.clone());
-            async move {
-                let mut watch = pin!(watch(&watcher, signals, &name, &sink));
-                let mut closed = pin!(connection.closed());
-                let mut watching = true;
-                std::future::poll_fn(|cx| {
-                    watching = watching && watch.as_mut().poll(cx).is_pending();
-                    closed.as_mut().poll(cx)
-                })
-                .await;
-            }
+    fn connect(desired: &Desired, sink: Sink) -> io::Result<Self> {
+        let (connection, input) = Connection::session()?;
+        let mut service = Service {
+            face: Face::new(desired),
+            connection: Arc::new(connection),
+            input,
         };
+        let watch = Watch::new(service.introduce()?, sink.clone());
+        service.connection.wait_for_messages()?;
+        let (face, connection) = (service.face.clone(), service.connection.clone());
+        let reader = std::thread::Builder::new()
+            .name("pavo-tray-dbus".into())
+            .spawn(move || {
+                // Lỗi nào cũng là mất kết nối; `poll_broken` báo.
+                let _ = service.run(watch);
+            })?;
         Ok(Self {
             face,
             sink,
             connection,
-            lost: Box::pin(lost),
+            reader: Some(reader),
             send_failed: false,
         })
     }
 
-    /// Báo cho desktop những gì đã đổi.
-    async fn announce(&self, changed: Changed) -> zbus::Result<()> {
-        let item = SignalEmitter::new(&self.connection, ITEM_PATH)?;
-        if changed.icon {
-            ItemInterface::new_icon(&item).await?;
-        }
-        if changed.tooltip {
-            ItemInterface::new_tool_tip(&item).await?;
-        }
-        let menu = SignalEmitter::new(&self.connection, MENU_PATH)?;
-        match changed.menu {
+    /// `false`: không gửi được.
+    fn emit(&self, signal: &Outgoing<'_>) -> bool {
+        matches!(self.connection.send(signal), Ok(Some(_)))
+    }
+
+    /// Báo cho desktop những gì đã đổi. `false`: không gửi được.
+    fn announce(&self, changed: &Changed) -> bool {
+        let icon = !changed.icon || self.emit(&Outgoing::signal(ITEM_PATH, ITEM, "NewIcon"));
+        let tooltip =
+            !changed.tooltip || self.emit(&Outgoing::signal(ITEM_PATH, ITEM, "NewToolTip"));
+        let menu = match &changed.menu {
             Some(MenuChange::Items(numbers)) if !numbers.is_empty() => {
-                let updated = {
-                    let state = self.face.lock();
-                    let of = |number| Some((number, properties(&state.menu, number, &[])?));
-                    numbers.into_iter().filter_map(of).collect()
-                };
-                MenuInterface::items_properties_updated(&menu, updated, Vec::new()).await?;
+                let signal = Outgoing::signal(MENU_PATH, MENU, "ItemsPropertiesUpdated");
+                let signal = signal.with("a(ia{sv})a(ias)", |body| {
+                    objects::updated_items(&self.face.lock().menu, numbers, body);
+                });
+                self.emit(&signal)
             }
             Some(MenuChange::Layout) => {
                 let revision = self.face.lock().menu.revision();
-                MenuInterface::layout_updated(&menu, revision, 0).await?;
+                let signal = Outgoing::signal(MENU_PATH, MENU, "LayoutUpdated");
+                self.emit(&signal.with("ui", |body| {
+                    body.u32(revision);
+                    body.i32(0);
+                }))
             }
-            Some(MenuChange::Items(_)) | None => {}
-        }
-        Ok(())
+            Some(MenuChange::Items(_)) | None => true,
+        };
+        icon && tooltip && menu
     }
 }
 
@@ -614,16 +519,17 @@ impl Backend for SystemBackend {
     /// Không gửi được là đã mất kết nối: `poll_broken` báo ở lượt sau, để luật [`LOSS_LIMIT`] tính cả lần này.
     fn apply(&mut self, desired: &Desired, changes: Changes) -> Result<(), Refused> {
         let changed = self.face.update(desired, changes);
-        self.send_failed |= block_on(self.announce(changed)).is_err();
+        self.send_failed |= !self.announce(&changed);
         Ok(())
     }
 
     fn poll_broken(&mut self, cx: &mut Context<'_>) -> Poll<()> {
+        // Đưa `Waker` cho `Face` trước rồi mới xem kết nối còn không, nên không lỡ lúc nó mất.
         self.face.deliver_clicks(&self.sink, cx.waker());
-        if self.send_failed {
+        if self.send_failed || self.face.lock().closed {
             return Poll::Ready(());
         }
-        self.lost.as_mut().poll(cx)
+        Poll::Pending
     }
 
     fn loss_limit(&self) -> Option<Duration> {
@@ -632,9 +538,12 @@ impl Backend for SystemBackend {
 }
 
 impl Drop for SystemBackend {
-    /// Đóng kết nối là gỡ icon: khay của desktop thấy tên của nó biến mất.
+    /// Đóng kết nối là gỡ icon: khay của desktop thấy tên của nó biến mất. Luồng đọc dừng theo, và không chạy mã của ứng dụng.
     fn drop(&mut self) {
-        let _ = block_on(self.connection.clone().close());
+        self.connection.close();
+        if let Some(reader) = self.reader.take() {
+            let _ = reader.join();
+        }
     }
 }
 

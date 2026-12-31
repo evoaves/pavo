@@ -8,6 +8,8 @@
 pub(crate) mod canvas;
 pub(crate) mod checkbox;
 pub(crate) mod dock;
+pub(crate) mod drag;
+pub(crate) mod icon_button;
 pub(crate) mod image;
 pub(crate) mod list;
 pub(crate) mod menu;

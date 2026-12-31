@@ -114,9 +114,14 @@ fn legacy_paint_into<Msg>(
                     button::paint(painter, &ctx, label);
                     None
                 }
+                ElementKind::IconButton(spec) => {
+                    icon_button::paint(painter, &ctx, spec);
+                    None
+                }
                 ElementKind::Panel => {
                     panel::paint_surface(painter, &ctx, input.theme.radius.medium)
                 }
+                // Cây của mô hình không có khung bấm được hay đang chọn.
                 ElementKind::Row
                 | ElementKind::Column
                 | ElementKind::Stack

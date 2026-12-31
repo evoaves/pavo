@@ -20,6 +20,7 @@
 
 use std::time::Duration;
 
+use super::drag::{self, THRESHOLD};
 use super::{
     Behavior, Env, InputIndex, InputNode, InputState, PressSlot, TabButton, scroll_offset,
     user_focus_visible,
@@ -34,8 +35,6 @@ use crate::keyboard::KeyDest;
 use crate::runtime::UiRuntime;
 use crate::widgets::tabs::{TabFrames, TabStrip, TabTarget};
 
-/// Con trỏ phải rời điểm nhấn quá chừng này (dp) thì lần nhấn mới thành lần kéo.
-const THRESHOLD: f32 = 6.0;
 /// Bề dày (dp) của dải mép ngoài ở trong dock.
 const EDGE: f32 = 16.0;
 /// Như [`EDGE`], cho mép trên.
@@ -494,7 +493,7 @@ pub(crate) fn settle(runtime: &mut UiRuntime, input: &mut InputState) -> bool {
     drag.is_some_and(|drag| !alive(runtime, input, drag)) && cancel(runtime, input)
 }
 
-/// Esc khi đang kéo tab: bỏ lần kéo, và lần nhả sau đó không phải cú nhấp. `true` thì không ai khác nhận lần nhấn hay lần lặp này,
+/// Esc khi đang kéo tab hay kéo một phần tử của app ([`drag`]): bỏ lần kéo, và lần nhả sau đó không phải cú nhấp. `true` thì không ai khác nhận lần nhấn hay lần lặp này,
 /// kể cả app; các lần lặp sau đó của phím cũng vậy, tới khi nhả.
 pub(crate) fn escape<Msg>(
     env: &mut Env<'_, Msg>,
@@ -506,17 +505,21 @@ pub(crate) fn escape<Msg>(
     if repeat && env.input.keyboard.is_muted(physical, key) {
         return true;
     }
-    let moving = env.input.tab_drag.as_ref().is_some_and(|drag| drag.moving);
-    if !moving || *key != Key::Named(NamedKey::Escape) {
+    if *key != Key::Named(NamedKey::Escape) {
         return false;
     }
-    env.input.presses.cancel(TabButton::Primary);
-    debug_assert!(!matches!(
-        env.input.presses.primary,
-        PressSlot::Armed { .. }
-    ));
-    cancel(env.runtime, env.input);
-    env.host.request_redraw();
+    let tab = env.input.tab_drag.as_ref().is_some_and(|drag| drag.moving);
+    if tab {
+        env.input.presses.cancel(TabButton::Primary);
+        debug_assert!(!matches!(
+            env.input.presses.primary,
+            PressSlot::Armed { .. }
+        ));
+        cancel(env.runtime, env.input);
+        env.host.request_redraw();
+    } else if !drag::abandon(env.input) {
+        return false;
+    }
     // Phím giữ từ trước lần kéo giữ đích cũ cho lần nhả.
     if !repeat {
         env.input

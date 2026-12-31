@@ -735,6 +735,17 @@ fn kind_layout<'a, Msg>(kind: &'a ElementKind<Msg>, theme: &Theme) -> KindLayout
             mode: Mode::Vertical,
             ..base
         },
+        // Vuông: `lead` là icon, đệm bù cho đủ `control_height`.
+        ElementKind::IconButton(_) => {
+            let (icon, side) = (theme.controls.icon_size, theme.controls.control_height);
+            KindLayout {
+                shrinkable: false,
+                padding: Insets::symmetric(((side - icon) / 2.0).max(0.0), 0.0),
+                min_height: side,
+                lead: icon,
+                ..base
+            }
+        }
         ElementKind::Slider(_) => KindLayout {
             padding: Insets::symmetric(theme.spacing.xs, 0.0),
             min_height: theme.controls.control_height,

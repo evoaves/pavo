@@ -21,7 +21,9 @@ pavo-engine together, and from it on the API follows Semantic Versioning: [API-P
 
 The examples `window` and `workspace` were checked by hand in a real window on Windows 11, on an earlier development
 build, and so was the question of `form` in a minimized window ([steps 1 to 3](docs/CHECK-RAISE.md)). The clipboard
-was tested without a window only, not with the clipboard of an operating system or a real input method. Switches, sliders,
+was tested without a window only, not with the clipboard of an operating system or a real input method, except that a
+screenshot was pasted on one Windows 11 machine. There, choosing in the file dialogs, pressing rows, columns and icon buttons,
+and dragging a file onto a folder were tried with a mouse too. Switches, sliders,
 radio groups, progress bars, select boxes, popups, the fonts and elevation of a theme, and `Application::msaa` were not
 checked in a real window.
 

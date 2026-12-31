@@ -984,6 +984,7 @@ pub(crate) fn paint_icon(painter: &mut Painter<'_>, icon: Icon, rect: Rect, colo
         match primitive {
             Primitive::Rect(r) => painter.rect(r.clone()),
             Primitive::Text(t) => painter.text(t.clone()),
+            Primitive::Path(p) => painter.path(p.clone()),
             _ => {}
         }
     }

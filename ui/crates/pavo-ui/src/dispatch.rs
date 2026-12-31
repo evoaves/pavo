@@ -19,6 +19,12 @@
 //!   Esc, phím bổ trợ, và phím mà widget giữ cho mình rồi chuyển tiếp cho app thì không.
 //! - Ô nhập văn bản, `ControlTokens::focus_ring_always` và `Element::focus_ring` do `crate::paint` xét khi vẽ.
 //!
+//! # Khung bấm được
+//!
+//! `row` và `column` có `Element::on_press` mang `Behavior::Button` ([`behavior_of`]), nên chuột, Enter, Space và trình đọc đi
+//! đúng đường của nút. Con bên trong thắng vì hit-test leo từ con trên cùng tới đích **gần nhất** ([`InputIndex::hit`]): nút
+//! con là đích, nhãn thì không, kể cả nhãn có `cursor_icon` (nó chỉ đổi hình con trỏ). Hover và nhấn cũng chỉ ở đích đó.
+//!
 //! # Thứ tự xử lý phím
 //!
 //! Đích của mọi phím đang giữ, chữ đi kèm lần nhấn và yêu cầu focus đang chờ nằm trong **một** máy trạng thái,
@@ -27,7 +33,7 @@
 //! 1. **Lần nhấn** (không lặp) đi qua các bước sau, **dừng ở bước đầu tiên xử lý nó**; bước dừng cho ra đích
 //!    ([`KeyDest`]) được ghi vào bảng đường phím, kể cả khi lần nhấn bị nuốt hay không ai nhận:
 //!    1. [`Ui::on_key`](crate::runtime::Ui::on_key): phím tắt cấp app (ví dụ `Ctrl+Shift+P`). Chạy
-//!       TRƯỚC widget đang focus, kể cả khi widget giữ mọi phím (trừ Esc bỏ lần kéo tab của `dock`: [`dock::escape`]). Trả `Handled` thì dừng (đích: app).
+//!       TRƯỚC widget đang focus, kể cả khi widget giữ mọi phím (trừ Esc bỏ lần kéo tab của `dock` hay một phần tử của app: [`dock::escape`]). Trả `Handled` thì dừng (đích: app).
 //!    2. Hợp phím thoát focus (mặc định `Ctrl+Shift+F6`, đổi bằng `UiApp::with_focus_escape`): chuyển
 //!       focus sang widget focus được kế tiếp nằm ngoài cây con của widget hiện tại (không còn thì bỏ
 //!       focus). Đây là lối thoát theo WCAG 2.1.2 khi một widget giữ Tab. Dừng (đích: điều hướng).
@@ -336,6 +342,11 @@
 //! [`tooltip`] đọc mọi sự kiện nhưng không nhận, nuốt hay đổi sự kiện nào; chú thích đang hiện không có trong chỉ mục nên không
 //! trúng hit-test và không focus được. Đích, pha và lý do ẩn ở `//!` của module đó.
 //!
+//! # Kéo phần tử của app (`Element::on_drag`, `Element::drop_target`)
+//!
+//! Lần nhấn trên phần tử kéo được thành lần kéo khi con trỏ rời điểm nhấn quá ngưỡng; từ đó lần nhả không phải cú bấm. Trạng thái,
+//! mọi đường huỷ và cách tìm đích ở [`drag`]; thông điệp của nó được phát ở cuối mỗi sự kiện ([`drag::follow`]).
+//!
 //! # Nhóm chọn một (`radio_group`)
 //!
 //! Như danh sách: nhóm là **một** node focus được, mỗi mục là một con không focus được và là đích con trỏ; nhấn một mục thì nhóm
@@ -385,6 +396,7 @@ use std::time::Duration;
 
 use crate::callback::Callback;
 use crate::components::kinds::dock::DockParts;
+use crate::components::kinds::drag::DragEvent;
 use crate::components::kinds::radio::{RadioKey, RadioSpec};
 use crate::components::kinds::slider::Slider;
 use crate::components::kinds::split::{SplitAxis, SplitSpec};
@@ -424,6 +436,7 @@ use crate::widgets::virtual_list::VirtualRows;
 pub(crate) mod accessibility;
 mod context_menu;
 pub(crate) mod dock;
+pub(crate) mod drag;
 mod patch;
 pub(crate) mod rich_text;
 mod sent;
@@ -499,12 +512,22 @@ pub(crate) enum Behavior<Msg> {
     RichText,
 }
 
-/// Không có nhánh `_`: thêm biến thể mới ở `ElementKind` phải thêm nhánh ở đây (quy tắc điểm nối). `style`: kiểu
-/// dáng của phần tử (ô nhập văn bản đo chữ theo nó).
-fn behavior_of<Msg: Clone>(kind: &ElementKind<Msg>, style: &StyleProps) -> Behavior<Msg> {
-    match kind {
+/// Không có nhánh `_`: thêm biến thể mới ở `ElementKind` phải thêm nhánh ở đây (quy tắc điểm nối). Ô nhập văn bản giữ
+/// kiểu dáng của phần tử để đo chữ.
+fn behavior_of<Msg: Clone>(element: &Element<Msg>) -> Behavior<Msg> {
+    let style = element.style_props();
+    match element.kind() {
+        // Khung bấm được là một nút với mọi đường: chuột, phím, trình đọc.
+        ElementKind::Row | ElementKind::Column if element.press_message().is_some() => {
+            Behavior::Button {
+                on_press: element.press_message().cloned(),
+            }
+        }
         ElementKind::Button { on_press, .. } => Behavior::Button {
             on_press: on_press.clone(),
+        },
+        ElementKind::IconButton(button) => Behavior::Button {
+            on_press: Some(button.on_press.clone()),
         },
         ElementKind::Modal {
             on_dismiss,
@@ -610,6 +633,10 @@ pub(crate) struct InputNode<Msg> {
     down_activates: bool,
     /// Đăng ký menu ngữ cảnh ([`context_menu`]).
     on_context_menu: Option<Callback<Point, Msg>>,
+    /// Kéo được ([`drag`]); `None` cả khi app đặt nó trên loại không kéo được.
+    on_drag: Option<Callback<DragEvent, Msg>>,
+    /// Đích thả ([`drag`]).
+    drop_target: bool,
     /// Chữ của chú thích ([`tooltip`]).
     tooltip: Option<Arc<str>>,
 }
@@ -821,7 +848,7 @@ fn scan<Msg: Clone>(
                     )
                 },
             );
-        let behavior = behavior_of(element.kind(), element.style_props());
+        let behavior = behavior_of(element);
         if painted && matches!(behavior, Behavior::ListEntry(_)) {
             list_rows.push(i);
         }
@@ -906,6 +933,10 @@ fn scan<Msg: Clone>(
             | Behavior::SplitPane(_)
             | Behavior::Dock(_) => (CursorIcon::Default, KeyCapture::NONE, false),
         };
+        let on_drag = element
+            .drag_handler()
+            .filter(|_| drag::can_drag(&behavior))
+            .cloned();
         nodes.push(InputNode {
             generation: runtime.generation(&id).unwrap_or(0),
             id,
@@ -932,6 +963,8 @@ fn scan<Msg: Clone>(
             rich,
             down_activates: element.down_activates(),
             on_context_menu: element.context_menu().cloned(),
+            on_drag,
+            drop_target: element.is_drop_target(),
             tooltip: element.tooltip_text().cloned(),
         });
     }
@@ -1124,8 +1157,23 @@ impl<Msg> InputIndex<Msg> {
     }
 
     /// Đích con trỏ tại điểm có nút trên cùng `top` ([`InputIndex::top_at`]): từ đó leo lên nút bấm được gần nhất, trong
-    /// phạm vi. `None` nếu không có.
+    /// phạm vi. `None` nếu không có. Phần tử chỉ có hình con trỏ (tay nắm để kéo) trong một khung bấm được
+    /// (`Element::on_press`) thì nhường cho khung.
     fn hit_from(&self, top: Option<usize>) -> Option<&InputNode<Msg>> {
+        let first = self.target_from(top)?;
+        let mut node = first;
+        while !node.interactive && !node.block {
+            let Some(parent) = node.parent.filter(|&up| up >= self.range().start) else {
+                break;
+            };
+            node = &self.nodes[parent];
+        }
+        let pressable = matches!(node.behavior, Behavior::Button { .. });
+        Some(if pressable { node } else { first })
+    }
+
+    /// Đích gần nhất từ `top` leo lên, kể cả phần tử chỉ có hình con trỏ: hình con trỏ là của nó.
+    fn target_from(&self, top: Option<usize>) -> Option<&InputNode<Msg>> {
         let lo = self.range().start;
         let mut current = top;
         while let Some(i) = current {
@@ -1303,6 +1351,9 @@ pub(crate) struct InputState {
     split: split::SplitState,
     /// Tab của `dock` đang nhấn hoặc đang kéo.
     tab_drag: Option<dock::TabDrag>,
+    /// Lần nhấn đang giữ trên một phần tử kéo được, và kết thúc của lần kéo còn chờ báo ([`drag`]).
+    drag: Option<drag::Drag>,
+    drag_end: Option<drag::End>,
     /// Lần kéo thanh trượt đang giữ ([`slider`]).
     slider: Option<slider::SliderDrag>,
     /// Lần kéo chọn chữ đang giữ ([`rich_text`]).
@@ -1429,6 +1480,8 @@ impl Default for InputState {
             presses: TabPresses::default(),
             split: split::SplitState::default(),
             tab_drag: None,
+            drag: None,
+            drag_end: None,
             slider: None,
             rich_drag: None,
             radio_sent: sent::Sent::default(),
@@ -1951,7 +2004,8 @@ pub(crate) fn sync_pointer<Msg>(
     with_pressed: bool,
 ) -> bool {
     // Dưới dải thanh cuộn không có widget nào để hover (`pointer_target`): cùng quy tắc với nhấn và nhả.
-    let under = match input.pointer.map(|p| pointer_target(index, p)) {
+    let top = input.pointer.and_then(|p| index.top_at(p));
+    let under = match input.pointer.map(|p| pointer_target_from(index, top, p)) {
         Some(PointerTarget::Widget(node)) => Some(node),
         Some(PointerTarget::Scrollbar(_) | PointerTarget::None) | None => None,
     };
@@ -1981,14 +2035,19 @@ pub(crate) fn sync_pointer<Msg>(
                 .slider
                 .as_ref()
                 .is_some_and(|drag| drag.holds(&owner.id));
-        let inside = dragging || under_id == Some(&owner.id);
+        // Lần nhấn đã thành lần kéo phần tử: lần nhả không phải cú bấm nên không vẽ như đang nhấn.
+        let inside = dragging || under_id == Some(&owner.id) && !drag::is_drag(input);
         changed |= set_pressed(runtime, &owner.id, inside);
     }
-    // Đang kéo thì hình con trỏ theo chủ capture, không theo thứ nằm dưới.
+    // Đang kéo thì hình con trỏ theo thứ được kéo hay chủ capture, không theo thứ nằm dưới. Ngoài ra thì theo phần tử trong
+    // cùng có hình riêng (tay nắm trong khung bấm được).
+    let inner = || index.target_from(top).map(|node| node.cursor);
     let icon = match owner {
-        Some(node) => node.cursor,
-        None => under.map_or(CursorIcon::Default, |node| node.cursor),
-    };
+        Some(node) if under_id == Some(&node.id) && !drag::is_drag(input) => inner(),
+        Some(node) => drag::cursor(index, input).or(Some(node.cursor)),
+        None => under.and_then(|_| inner()),
+    }
+    .unwrap_or_default();
     if icon != input.cursor {
         input.cursor = icon;
         host.set_cursor(icon);
@@ -2022,6 +2081,7 @@ pub(crate) fn pointer_moved<Msg: Clone>(
     messages.extend(slider::drag_to(env, position));
     dock::drag_to(env, position);
     rich_text::drag_to(env, position);
+    drag::advance(env.input, position);
     sync_and_redraw(env);
     Routed::messages(messages).with_canvas(CanvasInput::Pointer {
         event: event.clone(),
@@ -2048,6 +2108,9 @@ pub(crate) fn pointer_button<Msg: Clone>(
     state: ButtonState,
     position: Point,
 ) -> Routed<Msg> {
+    if button != PointerButton::Primary && state == ButtonState::Pressed {
+        drag::abandon(env.input);
+    }
     if button == PointerButton::Middle {
         let routed = middle_button(env, state, position);
         settle_tab_drag(env);
@@ -2258,6 +2321,7 @@ fn press<Msg: Clone>(
     env.input.text_drag = None;
     let mut changed = split::cancel(env.runtime, env.input);
     changed |= dock::cancel(env.runtime, env.input);
+    drag::forget(env.input);
     env.input.slider = None;
     env.input.rich_drag = None;
     let mut messages = Vec::new();
@@ -2305,6 +2369,7 @@ fn press<Msg: Clone>(
     if let Some(owner) = scrollbar {
         return press_scrollbar(env, owner, position, changed);
     }
+    drag::press(env, position);
     match hit {
         None => {
             click_step(env, ClickStep::Cut);
@@ -2399,6 +2464,7 @@ fn cancel_hold<Msg>(env: &mut Env<'_, Msg>, owner: Option<&WidgetId>) {
     env.input.text_drag = None;
     env.input.slider = None;
     env.input.rich_drag = None;
+    drag::forget(env.input);
     split::cancel(env.runtime, env.input);
     if let Some(owner) = owner {
         set_pressed(env.runtime, owner, false);
@@ -2420,6 +2486,7 @@ fn release<Msg: Clone>(
     messages.extend(slider::release(env, position));
     rich_text::release(env, position);
     let dropped = dock::release(env, position);
+    let dragged = drag::release(env.input, position);
     let mut tab_press = env.input.presses.release(TabButton::Primary);
     if let Some(dropped) = dropped {
         // Lần thả tab không phải cú nhấp.
@@ -2445,7 +2512,7 @@ fn release<Msg: Clone>(
     // Click: nhả trên đúng chủ capture và vẫn ở trong nó, **ngoài dải thanh cuộn** (`pointer_target`: cùng quy tắc với
     // hover và nhấn; nhấn trên nút rồi rê vào dải thanh cuộn đè lên nút mà nhả thì không phải click).
     let clicked = match pointer_target(index, position) {
-        PointerTarget::Widget(node) if node.id == owner => Some(node),
+        PointerTarget::Widget(node) if node.id == owner && !dragged => Some(node),
         PointerTarget::Widget(_) | PointerTarget::Scrollbar(_) | PointerTarget::None => None,
     };
     // Chuỗi nhấp: nhả trong đúng đích đã nhấn là cú nhấp hoàn tất (số đếm của nó); mọi cách khác huỷ lần nhấn.
@@ -4688,6 +4755,8 @@ mod tests {
             rich: None,
             down_activates: false,
             on_context_menu: None,
+            on_drag: None,
+            drop_target: false,
             tooltip: None,
         }
     }

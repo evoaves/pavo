@@ -126,12 +126,18 @@ jobs:
           cargo test -p pavo-engine --all-features --locked --lib -- file_dialog one_dialog platform::background platform::tray
           cargo test -p pavo-engine --all-features --locked --doc
           cargo doc --workspace --no-deps --all-features --locked
-      # Khay trên Linux nói chuyện với một desktop giả trên D-Bus riêng; thiếu `dbus-run-session` thì test đỏ.
+      # Khay trên Linux nói chuyện với một desktop giả trên D-Bus riêng. Người chấm là phần mềm của người khác: `dbus-daemon`, `busctl`,
+      # `gdbus`, `dbus-send`, `dbus-monitor`; thiếu một cái thì test đỏ.
       - name: Test khay với D-Bus thật
         if: runner.os == 'Linux'
         run: |
-          command -v dbus-run-session || { sudo apt-get update && sudo apt-get install -y dbus; }
-          cargo test -p pavo-engine --features tray --locked --test tray_dbus
+          for tool in dbus-daemon dbus-run-session dbus-send dbus-monitor gdbus busctl; do
+            command -v "$tool" && continue
+            sudo apt-get update
+            sudo apt-get install -y dbus dbus-daemon dbus-bin libglib2.0-bin systemd
+            break
+          done
+          cargo test -p pavo-engine --features tray --locked --test tray_dbus --test tray_dbus_wire
 
   # ADR 0018: engine phải BIÊN DỊCH sạch cho web. Chỉ kiểm biên dịch,
   # không chạy gì trên trình duyệt (chưa có smoke test trình duyệt). RUSTFLAGS -D warnings: cảnh báo

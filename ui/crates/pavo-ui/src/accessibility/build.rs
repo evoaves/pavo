@@ -296,10 +296,10 @@ impl<Msg> Builder<'_, Msg> {
         let given = own.and_then(|own| own.name.as_deref());
         let name = given.or(Some(name).filter(|name| !name.is_empty()));
         let described = own.and_then(|own| own.description.as_deref());
-        // Chú thích làm tên khi không có tên nào khác, và chỉ nói một lần.
+        // Chú thích làm tên khi không có tên nào khác, và chỉ nói một lần: nút chỉ có icon hay có chú thích trùng tên.
         let (name, described) = match name {
             None => (tooltip, described),
-            Some(_) => (name, described.or(tooltip)),
+            Some(_) => (name, described.or(tooltip.filter(|_| tooltip != name))),
         };
         let mut node = AccessNode::new(role);
         if let Some(name) = name {
@@ -345,6 +345,9 @@ impl<Msg> Builder<'_, Msg> {
                 } else {
                     (self.named(AccessRole::Button, element, label), true)
                 }
+            }
+            ElementKind::IconButton(button) => {
+                (self.named(AccessRole::Button, element, &button.name), true)
             }
             ElementKind::Checkbox(checkbox) => {
                 let state = match checkbox.state {
@@ -433,6 +436,18 @@ impl<Msg> Builder<'_, Msg> {
             ElementKind::Row if self.header_of(at).is_some() => {
                 let title = column_title(element);
                 (self.named(AccessRole::ColumnHeader, element, title), false)
+            }
+            ElementKind::Row | ElementKind::Column if element.press_message().is_some() => {
+                let words = if given {
+                    String::new()
+                } else {
+                    self.words_inside(at)
+                };
+                let mut node = self.named(AccessRole::Button, element, &words);
+                if let Some(selected) = element.selection() {
+                    node = node.with_selected(selected);
+                }
+                (node, true)
             }
             ElementKind::Splitter(_) => {
                 let ([value, min, max], step) =

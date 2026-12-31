@@ -12966,6 +12966,11 @@
             "tests": 12
           },
           {
+            "file": "tests/tray_dbus_wire.rs",
+            "match": "import",
+            "tests": 16
+          },
+          {
             "file": "tests/web_map_3d.rs",
             "match": "import",
             "tests": 22
@@ -15166,9 +15171,44 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Khay trên Linux: giao thức StatusNotifierItem và menu `com.canonical.dbusmenu`, tự viết trên `zbus` (ADR 0024 QĐ-2).",
+          "doc": "Khay trên Linux: giao thức StatusNotifierItem và menu `com.canonical.dbusmenu` trên phần D-Bus của chính engine (ADR 0024 QĐ-2).",
           "doc_items": [],
           "path": "src/platform/tray/linux.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2).",
+          "doc_items": [],
+          "path": "src/platform/tray/linux/bus.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Các đối tượng mà desktop gọi tới: icon, menu, và ba giao diện chuẩn của D-Bus (ADR 0024 QĐ-2).",
+          "doc_items": [],
+          "path": "src/platform/tray/linux/objects.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Thông điệp D-Bus dựng từng byte cho test, đúng và hỏng, cả hai thứ tự byte.",
+          "doc_items": [],
+          "path": "src/platform/tray/linux/sample.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Bộ đọc và ghi D-Bus với dữ liệu phá hoại, và bước nối tới bus. Cùng các mẫu này, `tests/tray_dbus_wire.rs` hỏi `dbus-daemon` thật.",
+          "doc_items": [],
+          "path": "src/platform/tray/linux/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Kiểu dữ liệu và thông điệp D-Bus trên dây, chỉ phần mà khay cần (ADR 0024 QĐ-2).",
+          "doc_items": [],
+          "path": "src/platform/tray/linux/wire.rs"
         },
         {
           "class": "production",
@@ -16062,29 +16102,45 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 609,
+          "line": 429,
           "methods": [
             {
               "class": "production",
-              "line": 610,
+              "line": 431,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/tray/linux.rs",
+          "trait": "Drop",
+          "type": "Service"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 514,
+          "methods": [
+            {
+              "class": "production",
+              "line": 515,
               "name": "block_on",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 615,
+              "line": 520,
               "name": "apply",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 621,
+              "line": 526,
               "name": "poll_broken",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 629,
+              "line": 535,
               "name": "loss_limit",
               "vis": ""
             }
@@ -16096,11 +16152,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 634,
+          "line": 540,
           "methods": [
             {
               "class": "production",
-              "line": 636,
+              "line": 542,
               "name": "drop",
               "vis": ""
             }
@@ -16108,6 +16164,22 @@
           "path": "src/platform/tray/linux.rs",
           "trait": "Drop",
           "type": "SystemBackend"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 60,
+          "methods": [
+            {
+              "class": "production",
+              "line": 61,
+              "name": "from",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/tray/linux/objects.rs",
+          "trait": "From<Invalid>",
+          "type": "Failure"
         },
         {
           "class": "production",
@@ -16128,11 +16200,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 287,
+          "line": 291,
           "methods": [
             {
               "class": "production",
-              "line": 288,
+              "line": 292,
               "name": "default",
               "vis": ""
             }
@@ -16298,11 +16370,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 387,
+          "line": 397,
           "methods": [
             {
               "class": "production",
-              "line": 388,
+              "line": 398,
               "name": "drop",
               "vis": ""
             }
@@ -16466,6 +16538,11 @@
             "tests": 12
           },
           {
+            "file": "tests/tray_dbus_wire.rs",
+            "match": "import",
+            "tests": 16
+          },
+          {
             "file": "tests/web_map.rs",
             "match": "import",
             "tests": 23
@@ -16476,7 +16553,7 @@
             "tests": 22
           }
         ],
-        "unit": 476
+        "unit": 491
       },
       "used_by": [],
       "visibility": "pub"
@@ -22060,7 +22137,7 @@
       ]
     }
   ],
-  "src_tests": 3049,
+  "src_tests": 3064,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",

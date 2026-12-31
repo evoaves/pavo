@@ -426,6 +426,158 @@ fn main() -> Result<(), pavo::Error> {
 
 Not checked on a real window.
 
+### Rows that act as buttons
+
+`on_press` makes a whole `row` or `column` act as one button. Use it for a row with two lines of text, a row of a file tree or
+the title of a pane:
+
+```rust
+use pavo::prelude::*;
+
+#[derive(Clone)]
+enum Msg {
+    Open,
+    Remove,
+}
+
+fn file(chosen: bool) -> Element<Msg> {
+    let words = column([label("guide.md"), label("Changed today").caption()]);
+    row([words.fill_width(), button("Remove", Msg::Remove).with_key("remove")])
+        .padding_xy(12.0, 4.0)
+        .with_key("guide.md")
+        .on_press(Msg::Open)
+        .selected(chosen)
+}
+```
+
+- A click, Enter and Space send the message. Releasing the mouse button outside the row sends nothing.
+- A button inside the row takes its own clicks, and the row does not get them.
+- The row shows by itself that the pointer is on it, that it is pressed and that it has the focus. `selected` gives it the
+  background of a selection; the application keeps that state.
+- A screen reader finds a button with the words of its labels as the name. `accessible_name` replaces them.
+- Each such row is a stop of the Tab key. For a long list with arrow keys use `Element::list` or `Element::virtual_list`.
+
+The example `tree` has all of this. Pressing a whole row and a whole column was tried with a mouse in a real window, on one
+Windows 11 machine. A button inside such a row, the keyboard, touch and a screen reader were not tried there.
+
+### Buttons with only an icon
+
+`Element::icon_button` is a button without words, border or background, for a toolbar, the title of a pane or the end of a
+row. The name is not shown, but a screen reader needs it:
+
+```rust
+use pavo::app::EngineError;
+use pavo::drawing::{PathBuilder, Point, StrokeStyle};
+use pavo::prelude::*;
+use pavo::widgets::{Icon, IconButton, PathIcon};
+
+#[derive(Clone)]
+enum Msg {
+    Reload,
+    Check,
+}
+
+/// A check mark in a box of 24 x 24. Make it once and keep it in the state of the application.
+fn check_mark() -> Result<PathIcon, EngineError> {
+    let path = PathBuilder::new()
+        .move_to(Point::new(5.0, 13.0))
+        .line_to(Point::new(10.0, 18.0))
+        .line_to(Point::new(19.0, 7.0))
+        .finish()?;
+    Ok(PathIcon::stroke(path, StrokeStyle::new(2.0)?, 24.0))
+}
+
+fn tools(check: &PathIcon) -> Element<Msg> {
+    row([
+        Element::icon_button(IconButton::new(Icon::Reload, "Reload", Msg::Reload))
+            .with_key("reload")
+            .tooltip("Reload"),
+        Element::icon_button(IconButton::with_path(check.clone(), "Check", Msg::Check))
+            .with_key("check")
+            .tooltip("Check"),
+    ])
+}
+```
+
+- `Icon` has a folder, plus, minus, three dots, reload, run, split, Git and arrows, among others. `Icon::all()` lists them.
+- An icon of your own is one path in a square box, in one colour. It is scaled to the size of the icon and is sharp at every
+  scale of the window. Leave room for half of a stroke at the edges.
+- The icon has the colour of a text in the same place, so it follows the theme. `Element::color` gives it another one.
+- The edges of a path are jagged without [`Msaa::Auto`](../README.md#drawing-of-your-own), which costs memory of the GPU.
+- Give it a tooltip with the same words, for users who see the icon and do not know it.
+
+The example `tree` has both kinds. Pressing an icon button was tried with a mouse in a real window, on one Windows 11 machine.
+The keyboard, touch and a screen reader were not tried there.
+
+### Dragging an element
+
+`on_drag` lets the user drag an element with the mouse or a finger, and `drop_target` marks where it can go. The application
+is told where the pointer is and over which target. It draws what it wants to show, and does the change itself:
+
+```rust
+use pavo::prelude::*;
+use pavo::widgets::DragEvent;
+
+#[derive(Clone)]
+enum Msg {
+    Drag(DragEvent),
+}
+
+#[derive(Default)]
+struct Files {
+    /// The folder under the dragged file.
+    over: Option<String>,
+    /// The folder that has the file now.
+    folder: String,
+}
+
+impl Ui for Files {
+    type Msg = Msg;
+
+    fn update(&mut self, Msg::Drag(event): Msg) {
+        let (dropped, target) = match event {
+            DragEvent::Moved { target, .. } => (false, target),
+            DragEvent::Dropped { target, .. } => (true, target),
+            // Cancelled: forget what was shown.
+            _ => (false, None),
+        };
+        // The key that `with_key` gave to the element under the pointer.
+        let folder = target.and_then(|target| Some(target.key()?.as_str().to_owned()));
+        self.over = folder.clone().filter(|_| !dropped);
+        if let Some(folder) = folder.filter(|_| dropped) {
+            self.folder = folder;
+        }
+    }
+
+    fn view(&self) -> Element<Msg> {
+        let folder = |name: &str| {
+            row([label(name)])
+                .with_key(name)
+                .selected(self.over.as_deref() == Some(name))
+                .drop_target(true)
+        };
+        column([
+            row([label("notes.txt")]).with_key("file").on_drag(Msg::Drag),
+            folder("docs"),
+            folder("src"),
+        ])
+    }
+}
+```
+
+- It starts when the pointer moves more than 6 dp with the button down. Until then it is a click, so `on_press` on the same
+  element works as before.
+- Every drag ends with one `Dropped` or one `Cancelled`. Escape cancels it, and so do a window that loses the focus, a touch
+  that the system cancels, another mouse button, and an element that is gone or disabled.
+- `position` is in the window. To show something next to the pointer, put it into the last child of a `stack`, moved by its
+  padding. Do not use a popup: opening one cancels the drag.
+- `DropTarget` has the id, the key and the rectangle of the element. It stays right while the wheel scrolls.
+- **Offer the same change without dragging**, for the keyboard and for screen readers. The example `tree` has a context menu
+  for it.
+
+Dragging a file onto a folder was tried with a mouse in a real window, on one Windows 11 machine. Escape and Alt+Tab during a
+drag, and a real finger, were not tried there.
+
 ### Raised cards
 
 `Element::elevation` lifts an element above what is behind it. The element says how far, and the theme says what that looks
@@ -652,6 +804,17 @@ The text comes later, as an event. You can ask for it only while a key or a mous
 a button or a shortcut works, and that of a timer or of `on_start` gets `ClipboardError::NotAllowed`. The clipboard
 was tested without a window only, not with that of an operating system.
 
+On Linux, the engine builds the clipboard without the Wayland protocol for it: in a Wayland session the clipboard goes
+through XWayland, and without XWayland it is not available. An application for such a system can turn the protocol on by
+also depending on `arboard`, the crate that the engine uses, with its feature `wayland-data-control`:
+
+```toml
+[target.'cfg(target_os = "linux")'.dependencies]
+arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
+```
+
+This needs a compositor that offers the data-control protocol. The Pavo project has not tried it.
+
 ### Files and pictures from the clipboard
 
 This is experimental. `cx.request_clipboard_files()` asks for the files that the user copied in a file manager, and
@@ -721,7 +884,7 @@ assert_eq!(ui.app().status, "1 files");
   now; the other systems answer `ClipboardError::Unavailable`.
 - A request that you make while you handle an answer is dropped. Ask for everything at once, as above.
 - The clipboard does not say whether the files were copied or cut, so never delete the originals. A path may no longer exist.
-- Neither was tried with a real clipboard through the SDK.
+- Pasting a screenshot was tried on one Windows 11 machine. Pasting files was not tried with a real clipboard.
 
 ### Choosing files and folders
 
@@ -741,6 +904,8 @@ complete example with its test.
 - The window keeps drawing while the dialog is open, and timers still run.
 - `save_file` only returns a path. Your application writes the file.
 - On Linux the dialog comes from the portal of the desktop, or from `zenity`.
+- Choosing a folder, several files and a place to save was tried on one Windows 11 machine. Cancelling was not tried by hand,
+  and nothing was tried on Linux or macOS.
 
 ## Test your application
 

@@ -256,7 +256,7 @@ pub(super) fn cgroup_is_snap(cgroup: &str) -> bool {
 
 /// Cú bấm chưa có token Wayland thì chờ nó tối đa chừng này.
 #[cfg(any(target_os = "linux", test))]
-const TOKEN_WAIT: Duration = Duration::from_millis(20);
+pub(super) const TOKEN_WAIT: Duration = Duration::from_millis(20);
 
 /// Token chờ lâu hơn chừng này là của một cú bấm không bao giờ tới.
 #[cfg(any(target_os = "linux", test))]
@@ -265,6 +265,10 @@ const TOKEN_MAX_AGE: Duration = Duration::from_secs(1);
 /// Số token được giữ. Desktop gửi token mà không gửi cú bấm thì hàng cũng không lớn mãi.
 #[cfg(any(target_os = "linux", test))]
 const MAX_TOKENS: usize = 32;
+
+/// Số cú bấm chờ luồng khay. Tiến trình khác bấm dồn dập thì những cú sau bị bỏ, hàng không lớn mãi.
+#[cfg(any(target_os = "linux", test))]
+const MAX_CLICKS: usize = 64;
 
 /// Ghép cú bấm với token Wayland, theo thứ tự tới. Desktop gửi token riêng, ngay trước cú bấm của nó.
 #[cfg(any(target_os = "linux", test))]
@@ -313,7 +317,9 @@ impl<T> ClickQueue<T> {
         self.tokens
             .retain(|(at, _)| now.saturating_duration_since(*at) <= TOKEN_MAX_AGE);
         let token = self.tokens.pop_front().map(|(_, token)| token);
-        self.clicks.push_back((now, click, token));
+        if self.clicks.len() < MAX_CLICKS {
+            self.clicks.push_back((now, click, token));
+        }
     }
 
     pub(super) fn next(&mut self, now: Instant) -> NextClick<T> {
@@ -490,6 +496,17 @@ mod tests {
         assert_eq!(clock.0.tokens.len(), MAX_TOKENS);
         clock.click(1, 1);
         assert_eq!(clock.next(1), ready(1, Some("68")));
+    }
+
+    /// Tiến trình khác bấm dồn dập trong lúc hàm của ứng dụng còn bận.
+    #[test]
+    fn clicks_that_nobody_takes_do_not_pile_up() {
+        let mut clock = Clock::new();
+        for _ in 0..10_000 {
+            clock.click(0, 1);
+        }
+        assert_eq!(clock.0.clicks.len(), MAX_CLICKS);
+        assert_eq!(clock.next(20), ready(1, None));
     }
 
     #[test]

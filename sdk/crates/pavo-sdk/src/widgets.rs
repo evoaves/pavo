@@ -42,6 +42,20 @@ pub use pavo_ui::icons::Icon;
 #[doc(inline)]
 pub use pavo_ui::widgets::tabs::StatusBadge;
 
+// The argument of `Element::icon_button`, a button that shows only an icon, and the icon that an application brings itself:
+// the argument of `IconButton::with_path`, which the application keeps in its state. Experimental.
+#[doc(inline)]
+pub use pavo_ui::icons::PathIcon;
+#[doc(inline)]
+pub use pavo_ui::widgets::icon_button::IconButton;
+
+// What the closure of `Element::on_drag` receives, and the element with `Element::drop_target` in it. The application matches
+// on the first and can keep the second in its state. Experimental.
+#[doc(inline)]
+pub use pavo_ui::widgets::drag::DragEvent;
+#[doc(inline)]
+pub use pavo_ui::widgets::drag::DropTarget;
+
 // The argument of `Element::list`, its sections and their items.
 #[doc(inline)]
 pub use pavo_ui::widgets::list::ListItem;

@@ -133,7 +133,7 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `display_list::RectPrimitive`, `display_list::TextPrimitive` | `pavo::drawing`, same names, experimental | Arguments of `DisplayList::push_rect` and `DisplayList::push_text`: rectangles, horizontal and vertical lines, and text |
 | `display_list::PathPrimitive` | `pavo::drawing::PathPrimitive`, experimental | Argument of `DisplayList::push_path`: slanted lines, curves and icons |
 | `graphics::path::PathBuilder`, `graphics::path::StrokeStyle`, `graphics::path::FillRule` | `pavo::drawing`, same names, experimental | Make the arguments of `PathPrimitive::stroke` and `PathPrimitive::fill` |
-| `geometry::Point`, `geometry::Rect` | `pavo::drawing`, same names, experimental | Arguments of the drawing types above, and `CanvasPaint::rect`, where the canvas is in the window. Also the place of a system menu, that of the window of an input method, and the argument of the closure of `on_context_menu`, which `Anchor::Point` takes |
+| `geometry::Point`, `geometry::Rect` | `pavo::drawing`, same names, experimental | Arguments of the drawing types above, and `CanvasPaint::rect`, where the canvas is in the window. Also the place of a system menu, that of the window of an input method, and the argument of the closure of `on_context_menu`, which `Anchor::Point` takes, and what `DragEvent` and `DropTarget` hold |
 | `graphics::texture::PixelRegion` | `pavo::widgets::PixelRegion` | Argument of `ImageSource::region` |
 | `display_list::ImageSampling` | `pavo::widgets::ImageSampling` | Argument of `Image::sampling` |
 | `geometry::Color` | `pavo::theme::Color`, experimental | The fields of `Theme::colors`, which an application sets for a colour of its own |

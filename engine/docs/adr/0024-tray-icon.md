@@ -2,15 +2,15 @@
 
 > **Nói ngắn gọn**
 > 1. Ứng dụng đặt được một icon ở khay hệ thống, có tooltip và một menu nhỏ, kể cả khi tiến trình không có cửa sổ.
-> 2. **Engine tự viết phần khay.** Windows: gọi thẳng Win32 qua gói khai báo `windows-sys` của Microsoft. Linux: tự viết giao thức khay và giao
->    thức menu trên `zbus`. Bỏ `tray-icon`, `winmsg-executor` và `ksni`.
+> 2. **Engine tự viết phần khay.** Windows: gọi thẳng Win32 qua gói khai báo `windows-sys` của Microsoft. Linux: tự viết giao thức khay, giao
+>    thức menu và (từ 1.3.0) phần D-Bus bên dưới. Bỏ `tray-icon`, `winmsg-executor`, `ksni`, rồi `zbus`.
 > 3. Windows cần `unsafe`. Nó chỉ được nằm trong **một tệp**, trình biên dịch và CI cùng canh. Mọi nơi khác vẫn cấm.
 > 4. Không còn ngoại lệ giấy phép Unlicense.
 > 5. API công khai ở QĐ-6. Sau cờ `tray`, **tắt mặc định**.
 > 6. Mã theo bản này đã có. Mới kiểm tay phần cơ bản trên Windows; **chưa chạy trên khay Linux thật** (`docs/CHECK-TRAY.md`).
 
 - **Trạng thái:** Chấp nhận, API Experimental
-- **Ngày:** 2026-12-27
+- **Ngày:** 2026-12-27. **Sửa 2026-12-30** (bản 1.3.0): bỏ `zbus`, tự viết phần D-Bus mà khay cần (QĐ-2, QĐ-4, phương án 6)
 - **Kiểm tay:** các bước W1–W15 và L1–L6 ở `docs/CHECK-TRAY.md`.
 - **Thay bản đề xuất trước** của chính ADR này (dùng `tray-icon`, `winmsg-executor`, `ksni`), chưa từng được chấp nhận. Mã theo bản trước (dưới đây gọi là "bản dùng thư viện") không nằm trong repo này.
 - **Liên quan:** ADR 0007 (giấy phép; văn bản không có trong repo này), ADR 0016 QĐ-9 (clipboard: đã loại cách tự viết Win32, và ghi rằng nới `unsafe` cần ADR
@@ -115,10 +115,50 @@
 - W10 với ứng dụng chạy quyền quản trị;
 - chạy ứng dụng khi Explorer đang tắt, rồi mở Explorer: icon hiện ra.
 
-### QĐ-2 — Linux: tự viết StatusNotifierItem và dbusmenu trên `zbus`
+### QĐ-2 — Linux: tự viết StatusNotifierItem, dbusmenu và phần D-Bus bên dưới
 
-**Gói:** `zbus` 6 (MIT, kho `z-galaxy/zbus`), `default-features = false`, bật `default-rt`, `proxy`, `service`. Bản dùng thư viện đã kéo nó: gián tiếp qua `ksni`, trực tiếp cho
-test. Nay nó thành phụ thuộc trực tiếp, `optional`, chỉ trên Linux. Phần này **không cần `unsafe`**.
+**Gói:** không gói nào. Bản 1.1.0 tới 1.2.0 dùng `zbus` 6 (MIT); từ 1.3.0 không còn, kể cả trong test. Phần này **không cần `unsafe`**.
+
+**Bốn tệp:**
+
+| Tệp | Trách nhiệm |
+|---|---|
+| `platform/tray/linux.rs` | Cài `Backend`; luồng đọc; đăng ký và theo dõi khay của desktop |
+| `platform/tray/linux/objects.rs` | Trả lời desktop: icon, menu, `Properties`, `Introspectable`, `Peer` |
+| `platform/tray/linux/bus.rs` | Tìm địa chỉ của bus, xác thực, gửi |
+| `platform/tray/linux/wire.rs` | Đọc và ghi kiểu dữ liệu, thông điệp |
+
+**Dữ liệu từ bus là không tin cậy.** Tiến trình nào cùng phiên cũng gửi tới khay được. Đây là loại lỗi đã gặp ở `zbus` (RUSTSEC-2026-0740). Luật:
+
+- Thân dài nhất được đọc vào bộ nhớ là 1 MiB, phần trường của header là 64 KiB, và độ dài được kiểm **trước** khi cấp phát. Dài hơn thì đọc bỏ từng khúc; lời gọi có header đúng
+  thì nhận lỗi `LimitsExceeded`.
+- Chữ ký tối đa 32 tầng mảng và 32 tầng cấu trúc, một giá trị tối đa 64 tầng kể cả variant. Đệ quy dừng ở các trần đó.
+- Kiểm UTF-8, NUL, đường dẫn, tên, chữ ký, giá trị boolean, phần đệm bằng 0, và mảng kết thúc đúng ở cuối một phần tử.
+- Thông điệp sai mà còn biết chỗ kết thúc thì **bỏ qua**, kết nối vẫn sống; loại, cờ và trường chưa biết cũng vậy. Chỉ bỏ kết nối khi không còn biết thông điệp kết thúc ở đâu (thứ tự
+  byte hay số phiên bản lạ, dài hơn trần của giao thức).
+- Trả lời xong một lời gọi mới đọc lời gọi sau, nên gửi dồn dập không làm đầy bộ nhớ bằng câu trả lời. Một câu trả lời dài tối đa 64 MiB.
+- Hàng chờ có trần: 64 cú bấm chưa giao cho ứng dụng, 1024 tin chờ luồng khay. Quá thì bỏ. Token Wayland dài tối đa 4096 byte.
+
+**Kết nối:**
+
+- Địa chỉ là `DBUS_SESSION_BUS_ADDRESS`, có thể gồm nhiều địa chỉ cách nhau bằng `;`, thử lần lượt. Không có biến này thì là `$XDG_RUNTIME_DIR/bus`, rồi `/run/user/<mã người dùng>/bus`. Chỉ
+  nối tới socket Unix (`path` và `abstract`).
+- Xác thực `EXTERNAL` với danh tính rỗng: bus tự hỏi hệ điều hành ta là ai. Không phải gọi `geteuid`, nên không cần `unsafe`.
+- Một luồng đọc mọi thông điệp và trả lời ngay. Gửi thì từ luồng nào cũng được, sau một khoá.
+- Lúc kết nối, bus có 10 giây để trả lời mỗi lần đọc. Mỗi lần gửi có 5 giây; bus không đọc thì kết nối coi như mất, nên không luồng nào kẹt lại.
+
+**Khác bản dùng `zbus`:** lời gọi có cờ `NO_REPLY_EXPECTED` mà sai thì không nhận lỗi (`zbus` vẫn gửi); lời gọi thiếu đường dẫn hay tên hàm bị bỏ qua thay vì nhận lỗi (bus không
+chuyển loại này); lời gọi dài hơn 1 MiB bị từ chối; không nối qua `tcp:`; lời của lỗi `InvalidArgs` khác chữ. Tên lỗi, XML mô tả, thuộc tính và tín hiệu giữ nguyên, ghi lại từ
+bản cũ thành test; riêng XML nay nói đúng rằng khay không phát `PropertiesChanged`.
+
+**Nguồn đối chiếu:** lúc viết, luật lấy từ mã `zbus` 6.9. Sau đó một lượt soát riêng đã đối chiếu với đặc tả D-Bus. Ai sửa `wire.rs` thì nên đọc lại đặc tả.
+
+**Người chấm của test là phần mềm của người khác,** vì bộ đọc và bộ ghi cùng sai một kiểu thì tự chúng không thấy:
+
+- `dbus-daemon` nhận cùng các byte hỏng như bộ đọc của khay (`tests/tray_dbus_wire.rs`), và hai bên phải cùng phán quyết;
+- `busctl` (sd-bus), `gdbus` (GLib) và `dbus-send` (libdbus) gọi khay; `busctl monitor` và `dbus-monitor` nghe. Thiếu công cụ thì test đỏ;
+- khay chỉ được khác `dbus-daemon` ở bốn chỗ, đều theo lời đặc tả: bỏ qua loại thông điệp lạ, bỏ qua trường mã 10 (mã riêng của `dbus-daemon`), từ chối kiểu `h` khi không có tệp gửi
+  kèm, và đòi tên riêng có dấu chấm.
 
 **Engine viết:**
 
@@ -137,13 +177,13 @@ Desktop giả trong `tray_dbus.rs` của bản dùng thư viện luôn trả l�
 
 **Phát hiện mất D-Bus:**
 
-- Kết nối nay là của engine, nên chờ thẳng `Connection::closed()` trên chính nó, không cần kết nối thứ hai.
+- Kết nối là của engine: luồng đọc gặp cuối dữ liệu hay lỗi thì đánh dấu và đánh thức luồng khay.
 - Mất kết nối thì đi đúng đường đã có trong `worker.rs`: gỡ, dựng lại **một lần** từ trạng thái mới nhất. Không được thì ứng dụng nhận `Stopped { error }`, rồi
   `set_*` trả `Closed`. Lỗi gửi cũng tính là mất, không bỏ qua nữa.
 - Dựng lại được mà mất lần nữa trong 10 giây (số đề xuất) thì dừng luôn, để không lặp mãi. Luật này **chỉ cho mất D-Bus**: không tính lần dựng lại vì một cập nhật bị từ
   chối, và không áp cho Windows (QĐ-1).
 - Cần thêm vào `Backend` một hàm chờ "phần nối đã hỏng", mặc định không bao giờ xong. `drive` chờ nó cùng lúc với việc kế tiếp. Windows dùng nó cho "mất cửa sổ" (QĐ-1).
-- **Giới hạn:** `closed()` xong khi đầu kia đóng hoặc lỗi đường truyền (tài liệu `zbus`). Bus bị treo mà không đóng thì không phát hiện được.
+- **Giới hạn:** chỉ biết khi đầu kia đóng hoặc lỗi đường truyền. Bus treo mà không đóng thì chỉ lộ ra lúc kết nối, hoặc khi khay gửi mà bộ đệm đã đầy (5 giây).
 - Phải có test: chạy một bus riêng, tắt nó khi khay đang chạy, đòi đúng một `Stopped`.
 
 ### QĐ-3 — `unsafe` chỉ trong một module
@@ -207,21 +247,23 @@ Bỏ `{ name = "ksni", allow = ["Unlicense"] }` khỏi `deny.toml`. pavo-ui và 
 | Bật cờ `tray` thì phải biên dịch thêm | Bản dùng thư viện | Theo ADR này |
 |---|---|---|
 | Windows | 6 crate | **0** |
-| Linux | 25 crate | **18** |
+| Linux | 25 crate | **0** từ 1.3.0 (có `zbus`: 18) |
 
-Cột đầu đếm bằng `cargo tree` trên bản dùng thư viện. Cột sau suy ra từ cùng cây phụ thuộc; đếm lại khi có `Cargo.lock` thật.
+Cột đầu đếm bằng `cargo tree` trên bản dùng thư viện.
+
+Bốn điểm dưới đây viết cho lúc còn `zbus`. Từ 1.3.0 chúng chỉ còn là ghi chép:
 
 - **Crate còn mới:** `zbus` và `zbus_macros` 6.8.0 ra ngày 2026-12-19, `zocket` 0.2.1 ngày 2026-12-11. Chúng cùng `async-trait` 0.1.92 đã được **hạ có chủ đích** từ các
   bản ra ngày 2026-12-26: đừng nâng lại chỉ vì có bản mới hơn.
 - OSV không có cảnh báo nào cho `windows-sys` 0.61.2 và các crate mới còn lại (tra 2026-12-27). Với bản mới vài ngày, điều đó chưa nói lên nhiều.
-- `zbus`, `zbus_macros`, `zocket`, `zruntime` cùng một người bảo trì chính. Đây là phụ thuộc bên thứ ba lớn nhất còn lại của khay.
+- `zbus`, `zbus_macros`, `zocket`, `zruntime` cùng một người bảo trì chính. Tới 1.2.0 đây là phụ thuộc bên thứ ba lớn nhất của khay.
 - `zbus_macros` và `async-trait` là macro thủ tục: mã của chúng chạy trên máy biên dịch.
 - `Cargo.lock` của engine không bảo vệ ứng dụng dùng engine: mỗi ứng dụng phải tự ghim.
 - Trước khi công bố bản có cờ `tray`: chạy lại `cargo deny check`, và xem các bản này có bị rút hay có bản vá không.
 
 ### QĐ-5 — Cờ `tray`, tắt mặc định
 
-- `windows-sys` (phần khai báo trực tiếp) và `zbus` là `optional`, chỉ bật bằng cờ `tray`, chỉ trên nền tảng của mình.
+- `windows-sys` (phần khai báo trực tiếp) là `optional`, chỉ bật bằng cờ `tray`, chỉ trên Windows. Trên Linux cờ này không kéo gói nào.
 - Cờ tắt thì không có `platform::tray`. Cờ bật thì có trên **mọi** nền tảng, để mã ứng dụng không phải viết `cfg`; nền không hỗ trợ trả `Unsupported`.
 - CI biên dịch và test cả hai cách.
 
@@ -265,7 +307,7 @@ pub enum TrayError { InvalidConfig(String), Unsupported, Unavailable(String), Cl
 - Sai cấu hình trả `InvalidConfig` như nhau trên mọi nền tảng, trước khi tạo luồng. Icon theo luật của `WindowConfig::with_icon`, mã theo luật của
   `WindowConfig::with_app_id`.
 - Dấu chọn trong menu do ứng dụng giữ: bấm vào không tự đổi dấu.
-- Kiểu của `windows-sys` và `zbus` không lộ ra API; `tools/check_boundaries.py` kiểm.
+- Kiểu của `windows-sys` không lộ ra API; `tools/check_boundaries.py` kiểm, và vẫn canh cả `zbus`.
 - `pavo_engine::Error`, `Context`, `PlatformEvent` không đổi.
 - Chữ ký không đổi, **rustdoc đổi:** bỏ các giới hạn không còn (hàm nhận sự kiện toàn cục, mất D-Bus không báo, cấm `PostQuitMessage`, phải khai DPI trong manifest),
   và ghi thêm `Stopped` khi mất D-Bus hay mất cửa sổ ẩn. `docs/SDK.md` sửa theo.
@@ -277,7 +319,7 @@ pub enum TrayError { InvalidConfig(String), Unsupported, Unavailable(String), Cl
 - Hệ điều hành từ chối một lần cập nhật thì engine dựng lại icon từ trạng thái mới nhất, một lần. Không dựng lại được thì ứng dụng nhận
   `Stopped { error }`, là sự kiện cuối cùng, và `set_*` trả `Closed`. Explorer vắng mặt không tính là từ chối (QĐ-1).
 - Thả `Tray` chờ luồng tối đa 1 giây; thả từ chính luồng khay thì không chờ.
-- Trên Linux, `zbus` có luồng riêng để trả lời desktop, nên desktop vẫn đọc được icon và menu khi hàm của ứng dụng đang chạy.
+- Trên Linux có thêm một luồng đọc để trả lời desktop, nên desktop vẫn đọc được icon và menu khi hàm của ứng dụng đang chạy.
 
 ### QĐ-8 — Ngoài phạm vi
 
@@ -292,19 +334,22 @@ pub enum TrayError { InvalidConfig(String), Unsupported, Unavailable(String), Cl
 
 | Phương án | Được | Mất | Kết luận |
 |---|---|---|---|
-| **1. Tự viết: Win32 qua `windows-sys`, giao thức khay trên `zbus`** | Bỏ ba thư viện khay và ngoại lệ giấy phép; sửa được lỗi `WM_QUIT` và việc mất D-Bus; Windows không thêm crate | Engine có `unsafe`; tự bảo trì hai phần nối | **Chọn** |
+| **1. Tự viết: Win32 qua `windows-sys`, giao thức khay (tới 1.2.0 trên `zbus`)** | Bỏ ba thư viện khay và ngoại lệ giấy phép; sửa được lỗi `WM_QUIT` và việc mất D-Bus; Windows không thêm crate | Engine có `unsafe`; tự bảo trì hai phần nối | **Chọn** |
 | 2. Giữ thư viện | Mã đã có; `tray-icon` có nhiều người dùng, đã gặp nhiều tình huống thật | Các điểm yếu ở mục 1 | Không chọn. Là **đường lùi** |
 | 3. Chỉ thay `winmsg-executor`, giữ `tray-icon` | Ít mã hơn | Vẫn cần `unsafe` cho vòng thông điệp, vẫn còn hàm toàn cục | Không chọn: trả giá nới luật mà chỉ được một phần |
 | 4. Gói `windows` thay cho `windows-sys` | Cũng của Microsoft, kiểu dễ dùng hơn, đã có trong lock qua `wgpu` | Hàm Win32 vẫn là `unsafe`; phải bật thêm feature của một gói lớn hơn | Không chọn: không bớt được `unsafe` |
 | 5. Tự khai báo hàm Win32 | Không cần gói nào | Tự chép chữ ký và bố cục cấu trúc; sai một trường là lỗi bộ nhớ | Không chọn: `windows-sys` đã có sẵn |
-| 6. **Tự viết cả giao thức D-Bus** | Bỏ `zbus` và các gói nó kéo | Xem dưới | **Không chọn** |
+| 6. **Tự viết cả giao thức D-Bus** | Bỏ `zbus` và các gói nó kéo | Xem dưới | Lúc đầu không chọn; **chọn từ 1.3.0** |
 
-**Vì sao không tự viết D-Bus:**
+**Vì sao lúc đầu không tự viết D-Bus:**
 
 - Nó lớn hơn hẳn phần khay: kết nối socket, xác thực, mã hoá kiểu dữ liệu, ghép lời gọi với trả lời, tên, tín hiệu, đọc và ghi đồng thời.
 - Nó đọc dữ liệu từ tiến trình khác. Lỗi ở đây dễ thành treo, sập hoặc lỗ hổng, và ta phải tự theo dõi.
 - Lợi ích nhỏ: `zbus` là MIT, được dùng rộng rãi, còn bảo trì, và chỉ được biên dịch trên Linux khi bật cờ.
 - Phần Linux nằm sau `Backend`, nên sau này vẫn thay được `zbus` mà không đổi API.
+
+**Vì sao đổi (2026-12-30):** chủ dự án quyết định. RUSTSEC-2026-0740 cho thấy rủi ro "đọc dữ liệu của tiến trình khác" vẫn có khi dùng thư viện, chỉ khác là ta không sửa được. Khay chỉ
+cần một phần nhỏ của D-Bus: một kết nối, không mô tả tệp, không máy chủ, khoảng mười kiểu thân. Cái giá là ta tự theo dõi lỗi của phần này; các trần ở QĐ-2 và test phá hoại là để giữ nó nhỏ.
 
 ---
 
@@ -325,6 +370,7 @@ Bước 2 và 3 độc lập nhau. `CONTRIBUTING.md` mục 3 đổi cùng bướ
 | Rủi ro | Mức | Cách giảm |
 |---|---|---|
 | **Chưa kiểm đủ trên khay thật.** CI Windows chỉ chứng minh lời gọi thành công, CI Linux chỉ có desktop giả. Mới kiểm tay phần cơ bản trên Windows | **Cao** | Làm nốt các bước còn nợ ở `docs/CHECK-TRAY.md`. Kết quả có thể buộc sửa ADR này |
+| Lỗi trong phần D-Bus tự viết: treo, sập, hiểu sai desktop | Trung bình | Trần và luật ở QĐ-2, test phá hoại so với `dbus-daemon` thật, bus giả gửi byte hỏng, gọi khay bằng `busctl`, `gdbus`, `dbus-send` |
 | Lỗi bộ nhớ trong `win32.rs` | Trung bình | S1–S9, một tệp nhỏ, soát riêng |
 | Mất các mẹo mà thư viện đã tích luỹ. Ví dụ `ksni` gửi hai lần một tín hiệu vì lỗi của thư viện menu bên KDE | Trung bình | Đọc lại mã `tray-icon` và `ksni` khi viết, lập danh sách mẹo và ghi rõ giữ hay bỏ cái nào. Mẹo vừa nêu là cho menu con, bản này không có |
 | Desktop Linux khác nhau về cách bấm và đọc menu | Trung bình | Giữ `tray_dbus.rs` xanh, kiểm tay KDE và GNOME |
@@ -333,7 +379,7 @@ Bước 2 và 3 độc lập nhau. `CONTRIBUTING.md` mục 3 đổi cùng bướ
 
 - **GNOME không có khay sẵn.** Ứng dụng nhận `AvailabilityChanged { available: false }` và không được coi khay là đường duy nhất để mở lại giao diện.
 - **Windows có thể để lại icon chết** khi tiến trình bị giết, tới khi rê chuột qua.
-- Test chính engine trên Linux vẫn biên dịch `zbus` kể cả khi cờ tắt: đó là dev-dependency của `tests/tray_dbus.rs`. Ứng dụng dùng engine thì không.
+- Test khay trên Linux cần các công cụ D-Bus của hệ thống (`engine/CONTRIBUTING.md`).
 - Công cụ đếm `unsafe` chạy trên ứng dụng sẽ thấy engine không còn là 0.
 - API Experimental: từ 1.0, thay đổi không tương thích chờ bản 2.0.
 
@@ -345,11 +391,7 @@ Bước 2 và 3 độc lập nhau. `CONTRIBUTING.md` mục 3 đổi cùng bướ
 
 **Trả lời khi viết mã:**
 
-- Tắt bus thật thì `Connection::closed()` xong ngay sau khi `dbus-daemon` thoát.
-- Không cần macro `proxy` của `zbus`: dùng thẳng kiểu `zbus::Proxy`. Macro `interface` qua được `forbid(unsafe_code)`.
-- Đọc tín hiệu cần trait `Stream` của `futures-core`. Để phụ thuộc trực tiếp chỉ là `windows-sys` và `zbus`, mã lấy trait đó qua `zbus::export`, module
-  mà mã do macro của `zbus` sinh ra cũng dùng. `zbus` không coi module này là API công khai: bản `zbus` sau bỏ nó thì phải khai `futures-core`, gói đã có sẵn
-  trong cây phụ thuộc.
+- Tắt bus thật thì khay biết ngay sau khi `dbus-daemon` thoát.
 - `WM_DESTROY` có thể tới ngay bên trong `GetMessageW`, và lời gọi đó không trả về khi hàng thông điệp trống. Vì vậy hàm xử lý gửi thêm `WM_NULL` cho luồng khay.
 
 ## 6. Còn mở

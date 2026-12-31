@@ -146,6 +146,11 @@ fn names_outside_the_prelude_are_the_upstream_items() {
     let _: fn(pavo::widgets::Modal<u8>) -> pavo_ui::widgets::modal::Modal<u8> = |x| x;
     let _: fn(pavo::widgets::TabBar<u8>) -> pavo_ui::widgets::tabs::TabBar<u8> = |x| x;
     let _: fn(pavo::widgets::Tab<u8>) -> pavo_ui::widgets::tabs::Tab<u8> = |x| x;
+    let _: fn(pavo::widgets::IconButton<u8>) -> pavo_ui::widgets::icon_button::IconButton<u8> =
+        |x| x;
+    let _: fn(pavo::widgets::PathIcon) -> pavo_ui::icons::PathIcon = |x| x;
+    let _: fn(pavo::widgets::DragEvent) -> pavo_ui::widgets::drag::DragEvent = |x| x;
+    let _: fn(pavo::widgets::DropTarget) -> pavo_ui::widgets::drag::DropTarget = |x| x;
     let _: fn(pavo::widgets::ListItem<u8>) -> pavo_ui::widgets::list::ListItem<u8> = |x| x;
     let _: fn(pavo::widgets::ListSection<u8>) -> pavo_ui::widgets::list::ListSection<u8> = |x| x;
     let _: fn(pavo::widgets::ListView<u8>) -> pavo_ui::widgets::list::ListView<u8> = |x| x;

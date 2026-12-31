@@ -62,6 +62,7 @@ use pavo_ui::testing::Harness;
 use pavo_ui::themes::{ColorRole, Theme};
 use pavo_ui::widgets::checkbox::{CheckState, Checkbox};
 use pavo_ui::widgets::dock::{Dock, DockSpec, DockTab, DockTree, SplitAxis};
+use pavo_ui::widgets::icon_button::IconButton;
 use pavo_ui::widgets::image::{Image, ImageFit, ImageSource};
 use pavo_ui::widgets::list::{ListItem, ListSection, ListView};
 use pavo_ui::widgets::modal::Modal;
@@ -146,6 +147,12 @@ const SCENES: &[Scene] = &[
         state: "tones",
         build: |_| button_tones(),
         stage: |_| Ok(()),
+    },
+    Scene {
+        widget: "icon_button",
+        state: "hover",
+        build: |_| icon_buttons(),
+        stage: |s| s.hover("Reload"),
     },
     Scene {
         widget: "checkbox",
@@ -328,6 +335,34 @@ fn button_tones() -> El {
         ])
         .gap(8.0)
         .align(Align::Center),
+    )
+}
+
+/// The icons that are drawn with shapes, then a disabled button.
+fn icon_buttons() -> El {
+    let button = |icon: Icon, name: &'static str| {
+        Element::icon_button(IconButton::new(icon, name, ())).with_key(name)
+    };
+    frame(
+        Element::column(vec![
+            Element::row(vec![
+                button(Icon::Folder, "Folder"),
+                button(Icon::Reload, "Reload"),
+                button(Icon::Play, "Run"),
+                button(Icon::Git, "Git"),
+                button(Icon::ArrowUp, "Up"),
+            ])
+            .gap(8.0),
+            Element::row(vec![
+                button(Icon::Plus, "Add"),
+                button(Icon::Minus, "Remove"),
+                button(Icon::More, "More"),
+                button(Icon::Split, "Split"),
+                button(Icon::Play, "Disabled").disabled(true),
+            ])
+            .gap(8.0),
+        ])
+        .gap(8.0),
     )
 }
 
