@@ -1032,7 +1032,9 @@ impl<Msg> Element<Msg> {
     /// moves less than 6 dp is still a click. Give the element a key.
     ///
     /// Every message makes the view be built again; [`on_drag_filter_map`](Self::on_drag_filter_map) sends one only when
-    /// the application wants it. Text fields, sliders, canvases, lists and scroll areas ignore it. The rules, with an example, are at
+    /// the application wants it. Text fields, sliders, canvases, lists and scroll areas ignore it; the rows of a list have
+    /// [`ListItem::on_drag`](crate::widgets::list::ListItem::on_drag) and
+    /// [`TableRow::on_drag`](crate::widgets::table::TableRow::on_drag). The rules, with an example, are at
     /// [`widgets::drag`](crate::widgets::drag). **Offer the same change without dragging too**, for the keyboard and for screen
     /// readers.
     #[must_use]
@@ -1147,6 +1149,12 @@ impl<Msg> Element<Msg> {
     /// Như [`Element::on_context_menu`], với closure đã bọc (hàng danh sách chuyển đăng ký của nó sang phần tử).
     pub(crate) fn with_context_menu(mut self, f: Option<Callback<Point, Msg>>) -> Self {
         self.on_context_menu = f;
+        self
+    }
+
+    /// Như [`Element::on_drag`], với closure đã bọc (hàng danh sách chuyển bộ nhận của nó sang phần tử).
+    pub(crate) fn with_drag(mut self, f: Option<Callback<DragEvent, Msg>>) -> Self {
+        self.on_drag = f.map(DragReport::Always);
         self
     }
 

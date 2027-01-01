@@ -1,10 +1,33 @@
 # Release notes
 
+## 1.11.0 (2027-01-02)
+
+A row of a `ListView`, a `VirtualList` or a `Table` can be dragged. An application that compiles with 1.10.0 compiles with this version. **This version was not tried by hand.**
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
+```
+
+### Added
+
+- **Dragging a row of a list** (`pavo-ui` and the SDK, experimental): `ListItem::on_drag` and `TableRow::on_drag` let the user drag a row of a `ListView`, a `VirtualList` or a `Table`, for example a file into another pane of the window. The events, the distance of 6 dp, the drop targets and the ways to cancel are those of `Element::on_drag`. Clicks, double clicks, the context menu and the keys of the row work as before, and letting go after a drag is no click. The row is known by its key: the drag goes on when the wheel scrolls the row away, also where the list no longer builds it, and when the data moves it; it is cancelled when no row has the key any more. The list does not scroll by itself when the pointer is at its edge, and there is no `on_drag_filter_map` for rows. An element inside `VirtualRow::content` with an `on_drag` of its own is still cancelled when its row is scrolled away. Tested without a window only, with simulated input; not tried by hand.
+
+### Known limits
+
+- Dragging a row was tested without a window only: it was not tried with a mouse or a finger in a real window.
+- A list does not scroll by itself when the pointer comes near its edge during a drag, and rows have no `on_drag_filter_map`.
+- The limits of [1.10.0](#1100-2027-01-02) and before still apply, except where this version says otherwise.
+
 ## 1.10.0 (2027-01-02)
 
 File dialogs on Linux and Windows no longer use `rfd`: the engine opens them with its own code. An application that compiles with 1.9.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -23,7 +46,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
   - On Windows, choosing several files or a folder now keeps the other settings of the system, such as accepting only what exists. A start folder of the form `\\?\UNC\server\share` works. A first file type of `*` no longer counts as an ending to add to the name of a saved file, and an empty one means any file, as on Linux. A start folder that Windows refuses no longer makes the dialog fail, and one whose name is not valid Unicode is no longer ignored.
   - On Windows and on X11 the window is no longer kept until the dialog closes: if the event loop ends while a dialog is open, the window goes away at once. On Wayland it is still kept, if it could be exported.
   - **The feature `file-dialog` now adds one module with `unsafe` code on Windows, and one on Linux.** Every build for Linux with this feature has it, also one that only ever runs on X11. It makes two calls, to get the Wayland connection and the window of `winit`. A build for Linux without the feature still forbids `unsafe` in the whole engine.
-  - **Tested only with simulated systems.** On Linux: a simulated portal on a real D-Bus, a simulated `zenity` and, for Wayland, a real window of `winit` on a simulated compositor, with `rfd` for comparison. Whether a real compositor keeps the dialog in front of the window has not been checked. On Windows the code was only compiled, apart from the part that does not touch the system; two tests that create a real dialog without showing it run on a Windows machine of the continuous integration. Nobody has tried the new code with a real dialog ([steps](engine/docs/CHECK-FILE-DIALOG.md)).
+  - **Tested only with simulated systems.** On Linux: a simulated portal on a real D-Bus, a simulated `zenity` and, for Wayland, a real window of `winit` on a simulated compositor, with `rfd` for comparison. Whether a real compositor keeps the dialog in front of the window has not been checked. On Windows the code was only compiled, apart from the part that does not touch the system; one test creates real dialogs without showing them, on a Windows machine of the continuous integration. Nobody has tried the new code with a real dialog ([steps](engine/docs/CHECK-FILE-DIALOG.md)).
 
 ### Known limits
 
@@ -35,7 +58,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
 
 Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -74,7 +97,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -105,7 +128,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -132,7 +155,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -157,7 +180,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -207,7 +230,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -268,7 +291,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 
@@ -322,7 +345,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-8).
+What was not tried is under [Known limits](#known-limits-9).
 
 ### Use it
 
@@ -366,7 +389,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-9).
+What was not tried is under [Known limits](#known-limits-10).
 
 ### Use it
 

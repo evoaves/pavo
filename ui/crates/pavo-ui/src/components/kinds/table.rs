@@ -2,6 +2,7 @@
 //! hàng vẽ ở `crate::widgets::list`.
 
 use crate::callback::Callback;
+use crate::components::kinds::drag::DragEvent;
 use crate::components::kinds::split::{DEFAULT_MIN, PaneFact, PaneSize};
 use crate::components::kinds::virtual_list::VirtualList;
 use crate::components::{Element, TextOverflow};
@@ -194,6 +195,8 @@ pub struct TableRow<Msg> {
     /// Message when a context menu is requested on the row; empty once the row is in the tree
     /// (`widgets::list::entry` moves it to the element).
     pub on_context_menu: Option<Callback<Point, Msg>>,
+    /// Bộ nhận của [`Self::on_drag`]; rỗng khi hàng đã vào cây (`widgets::list::entry` chuyển nó sang phần tử).
+    pub(crate) on_drag: Option<Callback<DragEvent, Msg>>,
     /// Cột của từng widget ([`Self::widget`]), cũng là cột của từng con của hàng khi đã vào cây.
     pub(crate) slots: Vec<usize>,
     /// Các widget, song song với `slots`; rỗng khi hàng đã vào cây (`widgets::list::entry` chuyển chúng thành con của hàng).
@@ -214,6 +217,7 @@ impl<Msg> TableRow<Msg> {
             on_select,
             on_activate: None,
             on_context_menu: None,
+            on_drag: None,
             slots: Vec::new(),
             widgets: Vec::new(),
         }
@@ -256,6 +260,20 @@ impl<Msg> TableRow<Msg> {
     #[must_use]
     pub fn on_context_menu(mut self, f: impl Fn(Point) -> Msg + Send + Sync + 'static) -> Self {
         self.on_context_menu = Some(Callback::new(f));
+        self
+    }
+
+    /// Experimental: Lets the user drag the row with the mouse or a finger. `f` receives a [`DragEvent`] while the pointer
+    /// moves, when the user lets go and when the drag is cancelled, by the rules of
+    /// [`Element::on_drag`](crate::components::Element::on_drag): a press that moves less than 6 dp is still a click, and after
+    /// a drag letting go selects nothing. Everything else about the row stays as it is.
+    ///
+    /// A press on a widget in a cell ([`Self::widget`]) that has an input of its own does not drag the row. The drag goes on when
+    /// the row is scrolled away, see [`widgets::drag`](crate::widgets::drag#rows-of-lists-and-tables). Every message makes the
+    /// view be built again. **Offer the same change without dragging too**, for the keyboard and for screen readers.
+    #[must_use]
+    pub fn on_drag(mut self, f: impl Fn(DragEvent) -> Msg + Send + Sync + 'static) -> Self {
+        self.on_drag = Some(Callback::new(f));
         self
     }
 }

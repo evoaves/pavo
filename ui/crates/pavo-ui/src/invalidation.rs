@@ -93,7 +93,7 @@
 //! | `Element::on_press`: `Some` ↔ `None`; `Element::selected` | `PAINT` (background, state layer, corners, focus ring; only a `row` or `column` reads them) |
 //! | `Element::on_press`: different `Msg` value | no bit (like `Button.on_press`) |
 //! | `Element::press_keys` | no bit (only dispatch reads it) |
-//! | `Element::on_drag`, `Element::drop_target`, `Element::window_drag` | no bit (only dispatch reads them) |
+//! | `Element::on_drag` (and that of `ListItem`, `TableRow`), `Element::drop_target`, `Element::window_drag` | no bit (only dispatch reads them) |
 //! | `Element::on_context_menu` (and that of `ListItem`, `TableRow`) | no bit (only dispatch reads it) |
 //! | `ListEntry`: `Item.on_select`, `Item.on_activate`, `Header.on_toggle` (different `Msg` value, including `Some` ↔ `None`) | no bit (only used when routing input; does not change appearance or hit area) |
 //! | `ListEntry`: `Cells.cells`, `Cells.selected`; switching between `Cells` and another row kind | `PAINT` |
@@ -1393,6 +1393,7 @@ fn classify_list_entry<Msg>(old: &ListEntry<Msg>, new: &ListEntry<Msg>) -> Inval
                 on_select: _,
                 on_activate: _,
                 on_context_menu: _,
+                on_drag: _,
             } = old;
             let ListItem {
                 key: _,
@@ -1404,6 +1405,7 @@ fn classify_list_entry<Msg>(old: &ListEntry<Msg>, new: &ListEntry<Msg>) -> Inval
                 on_select: _,
                 on_activate: _,
                 on_context_menu: _,
+                on_drag: _,
             } = new;
             if old_primary != new_primary
                 || old_secondary != new_secondary
@@ -1425,6 +1427,7 @@ fn classify_list_entry<Msg>(old: &ListEntry<Msg>, new: &ListEntry<Msg>) -> Inval
                 on_select: _,
                 on_activate: _,
                 on_context_menu: _,
+                on_drag: _,
                 slots: old_slots,
                 widgets: _,
             } = old;
@@ -1435,6 +1438,7 @@ fn classify_list_entry<Msg>(old: &ListEntry<Msg>, new: &ListEntry<Msg>) -> Inval
                 on_select: _,
                 on_activate: _,
                 on_context_menu: _,
+                on_drag: _,
                 slots: new_slots,
                 widgets: _,
             } = new;
@@ -2347,6 +2351,7 @@ mod tests {
                         on_select: _,
                         on_activate: _,
                         on_context_menu: _,
+                        on_drag: _,
                     } = item;
                     &[
                         "list.item.primary",
@@ -2357,6 +2362,7 @@ mod tests {
                         "list.item.on_select",
                         "list.item.on_activate",
                         "list.item.on_context_menu",
+                        "list.item.on_drag",
                         "list.item.grouped",
                     ]
                 }
@@ -2384,6 +2390,7 @@ mod tests {
                         on_select: _,
                         on_activate: _,
                         on_context_menu: _,
+                        on_drag: _,
                         slots: _,
                         widgets: _,
                     } = row;
@@ -2395,6 +2402,7 @@ mod tests {
                         "list.cells.on_select",
                         "list.cells.on_activate",
                         "list.cells.on_context_menu",
+                        "list.cells.on_drag",
                     ]
                 }
             },
@@ -3707,6 +3715,12 @@ mod tests {
                 NONE,
             ),
             row(
+                "list.item.on_drag",
+                item(|i| i),
+                item(|i| i.on_drag(|_| Msg::B)),
+                NONE,
+            ),
+            row(
                 "list.item.grouped",
                 list_entry_el(item_entry("a")),
                 list_entry_el(ListEntry::Item {
@@ -3743,6 +3757,12 @@ mod tests {
                 "list.cells.on_context_menu",
                 list_entry_el(cells_entry(|r| r)),
                 list_entry_el(cells_entry(|r| r.on_context_menu(|_| Msg::B))),
+                NONE,
+            ),
+            row(
+                "list.cells.on_drag",
+                list_entry_el(cells_entry(|r| r)),
+                list_entry_el(cells_entry(|r| r.on_drag(|_| Msg::B))),
                 NONE,
             ),
             row(

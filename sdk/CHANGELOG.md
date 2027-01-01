@@ -2,6 +2,14 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.11.0 (2027-01-02)
+
+An application that compiles with 1.10.0 compiles with this version.
+
+- **Dragging a row of a list**, experimental: `ListItem::on_drag` and `TableRow::on_drag` are `Element::on_drag` for a row of a
+  list, a `VirtualList` or a `Table`. The row is known by its key, and the drag goes on when the row is scrolled away. Tested
+  without a window only. See [the guide](docs/GUIDE.md#dragging-an-element).
+
 ## 1.10.0 (2027-01-02)
 
 No change in the SDK itself. The engine opens the file dialogs of Linux and Windows with its own code: see the [release notes](../RELEASE_NOTES.md).

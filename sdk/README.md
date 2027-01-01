@@ -6,7 +6,7 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.10.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.11.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
@@ -34,7 +34,7 @@ Add the SDK from the repository. It is the only dependency that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
 ```
 
 The package is called `pavo-sdk`. The library inside it is called `pavo`, so that is the name you write in code:
@@ -461,8 +461,8 @@ fn show_latest(cx: &mut UiCx<'_>) {
 - `Element::icon_button` is a button that shows only an icon, one of `Icon` or a path of your own; see
   [the guide](docs/GUIDE.md#buttons-with-only-an-icon).
 - `Element::on_drag` (or `on_drag_filter_map`, which sends a message only when you want one) lets the user drag an
-  element, and `Element::drop_target` marks where to; see
-  [the guide](docs/GUIDE.md#dragging-an-element).
+  element, and `Element::drop_target` marks where to. `ListItem::on_drag` and `TableRow::on_drag` do it for a row of a list or
+  a table; see [the guide](docs/GUIDE.md#dragging-an-element).
 - `Element::tooltip("..")` shows a short text when the pointer rests on an element. Touch users do not see it.
 
 The example [`chat`](crates/pavo-sdk/examples/chat.rs) has the parts of a conversation. The names are experimental. Pressing

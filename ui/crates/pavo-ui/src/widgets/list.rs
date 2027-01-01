@@ -58,6 +58,9 @@
 //! (`on_select`) or, for a group header, `on_toggle`; **even** ones (double-click) activate (`on_activate`, without it
 //! `on_select`; group header: nothing, so a double-click does not close and reopen the group).
 //!
+//! A row with [`ListItem::on_drag`] can also be dragged, see [`crate::widgets::drag`]. Once the pointer has moved more than
+//! 6 dp, letting go is not a click.
+//!
 //! # Scrolling
 //!
 //! Moving the active item with keys reports `ScrollIntent::KeyboardFocus(list)` (the same path as Tabbing into a
@@ -267,15 +270,17 @@ pub(crate) fn entry<Msg>(mut entry: ListEntry<Msg>) -> Element<Msg> {
                 .with_key(column.to_string())
         }));
     }
-    let menu = match &mut entry {
-        ListEntry::Item { item, .. } => item.on_context_menu.take(),
-        ListEntry::Cells(row) => row.on_context_menu.take(),
+    let (menu, drag) = match &mut entry {
+        ListEntry::Item { item, .. } => (item.on_context_menu.take(), item.on_drag.take()),
+        ListEntry::Cells(row) => (row.on_context_menu.take(), row.on_drag.take()),
         ListEntry::Header(_)
         | ListEntry::Menu(_)
         | ListEntry::Separator(_)
-        | ListEntry::Content(_) => None,
+        | ListEntry::Content(_) => (None, None),
     };
-    let mut element = Element::new(ElementKind::ListEntry(entry)).with_context_menu(menu);
+    let mut element = Element::new(ElementKind::ListEntry(entry))
+        .with_context_menu(menu)
+        .with_drag(drag);
     *element.children_mut() = cells;
     element.with_key(key).width(Length::Fill(1.0))
 }

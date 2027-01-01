@@ -46,8 +46,8 @@
 //!   [`UiApp::last_error`](crate::app::UiApp::last_error)).
 //! - Both are pure functions (no I/O, no reading the clock or shared mutable state): `UiApp` calls them outside `view`,
 //!   when scrolling and handling keys. The index is always less than the row count.
-//! - `row` is only called for rows being built, and for the active row when Enter, Space, ←, → is pressed (← on an item
-//!   also its header row). It is never called to find a key.
+//! - `row` is only called for rows being built, for the active row when Enter, Space, ←, → is pressed (← on an item
+//!   also its header row), and, while the user drags a row that is not built, for that row. It is never called to find a key.
 //! - Keys must differ across the whole list. Duplicate keys are only detected among built rows (`ListView` detects them
 //!   across the whole list): then the list keeps the last good frame, does not scroll into the area with duplicate
 //!   keys, and the error is in `last_error`.
@@ -128,6 +128,7 @@
 //! - A row that leaves the built range and comes back is a **new** row: click a row, scroll it far away, back, and
 //!   click again within 500 ms and the second is a single click, not a double-click (`ListView` counts a double-click).
 //!   Similarly, if a pressed row leaves the built range, the release is not a click.
+//!   A drag of the row ([`ListItem::on_drag`](crate::widgets::list::ListItem::on_drag)) goes on.
 //! - PageUp/PageDown are swallowed as in `ListView`.
 //! - The element's `gap`, `align`, `justify` and children added with `with_child` have no effect.
 //!
@@ -153,6 +154,8 @@ use std::collections::HashMap;
 use std::fmt;
 use std::ops::Range;
 
+use crate::callback::Callback;
+use crate::components::kinds::drag::DragEvent;
 use crate::components::kinds::split::SplitAxis;
 use crate::components::kinds::virtual_list::{RowGrid, VIRTUAL_TAG};
 use crate::components::{Element, ElementKind};
@@ -832,6 +835,19 @@ impl<'a, Msg> VirtualRows<'a, Msg> {
             self.count(|calls| calls.key_of += 1);
             self.list.key_of.call(at)
         })
+    }
+}
+
+impl<Msg: Clone> VirtualRows<'_, Msg> {
+    /// Bộ nhận kéo của hàng có khoá `key`, kể cả khi hàng không có node; `None` khi hàng không còn hay không kéo được.
+    pub(crate) fn on_drag(&self, key: &Key) -> Option<Callback<DragEvent, Msg>> {
+        let at = self.position(key)?;
+        self.count(|calls| calls.row += 1);
+        match self.list.row.call(at) {
+            VirtualRow::Item { item, .. } => item.on_drag,
+            VirtualRow::Cells(row) => row.on_drag,
+            VirtualRow::Header(_) | VirtualRow::Content { .. } => None,
+        }
     }
 }
 

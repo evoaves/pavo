@@ -47,7 +47,8 @@
 //!   system cancels a touch, when another mouse button goes down, and when the element is gone, is disabled, has no
 //!   `on_drag` any more or is behind a new modal or popup. So do not show the dragged thing in a popup: use the last
 //!   child of a [`stack`](crate::components::Element::stack).
-//! - An element that is scrolled out of view goes on. A row of a virtual list does not exist there, so that cancels.
+//! - An element that is scrolled out of view goes on. What is inside a row of a virtual list does not exist there, so that
+//!   cancels; the row itself goes on, see below.
 //!
 //! # Which element
 //!
@@ -56,9 +57,26 @@
 //!   not drag the element around it. Labels and images inside do.
 //! - Rows, columns, panels, stacks, labels, images, buttons, icon buttons, checkboxes and switches can be dragged. Other
 //!   kinds, such as text fields, sliders, canvases, lists and scroll areas, ignore `on_drag`; put them into a row that has it.
+//!   The rows of lists have a method of their own, see below.
 //! - `on_drag` alone does not make an element take the focus or show the pointer. Use
 //!   [`cursor_icon`](crate::components::Element::cursor_icon) for a hand; a click on such a handle inside a row with
 //!   `on_press` still presses the row.
+//!
+//! # Rows of lists and tables
+//!
+//! [`ListItem::on_drag`](crate::widgets::list::ListItem::on_drag) and
+//! [`TableRow::on_drag`](crate::widgets::table::TableRow::on_drag) make a row of a list, a virtual list or a table draggable,
+//! by the same rules. Clicks, double clicks, the context menu and the keys of the row stay as they are.
+//!
+//! - **The row is known by its key.** When the data changes during the drag, the same key is the same row, wherever it is
+//!   now. The drag is cancelled when no row has the key any more.
+//! - In a [virtual list](crate::widgets::virtual_list) or a table the drag goes on when the row is scrolled away and no longer
+//!   built. Its closures are then asked for the row at every event, so give a long list
+//!   [`index_of`](crate::widgets::virtual_list::VirtualList::index_of).
+//! - Pressing the row makes it the active row, as always, and dragging it does not select it. If several rows are selected, the
+//!   application decides whether the drag means all of them.
+//! - The wheel scrolls during the drag. The list does not scroll by itself when the pointer is at its edge. A press on the
+//!   scroll bar moves the scroll bar, not the row below it.
 //!
 //! # Drop targets
 //!

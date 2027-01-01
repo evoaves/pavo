@@ -5,6 +5,9 @@
 //! ra từ **một** chỗ, [`follow`], ở cuối mỗi sự kiện, trên chỉ mục lúc đó. Nhờ vậy cuộn hay layout mới dưới con trỏ đứng yên cũng
 //! được báo.
 //!
+//! Hàng của danh sách ảo mất node khi cuộn đi, nên nguồn là hàng như thế được nhận ra bằng (danh sách, khoá của hàng), và bộ nhận
+//! của nó đọc qua closure của danh sách khi nó không có node ([`handler`]).
+//!
 //! | Trạng thái | Nhả | Esc, nút khác, nguồn không còn | Mất focus, chạm bị huỷ, lần nhấn mới |
 //! |---|---|---|---|
 //! | `Held` (chưa quá ngưỡng) | cú bấm | không đổi (nguồn không còn: bỏ) | bỏ |
@@ -15,7 +18,9 @@ use super::{Behavior, Env, InputIndex, InputNode, InputState};
 use crate::components::kinds::drag::{DragEvent, DragReport, DropTarget};
 use crate::engine::geometry::Point;
 use crate::engine::input::CursorIcon;
-use crate::id::WidgetId;
+use crate::id::{Key, WidgetId};
+use crate::runtime::UiRuntime;
+use crate::widgets::virtual_list::VirtualRows;
 
 /// Con trỏ phải rời điểm nhấn quá chừng này (dp) thì lần nhấn mới thành lần kéo.
 pub(super) const THRESHOLD: f32 = 6.0;
@@ -31,7 +36,10 @@ enum Phase {
 #[derive(Debug, Clone)]
 pub(super) struct Drag {
     source: WidgetId,
-    /// Đời của nguồn lúc nhấn: phần tử khác mang cùng id không phải là nguồn.
+    /// Nguồn là hàng của danh sách ảo: id của danh sách và khoá của hàng.
+    row: Option<(WidgetId, Key)>,
+    /// Đời của nguồn lúc nhấn: phần tử khác mang cùng id không phải là nguồn. Với `row` thì là đời của danh sách, vì hàng cuộn đi
+    /// rồi trở lại là một đời mới của cùng hàng đó.
     generation: u64,
     /// Điểm nhấn.
     from: Point,
@@ -43,11 +51,15 @@ pub(super) struct Drag {
 /// Kết thúc còn chờ [`follow`] báo cho app: nguồn, và chỗ nhả (`None`: bị huỷ).
 pub(super) type End = (WidgetId, Option<Point>);
 
-/// Loại phần tử kéo được: không có thao tác giữ chuột nào của riêng nó.
+/// Loại phần tử kéo được: không có thao tác giữ chuột nào của riêng nó. Lần nhấn trên thanh cuộn đè lên một hàng không tới
+/// [`press`], và vuốt không cuộn danh sách, nên hàng cũng vậy.
 pub(super) fn can_drag<Msg>(behavior: &Behavior<Msg>) -> bool {
     matches!(
         behavior,
-        Behavior::Inert | Behavior::Button { .. } | Behavior::Checkbox { .. }
+        Behavior::Inert
+            | Behavior::Button { .. }
+            | Behavior::Checkbox { .. }
+            | Behavior::ListEntry(_)
     )
 }
 
@@ -79,21 +91,53 @@ fn target_at<Msg>(index: &InputIndex<Msg>, p: Point) -> Option<DropTarget> {
     Some(DropTarget::new(node.id.clone(), node.rect))
 }
 
-/// Nút của nguồn, nếu lần kéo còn hiệu lực trên chỉ mục này.
-fn source_of<'a, Msg>(index: &'a InputIndex<Msg>, drag: &Drag) -> Option<&'a InputNode<Msg>> {
-    let node = index.node(&drag.source)?;
-    let same = node.generation == drag.generation && node.on_drag.is_some();
-    (same && !node.disabled && index.in_scope(&drag.source)).then_some(node)
+/// Bộ nhận của nguồn, nếu lần kéo còn hiệu lực trên chỉ mục này.
+fn handler<Msg: Clone>(
+    index: &InputIndex<Msg>,
+    runtime: &mut UiRuntime,
+    drag: &Drag,
+) -> Option<DragReport<Msg>> {
+    // Phần tử mang đời của lần kéo: danh sách của hàng, hay chính nguồn.
+    let owner = drag.row.as_ref().map_or(&drag.source, |(list, _)| list);
+    let node = index.node(owner)?;
+    if node.generation != drag.generation || node.disabled || !index.in_scope(owner) {
+        return None;
+    }
+    if let Some(source) = index.node(&drag.source) {
+        return source.on_drag.clone().filter(|_| !source.disabled);
+    }
+    let (list, key) = drag.row.as_ref()?;
+    let Behavior::List(Some(spec)) = &node.behavior else {
+        return None;
+    };
+    let rows = VirtualRows::new(spec, runtime.virtual_state(list));
+    let on_drag = rows.on_drag(key);
+    runtime.count_virtual_calls(rows.calls());
+    on_drag.map(DragReport::Always)
 }
 
 /// Nút chính vừa nhấn tại `position`, không trên thanh cuộn.
 pub(super) fn press<Msg>(env: &mut Env<'_, Msg>, position: Point) {
-    env.input.drag = source_at(env.index, position).map(|node| Drag {
-        source: node.id.clone(),
-        generation: node.generation,
-        from: position,
-        phase: Phase::Held,
-        told: None,
+    let index = env.index;
+    env.input.drag = source_at(index, position).map(|node| {
+        let list = index
+            .list_of(node)
+            .filter(|list| matches!(list.behavior, Behavior::List(Some(_))));
+        let (row, generation) = match (&node.behavior, list) {
+            (Behavior::ListEntry(facts), Some(list)) => {
+                let row = (list.id.clone(), facts.key.clone());
+                (Some(row), list.generation)
+            }
+            _ => (None, node.generation),
+        };
+        Drag {
+            source: node.id.clone(),
+            row,
+            generation,
+            from: position,
+            phase: Phase::Held,
+            told: None,
+        }
     });
 }
 
@@ -148,17 +192,17 @@ pub(super) fn cursor<Msg>(index: &InputIndex<Msg>, input: &InputState) -> Option
     node.target.then_some(node.cursor)
 }
 
-/// Cuối mỗi sự kiện: thông điệp của lần kéo. `callback` là bộ nhận của nguồn ở lần gọi trước, để báo huỷ khi nguồn không còn trong cây.
-pub(crate) fn follow<Msg>(
+/// Cuối mỗi sự kiện: thông điệp của lần kéo. `callback` là bộ nhận của nguồn ở lần gọi trước, để báo kết thúc khi nguồn không còn trong cây.
+pub(crate) fn follow<Msg: Clone>(
     env: &mut Env<'_, Msg>,
     callback: &mut Option<DragReport<Msg>>,
 ) -> Vec<Msg> {
     let index = env.index;
-    let gone = env.input.drag.as_ref();
-    if gone.is_some_and(|drag| source_of(index, drag).is_none())
-        && !abandon(env.input)
-        && !is_drag(env.input)
-    {
+    let live = env.input.drag.as_ref().filter(|d| d.phase != Phase::Over);
+    let is_live = live.is_some();
+    let report = live.and_then(|drag| handler(index, env.runtime, drag));
+    // Nguồn không còn: huỷ lần kéo, hay quên lần nhấn.
+    if is_live && report.is_none() && !abandon(env.input) {
         env.input.drag = None;
     }
     let mut messages = Vec::new();
@@ -174,11 +218,9 @@ pub(crate) fn follow<Msg>(
         };
         messages.extend(now.or(last).and_then(|report| report.call(event)));
     }
-    let Some(drag) = &mut env.input.drag else {
-        return messages;
-    };
-    if drag.phase == Phase::Moving
-        && let Some(report) = source_of(index, drag).and_then(|node| node.on_drag.clone())
+    if let Some(drag) = &mut env.input.drag
+        && drag.phase == Phase::Moving
+        && let Some(report) = &report
     {
         // Con trỏ đã rời cửa sổ: không đích nào ở dưới nó.
         let now = match (env.input.pointer, &drag.told) {
@@ -191,7 +233,8 @@ pub(crate) fn follow<Msg>(
             let (position, target) = now;
             messages.extend(report.call(DragEvent::Moved { position, target }));
         }
-        *callback = Some(report);
     }
+    // Kể cả lúc chưa quá ngưỡng: lần nhả kế có thể là cú thả mà nguồn không có node.
+    *callback = report;
     messages
 }

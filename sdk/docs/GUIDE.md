@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -750,8 +750,55 @@ impl Ui for Files {
 - **Offer the same change without dragging**, for the keyboard and for screen readers. The example `tree` has a context menu
   for it.
 
+The rows of a list, a `VirtualList` and a `Table` have the same method: `ListItem::on_drag` and `TableRow::on_drag`. Here a
+file goes from a long list into a pane beside it:
+
+```rust
+use std::sync::Arc;
+
+use pavo::prelude::*;
+use pavo::widgets::{DragEvent, ListItem, RowHeight, VirtualList, VirtualRow};
+
+#[derive(Clone)]
+enum Msg {
+    Select(usize),
+    /// The name of the file, not its position: the list can change during the drag.
+    Drag(Arc<str>, DragEvent),
+}
+
+fn view(files: &Arc<[Arc<str>]>) -> Element<Msg> {
+    let (keys, rows) = (Arc::clone(files), Arc::clone(files));
+    let list = VirtualList::new(
+        files.len(),
+        RowHeight::Fixed(28.0),
+        move |i| (&*keys[i]).into(),
+        move |i| {
+            let name = Arc::clone(&rows[i]);
+            VirtualRow::Item {
+                item: ListItem::new(&*name, &*name, Msg::Select(i))
+                    .on_drag(move |event| Msg::Drag(Arc::clone(&name), event)),
+                header: None,
+            }
+        },
+    );
+    row([
+        Element::scroll_view(vec![Element::virtual_list(list).with_key("files")]).fill(),
+        column([label("Drop a file here")])
+            .with_key("pane")
+            .fill()
+            .drop_target(true),
+    ])
+}
+```
+
+- Clicks, double clicks, the context menu and the keys of the row work as before. Dragging a row does not select it.
+- The row is known by its key. The drag goes on when the row is scrolled away or moves in the data, and is cancelled when no row
+  has its key any more. Give a long list `VirtualList::index_of`.
+- The wheel scrolls during the drag. The list does not scroll by itself when the pointer is at its edge.
+- There is no `on_drag_filter_map` for these rows.
+
 Dragging a file onto a folder was tried with a mouse in a real window, on one Windows 11 machine. Escape and Alt+Tab during a
-drag, and a real finger, were not tried there.
+drag, and a real finger, were not tried there. Dragging a row of a list was tested without a window only.
 
 ### Text that is too long
 
@@ -1284,7 +1331,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1348,7 +1395,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the
