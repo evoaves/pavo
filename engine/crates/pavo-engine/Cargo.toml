@@ -23,7 +23,7 @@ test = true
 
 # Icon khay hệ thống (ADR 0024). Cần crate riêng của hệ điều hành mà đa số ứng dụng không dùng, nên tắt mặc định.
 [features]
-tray = ["dep:windows-sys"]
+tray = []
 # Thông báo của hệ điều hành (ADR 0028). Kéo theo `tray`: Windows hiện thông báo qua một icon khay, Linux dùng phần D-Bus của khay. Không thêm
 # gói nào.
 notifications = ["tray"]
@@ -32,7 +32,6 @@ file-dialog = ["dep:rfd"]
 # Chỉ một bản chạy (ADR 0027). Tắt mặc định vì trên Windows nó cần `unsafe`; không thêm gói nào vào `Cargo.lock`.
 single-instance = [
     "dep:rustix",
-    "dep:windows-sys",
     "windows-sys/Win32_Security",
     "windows-sys/Win32_Security_Authorization",
     "windows-sys/Win32_Storage_FileSystem",
@@ -44,7 +43,6 @@ single-instance = [
 # Mở tệp bằng ứng dụng mặc định của hệ điều hành (ADR 0029). Tắt mặc định vì trên Windows nó cần `unsafe`; không thêm gói nào vào
 # `Cargo.lock`.
 open-file = [
-    "dep:windows-sys",
     # Linux: dừng cả nhóm của một tiến trình con bị treo.
     "rustix?/process",
     "windows-sys/Win32_System_Com",
@@ -91,12 +89,14 @@ glam = { version = "0.34.4", default-features = false, features = ["std", "f64"]
 # Chỉ cho test: mốc so của bộ đọc và bộ ghi PNG, và đọc ảnh golden.
 png = "0.18.1"
 
-# Chỉ desktop: `arboard` không có nền wasm32, Android (không biên dịch được)
-# hay iOS; trên ba đích này clipboard là stub `Unavailable`.
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
-# Clipboard văn bản (ADR 0016 QĐ-9, phương án A). Tắt `image-data` (kéo `image`); KHÔNG bật `wayland-data-control`.
-# Trên Windows kéo `clipboard-win` và `error-code` (BSL-1.0): ngoại lệ theo tên crate trong `deny.toml`.
+# Clipboard văn bản và danh sách tệp của macOS và các Unix khác (ADR 0016 QĐ-9, phương án A); Linux và Windows có mã riêng ở
+# `platform/clipboard_linux` và `platform/clipboard_windows`.
+# `arboard` không có nền wasm32, Android (không biên dịch được) hay iOS; trên ba đích này clipboard là stub `Unavailable`.
+[target.'cfg(not(any(windows, target_arch = "wasm32", target_os = "android", target_os = "ios", target_os = "linux")))'.dependencies]
+# Tắt `image-data` (kéo `image`).
 arboard = { version = "3.7", default-features = false }
+
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
 # Chỉ khi bật `file-dialog`. Kiểu của nó không lộ ra API công khai (`tools/check_boundaries.py` kiểm). Hai feature chỉ có tác dụng
 # trên Linux: portal của desktop, và gắn cửa sổ cha trên Wayland.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
@@ -105,19 +105,22 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "w
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 rustix = { version = "1.1", default-features = false, features = ["std", "process"], optional = true }
 
-# Ảnh trên clipboard của Windows (ADR 0026). `arboard` ở trên đã kéo crate này; khai trực tiếp để gọi các hàm an toàn của nó.
 [target.'cfg(windows)'.dependencies]
-clipboard-win = "5.5"
 # Hỏi số bản dựng bằng hàm WinRT an toàn (ADR 0025 QĐ-5). Phải là bản mà wgpu đã kéo, để `Cargo.lock` không có hai bản.
 windows = { version = "0.62", default-features = false, features = ["System_Profile"] }
-# Khay trên Windows (cờ `tray`), một bản chạy (cờ `single-instance`) và mở tệp (cờ `open-file`): chỉ là khai báo hàm Win32, dùng trong
-# ba tệp `win32.rs` của `platform/tray/windows` (ADR 0024 QĐ-1), `platform/instance/windows` (ADR 0027 QĐ-4) và
-# `platform/open_file/windows` (ADR 0029 QĐ-5). Giữ 0.61: cùng bản
-# mà `arboard` đã kéo, nên không thêm crate nào.
-windows-sys = { version = "0.61", optional = true, features = [
+# Clipboard (luôn có), khay (cờ `tray`), một bản chạy (cờ `single-instance`) và mở tệp (cờ `open-file`): chỉ là khai báo hàm Win32, dùng
+# trong bốn tệp `win32.rs` của `platform/clipboard_windows` (ADR 0030), `platform/tray/windows` (ADR 0024 QĐ-1),
+# `platform/instance/windows` (ADR 0027 QĐ-4) và `platform/open_file/windows` (ADR 0029 QĐ-5). Giữ 0.61: cùng bản mà các crate khác đã
+# kéo, nên không thêm crate nào.
+windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
     "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_DataExchange",
     "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Threading",
     "Win32_UI_HiDpi",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
@@ -139,11 +142,11 @@ accesskit_consumer = "0.39.3"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSString"] }
 
-# Ảnh trên clipboard của Linux (ADR 0026 QĐ-5). Cả năm crate đã có trong khoá: `arboard` kéo `x11rb`, `winit` kéo bốn crate kia. Kiểu của
+# Clipboard của Linux: `x11rb` cho mọi thứ trên X11, bốn crate kia cho văn bản và ảnh trên Wayland (ADR 0016 mục 11, ADR 0026 QĐ-5). `winit` cũng kéo cả năm. Kiểu của
 # chúng không lộ ra API công khai (`tools/check_boundaries.py` kiểm). `staging` là nhóm giao thức có `ext-data-control-v1`;
 # `wayland-protocols-wlr` có bản cũ của nó, cho compositor wlroots cũ.
 [target.'cfg(target_os = "linux")'.dependencies]
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "fs"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
@@ -151,6 +154,8 @@ x11rb = { version = "0.13", default-features = false }
 
 # Chỉ cho test khay: đọc những gì `busctl --json` in ra (`tests/tray_support`). Đã có sẵn trong khoá qua `gltf`.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# Mốc so của phần chép và dán tự viết, trong test của `platform/clipboard_linux`.
+arboard = { version = "3.7", default-features = false }
 # Nhận tệp mô tả qua socket, cho compositor giả trong test của `platform/clipboard_linux`.
 rustix = { version = "1", features = ["net"] }
 serde_json = "1"

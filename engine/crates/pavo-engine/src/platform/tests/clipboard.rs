@@ -1118,7 +1118,7 @@ fn a_repeated_image_request_is_dropped_or_merged() {
 #[test]
 fn on_linux_an_allowed_image_read_is_always_a_job() {
     let job =
-        crate::platform::clipboard::ArboardBackend::default().get_image(DecodeLimits::default());
+        crate::platform::clipboard::SystemClipboard::default().get_image(DecodeLimits::default());
     assert!(job.is_ok());
 }
 

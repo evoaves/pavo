@@ -1,13 +1,18 @@
-//! Wayland: compositor giả nói phần giao thức mà mã đọc dùng.
+//! Wayland: compositor giả nói phần giao thức mà mã đọc và chép dùng. Nhiều kết nối cùng nói với một [`Session`] thì thấy chung một
+//! clipboard, như các ứng dụng trên một desktop.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs::File;
-use std::io::IoSliceMut;
+use std::io::{IoSlice, IoSliceMut, PipeReader};
 use std::mem::MaybeUninit;
-use std::os::unix::net::UnixStream;
+use std::os::fd::{AsFd, OwnedFd};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 
-use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg};
+use rustix::net::{
+    RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, SendAncillaryBuffer,
+    SendAncillaryMessage, SendFlags, recvmsg, sendmsg,
+};
 
 use super::super::wayland;
 use super::*;
@@ -16,28 +21,32 @@ const EXT: &str = "ext_data_control_manager_v1";
 const WLR: &str = "zwlr_data_control_manager_v1";
 
 /// Những gì compositor có.
-struct Desk {
+#[derive(Clone, Copy)]
+pub(super) struct Desk {
     /// Các giao thức đọc clipboard, theo thứ tự báo. Hai giao thức đánh số yêu cầu và sự kiện như nhau.
-    data_control: &'static [&'static str],
-    /// Các kiểu MIME của clipboard; `None` là clipboard rỗng.
-    offer: Option<&'static [&'static str]>,
+    pub(super) data_control: &'static [&'static str],
+    /// Các kiểu MIME của clipboard khi chưa ai chép qua [`Session`]; `None` là clipboard rỗng.
+    pub(super) offer: Option<&'static [&'static str]>,
     /// Không trả lời gì.
-    frozen: bool,
+    pub(super) frozen: bool,
+    /// Số ghế, mỗi ghế một clipboard.
+    pub(super) seats: u32,
 }
 
-const PNG: Desk = Desk {
+pub(super) const PNG: Desk = Desk {
     data_control: &[EXT],
     offer: Some(&["text/html", "image/png", "image/bmp"]),
     frozen: false,
+    seats: 1,
 };
 
 /// Như [`PNG`], trên compositor wlroots cũ.
-const OLD_PNG: Desk = Desk {
+pub(super) const OLD_PNG: Desk = Desk {
     data_control: &[WLR],
     ..PNG
 };
 
-/// `id` mà compositor tự đặt cho offer.
+/// `id` đầu tiên mà compositor tự đặt cho offer, ở mỗi kết nối.
 const OFFER: u32 = 0xff00_0000;
 
 fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
@@ -59,94 +68,322 @@ fn word(bytes: &[u8], index: usize) -> u32 {
     u32::from_ne_bytes(bytes[index * 4..][..4].try_into().unwrap())
 }
 
-/// Chạy compositor tới khi bên đọc đóng kết nối. `source` là ứng dụng đã chép ảnh: nhận kiểu được hỏi và đầu ghi.
-/// Trả về giao thức mà bên đọc đã hỏi clipboard.
-fn serve(
-    mut stream: UnixStream,
+/// Chuỗi ở đầu `args`.
+fn string(args: &[u8]) -> String {
+    let len = word(args, 0) as usize;
+    String::from_utf8(args[4..4 + len - 1].to_vec()).unwrap()
+}
+
+/// Ứng dụng đã chép trước khi test chạy: nhận kiểu được hỏi và đầu ghi.
+type Source = Box<dyn FnOnce(String, File) + Send>;
+
+pub(super) struct Session {
     desk: Desk,
-    source: impl FnOnce(String, File) + Send + 'static,
-) -> JoinHandle<Option<&'static str>> {
-    std::thread::spawn(move || {
-        let mut source = Some(source);
+    source: Mutex<Option<Source>>,
+    board: Mutex<Board>,
+}
+
+#[derive(Default)]
+pub(super) struct Board {
+    /// Bên đã chép qua compositor này, theo ghế.
+    copied: BTreeMap<u32, Copied>,
+    /// Số kết nối đã mở từ đầu.
+    pub(super) connections: u32,
+    /// Offer (kết nối, `id`) mà bên nhận chưa huỷ.
+    pub(super) offers: BTreeSet<(u32, u32)>,
+    pub(super) frozen: bool,
+}
+
+struct Copied {
+    client: u32,
+    stream: UnixStream,
+    source: u32,
+    kinds: Vec<String>,
+}
+
+impl Copied {
+    /// Nhờ bên đã chép gửi dữ liệu kiểu `kind` vào `pipe`. Nó có thể vừa đóng: khi đó ống đóng theo.
+    fn send(&self, kind: &str, pipe: impl AsFd) {
+        let bytes = message(self.source, 0, &text(kind));
+        let fds = [pipe.as_fd()];
+        let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(1))];
+        let mut control = SendAncillaryBuffer::new(&mut space);
+        assert!(control.push(SendAncillaryMessage::ScmRights(&fds)));
+        let into = [IoSlice::new(&bytes)];
+        if let Ok(sent) = sendmsg(&self.stream, &into, &mut control, SendFlags::NOSIGNAL) {
+            assert_eq!(sent, bytes.len());
+        }
+    }
+}
+
+/// Một kết nối, với các `id` mà bên kia đã đặt.
+struct Client {
+    number: u32,
+    stream: UnixStream,
+    registry: u32,
+    seats: BTreeMap<u32, u32>,
+    managers: BTreeMap<u32, &'static str>,
+    devices: BTreeMap<u32, u32>,
+    sources: BTreeMap<u32, Vec<String>>,
+    /// Offer của clipboard, theo ghế. Không có offer của primary selection: không ai được hỏi dữ liệu của nó.
+    offers: BTreeMap<u32, u32>,
+    made: u32,
+    used: Option<&'static str>,
+}
+
+impl Client {
+    /// Báo nội dung mới cho `device`: `event` là 1 (`selection`) hay 3 (`primary_selection`).
+    fn introduce(
+        &mut self,
+        board: &mut Board,
+        device: u32,
+        event: u16,
+        kinds: Option<&[String]>,
+    ) -> Vec<u8> {
+        let Some(kinds) = kinds else {
+            return message(device, event, &[0; 4]);
+        };
+        let offer = OFFER + self.made;
+        self.made += 1;
+        board.offers.insert((self.number, offer));
+        if event == 1 {
+            self.offers.insert(offer, self.devices[&device]);
+        }
+        let mut out = message(device, 0, &offer.to_ne_bytes());
+        for kind in kinds {
+            out.extend(message(offer, 0, &text(kind)));
+        }
+        out.extend(message(device, event, &offer.to_ne_bytes()));
+        out
+    }
+}
+
+impl Session {
+    pub(super) fn new(desk: Desk, source: impl FnOnce(String, File) + Send + 'static) -> Arc<Self> {
+        Arc::new(Self {
+            desk,
+            source: Mutex::new(Some(Box::new(source))),
+            board: Mutex::new(Board {
+                frozen: desk.frozen,
+                ..Board::default()
+            }),
+        })
+    }
+
+    pub(super) fn board(&self) -> MutexGuard<'_, Board> {
+        self.board.lock().unwrap()
+    }
+
+    /// Clipboard của một cửa sổ trong phiên này, không có X server.
+    pub(super) fn clipboard(self: &Arc<Self>) -> LinuxClipboard {
+        let session = Arc::clone(self);
+        LinuxClipboard {
+            wayland: Box::new(move || {
+                let (client, server) = UnixStream::pair().unwrap();
+                session.talk(server);
+                Some(client)
+            }),
+            ..LinuxClipboard::on("unix/:59999".into())
+        }
+    }
+
+    /// Các kiểu mà bên đã chép ở `seat` đưa ra.
+    pub(super) fn kinds(&self, seat: u32) -> Option<Vec<String>> {
+        Some(self.board().copied.get(&seat)?.kinds.clone())
+    }
+
+    /// Hỏi bên đã chép như một ứng dụng khác; chưa đọc gì.
+    pub(super) fn ask(&self, seat: u32, kind: &str) -> PipeReader {
+        let (reader, writer) = std::io::pipe().unwrap();
+        self.ask_into(seat, kind, writer);
+        reader
+    }
+
+    pub(super) fn ask_into(&self, seat: u32, kind: &str, pipe: impl AsFd) {
+        self.board().copied[&seat].send(kind, pipe);
+    }
+
+    /// Cắt kết nối của bên đã chép.
+    pub(super) fn hang_up(&self, seat: u32) {
+        let stream = &self.board().copied[&seat].stream;
+        stream.shutdown(std::net::Shutdown::Both).unwrap();
+    }
+
+    /// Nói chuyện với một kết nối tới khi bên kia đóng. Trả về giao thức mà nó đã hỏi clipboard.
+    fn talk(self: &Arc<Self>, stream: UnixStream) -> JoinHandle<Option<&'static str>> {
+        let session = Arc::clone(self);
+        let number = {
+            let mut board = self.board();
+            board.connections += 1;
+            board.connections
+        };
+        std::thread::spawn(move || {
+            let mut client = Client {
+                number,
+                stream,
+                registry: 0,
+                seats: BTreeMap::new(),
+                managers: BTreeMap::new(),
+                devices: BTreeMap::new(),
+                sources: BTreeMap::new(),
+                offers: BTreeMap::new(),
+                made: 0,
+                used: None,
+            };
+            session.listen(&mut client);
+            // Nội dung mất theo bên đã chép.
+            let mut board = session.board();
+            board.copied.retain(|_, copied| copied.client != number);
+            board.offers.retain(|(client, _)| *client != number);
+            client.used
+        })
+    }
+
+    fn listen(&self, client: &mut Client) {
         let (mut bytes, mut fds) = (Vec::new(), VecDeque::new());
-        let (mut registry, mut managers) = (0, BTreeMap::new());
-        let mut used = None;
         loop {
             let mut chunk = [0; 4096];
             let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(4))];
             let mut control = RecvAncillaryBuffer::new(&mut space);
             let mut into = [IoSliceMut::new(&mut chunk)];
-            let got = recvmsg(&stream, &mut into, &mut control, RecvFlags::CMSG_CLOEXEC);
-            let Ok(got) = got else { return used };
+            let flags = RecvFlags::CMSG_CLOEXEC;
+            let Ok(got) = recvmsg(&client.stream, &mut into, &mut control, flags) else {
+                return;
+            };
             for part in control.drain() {
                 if let RecvAncillaryMessage::ScmRights(sent) = part {
                     fds.extend(sent);
                 }
             }
             if got.bytes == 0 {
-                return used;
+                return;
             }
             bytes.extend(&chunk[..got.bytes]);
-            if desk.frozen {
-                continue;
-            }
             while bytes.len() >= 8 && bytes.len() >= (word(&bytes, 1) >> 16) as usize {
                 let head = word(&bytes, 1);
                 let request: Vec<u8> = bytes.drain(..(head >> 16) as usize).collect();
-                let (object, args) = (word(&request, 0), &request[8..]);
-                let mut out = Vec::new();
-                match head & 0xffff {
-                    // `wl_display.get_registry`
-                    1 if object == 1 => {
-                        registry = word(args, 0);
-                        for (name, interface) in
-                            (0u32..).zip(["wl_seat"].iter().chain(desk.data_control))
-                        {
-                            let mut global = name.to_ne_bytes().to_vec();
-                            global.extend(text(interface));
-                            global.extend(1u32.to_ne_bytes());
-                            out.extend(message(registry, 0, &global));
-                        }
-                    }
-                    // `wl_display.sync`
-                    0 if object == 1 => out.extend(message(word(args, 0), 0, &[0; 4])),
-                    // `wl_registry.bind`: id mới là từ cuối.
-                    0 if object == registry => {
-                        if let Some(index) = word(args, 0).checked_sub(1) {
-                            let id = word(args, args.len() / 4 - 1);
-                            managers.insert(id, desk.data_control[index as usize]);
-                        }
-                    }
-                    // `get_data_device`
-                    1 if managers.contains_key(&object) => {
-                        used = Some(managers[&object]);
-                        let device = word(args, 0);
-                        if let Some(kinds) = desk.offer {
-                            out.extend(message(device, 0, &OFFER.to_ne_bytes()));
-                            for kind in kinds {
-                                out.extend(message(OFFER, 0, &text(kind)));
-                            }
-                            out.extend(message(device, 1, &OFFER.to_ne_bytes()));
-                        } else {
-                            out.extend(message(device, 1, &[0; 4]));
-                        }
-                    }
-                    // `receive`
-                    0 if object == OFFER => {
-                        let len = word(args, 0) as usize;
-                        let kind = String::from_utf8(args[4..4 + len - 1].to_vec()).unwrap();
-                        let fd = fds.pop_front().expect("không có fd");
-                        let source = source.take().expect("hỏi dữ liệu hai lần");
-                        std::thread::spawn(move || source(kind, File::from(fd)));
-                    }
-                    _ => {}
+                // Giữ khoá tới khi gửi xong: hai luồng không viết xen vào một kết nối.
+                let mut board = self.board();
+                if board.frozen {
+                    continue;
                 }
-                if stream.write_all(&out).is_err() {
-                    return used;
+                let out = self.answer(client, &mut board, head & 0xffff, &request, &mut fds);
+                if client.stream.write_all(&out).is_err() {
+                    return;
                 }
             }
         }
-    })
+    }
+
+    fn answer(
+        &self,
+        client: &mut Client,
+        board: &mut Board,
+        opcode: u32,
+        request: &[u8],
+        fds: &mut VecDeque<OwnedFd>,
+    ) -> Vec<u8> {
+        let (object, args) = (word(request, 0), &request[8..]);
+        let mut out = Vec::new();
+        match opcode {
+            // `wl_display.get_registry`
+            1 if object == 1 => {
+                client.registry = word(args, 0);
+                let seats = (0..self.desk.seats).map(|_| &"wl_seat");
+                for (name, interface) in (0u32..).zip(seats.chain(self.desk.data_control)) {
+                    let mut global = name.to_ne_bytes().to_vec();
+                    global.extend(text(interface));
+                    global.extend(1u32.to_ne_bytes());
+                    out.extend(message(client.registry, 0, &global));
+                }
+            }
+            // `wl_display.sync`
+            0 if object == 1 => out.extend(message(word(args, 0), 0, &[0; 4])),
+            // `wl_registry.bind`: id mới là từ cuối.
+            0 if object == client.registry => {
+                let (name, id) = (word(args, 0), word(args, args.len() / 4 - 1));
+                match name.checked_sub(self.desk.seats) {
+                    Some(index) => {
+                        let manager = self.desk.data_control[index as usize];
+                        client.managers.insert(id, manager);
+                    }
+                    None => drop(client.seats.insert(id, name)),
+                }
+            }
+            // `create_data_source`
+            0 if client.managers.contains_key(&object) => {
+                client.sources.insert(word(args, 0), Vec::new());
+            }
+            // `get_data_device`
+            1 if client.managers.contains_key(&object) => {
+                let protocol = client.managers[&object];
+                client.used = Some(protocol);
+                let (device, seat) = (word(args, 0), client.seats[&word(args, 1)]);
+                client.devices.insert(device, seat);
+                let before = self.desk.offer.map(|kinds| {
+                    let kinds = kinds.iter().map(|kind| (*kind).to_owned());
+                    kinds.collect::<Vec<_>>()
+                });
+                let kinds = match board.copied.get(&seat) {
+                    Some(copied) => Some(copied.kinds.clone()),
+                    None => before,
+                };
+                out.extend(client.introduce(board, device, 1, kinds.as_deref()));
+                // Bản 1 của `wlr` chưa có primary selection.
+                if protocol == EXT {
+                    let marked = ["text/plain".to_owned()];
+                    out.extend(client.introduce(board, device, 3, Some(&marked)));
+                }
+            }
+            // `source.offer`
+            0 if client.sources.contains_key(&object) => {
+                client.sources.entry(object).or_default().push(string(args));
+            }
+            // `set_selection`
+            0 if client.devices.contains_key(&object) => {
+                let (source, seat) = (word(args, 0), client.devices[&object]);
+                let kinds = client.sources[&source].clone();
+                out.extend(client.introduce(board, object, 1, Some(&kinds)));
+                let new = Copied {
+                    client: client.number,
+                    stream: client.stream.try_clone().unwrap(),
+                    source,
+                    kinds,
+                };
+                if let Some(mut old) = board.copied.insert(seat, new) {
+                    // `cancelled`; bên cũ có thể vừa đóng.
+                    let _ = old.stream.write_all(&message(old.source, 1, &[]));
+                }
+            }
+            // `receive`
+            0 if object >= OFFER => {
+                let (kind, fd) = (string(args), fds.pop_front().expect("không có fd"));
+                let seat = client.offers[&object];
+                if let Some(copied) = board.copied.get(&seat) {
+                    copied.send(&kind, fd);
+                } else {
+                    let source = self.source.lock().unwrap().take();
+                    let source = source.expect("hỏi dữ liệu hai lần");
+                    std::thread::spawn(move || source(kind, File::from(fd)));
+                }
+            }
+            // `offer.destroy`
+            1 if object >= OFFER => {
+                assert!(board.offers.remove(&(client.number, object)), "huỷ hai lần");
+            }
+            _ => {}
+        }
+        out
+    }
+}
+
+/// Chạy compositor cho một kết nối duy nhất.
+fn serve(
+    stream: UnixStream,
+    desk: Desk,
+    source: impl FnOnce(String, File) + Send + 'static,
+) -> JoinHandle<Option<&'static str>> {
+    Session::new(desk, source).talk(stream)
 }
 
 fn paste(

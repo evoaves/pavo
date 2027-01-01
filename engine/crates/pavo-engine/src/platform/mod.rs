@@ -10,6 +10,8 @@ mod clipboard;
 mod clipboard_image;
 #[cfg(target_os = "linux")]
 mod clipboard_linux;
+#[cfg(any(windows, test))]
+mod clipboard_windows;
 #[cfg(any(windows, target_os = "macos", test))]
 mod dib;
 mod dispatch;

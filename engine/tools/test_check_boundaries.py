@@ -17,10 +17,7 @@ CLI_TIMEOUT = 60
 # Cấu hình `unsafe` (ADR 0024 QĐ-3) mà mọi workspace giả phải có để script thật thoát 0.
 ROOT_LINTS = '[workspace.lints.rust]\nunsafe_code = "deny"\n'
 CRATE_LINTS = "[lints]\nworkspace = true\n"
-FORBID = (
-    '#![cfg_attr(\n    not(all(\n        windows,\n        any(feature = "tray", feature = "single-instance", feature = "open-file")\n    )),\n'
-    "    forbid(unsafe_code)\n)]\n"
-)
+FORBID = "#![cfg_attr(not(windows), forbid(unsafe_code))]\n"
 
 
 def pkg(name, deps=(), manifest="/x/crates/c/Cargo.toml"):
@@ -1164,7 +1161,7 @@ class LayersEndToEnd(unittest.TestCase):
 
 
 class UnsafeCode(unittest.TestCase):
-    """ADR 0024 QĐ-3, ADR 0027 QĐ-4: `unsafe` chỉ ở hai tệp `win32.rs`, và cấu hình lint canh nó còn nguyên."""
+    """ADR 0024 QĐ-3: `unsafe` chỉ ở bốn tệp `win32.rs`, và cấu hình lint canh nó còn nguyên."""
 
     WIN32 = "src/platform/tray/windows/win32.rs"
     PARENT = "src/platform/tray/windows.rs"
@@ -1246,6 +1243,14 @@ class UnsafeCode(unittest.TestCase):
         for rel in ("rules.rs", "linux.rs", "command.rs", "windows.rs"):
             self.assert_one(self.check({f"{folder}/{rel}": call}), f"{rel}:1:", "`unsafe`")
 
+    def test_the_module_of_the_windows_clipboard_may_use_unsafe_and_nothing_beside_it(self):
+        parent = "src/platform/clipboard_windows.rs"
+        allow = "#[cfg(windows)]\n#[allow(unsafe_code)]\nmod win32;\n"
+        call = "fn f() { unsafe { g() } }"
+        self.assertEqual(self.check({parent: allow, "src/platform/clipboard_windows/win32.rs": call}), [])
+        for rel in (parent, "src/platform/clipboard_windows/tests.rs", "src/platform/clipboard.rs", "src/platform/clipboard_image.rs"):
+            self.assert_one(self.check({rel: call}), f"{rel}:1:", "`unsafe`")
+
     def test_the_allow_appears_at_most_once(self):
         once = "#[allow(unsafe_code)]\nmod win32;\n"
         self.assert_one(self.check({self.PARENT: once + once}), "windows.rs:3:", "một lần")
@@ -1286,12 +1291,12 @@ class UnsafeCode(unittest.TestCase):
         for toml in ("", "[lints]\nworkspace = false\n", "[package]\nworkspace = true\n", "[lints]\n# workspace = true\n"):
             self.assert_one(self.check(crate_toml=toml), "pavo-engine/Cargo.toml", "[lints]")
 
-    def test_lib_rs_must_forbid_outside_windows_with_a_feature_that_needs_it(self):
+    def test_lib_rs_must_forbid_outside_windows(self):
         line = FORBID.strip()
         for lib in (
             "", "// " + line, f"/*\n{line}\n*/", f'const A: &str = r#"\n{line}\n"#;', f"mod a {{\n{line}\n}}",
-            line.replace("forbid", "deny"), line.replace("not(all(", "not(any("),
-            line.replace('"single-instance"', '"file-dialog"'), line.replace('"open-file"', '"file-dialog"'),
+            line.replace("forbid", "deny"), line.replace("not(windows)", "windows"), line.replace("not(windows)", "not(unix)"),
+            line.replace("not(windows)", "not(any(windows, unix))"),
         ):
             self.assert_one(self.check(lib=lib), "lib.rs", "forbid(unsafe_code)")
         self.assertEqual(self.check(lib="//! Doc.\n\n" + line + "\n\nmod a;\n"), [])

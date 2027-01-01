@@ -11,7 +11,7 @@ Các ADR cũ được viết khi engine và UI còn là hai repo riêng; nay c�
 | 0013 | Texture API công khai | Chấp nhận (2026-12-14) | [0013-texture-api.md](0013-texture-api.md) |
 | 0014 | Sở hữu GPU và SharedGpu | Chấp nhận có điều kiện (2026-12-12) | [0014-gpu-ownership-sharedgpu.md](0014-gpu-ownership-sharedgpu.md) |
 | 0015 | Hợp đồng tài nguyên GPU (G3) và hạ tầng đích vẽ dùng chung | Chấp nhận (2026-12-14) | [0015-gpu-resource-contract.md](0015-gpu-resource-contract.md) |
-| 0016 | Text API: font qua `Context`, font hệ thống, clipboard, đậm/nghiêng | Chấp nhận (2026-12-13); mục 10 (canh lề, hướng đoạn) chấp nhận 2026-12-25 | [0016-text-api.md](0016-text-api.md) |
+| 0016 | Text API: font qua `Context`, font hệ thống, clipboard, đậm/nghiêng | Chấp nhận (2026-12-13); mục 10 (canh lề, hướng đoạn) chấp nhận 2026-12-25; mục 11, 12 (clipboard của Linux và Windows) chấp nhận 2027-01-01 | [0016-text-api.md](0016-text-api.md) |
 | 0017 | Retained UI và Incremental Rendering | Chấp nhận (2026-12-13) | [0017-retained-ui-incremental-rendering.md](0017-retained-ui-incremental-rendering.md) |
 | 0018 | Web platform: Pavo trên trình duyệt (WASM + WebGPU) | Chấp nhận (2026-12-14) | [0018-web-platform-support.md](0018-web-platform-support.md) |
 | 0019 | API hiệu ứng công khai: paint, bóng, lớp và hiệu ứng lớp | Chấp nhận (2026-12-14) | [0019-effects-api.md](0019-effects-api.md) |
@@ -25,6 +25,7 @@ Các ADR cũ được viết khi engine và UI còn là hai repo riêng; nay c�
 | 0027 | Chỉ một bản chạy | Chấp nhận, API Experimental (2026-12-31) | [0027-single-instance.md](0027-single-instance.md) |
 | 0028 | Thông báo của hệ điều hành | Chấp nhận, API Experimental (2027-01-01) | [0028-notifications.md](0028-notifications.md) |
 | 0029 | Mở tệp bằng ứng dụng mặc định của hệ điều hành | Chấp nhận, API Experimental (2027-01-01) | [0029-open-file.md](0029-open-file.md) |
+| 0030 | Clipboard của Windows: gọi thẳng Win32, `unsafe` trong một module | Chấp nhận (2027-01-01) | [0030-windows-clipboard.md](0030-windows-clipboard.md) |
 
 ## Được tham chiếu nhưng chưa có văn bản trong repo này
 

@@ -1,5 +1,5 @@
-//! Mọi lời gọi Win32 của phần một bản chạy, bọc thành hàm an toàn (ADR 0027 QĐ-4). Một trong ba tệp của engine được có `unsafe`; hai tệp kia là
-//! `platform/tray/windows/win32.rs` và `platform/open_file/windows/win32.rs`.
+//! Mọi lời gọi Win32 của phần một bản chạy, bọc thành hàm an toàn (ADR 0027 QĐ-4). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là
+//! `win32.rs` của `platform/tray/windows`, `platform/open_file/windows` và `platform/clipboard_windows`.
 //!
 //! Không handle thô hay con trỏ nào ra khỏi tệp này: handle nằm trong [`OwnedHandle`] hoặc [`File`], bộ nhớ mà Windows cấp nằm trong
 //! [`Local`].

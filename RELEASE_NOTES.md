@@ -1,10 +1,49 @@
 # Release notes
 
+## 1.9.0 (2027-01-01)
+
+Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
+```
+
+### Changed
+
+- **Copying and pasting on Linux no longer use `arboard`** (`pavo-engine`, and with it `pavo-ui` and the SDK). The engine now speaks X11 for text and lists of files, and Wayland for text, itself, as it already did for pictures, without `unsafe` and without a new crate. macOS still uses `arboard`; Windows is the next point. The API is the same. What is different on Linux:
+  - A text longer than 16 MiB is refused without reading it whole: at once if the other application says how long it is, otherwise as soon as its parts pass the limit. Before, it was read whole and then dropped.
+  - A long text, from about 256 KB, is sent to the other application in parts, as X11 asks for. Before, it went out in one piece, however long.
+  - A long text that another application sends in parts arrives even when there are pauses between them. Before, a pause of more than 10 milliseconds made it "no text".
+  - On X11, copied text is also offered under the older names `STRING` (only when every letter is in Latin-1), `TEXT` and `text/plain`, and answers `TIMESTAMP` and `MULTIPLE`.
+  - **Text goes through Wayland without XWayland**, and nothing has to be turned on, when the compositor has the protocol `ext-data-control-v1` or the older `zwlr_data_control_manager_v1`. Before, this needed `arboard` with its feature `wayland-data-control` in the application, as the guide advised; that has no effect on the engine any more. Other compositors, such as that of GNOME, are asked through XWayland as before, and without it the answer is `ClipboardError::Unavailable`.
+  - On such a compositor this is also the way for text when XWayland is there. If an application offers no plain text, the text of another kind that it offers, such as HTML or JSON, is pasted as it is, which is what `arboard` did with that feature. When it offers both, the plain text is pasted; `arboard` with that feature could paste the HTML. An application that sends nothing holds the window up for about 4 seconds, and one that does not read what you copied does not hold it up.
+  - **Lists of files need X11 or XWayland.** With that feature of `arboard` they also came through Wayland; now the answer without XWayland is `ClipboardError::Unavailable`.
+  - **Tested only with a simulated X server and a simulated Wayland compositor**; on X11 with `arboard` itself as the other application and for comparison. It was not tried on a real Linux desktop, with a real clipboard manager or through XWayland ([steps](engine/docs/CHECK-DESKTOP.md)).
+- **Copying and pasting on Windows no longer use `arboard` and `clipboard-win`** (`pavo-engine`, and with it `pavo-ui` and the SDK). The engine now calls Windows itself for text, lists of files and pictures, through `windows-sys`, which was already there. An application for Windows no longer builds `arboard`, `clipboard-win` and `error-code`; `Cargo.lock` still names them because of macOS. The API is the same. What is different on Windows:
+  - A text longer than 16 MiB is refused before the engine copies it. Before, it was read whole and then dropped.
+  - Running out of memory while pasting text is now an error. Before, it ended the program.
+  - A list of files that does not end inside its own memory, which only a faulty program writes, is now "no files".
+  - In a debug build, long text is slower, because the engine now converts it itself: with a simulated clipboard, 10 MiB took about 1 second to copy and 2 seconds to paste. A release build took less than 0.1 seconds for each.
+  - When another program holds the clipboard while you paste a picture, the words in `ClipboardError::Os` are different.
+  - **Every build for Windows now contains one module with `unsafe` code**, also without Cargo features. Before, only the features `tray`, `single-instance` and `open-file` added such a module.
+  - **Not tried by hand.** The tests use a simulated clipboard, and four of them use the real clipboard of a Windows machine of the continuous integration. The [steps](engine/docs/CHECK-CLIPBOARD.md) to check it by hand with other programs are written and none has been done.
+
+### Known limits
+
+- Copying and pasting was not tried by hand, neither on Windows nor on Linux. The tests use simulated clipboards, X servers and Wayland compositors, and on Windows four tests use the real clipboard of a machine of the continuous integration. Test copying and pasting in your application before you give it to users.
+- macOS still uses `arboard`.
+- The limits of [1.8.0](#180-2027-01-01) and before still apply, except where this version says otherwise.
+
 ## 1.8.0 (2027-01-01)
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -35,7 +74,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -62,7 +101,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -87,7 +126,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -137,7 +176,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -198,7 +237,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -252,7 +291,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -296,7 +335,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 

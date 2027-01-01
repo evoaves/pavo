@@ -1,6 +1,6 @@
 # ADR 0016 — Text API: font qua `Context`, font hệ thống, clipboard, đậm/nghiêng
 
-- **Trạng thái:** Chấp nhận — 2026-12-13. Mục 10 (canh lề, hướng đoạn): Chấp nhận — 2026-12-25
+- **Trạng thái:** Chấp nhận — 2026-12-13. Mục 10 (canh lề, hướng đoạn): Chấp nhận — 2026-12-25. Mục 11 (clipboard của Linux, thay một phần QĐ-9): Chấp nhận — 2027-01-01
 - **Ngày:** 2026-12-12
 - **Phạm vi:**
   - Quyết định kiến trúc cho API chữ mà lớp UI (pavo-ui) và ứng dụng terminal cần từ engine: dàn chữ qua `Context`, font tuỳ ứng dụng và font hệ thống ở đường cửa sổ, clipboard văn bản, chữ đậm và nghiêng, bật/tắt IME. Mục 3.
@@ -561,6 +561,34 @@ impl TextStyle { pub const fn with_direction(self, direction: TextDirection) -> 
 
 1. **Q14** Chấp nhận QĐ-14, gồm việc bỏ "căn lề" khỏi phi mục tiêu.
 2. **Q15** Chấp nhận hướng của QĐ-15 (chờ cosmic-text, không chèn LRM/RLM), gồm việc bỏ "hướng BiDi tường minh" khỏi phi mục tiêu.
+
+## 11. Clipboard của Linux không qua `arboard` (2027-01-01)
+
+Thay QĐ-9 (A) trên Linux. Windows, macOS và các Unix khác vẫn dùng `arboard`, nên ngoại lệ BSL-1.0 cho hai crate của Windows vẫn cần.
+
+- **Cách làm:** `platform/clipboard_linux/selection.rs` nói X11 qua `x11rb`, đã có sẵn. Không crate mới, không `unsafe`, API không đổi. Một kết nối và một luồng giữ
+  nội dung đã chép suốt vòng đời cửa sổ; mỗi lần dán dùng kết nối riêng, chung bộ đọc với ảnh (ADR 0026 QĐ-5).
+- **Lý do:** kiểm cỡ trước khi chép (QĐ-8 đặt trần 16 MiB, nhưng `arboard` đọc trọn rồi engine mới so), và gửi được văn bản dài từng đợt.
+- **Giữ như `arboard`:** thứ tự hỏi các kiểu, 4 giây cho mỗi kiểu, nghĩa của từng lỗi, chờ trình quản lý clipboard 100 ms khi đóng. `arboard` ở lại `[dev-dependencies]` của
+  Linux: test cho nó chép, dán và so câu trả lời trên cùng một X server giả.
+- **`STRING` chỉ được đưa ra khi mọi chữ thuộc Latin-1.** Thà từ chối còn hơn đổi chữ Việt thành dấu hỏi.
+- **Tin "đã mất clipboard" được so số thứ tự yêu cầu**, vì nó có thể tới sau khi ta đã chép lại.
+- **Wayland:** trước đây ứng dụng tự bật `wayland-data-control` của `arboard` để có clipboard trên Wayland không có XWayland; việc đó không còn tới được engine, nên
+  engine tự làm phần văn bản, luôn bật, trong `platform/clipboard_linux/wayland.rs`, cùng giao thức và cùng crate với ảnh (ADR 0026 QĐ-5).
+  - Chọn đường một lần như `arboard`: compositor có giao thức và trả lời thì Wayland, không thì X11. Kiểu để hỏi và năm tên đưa ra khi chép cũng theo nó
+    (`wl-clipboard-rs` 0.9.5), kể cả việc nhận `text/html` hay JSON làm văn bản khi không có kiểu nào tốt hơn.
+    Khác một điều: nó xếp `text/plain` ngang với `text/html`, nên dán mã HTML khi kiểu đó được đưa ra trước; engine chọn văn bản thuần trước, như trên X11.
+  - Mỗi lần chép một kết nối và một luồng trả lời, nên lần chép mới không cắt ngang người đang nhận văn bản cũ. Chép thì chờ compositor nhận xong: lời đọc ngay sau đó,
+    ở kết nối khác, phải thấy văn bản mới.
+  - Khác `arboard`: trần 16 MiB áp trong lúc đọc, và mọi lần chờ có hạn. Ống tới bên nhận không chặn; ai không đọc gì trong 30 giây, hay là người thứ 33 cùng lúc, thì bị bỏ.
+    Engine mở lại ống qua `/proc/self/fd` để bên nhận không gỡ được cờ "không chặn". Bên nhận cố ý đưa thứ không phải ống mà vẫn chặn được thì giữ được luồng trả lời của lần chép đó, nhưng không giữ được cửa sổ.
+  - Danh sách tệp vẫn chỉ đi X11 hay XWayland, dù `arboard` với cờ đó đọc được nó qua Wayland.
+- **macOS chưa đổi:** đọc danh sách tệp cần `readObjectsForClasses:options:`, và nhận ra clipboard không có cần gọi thẳng `generalPasteboard`; trong `objc2` cả hai đều là `unsafe`.
+
+## 12. Clipboard của Windows không qua `arboard` (2027-01-01)
+
+Thay QĐ-9 (A) trên Windows bằng (B): engine gọi thẳng Win32, `unsafe` trong một tệp. Quyết định và lý do: [ADR 0030](0030-windows-clipboard.md).
+`arboard` còn lại cho macOS và các Unix khác.
 
 ## Chưa kiểm chứng
 - Độ lệch caret (dàn ở dp) so với glyph vẽ (dàn ở px vật lý) ở HiDPI.

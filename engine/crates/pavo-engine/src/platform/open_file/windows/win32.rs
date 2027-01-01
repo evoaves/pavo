@@ -1,5 +1,5 @@
-//! Mọi lời gọi Win32 của việc mở tệp, bọc thành một hàm an toàn (ADR 0029 QĐ-5). Một trong ba tệp của engine được có `unsafe`; hai tệp kia
-//! là `platform/tray/windows/win32.rs` và `platform/instance/windows/win32.rs`.
+//! Mọi lời gọi Win32 của việc mở tệp, bọc thành một hàm an toàn (ADR 0029 QĐ-5). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia
+//! là `win32.rs` của `platform/tray/windows`, `platform/instance/windows` và `platform/clipboard_windows`.
 //!
 //! Không con trỏ nào ra khỏi tệp này.
 

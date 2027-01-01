@@ -1,6 +1,9 @@
 //! Chạy mã đọc thật với một compositor giả và một X server giả trên socket: không cần màn hình, và bên gửi có thể cư xử xấu tuỳ ý.
 
 mod compositor;
+mod display;
+mod selection;
+mod wayland_text;
 mod x_server;
 
 use std::io::Write;

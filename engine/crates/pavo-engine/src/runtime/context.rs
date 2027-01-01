@@ -870,11 +870,16 @@ impl Context<'_> {
     /// limit (the content is dropped); `Err(Unavailable)`/`Err(Os(..))` on an operating system error. The read
     /// currently runs synchronously on the loop thread: a very large clipboard may slow down a frame.
     ///
-    /// What the limit covers: [`MAX_CLIPBOARD_TEXT_BYTES`](crate::clipboard::MAX_CLIPBOARD_TEXT_BYTES) only limits the
-    /// data HANDED TO THE APPLICATION. It does not limit how much the backend of the operating system reads or
-    /// allocates: the engine receives the whole string from the backend and only then compares the length and drops it
-    /// if it is over. The read and allocation cost of the backend (on Windows through `arboard`) for a clipboard above
-    /// the limit has not been measured.
+    /// What the limit covers: on Linux and Windows a text above
+    /// [`MAX_CLIPBOARD_TEXT_BYTES`](crate::clipboard::MAX_CLIPBOARD_TEXT_BYTES) is refused before the engine copies it
+    /// (Windows itself may already have brought it into the process). On macOS the limit is only on the data HANDED TO
+    /// THE APPLICATION, not on how much the backend (`arboard`) reads or allocates: the engine receives the whole string
+    /// and only then compares the length and drops it if it is over. That cost has not been measured.
+    ///
+    /// On Linux the text comes through Wayland when the compositor has the protocol `ext-data-control-v1` or the older
+    /// `zwlr_data_control_manager_v1`, otherwise through X11 or XWayland; without all of them the answer is
+    /// `Err(Unavailable)`. Through Wayland the read stops after about 4 seconds in which the other application sends
+    /// nothing; through X11 it waits that long for each text format. It takes 24 seconds at most.
     ///
     /// Headless: reads the in-memory clipboard of the run (empty at the start: `Err(NotText)`), with the same gesture
     /// gate (events from `InputScript`), always counted as focused.
@@ -926,8 +931,8 @@ impl Context<'_> {
     /// manager.
     ///
     /// The read blocks the event loop. On X11 (and XWayland) it waits up to about 4 seconds when the application that owns the
-    /// clipboard does not answer. Asking for the text in the same event adds the wait for the text, which can be longer because
-    /// several text formats are tried in turn.
+    /// clipboard does not answer, and longer while a long list still arrives. Asking for the text in the same event adds the
+    /// wait for the text, which can be longer because several text formats are tried in turn.
     ///
     /// On Linux some files can be missing from the list without an error: those whose name is not valid UTF-8, and those given
     /// with a host name (`file://host/...`). If no file is left, the answer is `Err(NoFiles)`.

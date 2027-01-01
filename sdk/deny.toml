@@ -17,8 +17,9 @@ allow = [
     "Zlib",
 ]
 confidence-threshold = 0.9
-# Per crate, not in `allow`: the two approved exceptions of pavo-ui and pavo-engine. `arboard` (text clipboard,
-# through pavo-engine) pulls both in on Windows.
+# Per crate, not in `allow`: the two approved exceptions of pavo-ui and pavo-engine. `arboard` (the clipboard
+# of macOS, through pavo-engine) names both for Windows. A build for Windows no longer contains them, but `cargo deny` looks at
+# every system at once.
 exceptions = [
     { name = "clipboard-win", allow = ["BSL-1.0"] },
     { name = "error-code", allow = ["BSL-1.0"] },

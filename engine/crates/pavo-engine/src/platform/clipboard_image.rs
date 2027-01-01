@@ -58,7 +58,7 @@ fn copy(
         return Err(refused("above the limit for a pasted image"));
     }
     let mut data = Vec::new();
-    // `clipboard-win` dành chỗ bằng `reserve`, hết bộ nhớ là abort: dành trước ở đây để đó là lỗi trả về.
+    // Bên đọc nối vào `data`, mà thiếu chỗ thì hết bộ nhớ là abort: dành trước ở đây để đó là lỗi trả về.
     data.try_reserve_exact(len)
         .map_err(|_| refused("cannot allocate"))?;
     clipboard

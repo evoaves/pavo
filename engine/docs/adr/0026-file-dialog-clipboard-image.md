@@ -1,6 +1,6 @@
 # ADR 0026: Hộp thoại chọn tệp và dán ảnh từ clipboard
 
-- **Trạng thái:** Chấp nhận, API Experimental (2026-12-28). Bổ sung QĐ-5 và QĐ-6, ảnh trên Linux và macOS (2026-12-31). QĐ-5 thêm
+- **Trạng thái:** Chấp nhận, API Experimental (2026-12-28). Từ 2027-01-01, phần Windows của QĐ-3 không còn qua `clipboard-win`: xem [ADR 0030](0030-windows-clipboard.md). Bổ sung QĐ-5 và QĐ-6, ảnh trên Linux và macOS (2026-12-31). QĐ-5 thêm
   giao thức `wlr-data-control` (2027-01-01).
 - **Phạm vi:** `Context::open_file_dialog`, `Context::request_clipboard_image` và các kiểu, sự kiện đi kèm.
 

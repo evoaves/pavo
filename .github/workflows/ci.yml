@@ -131,6 +131,10 @@ jobs:
           cargo test -p pavo-engine --features single-instance --locked --test single_instance
           cargo test -p pavo-engine --all-features --locked --doc
           cargo doc --workspace --no-deps --all-features --locked
+      # Ghi lên clipboard thật của runner, nên có `#[ignore]` và chạy từng test một (ADR 0030).
+      - name: Test clipboard thật của Windows
+        if: runner.os == 'Windows'
+        run: cargo test -p pavo-engine --all-features --locked --lib -- --ignored --test-threads=1 real_clipboard
       # Khay trên Linux nói chuyện với một desktop giả trên D-Bus riêng. Người chấm là phần mềm của người khác: `dbus-daemon`, `busctl`,
       # `gdbus`, `dbus-send`, `dbus-monitor`; thiếu một cái thì test đỏ.
       - name: Test khay với D-Bus thật

@@ -28,10 +28,11 @@ use crate::runtime::event::PlatformEvent;
 
 /// The largest size of clipboard text in UTF-8 bytes, for both writing and reading: 16 MiB (ADR 0016, decision 8).
 ///
-/// What it covers when reading: it limits the data handed to the application, not how much the backend of the
-/// operating system reads or allocates. The engine receives the whole string from the backend and only then compares
-/// the length (`TooLarge`, the content is dropped); the cost for the backend of reading a clipboard above the limit has
-/// not been measured.
+/// What it covers when reading: on Linux and Windows a longer text is refused before the engine copies it (Windows itself
+/// may already have brought it into the process). On macOS it limits the data handed to the application, not how much the
+/// backend of the operating system reads or allocates: the engine receives the whole string from the backend and only
+/// then compares the length (`TooLarge`, the content is dropped); the cost for the backend of reading a clipboard above
+/// the limit has not been measured.
 pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 16 * 1024 * 1024;
 
 /// A clipboard error, received in `PlatformEvent::ClipboardText` or from `Context::set_clipboard_text`.
@@ -76,7 +77,8 @@ pub const MAX_CLIPBOARD_TEXT_BYTES: usize = 16 * 1024 * 1024;
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ClipboardError {
-    /// The system clipboard cannot be opened (for example Linux without an X11 display).
+    /// The system clipboard cannot be opened (for example Linux without an X11 display, where the Wayland
+    /// compositor does not let the engine reach the clipboard either).
     Unavailable,
     /// A read outside a user gesture (`Key`/`PointerButton`), or while the window does not have focus.
     NotAllowed,
@@ -89,11 +91,12 @@ pub enum ClipboardError {
     /// **Experimental.** The clipboard holds an image that cannot be used: [`Error::Budget`] if it is over the limits of the
     /// request, [`Error::Image`] if it is damaged or of an unknown kind. Only for [`PlatformEvent::ClipboardImage`].
     Image(Error),
-    /// The text is longer than [`MAX_CLIPBOARD_TEXT_BYTES`]. When reading, the backend has already returned the whole
-    /// content before it is dropped: the limit is on the data handed to the application, not on how much the backend
-    /// reads.
+    /// The text is longer than [`MAX_CLIPBOARD_TEXT_BYTES`]. When reading on macOS, the backend has already
+    /// returned the whole content before it is dropped: the limit is on the data handed to the application, not on how
+    /// much the backend reads. On Linux and Windows the engine stops before it copies more than the limit.
     TooLarge {
-        /// The actual length (UTF-8 bytes).
+        /// The actual length (UTF-8 bytes). On Linux it can be less than that, but always above the limit, when the text
+        /// comes through Wayland, in parts or in an old encoding: the rest was not read.
         len: usize,
     },
     /// Another error of the operating system; the string is the error message and does NOT contain the clipboard
@@ -138,8 +141,8 @@ pub(crate) type ImageJob = Box<dyn FnOnce() -> Result<DecodedImage, ClipboardErr
 /// Clipboard thật (hệ điều hành, ở `platform`) hoặc giả (bộ nhớ, ở headless và test).
 pub(crate) trait ClipboardBackend {
     /// Đọc văn bản. Có thể trả chuỗi rỗng hoặc dài quá giới hạn: [`apply_clipboard`] chuẩn hoá. Trần
-    /// [`MAX_CLIPBOARD_TEXT_BYTES`] chỉ áp SAU khi backend đã trả trọn chuỗi, nên không chặn lượng backend
-    /// đọc hay cấp phát (chưa đo chi phí đó).
+    /// [`MAX_CLIPBOARD_TEXT_BYTES`] được áp lại SAU khi backend trả chuỗi. Backend của Linux và Windows tự dừng ở trần; `arboard`
+    /// (macOS) thì không, nên ở đó trần không chặn lượng đọc hay cấp phát (chưa đo chi phí đó).
     fn get_text(&mut self) -> Result<String, ClipboardError>;
     /// Ghi văn bản (đã kiểm độ dài).
     fn set_text(&mut self, text: String) -> Result<(), ClipboardError>;

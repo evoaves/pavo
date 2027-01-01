@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -1061,16 +1061,15 @@ The text comes later, as an event. You can ask for it only while a key or a mous
 a button or a shortcut works, and that of a timer or of `on_start` gets `ClipboardError::NotAllowed`. The clipboard
 was tested without a window only, not with that of an operating system.
 
-On Linux, the engine builds the clipboard without the Wayland protocol for it: in a Wayland session the clipboard goes
-through XWayland, and without XWayland it is not available. An application for such a system can turn the protocol on by
-also depending on `arboard`, the crate that the engine uses, with its feature `wayland-data-control`:
+In a Wayland session, text is copied and pasted through Wayland itself when the compositor has the protocol
+`ext-data-control-v1` or the older `zwlr_data_control_manager_v1`. Nothing has to be turned on, and XWayland is not needed.
+Other compositors, such as that of GNOME, are asked through XWayland, and without XWayland the answer is
+`ClipboardError::Unavailable`. Up to 1.7.0 this guide advised to depend on `arboard` with its feature `wayland-data-control`
+for this. That has no effect any more, so take it out, unless your application uses `arboard` itself.
 
-```toml
-[target.'cfg(target_os = "linux")'.dependencies]
-arboard = { version = "3.7", default-features = false, features = ["wayland-data-control"] }
-```
+Files always go through X11 or XWayland.
 
-This needs a compositor that offers the data-control protocol. The Pavo project has not tried it.
+What was copied on Linux is gone when the window closes, unless the desktop has a clipboard manager that keeps it.
 
 ### Files and pictures from the clipboard
 
@@ -1141,8 +1140,7 @@ assert_eq!(ui.app().status, "1 files");
   Linux and macOS; on Linux and macOS it must be a PNG, which screenshots and browsers normally offer.
 - On Linux the window never waits for the other application. If that sends nothing for 10 seconds, or closes in the middle, the
   answer is an error. In a Wayland session a compositor with neither the protocol `ext-data-control-v1` nor the older
-  `zwlr_data_control_manager_v1`, such as that of GNOME, is asked through XWayland. Nothing has to be turned on, and
-  the feature of `arboard` above does not matter for pictures.
+  `zwlr_data_control_manager_v1`, such as that of GNOME, is asked through XWayland. Nothing has to be turned on.
 - A request that you make while you handle an answer is dropped. Ask for everything at once, as above.
 - **Only one picture is on its way at a time.** While the answer to `request_clipboard_image` has not arrived, asking
   again does nothing: the new request gets no answer, not even an error, and its limits are not used. The one answer that
@@ -1281,7 +1279,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1345,7 +1343,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the

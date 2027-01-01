@@ -209,7 +209,8 @@ Desktop giả trong `tray_dbus.rs` của bản dùng thư viện luôn trả l�
 Cùng script đó: thêm `zbus` vào danh sách API hệ điều hành (`windows_sys` đã có sẵn), và thêm `windows_sys`, `zbus` vào phép kiểm kiểu lộ ra API. Bốn tên cũ chỉ bỏ khỏi
 script khi crate đó thật sự bị gỡ: `tray_icon`, `muda`, `winmsg_executor` ở bước 2, `ksni` ở bước 3.
 
-**Quyền này chỉ cho khay.** Chỗ khác muốn `unsafe` (clipboard, khung cửa sổ, bộ đếm cấp phát) phải có ADR riêng.
+**Quyền này chỉ cho khay.** Chỗ khác muốn `unsafe` (clipboard, khung cửa sổ, bộ đếm cấp phát) phải có ADR riêng. Đã có: ADR 0027, 0029 và 0030. Từ ADR 0030, lớp 2 là
+`#![cfg_attr(not(windows), forbid(unsafe_code))]`, vì clipboard có trong mọi bản Windows.
 [ADR 0027](0027-single-instance.md) là ADR như vậy: một module thứ hai, sau cờ `single-instance`.
 
 **Điều kiện an toàn của `win32.rs`:**

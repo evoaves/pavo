@@ -1,8 +1,8 @@
-# Checking file dialogs and image paste by hand
+# Checking file dialogs and the clipboard by hand
 
 Automatic tests cover the decoders, the limits, the order of events and the threads. They cannot see a real dialog or a real
-screenshot. The results so far are in section 3. Do these steps after a change to `platform/file_dialog.rs`,
-`platform/clipboard.rs`, `platform/clipboard_image.rs`, `platform/dib.rs` or `platform/background.rs`. The design is in [ADR 0026](adr/0026-file-dialog-clipboard-image.md).
+screenshot. The results so far are in section 4. Do these steps after a change to `platform/file_dialog.rs`,
+`platform/clipboard.rs`, `platform/clipboard_linux`, `platform/clipboard_windows`, `platform/clipboard_image.rs`, `platform/dib.rs` or `platform/background.rs`. The design is in [ADR 0026](adr/0026-file-dialog-clipboard-image.md).
 
 Run the example in `engine/`:
 
@@ -66,14 +66,32 @@ that has only `zwlr_data_control_manager_v1` (`wayland-info` lists the protocols
 On macOS, do L1 (Cmd+Ctrl+Shift+4), L2 and L4. None has been done yet. Only PNG is read, so an application that offers only TIFF
 gives "clipboard has no image".
 
-On Windows there is also a test that writes small images to the real clipboard and reads them back. **It replaces what is on your clipboard**, so
-it only runs when asked:
+On Windows, text, files and the tests that use the real clipboard are in [CHECK-CLIPBOARD.md](CHECK-CLIPBOARD.md). P1 to P8 have to be
+done again there: the results below are those of the library that the engine used before.
 
-```sh
-cargo test -p pavo-engine --lib -- --ignored real_clipboard_image
-```
+## 3. Copying and pasting text and files on Linux
 
-## 3. Results
+Since the engine has its own clipboard for X11 and Wayland these steps matter most: so far only a simulated X server and a
+simulated compositor took part. Run
+`cargo run -p pavo-engine --example clipboard_probe`: `C` copies a line of Vietnamese, `L` copies 10 MiB, `V` pastes, `F` asks for files. Do them on X11,
+on Wayland with KDE Plasma or Sway (text goes through Wayland there), on an older wlroots compositor that has only
+`zwlr_data_control_manager_v1`, and on Wayland with GNOME (text goes through XWayland there).
+
+| # | Do | Expect |
+|---|---|---|
+| T1 | Press `C`, paste in a GTK application, a Qt application, Firefox, a terminal and LibreOffice | The same text in each |
+| T2 | Copy text in each of those, paste in the example | The same text |
+| T3 | Press `L` and paste in a text editor. Then copy it there and press `V` | The whole text. The example says that it is the 10 MiB sample |
+| T4 | Press `C`, close the window, paste elsewhere. Once with a clipboard manager (KDE Plasma, or GNOME with one), once without | The text with a manager, nothing without. The window closes without a noticeable wait |
+| T5 | Copy two files in the file manager, one with accents and a space in its name, and press `F` | Both paths, with the right letters |
+| T6 | Copy in an application, `kill -STOP` its process, press `V` | `NotText` after 24 seconds on X11 and XWayland, after 4 through Wayland. The window is frozen until then. `kill -CONT` afterwards |
+| T7 | Sway with `xwayland disable`: T1 to T4 | The same results. `F` gives `Unavailable` |
+| T8 | KDE Plasma or Sway: press `C`, select text with the mouse in several applications, then paste with Ctrl+V | The text from `C` |
+| T9 | KDE Plasma or Sway: press `C` in the example and paste in an application that runs on XWayland; then the other way | The same text, accents included |
+
+None of them has been done yet.
+
+## 4. Results
 
 | Date | System | Steps | Result |
 |---|---|---|---|

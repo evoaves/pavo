@@ -18,7 +18,8 @@ allow = [
 ]
 confidence-threshold = 0.9
 # Ngoại lệ THEO TÊN CRATE, không thêm BSL-1.0 vào `allow` chung (ADR 0016 QĐ-9 và mục 9.1).
-# Lý do: `arboard` (MIT OR Apache-2.0, clipboard văn bản) kéo hai crate BSL-1.0 trên Windows. BSL-1.0 được OSI duyệt,
+# Lý do: `arboard` (MIT OR Apache-2.0) kéo hai crate BSL-1.0 cho Windows. Từ ADR 0030 bản Windows của engine không biên dịch chúng, nhưng
+# `arboard` còn cho macOS (và test của Linux), mà `cargo deny` xét mọi hệ cùng lúc: gỡ khi macOS cũng bỏ `arboard`. BSL-1.0 được OSI duyệt,
 # dễ dãi, không bắt ghi công trong bản nhị phân. Bản sau của hai crate đổi giấy phép thì `cargo deny` vẫn báo.
 exceptions = [
     { name = "clipboard-win", allow = ["BSL-1.0"] },

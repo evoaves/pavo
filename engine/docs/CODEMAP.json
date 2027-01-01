@@ -15503,7 +15503,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 131,
+          "line": 133,
           "name": "run",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15519,7 +15519,7 @@
         {
           "class": "production",
           "kind": "mod",
-          "line": 24,
+          "line": 26,
           "name": "instance",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15527,7 +15527,7 @@
         {
           "class": "production",
           "kind": "mod",
-          "line": 29,
+          "line": 31,
           "name": "notification",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15535,7 +15535,7 @@
         {
           "class": "production",
           "kind": "mod",
-          "line": 44,
+          "line": 46,
           "name": "tray",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15543,7 +15543,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 73,
+          "line": 75,
           "name": "App",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15551,7 +15551,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 72,
+          "line": 74,
           "name": "Context",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15559,7 +15559,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 73,
+          "line": 75,
           "name": "PlatformEvent",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15567,7 +15567,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 73,
+          "line": 75,
           "name": "RedrawMode",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15575,7 +15575,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 74,
+          "line": 76,
           "name": "SystemTheme",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15583,7 +15583,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 74,
+          "line": 76,
           "name": "WindowCommand",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15591,7 +15591,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 73,
+          "line": 75,
           "name": "WindowConfig",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15599,7 +15599,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 74,
+          "line": 76,
           "name": "WindowFrame",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15607,7 +15607,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 74,
+          "line": 76,
           "name": "WindowMaterial",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15615,7 +15615,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 71,
+          "line": 73,
           "name": "run_on_canvas",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15623,7 +15623,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 71,
+          "line": 73,
           "name": "stop_on_canvas",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15706,7 +15706,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Clipboard văn bản, danh sách tệp (qua `arboard`) và ảnh (ADR 0026: Windows qua `clipboard-win`, macOS qua `NSPasteboard`, Linux ở `clipboard_linux`) của hệ điều hành (ADR 0016 QĐ-9, phương án A). Chỉ đường cửa sổ dùng; quy tắc (cử chỉ, focus, giới hạn byte, chuẩn hoá kết quả) nằm ở `runtime::clipboard`, ở đây chỉ gọi OS và đổi lỗi.",
+          "doc": "Clipboard của hệ điều hành. Linux và Windows dùng mã của engine cho văn bản, danh sách tệp và ảnh, ở `clipboard_linux` và `clipboard_windows`. macOS và các Unix khác: văn bản và danh sách tệp qua `arboard` (ADR 0016 QĐ-9, phương án A), ảnh qua `NSPasteboard` trên macOS (ADR 0026). Chỉ đường cửa sổ dùng; quy tắc (cử chỉ, focus, giới hạn byte, chuẩn hoá kết quả) nằm ở `runtime::clipboard`, ở đây chỉ gọi OS và đổi lỗi.",
           "doc_items": [],
           "path": "src/platform/clipboard.rs"
         },
@@ -15720,9 +15720,16 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Ảnh trên clipboard của Linux (ADR 0026 QĐ-5): Wayland qua `ext-data-control-v1` hay bản cũ `wlr-data-control`, nơi khác qua X11 (hay XWayland). Chỉ nhận `image/png`. Dữ liệu do ứng dụng khác gửi và nó có thể gửi chậm, gửi mãi, hay chết giữa chừng, nên mọi lần chờ đều có hạn ([`Clock`]) và số byte có trần ([`Incoming`]). Cả việc đọc lẫn giải mã chạy ở luồng nền, không ở vòng lặp sự kiện.",
+          "doc": "Clipboard của Linux. Văn bản và ảnh đi qua Wayland (`wayland.rs`) bằng `ext-data-control-v1` hay bản cũ `wlr-data-control`; nơi không có chúng, và mọi danh sách tệp, đi qua X11 hay XWayland (`selection.rs`, `x11.rs`). Ảnh (ADR 0026 QĐ-5) chỉ nhận `image/png`, và cả việc đọc lẫn giải mã chạy ở luồng nền.",
           "doc_items": [],
           "path": "src/platform/clipboard_linux.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Chép và dán văn bản, dán danh sách tệp qua selection `CLIPBOARD` của X11 (ICCCM mục 2).",
+          "doc_items": [],
+          "path": "src/platform/clipboard_linux/selection.rs"
         },
         {
           "class": "test-only",
@@ -15734,9 +15741,30 @@
         {
           "class": "test-only",
           "declared": true,
-          "doc": "Wayland: compositor giả nói phần giao thức mà mã đọc dùng.",
+          "doc": "Wayland: compositor giả nói phần giao thức mà mã đọc và chép dùng. Nhiều kết nối cùng nói với một [`Session`] thì thấy chung một clipboard, như các ứng dụng trên một desktop.",
           "doc_items": [],
           "path": "src/platform/clipboard_linux/tests/compositor.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Một X server giả cho nhiều ứng dụng cùng lúc, có số hiệu riêng như X server thật: đủ phần cửa sổ, property và selection để ứng dụng X11 thật (kể cả `arboard`) chép và dán qua nó. Không vẽ gì, không có phần mở rộng nào.",
+          "doc_items": [],
+          "path": "src/platform/clipboard_linux/tests/display.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Chép và dán văn bản, dán danh sách tệp qua X11, với ứng dụng khác là một kết nối thứ hai tới cùng X server giả ([`Display`]). Mấy test cuối để chính `arboard`, thư viện dùng trước đây, chép, dán và đọc cùng một clipboard làm mốc so.",
+          "doc_items": [],
+          "path": "src/platform/clipboard_linux/tests/selection.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Chép và dán văn bản qua Wayland, trên [`Session`]: cửa sổ khác là một [`LinuxClipboard`] khác, hay chính compositor giả đóng vai ứng dụng đã chép. Trừ khi nói khác, không có X server nào, nên câu trả lời chỉ có thể tới từ Wayland.",
+          "doc_items": [],
+          "path": "src/platform/clipboard_linux/tests/wayland_text.rs"
         },
         {
           "class": "test-only",
@@ -15748,16 +15776,37 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Đọc qua `ext-data-control-v1`, hay bản cũ của nó là `wlr-data-control-unstable-v1`: giao thức cho phép đọc clipboard bằng một kết nối riêng, không cần cửa sổ.",
+          "doc": "Đọc ảnh và văn bản, chép văn bản qua `ext-data-control-v1`, hay bản cũ của nó là `wlr-data-control-unstable-v1`: giao thức cho phép dùng clipboard bằng một kết nối riêng, không cần cửa sổ.",
           "doc_items": [],
           "path": "src/platform/clipboard_linux/wayland.rs"
         },
         {
           "class": "production",
           "declared": true,
-          "doc": "Đọc selection `CLIPBOARD` của X11 (ICCCM mục 2), kể cả khi dữ liệu tới từng đợt (INCR). Dùng kết nối và cửa sổ riêng, bỏ đi khi xong.",
+          "doc": "Đọc selection `CLIPBOARD` của X11 (ICCCM mục 2), kể cả khi dữ liệu tới từng đợt (INCR): ảnh ở [`read`], văn bản và tệp ở `selection.rs`. Dùng kết nối và cửa sổ riêng, bỏ đi khi xong.",
           "doc_items": [],
           "path": "src/platform/clipboard_linux/x11.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Clipboard của Windows: văn bản, danh sách tệp và ảnh (ADR 0030). Ở đây là phần an toàn: đổi định dạng, kiểm cỡ, thử mở lại, đổi lỗi. Nó chạy trên [`Open`], nên test được trên mọi hệ. Lời gọi Win32 nằm hết ở `win32`.",
+          "doc_items": [],
+          "path": "src/platform/clipboard_windows.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Phần an toàn của clipboard Windows với một clipboard giả, trên mọi hệ; và vài test ghi lên clipboard thật của Windows, chỉ chạy khi được gọi tên (`docs/CHECK-CLIPBOARD.md`).",
+          "doc_items": [],
+          "path": "src/platform/clipboard_windows/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Mọi lời gọi Win32 của clipboard, bọc thành hàm an toàn (ADR 0030). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows` và `platform/open_file/windows`.",
+          "doc_items": [],
+          "path": "src/platform/clipboard_windows/win32.rs"
         },
         {
           "class": "production",
@@ -15860,7 +15909,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Mọi lời gọi Win32 của phần một bản chạy, bọc thành hàm an toàn (ADR 0027 QĐ-4). Một trong ba tệp của engine được có `unsafe`; hai tệp kia là `platform/tray/windows/win32.rs` và `platform/open_file/windows/win32.rs`.",
+          "doc": "Mọi lời gọi Win32 của phần một bản chạy, bọc thành hàm an toàn (ADR 0027 QĐ-4). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/open_file/windows` và `platform/clipboard_windows`.",
           "doc_items": [],
           "path": "src/platform/instance/windows/win32.rs"
         },
@@ -15986,7 +16035,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Mọi lời gọi Win32 của việc mở tệp, bọc thành một hàm an toàn (ADR 0029 QĐ-5). Một trong ba tệp của engine được có `unsafe`; hai tệp kia là `platform/tray/windows/win32.rs` và `platform/instance/windows/win32.rs`.",
+          "doc": "Mọi lời gọi Win32 của việc mở tệp, bọc thành một hàm an toàn (ADR 0029 QĐ-5). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows` và `platform/clipboard_windows`.",
           "doc_items": [],
           "path": "src/platform/open_file/windows/win32.rs"
         },
@@ -16203,7 +16252,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Một trong ba tệp của engine được có `unsafe` (ADR 0024 QĐ-3).",
+          "doc": "Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Một trong bốn tệp của engine được có `unsafe` (ADR 0024 QĐ-3).",
           "doc_items": [],
           "path": "src/platform/tray/windows/win32.rs"
         },
@@ -16614,29 +16663,29 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 29,
+          "line": 45,
           "methods": [
             {
               "class": "production",
-              "line": 30,
+              "line": 46,
               "name": "get_text",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 34,
+              "line": 50,
               "name": "set_text",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 38,
+              "line": 54,
               "name": "get_files",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 42,
+              "line": 58,
               "name": "get_image",
               "vis": ""
             }
@@ -16648,47 +16697,35 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 68,
+          "line": 102,
           "methods": [
             {
               "class": "production",
-              "line": 72,
+              "line": 106,
               "name": "get_text",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 76,
+              "line": 110,
               "name": "set_text",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 80,
+              "line": 114,
               "name": "get_files",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 87,
+              "line": 121,
               "name": "get_image",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 93,
-              "name": "get_image",
-              "vis": ""
-            },
-            {
-              "class": "production",
-              "line": 98,
-              "name": "get_image",
-              "vis": ""
-            },
-            {
-              "class": "production",
-              "line": 104,
+              "line": 127,
               "name": "get_image",
               "vis": ""
             }
@@ -16700,11 +16737,77 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 155,
+          "line": 65,
           "methods": [
             {
               "class": "production",
-              "line": 156,
+              "line": 66,
+              "name": "default",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_linux.rs",
+          "trait": "Default",
+          "type": "LinuxClipboard"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 120,
+          "methods": [
+            {
+              "class": "production",
+              "line": 122,
+              "name": "get_text",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 135,
+              "name": "set_text",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 146,
+              "name": "get_files",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 152,
+              "name": "get_image",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_linux.rs",
+          "trait": "ClipboardBackend",
+          "type": "LinuxClipboard"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 275,
+          "methods": [
+            {
+              "class": "production",
+              "line": 277,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_linux/selection.rs",
+          "trait": "Drop",
+          "type": "Selection"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 446,
+          "methods": [
+            {
+              "class": "production",
+              "line": 447,
               "name": "event",
               "vis": ""
             }
@@ -16716,11 +16819,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 181,
+          "line": 472,
           "methods": [
             {
               "class": "production",
-              "line": 182,
+              "line": 473,
               "name": "event",
               "vis": ""
             }
@@ -16732,11 +16835,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 267,
+          "line": 582,
           "methods": [
             {
               "class": "production",
-              "line": 268,
+              "line": 583,
               "name": "event",
               "vis": ""
             }
@@ -16744,6 +16847,120 @@
           "path": "src/platform/clipboard_linux/wayland.rs",
           "trait": "Dispatch<WlSeat, ()>",
           "type": "Desk"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 195,
+          "methods": [
+            {
+              "class": "production",
+              "line": 196,
+              "name": "size",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 201,
+              "name": "read",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_windows.rs",
+          "trait": "Formats",
+          "type": "Pictures"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 95,
+          "methods": [
+            {
+              "class": "production",
+              "line": 96,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_windows/win32.rs",
+          "trait": "Drop",
+          "type": "Clipboard"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 106,
+          "methods": [
+            {
+              "class": "production",
+              "line": 107,
+              "name": "bytes",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 111,
+              "name": "files",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 130,
+              "name": "replace",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_windows/win32.rs",
+          "trait": "Open",
+          "type": "Clipboard"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 180,
+          "methods": [
+            {
+              "class": "production",
+              "line": 181,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_windows/win32.rs",
+          "trait": "Drop",
+          "type": "Locked"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 212,
+          "methods": [
+            {
+              "class": "production",
+              "line": 213,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_windows/win32.rs",
+          "trait": "Drop",
+          "type": "Memory"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 233,
+          "methods": [
+            {
+              "class": "production",
+              "line": 234,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/clipboard_windows/win32.rs",
+          "trait": "Drop",
+          "type": "Anonymous"
         },
         {
           "class": "production",
@@ -17307,11 +17524,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 173,
+          "line": 175,
           "methods": [
             {
               "class": "production",
-              "line": 174,
+              "line": 176,
               "name": "wake",
               "vis": ""
             }
@@ -17323,11 +17540,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 183,
+          "line": 185,
           "methods": [
             {
               "class": "production",
-              "line": 184,
+              "line": 186,
               "name": "wake",
               "vis": ""
             }
@@ -18040,7 +18257,7 @@
             "tests": 22
           }
         ],
-        "unit": 595
+        "unit": 678
       },
       "used_by": [],
       "visibility": "pub"
@@ -19687,11 +19904,11 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 197,
+          "line": 200,
           "methods": [
             {
               "class": "production",
-              "line": 199,
+              "line": 202,
               "name": "of",
               "vis": "pub(crate)"
             }
@@ -20011,163 +20228,163 @@
             },
             {
               "class": "production",
-              "line": 911,
+              "line": 916,
               "name": "request_clipboard_text",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 955,
+              "line": 960,
               "name": "request_clipboard_files",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1022,
+              "line": 1027,
               "name": "request_clipboard_image",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1072,
+              "line": 1077,
               "name": "open_file_dialog",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1150,
+              "line": 1155,
               "name": "open_with_default_app",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1166,
+              "line": 1171,
               "name": "measure_text",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1185,
+              "line": 1190,
               "name": "layout_text",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1204,
+              "line": 1209,
               "name": "load_font",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1211,
+              "line": 1216,
               "name": "font_by_name",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1246,
+              "line": 1251,
               "name": "system_font",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1269,
+              "line": 1274,
               "name": "font_families",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1276,
+              "line": 1281,
               "name": "find_font",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1282,
+              "line": 1287,
               "name": "is_monospace",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1288,
+              "line": 1293,
               "name": "set_generic",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1294,
+              "line": 1299,
               "name": "set_font_config",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1325,
+              "line": 1330,
               "name": "text_generation",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1425,
+              "line": 1430,
               "name": "register_cache",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1431,
+              "line": 1436,
               "name": "unregister_cache",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1437,
+              "line": 1442,
               "name": "set_cache_weight",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1442,
+              "line": 1447,
               "name": "try_reserve",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1447,
+              "line": 1452,
               "name": "release",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1452,
+              "line": 1457,
               "name": "report_cache",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1457,
+              "line": 1462,
               "name": "cache_quota",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1462,
+              "line": 1467,
               "name": "memory_profile",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1470,
+              "line": 1475,
               "name": "set_memory_profile",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1475,
+              "line": 1480,
               "name": "memory_pressure",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1480,
+              "line": 1485,
               "name": "memory_stats",
               "vis": "pub"
             }
@@ -21039,11 +21256,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 104,
+          "line": 107,
           "methods": [
             {
               "class": "production",
-              "line": 105,
+              "line": 108,
               "name": "fmt",
               "vis": ""
             }
@@ -21055,7 +21272,7 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 125,
+          "line": 128,
           "methods": [],
           "path": "src/runtime/clipboard.rs",
           "trait": "std::error::Error",
@@ -21064,17 +21281,17 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 162,
+          "line": 165,
           "methods": [
             {
               "class": "production",
-              "line": 163,
+              "line": 166,
               "name": "get_text",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 167,
+              "line": 170,
               "name": "set_text",
               "vis": ""
             }
@@ -21086,11 +21303,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 177,
+          "line": 180,
           "methods": [
             {
               "class": "production",
-              "line": 178,
+              "line": 181,
               "name": "fmt",
               "vis": ""
             }
@@ -24112,7 +24329,7 @@
       ]
     }
   ],
-  "src_tests": 3273,
+  "src_tests": 3356,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",
