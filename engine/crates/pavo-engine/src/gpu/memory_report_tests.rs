@@ -80,7 +80,7 @@ fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {
 
 fn adapter() -> wgpu::Adapter {
     let instance = wgpu_instance().expect("instance");
-    pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+    crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
         .expect("adapter")
 }
 
@@ -550,7 +550,7 @@ fn construction(adapter: &wgpu::Adapter) -> Vec<(&'static str, f64)> {
             memory_hints: super::memory_hints(),
             ..Default::default()
         });
-        device = Some(pollster::block_on(request).expect("device"));
+        device = Some(crate::block_on(request).expect("device"));
     });
     parts.push(("device", ms));
     let (device, _queue) = device.expect("device");

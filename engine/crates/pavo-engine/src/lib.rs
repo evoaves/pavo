@@ -6,7 +6,7 @@
 //!
 //! # Status
 //!
-//! Version 1.7.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
+//! Version 1.7.1. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
 //! Known limits and how far they have been checked: `docs/RELEASE_NOTES.md`.
 //!
 //! # Module map
@@ -171,6 +171,8 @@
 )]
 
 pub mod accessibility;
+mod block_on;
+use block_on::block_on;
 mod damage;
 pub mod display_list;
 pub mod error;

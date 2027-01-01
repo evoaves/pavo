@@ -145,7 +145,7 @@ fn wait(rig: &Rig) {
 /// Device của GPU mạnh nhất máy, không nhận adapter phần mềm.
 fn hardware_rig() -> Rig {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let adapter = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         ..Default::default()
     }))
@@ -157,7 +157,7 @@ fn hardware_rig() -> Rig {
         wgpu::DeviceType::Cpu,
         "phép đo cần GPU thật"
     );
-    let device = pollster::block_on(adapter.request_device(&Default::default()));
+    let device = crate::block_on(adapter.request_device(&Default::default()));
     let (device, queue) = device.expect("device");
     Rig::on(device, queue)
 }

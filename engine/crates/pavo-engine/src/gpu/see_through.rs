@@ -213,7 +213,7 @@ mod tests {
     ) -> (Result<Attempt, CreateError>, Vec<(Attempt, bool)>) {
         let alive = Cell::new(0);
         let calls = RefCell::new(Vec::new());
-        let opened = pollster::block_on(open_see_through(
+        let opened = crate::block_on(open_see_through(
             accept_software,
             async |attempt, software| {
                 assert_eq!(alive.get(), 0, "hai bộ vẽ trên một cửa sổ");

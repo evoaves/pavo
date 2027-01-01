@@ -1,10 +1,35 @@
 # Release notes
 
+## 1.7.1 (2027-01-01)
+
+One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
+```
+
+### Changed
+
+- **One crate less: the engine no longer depends on `pollster`** (`pavo-engine`, and with it `pavo-ui` and the SDK). The engine used it to wait for the GPU, for the file dialog and, on Linux, for the tray icon. A small function of its own, without `unsafe`, now does this in the same way.
+  - On Linux, the Cargo feature `file-dialog` still brings `pollster` in, through `rfd`. With that feature, `Cargo.lock` names it on every system, but only Linux builds it. Without the feature it is gone everywhere.
+  - The tests and two examples of the engine still use it. They are not part of an application.
+
+### Known limits
+
+- Tried by hand on one Windows 11 machine: a window opened, a file was chosen in the file dialog, and the window was hidden to the tray and came back. Cancelling the dialog was not tried.
+- On Linux only simulated systems and software drawing were used, and the code for macOS is only compiled, never run.
+- The limits of [1.7.0](#170-2027-01-01) and before still apply, except where this version says otherwise.
+
 ## 1.7.0 (2027-01-01)
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -54,7 +79,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -115,7 +140,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -169,7 +194,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -213,7 +238,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 

@@ -15,7 +15,7 @@ impl SystemBackend {
 
 impl Backend for SystemBackend {
     fn block_on(future: impl Future<Output = ()>) {
-        pollster::block_on(future);
+        crate::block_on(future);
     }
 
     fn apply(&mut self, _desired: &Desired, _changes: Changes) -> Result<(), Refused> {

@@ -184,7 +184,7 @@ fn paint_buffer_design_fits_default_limits() {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
     for software in [true, false] {
         let adapter =
-            match pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            match crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                 force_fallback_adapter: software,
                 ..Default::default()
             })) {
@@ -211,12 +211,11 @@ fn paint_buffer_design_fits_default_limits() {
         report(&name, "adapter.limits()", &adapter.limits());
         // Như engine: chỉ xin thêm TIMESTAMP_QUERY, giới hạn mặc định.
         let timestamps = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
-        let (device, _queue) =
-            pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-                required_features: timestamps,
-                ..Default::default()
-            }))
-            .unwrap_or_else(|e| panic!("request_device on [{name}] failed: {e}"));
+        let (device, _queue) = crate::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+            required_features: timestamps,
+            ..Default::default()
+        }))
+        .unwrap_or_else(|e| panic!("request_device on [{name}] failed: {e}"));
         let limits = device.limits();
         report(&name, "device.limits()", &limits);
         assert_fits(&name, &limits);

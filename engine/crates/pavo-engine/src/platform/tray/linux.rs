@@ -20,7 +20,7 @@ use std::task::{Context, Poll, Waker};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
-use pollster::block_on;
+use crate::block_on;
 
 use super::rules::{ClickQueue, MenuChange, NextClick, NumberedMenu, TOKEN_WAIT, cgroup_is_snap};
 use super::worker::{Backend, Changes, Desired, Refused, Sink};

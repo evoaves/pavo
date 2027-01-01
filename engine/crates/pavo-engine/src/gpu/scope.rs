@@ -45,8 +45,8 @@ pub(crate) fn with_frame_scopes<T>(
     let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
     let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
     let value = f();
-    let out_of_memory = pollster::block_on(memory.pop()).is_some();
-    let validation = pollster::block_on(validation.pop()).map(|e| e.to_string());
+    let out_of_memory = crate::block_on(memory.pop()).is_some();
+    let validation = crate::block_on(validation.pop()).map(|e| e.to_string());
     (
         value,
         ScopeErrors {
@@ -153,12 +153,10 @@ mod tests {
 
     fn software_device() -> Option<wgpu::Device> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        else {
+        let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })) else {
             assert!(
                 std::env::var_os("PAVO_REQUIRE_GPU").is_none(),
                 "PAVO_REQUIRE_GPU set but no software adapter"
@@ -166,7 +164,7 @@ mod tests {
             return None;
         };
         let (device, _queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+            crate::block_on(adapter.request_device(&Default::default())).expect("device");
         Some(device)
     }
 

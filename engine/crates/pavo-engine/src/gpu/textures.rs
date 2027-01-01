@@ -1038,7 +1038,7 @@ mod tests {
             descriptor.memory_budget_thresholds.for_resource_creation = Some(percent);
             let instance = wgpu::Instance::new(descriptor);
             let Ok(adapter) =
-                pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
                     force_fallback_adapter: true,
                     ..Default::default()
                 }))
@@ -1046,7 +1046,7 @@ mod tests {
                 return Err("no software adapter".into());
             };
             if let Ok((device, queue)) =
-                pollster::block_on(adapter.request_device(&Default::default()))
+                crate::block_on(adapter.request_device(&Default::default()))
             {
                 found = Some((percent, adapter.get_info().name, device, queue));
                 break;

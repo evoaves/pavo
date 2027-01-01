@@ -59,7 +59,7 @@ fn per_samples_creates_each_variant_once() {
 
 pub(super) fn software_device() -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         force_fallback_adapter: true,
         ..Default::default()
     })) else {
@@ -70,7 +70,7 @@ pub(super) fn software_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         println!("SKIPPED: no software adapter");
         return None;
     };
-    Some(pollster::block_on(adapter.request_device(&Default::default())).expect("device"))
+    Some(crate::block_on(adapter.request_device(&Default::default())).expect("device"))
 }
 
 fn rect(x: f32, y: f32, w: f32, h: f32) -> Rect {

@@ -155,7 +155,7 @@ impl Renderer {
         }
         // Một `OffscreenRenderer` ở luồng khác có thể đang tạo hay huỷ device (`gpu/lock.rs`).
         let _creating = lock_gpu();
-        pollster::block_on(Self::open(window, size, msaa, accept_software, material))
+        crate::block_on(Self::open(window, size, msaa, accept_software, material))
     }
 
     /// `Retired` của bộ vẽ này thả được ở luồng khác không.
@@ -1095,7 +1095,7 @@ pub(super) fn window_gpu(
     msaa: Msaa,
     health: &Arc<GpuHealth>,
 ) -> Result<WindowGpu, Error> {
-    pollster::block_on(window_gpu_async(
+    crate::block_on(window_gpu_async(
         adapter,
         formats,
         alpha_modes,
@@ -1173,7 +1173,7 @@ fn build_checked<T>(
     health: &GpuHealth,
     build: impl FnOnce() -> Result<T, Error>,
 ) -> Result<T, Error> {
-    pollster::block_on(build_checked_async(device, health, build))
+    crate::block_on(build_checked_async(device, health, build))
 }
 
 /// Lỗi GPU lúc tạo bộ vẽ; `None` nếu sạch. Hết bộ nhớ đứng trước (như offscreen): nó kéo theo mất device hoặc lỗi
@@ -1749,12 +1749,10 @@ mod tests {
     fn destroyed_device_is_recorded_as_lost() {
         let _gpu = crate::gpu::test_gpu();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        else {
+        let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })) else {
             assert!(
                 std::env::var_os("PAVO_REQUIRE_GPU").is_none(),
                 "PAVO_REQUIRE_GPU set but no software adapter"
@@ -1762,7 +1760,7 @@ mod tests {
             return;
         };
         let (device, _queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+            crate::block_on(adapter.request_device(&Default::default())).expect("device");
         let health = Arc::new(GpuHealth::default());
         attach_health(&device, &health);
         assert_eq!(health.lost_message(), None);
@@ -1777,12 +1775,10 @@ mod tests {
     fn a_device_without_a_renderer_is_destroyed_on_the_web() {
         let _gpu = crate::gpu::test_gpu();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        else {
+        let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })) else {
             assert!(
                 std::env::var_os("PAVO_REQUIRE_GPU").is_none(),
                 "PAVO_REQUIRE_GPU set but no software adapter"
@@ -1791,7 +1787,7 @@ mod tests {
             return;
         };
         let (device, _queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+            crate::block_on(adapter.request_device(&Default::default())).expect("device");
         let health = Arc::new(GpuHealth::default());
         attach_health(&device, &health);
         let lost = || {
@@ -1828,12 +1824,10 @@ mod tests {
         }
         let _gpu = crate::gpu::test_gpu();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        else {
+        let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })) else {
             assert!(
                 std::env::var_os("PAVO_REQUIRE_GPU").is_none(),
                 "PAVO_REQUIRE_GPU set but no software adapter"
@@ -1842,7 +1836,7 @@ mod tests {
             return;
         };
         let (device, _queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+            crate::block_on(adapter.request_device(&Default::default())).expect("device");
         let health = Arc::new(GpuHealth::default());
         attach_health(&device, &health);
         let proxy = Proxy::new(Open);

@@ -40,7 +40,7 @@ pub(super) fn window() -> Option<Box<Gpu>> {
 /// Như [`window`], cho bề mặt có đúng một alpha mode.
 pub(super) fn window_for(alpha: wgpu::CompositeAlphaMode) -> Option<WindowGpu> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         force_fallback_adapter: true,
         ..Default::default()
     })) else {

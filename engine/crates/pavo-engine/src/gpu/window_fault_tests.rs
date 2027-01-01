@@ -62,12 +62,10 @@ impl Window {
     /// Device phần mềm, có `TIMESTAMP_QUERY` nếu adapter có. `None` (in `SKIPPED`): máy không có adapter.
     fn new() -> Option<Self> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        else {
+        let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })) else {
             assert!(
                 std::env::var_os("PAVO_REQUIRE_GPU").is_none(),
                 "PAVO_REQUIRE_GPU set but no software adapter"
@@ -75,7 +73,7 @@ impl Window {
             println!("SKIPPED: no software adapter");
             return None;
         };
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = crate::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             ..Default::default()
         }))

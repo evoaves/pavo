@@ -32,7 +32,7 @@ impl Card {
     /// Adapter mạnh nhất của backend trong `WGPU_BACKEND`. Không có adapter thì panic: phép đo không được "xanh" khi chưa đo.
     fn open() -> Self {
         let instance = wgpu_instance().unwrap_or_else(|e| panic!("{e}"));
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let adapter = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::HighPerformance,
             ..Default::default()
         }))
@@ -42,7 +42,7 @@ impl Card {
             "MEASURED adapter \"{}\" {:?} {:?}, driver \"{} {}\"",
             info.name, info.backend, info.device_type, info.driver, info.driver_info
         );
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = crate::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: adapter.features() & wgpu::Features::TIMESTAMP_QUERY,
             ..Default::default()
         }))

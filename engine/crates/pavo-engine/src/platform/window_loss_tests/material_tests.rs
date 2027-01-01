@@ -137,7 +137,7 @@ fn has_vulkan() -> bool {
     let mut descriptor = wgpu::InstanceDescriptor::new_without_display_handle();
     descriptor.backends = wgpu::Backends::VULKAN;
     let instance = wgpu::Instance::new(descriptor);
-    !pollster::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN)).is_empty()
+    !crate::block_on(instance.enumerate_adapters(wgpu::Backends::VULKAN)).is_empty()
 }
 
 /// Vulkan: cả ba lần thử, theo driver của máy. Lần hai là Vulkan qua visual.

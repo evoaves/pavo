@@ -1591,12 +1591,10 @@ mod tests {
         // Khoá GPU toàn cục + watchdog (khai báo trước nên huỷ sau cùng, sau cả device): xem `gpu::lock`.
         let _gpu = crate::gpu::test_gpu();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        else {
+        let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })) else {
             assert!(
                 std::env::var_os("PAVO_REQUIRE_GPU").is_none(),
                 "PAVO_REQUIRE_GPU set but no software adapter"
@@ -1605,7 +1603,7 @@ mod tests {
             return;
         };
         let timestamps = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = crate::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: timestamps,
             ..Default::default()
         }))

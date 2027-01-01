@@ -446,12 +446,10 @@ mod tests {
     fn post_multiplied_pass_divides_alpha_in_linear_space() {
         let _gpu = crate::gpu::test_gpu();
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        else {
+        let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })) else {
             assert!(
                 std::env::var_os("PAVO_REQUIRE_GPU").is_none(),
                 "PAVO_REQUIRE_GPU set but no software adapter"
@@ -460,7 +458,7 @@ mod tests {
             return;
         };
         let (device, queue) =
-            pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+            crate::block_on(adapter.request_device(&Default::default())).expect("device");
         let output = PostMultipliedOutput::new(&device, FORMAT, FinalPass::Straight)
             .expect("định dạng có số byte");
         let pixels = pass_table(&device, &queue, &output, FORMAT);
@@ -626,12 +624,10 @@ mod tests {
     /// Thiết bị phần mềm; `None` (in `SKIPPED`) nếu máy không có adapter, trừ khi `PAVO_REQUIRE_GPU`.
     pub(in crate::gpu) fn software_device() -> Option<(wgpu::Device, wgpu::Queue)> {
         let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let Ok(adapter) =
-            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                force_fallback_adapter: true,
-                ..Default::default()
-            }))
-        else {
+        let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            force_fallback_adapter: true,
+            ..Default::default()
+        })) else {
             assert!(
                 std::env::var_os("PAVO_REQUIRE_GPU").is_none(),
                 "PAVO_REQUIRE_GPU set but no software adapter"
@@ -639,7 +635,7 @@ mod tests {
             println!("SKIPPED: no software adapter");
             return None;
         };
-        Some(pollster::block_on(adapter.request_device(&Default::default())).expect("device"))
+        Some(crate::block_on(adapter.request_device(&Default::default())).expect("device"))
     }
 
     /// Texture `size`, định dạng `FORMAT`, đại diện cho texture của bề mặt `PostMultiplied` mà `Renderer` lấy

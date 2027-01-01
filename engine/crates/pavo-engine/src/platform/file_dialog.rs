@@ -65,7 +65,7 @@ mod desktop {
         // Windows và macOS thì không cần, và ở đó cửa sổ phải được huỷ từ luồng của vòng lặp.
         let window = cfg!(not(any(windows, target_os = "macos"))).then(|| Arc::clone(parent));
         Box::new(move || {
-            let files = pollster::block_on(answer);
+            let files = crate::block_on(answer);
             drop(window);
             chosen(files, asked.elapsed())
         })

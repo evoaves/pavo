@@ -107,7 +107,7 @@ struct Fake(Arc<World>);
 
 impl Backend for Fake {
     fn block_on(future: impl Future<Output = ()>) {
-        pollster::block_on(future);
+        crate::block_on(future);
     }
 
     fn apply(&mut self, desired: &Desired, changes: Changes) -> Result<(), Refused> {
@@ -863,7 +863,7 @@ struct TaskbarIcon {
 
 impl Backend for TaskbarIcon {
     fn block_on(future: impl Future<Output = ()>) {
-        pollster::block_on(future);
+        crate::block_on(future);
     }
 
     fn apply(&mut self, desired: &Desired, _: Changes) -> Result<(), Refused> {

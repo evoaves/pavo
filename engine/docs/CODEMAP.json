@@ -9,6 +9,7 @@
         "platform",
         "headless",
         "time",
+        "block_on",
         "accessibility"
       ],
       "title": "Ứng dụng, vòng lặp và nền tảng"
@@ -728,6 +729,75 @@
         "runtime"
       ],
       "visibility": "pub"
+    },
+    {
+      "api": [
+        {
+          "class": "production",
+          "kind": "fn",
+          "line": 40,
+          "name": "block_on",
+          "path": "src/block_on.rs",
+          "vis": "pub(crate)"
+        }
+      ],
+      "depends_on": [],
+      "doc": "Chờ một future xong ngay trên luồng đang gọi, chỉ bằng thư viện chuẩn.",
+      "doc_items": [],
+      "file_groups": [],
+      "files": [
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Chờ một future xong ngay trên luồng đang gọi, chỉ bằng thư viện chuẩn.",
+          "doc_items": [],
+          "path": "src/block_on.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Test của `block_on`. Mỗi ca chạy hai lần: với hàm của engine và với `pollster` 1.0.3, mốc so mà hàm này thay. Số lần hỏi future cũng phải bằng nhau.",
+          "doc_items": [],
+          "path": "src/block_on/tests.rs"
+        }
+      ],
+      "methods": [
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 22,
+          "methods": [
+            {
+              "class": "production",
+              "line": 23,
+              "name": "wake",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 27,
+              "name": "wake_by_ref",
+              "vis": ""
+            }
+          ],
+          "path": "src/block_on.rs",
+          "trait": "Wake",
+          "type": "Signal"
+        }
+      ],
+      "name": "block_on",
+      "reexported_at_crate_root": [],
+      "root": "src/block_on.rs",
+      "tests": {
+        "integration": [],
+        "unit": 11
+      },
+      "used_by": [
+        "gpu",
+        "offscreen",
+        "platform"
+      ],
+      "visibility": "private"
     },
     {
       "api": [
@@ -3444,6 +3514,7 @@
         }
       ],
       "depends_on": [
+        "block_on",
         "damage",
         "display_list",
         "error",
@@ -14538,6 +14609,7 @@
         }
       ],
       "depends_on": [
+        "block_on",
         "display_list",
         "error",
         "geometry",
@@ -15451,6 +15523,7 @@
       ],
       "depends_on": [
         "accessibility",
+        "block_on",
         "error",
         "geometry",
         "gpu",
@@ -23620,7 +23693,7 @@
       ]
     }
   ],
-  "src_tests": 3221,
+  "src_tests": 3232,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",

@@ -235,7 +235,7 @@ fn window_scene_frame_times() {
     }
     let _gpu = test_gpu();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let adapter = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         power_preference: wgpu::PowerPreference::HighPerformance,
         ..Default::default()
     }))
@@ -247,7 +247,7 @@ fn window_scene_frame_times() {
         wgpu::DeviceType::Cpu,
         "phép đo cần GPU thật"
     );
-    let gpu = pollster::block_on(adapter.request_device(&Default::default())).expect("device");
+    let gpu = crate::block_on(adapter.request_device(&Default::default())).expect("device");
     let _all = NoThreshold::set();
     let mut text = TextSystem::with_font_data(FONT.to_vec()).expect("font");
     let cases = cases();

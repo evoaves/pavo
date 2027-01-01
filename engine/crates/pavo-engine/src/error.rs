@@ -3,7 +3,7 @@
 use std::fmt;
 
 /// Chi tiết lỗi của các điểm vào chưa chạy được trên `wasm32` (ADR 0018): vòng lặp cửa sổ và khởi tạo GPU
-/// hiện chặn luồng (`pollster::block_on`), điều trình duyệt không cho; bản bất đồng bộ chưa có. Trả lỗi
+/// hiện chặn luồng (`block_on`), điều trình duyệt không cho; bản bất đồng bộ chưa có. Trả lỗi
 /// này thay vì để `block_on` panic trên web.
 pub(crate) const WEB_UNSUPPORTED: &str = "not supported on the web yet (ADR 0018)";
 

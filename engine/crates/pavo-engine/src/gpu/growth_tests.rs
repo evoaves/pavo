@@ -152,7 +152,7 @@ fn scene(index: u64, texture: TextureHandle) -> DisplayList {
 fn a_long_steady_window_run_keeps_nothing() {
     let _gpu = super::test_gpu();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         force_fallback_adapter: true,
         ..Default::default()
     })) else {

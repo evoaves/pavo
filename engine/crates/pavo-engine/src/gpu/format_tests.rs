@@ -22,7 +22,7 @@ pub(super) fn software_device() -> Option<(wgpu::Device, wgpu::Queue)> {
 /// Device phần mềm có giới hạn `limits`.
 pub(super) fn software_device_with(limits: wgpu::Limits) -> Option<(wgpu::Device, wgpu::Queue)> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         force_fallback_adapter: true,
         ..Default::default()
     })) else {
@@ -37,7 +37,7 @@ pub(super) fn software_device_with(limits: wgpu::Limits) -> Option<(wgpu::Device
         required_limits: limits,
         ..Default::default()
     };
-    Some(pollster::block_on(adapter.request_device(&descriptor)).expect("device"))
+    Some(crate::block_on(adapter.request_device(&descriptor)).expect("device"))
 }
 
 /// Một viewport rỗng `VIEWPORT` ở góc trên trái.

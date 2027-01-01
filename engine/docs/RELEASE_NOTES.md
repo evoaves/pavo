@@ -1,6 +1,12 @@
-# Pavo Engine `1.7.0` (phát hành 2027-01-01): giới hạn đã biết
+# Pavo Engine `1.7.1` (phát hành 2027-01-01): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.7.1 (2027-01-01)
+
+Không đổi API; ứng dụng không phải sửa gì.
+
+- **Engine không còn khai báo `pollster` cho sản phẩm:** chỗ chờ GPU, hộp thoại chọn tệp và khay trên Linux nay dùng một hàm nội bộ, chỉ cần thư viện chuẩn, không `unsafe`, và chờ giống như trước. **Còn lại:** trên Linux, cờ `file-dialog` vẫn kéo `pollster` qua `rfd`; bật cờ này thì `Cargo.lock` có tên nó trên mọi hệ, nhưng chỉ Linux biên dịch nó. Test và hai ví dụ của engine vẫn dùng nó. **Mức đã kiểm:** test tự động, so từng ca với `pollster` 1.0.3; trên một máy Windows 11 đã thử tay mở cửa sổ, chọn tệp qua hộp thoại, ẩn xuống khay rồi mở lại; chưa thử nút Huỷ, chưa thử trên Linux và macOS.
 
 ## 1.7.0 (2027-01-01)
 

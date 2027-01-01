@@ -8,7 +8,7 @@ Tổng quan kiến trúc (viết tay: các tầng, hành trình một khung, vò
 
 ## Mục lục theo nhóm chức năng
 
-- Ứng dụng, vòng lặp và nền tảng: [`runtime`](#runtime), [`platform`](#platform), [`headless`](#headless), [`time`](#time), [`accessibility`](#accessibility)
+- Ứng dụng, vòng lặp và nền tảng: [`runtime`](#runtime), [`platform`](#platform), [`headless`](#headless), [`time`](#time), [`block_on`](#block_on), [`accessibility`](#accessibility)
 - Mô tả cảnh (dữ liệu thuần, theo dp): [`display_list`](#display_list), [`geometry`](#geometry), [`graphics`](#graphics), [`text`](#text), [`text_index`](#text_index)
 - Vẽ (GPU, offscreen, damage phía CPU): [`gpu`](#gpu), [`offscreen`](#offscreen), [`damage`](#damage)
 - Tài nguyên, bộ nhớ và chẩn đoán: [`resource`](#resource), [`memory`](#memory), [`profile`](#profile), [`error`](#error)
@@ -42,6 +42,7 @@ Sinh cùng lúc và từ cùng mô hình dữ liệu với tệp này; khoá s�
 Tra cứu theo tên (thứ tự chữ cái):
 
 - [`accessibility`](#accessibility): `pub mod`
+- [`block_on`](#block_on): `mod` (nội bộ)
 - [`damage`](#damage): `mod` (nội bộ)
 - [`display_list`](#display_list): `pub mod`
 - [`error`](#error): `pub mod`
@@ -96,6 +97,22 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Phụ thuộc: `error`, `geometry`
 - Được dùng bởi: `headless`, `platform`, `runtime`
 - Test đơn vị trong module (`#[test]`): 26
+- Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
+
+## block_on
+
+- Hiển thị: `mod` (nội bộ)
+- Trách nhiệm: Chờ một future xong ngay trên luồng đang gọi, chỉ bằng thư viện chuẩn.
+- Tệp:
+  - `src/block_on.rs`: (gốc module, mô tả ở trên)
+  - `src/block_on/tests.rs` (test-only): (test đơn vị)
+- API (mục `pub` cấp tệp gốc `src/block_on.rs`):
+  - fn: `block_on` [L40](../crates/pavo-engine/src/block_on.rs#L40)
+- `impl Trait for Type`:
+  - `Wake for Signal` (`src/block_on.rs:22`): `wake`, `wake_by_ref`
+- Phụ thuộc: (không module nào trong crate)
+- Được dùng bởi: `gpu`, `offscreen`, `platform`
+- Test đơn vị trong module (`#[test]`): 11
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
 
 ## damage
@@ -653,7 +670,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Quota for EngineCache` (`src/gpu/targets/book.rs:304`): `quota`, `cache`, `report`
   - `PoolState for PoolBook` (`src/gpu/targets/book.rs:1494`): `lent`, `persistent_desc`
   - `Drop for Emulated` (`src/gpu/web.rs:86`): `drop`
-- Phụ thuộc: `damage`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
+- Phụ thuộc: `block_on`, `damage`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: `offscreen`, `platform`
 - Test đơn vị trong module (`#[test]`): 869
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
@@ -924,7 +941,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `std::ops::Deref for Serialized` (`src/offscreen.rs:100`): `deref`
   - `std::ops::DerefMut for Serialized` (`src/offscreen.rs:107`): `deref_mut`
   - `Drop for Serialized` (`src/offscreen.rs:113`): `drop`
-- Phụ thuộc: `display_list`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
+- Phụ thuộc: `block_on`, `display_list`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: `headless`
 - Test đơn vị trong module (`#[test]`): 600
 - Test tích hợp (`tests/`):
@@ -1111,7 +1128,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for Ended` (`src/platform/web.rs:148`): `drop`
   - `Drop for WheelPosition` (`src/platform/web.rs:212`): `drop`
   - `FrameWindow for Window` (`src/platform/window_frame.rs:56`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `set_visible`, `is_visible`, `inner_size`, `show_menu`, `leave_modal`
-- Phụ thuộc: `accessibility`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
+- Phụ thuộc: `accessibility`, `block_on`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: (không module nào trong crate)
 - Test đơn vị trong module (`#[test]`): 594
 - Test tích hợp (`tests/`):

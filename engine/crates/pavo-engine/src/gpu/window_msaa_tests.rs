@@ -35,7 +35,7 @@ use crate::time::Instant;
 /// Adapter phần mềm; `None` (in `SKIPPED`) nếu máy không có, trừ khi `PAVO_REQUIRE_GPU`.
 fn software_adapter() -> Option<wgpu::Adapter> {
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-    let Ok(adapter) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+    let Ok(adapter) = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
         force_fallback_adapter: true,
         ..Default::default()
     })) else {

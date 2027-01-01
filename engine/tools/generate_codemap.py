@@ -137,7 +137,7 @@ def doc_summary(lines):
 # Mục lục theo nhóm chức năng (thứ tự đọc: từ ứng dụng xuống GPU). Module không có trong bảng vào nhóm UNGROUPED;
 # test `RealTree` giữ bảng khớp cây thật (không module chưa xếp, không tên thừa).
 MODULE_GROUPS = (
-    ("Ứng dụng, vòng lặp và nền tảng", ("runtime", "platform", "headless", "time", "accessibility")),
+    ("Ứng dụng, vòng lặp và nền tảng", ("runtime", "platform", "headless", "time", "block_on", "accessibility")),
     ("Mô tả cảnh (dữ liệu thuần, theo dp)", ("display_list", "geometry", "graphics", "text", "text_index")),
     ("Vẽ (GPU, offscreen, damage phía CPU)", ("gpu", "offscreen", "damage")),
     ("Tài nguyên, bộ nhớ và chẩn đoán", ("resource", "memory", "profile", "error")),

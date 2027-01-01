@@ -396,7 +396,7 @@ impl OffscreenRenderer {
             return Err(Error::Device(why.into()).into());
         };
         let instance = wgpu_instance()?;
-        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        let adapter = crate::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             force_fallback_adapter: config.prefer_software,
             ..Default::default()
         }))
@@ -423,7 +423,7 @@ impl OffscreenRenderer {
         let adapter_timestamps = adapter.features().contains(wgpu::Features::TIMESTAMP_QUERY);
         // Timestamp query chỉ để benchmark; xin nếu adapter có, không có thì vẫn chạy.
         let timestamps = adapter.features() & wgpu::Features::TIMESTAMP_QUERY;
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
+        let (device, queue) = crate::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
             required_features: timestamps,
             required_limits: required_limits(),
             memory_hints: memory_hints(),
@@ -663,8 +663,8 @@ impl OffscreenRenderer {
         let result = self.render_locked(list, size, scale_factor, clear, text, through_scene, now);
         // Trong scope: phần resolve timestamp còn treo (lần thử lỗi trước khi đọc ảnh) cũng được bắt lỗi.
         let mut work = self.gpu.end_attempt();
-        let out_of_memory = pollster::block_on(memory_scope.pop());
-        let validation = pollster::block_on(validation_scope.pop());
+        let out_of_memory = crate::block_on(memory_scope.pop());
+        let validation = crate::block_on(validation_scope.pop());
         #[cfg(test)]
         let out_of_memory = out_of_memory.or_else(frame_fault::take_out_of_memory);
         #[cfg(test)]

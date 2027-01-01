@@ -2,6 +2,10 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.7.1 (2027-01-01)
+
+No change in the SDK itself. The engine has one dependency less: see the [release notes](../RELEASE_NOTES.md).
+
 ## 1.7.0 (2027-01-01)
 
 An application that compiles with 1.6.0 compiles with this version.

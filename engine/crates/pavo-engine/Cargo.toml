@@ -77,7 +77,6 @@ swash = { version = "0.2.6", default-features = false, features = ["render", "sc
 unicode-script = "0.5"
 unicode-segmentation = "1.14"
 png = "0.18.1"
-pollster = "1.0.3"
 wgpu = "31.0.1"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland"] }
 lyon_tessellation = "1"
@@ -89,6 +88,8 @@ glam = { version = "0.34.4", default-features = false, features = ["std", "f64"]
 # Đọc mô hình `.glb` của ví dụ `model_viewer`; engine không đọc tệp mô hình. Tắt `import`: nó kéo `image`, `base64`,
 # `urlencoding`; bộ đọc tự đọc dữ liệu từ khối BIN.
 gltf = { version = "1.4.1", default-features = false }
+# Chỉ cho test và ví dụ: mốc so của `src/block_on.rs`, và cho test tích hợp, ví dụ không gọi được hàm nội bộ đó.
+pollster = "1.0.3"
 
 # Chỉ desktop: `arboard` không có nền wasm32, Android (không biên dịch được)
 # hay iOS; trên ba đích này clipboard là stub `Unavailable`.
