@@ -14,21 +14,17 @@
 //! Decoding uses memory for the **output** and for the **workspace of the decoder**; [`DecodeLimits`] sets two separate
 //! budgets, and both are checked BEFORE allocation:
 //! - Output (`max_decoded_bytes`): the RGBA8 buffer (`width * height * 4`) is allocated **once** (with
-//!   `try_reserve_exact`; out of memory is [`Error::Budget`], no panic/abort); the decoder writes into the start of it and
-//!   it is then expanded in place (from the end to the start) to 4 channels, and that same `Vec` is moved into the
-//!   [`DecodedImage`] (no copy). This is an exact number, because we allocate it ourselves.
-//! - Workspace (`max_workspace_bytes`): the memory of `png`. We use an **estimate**
-//!   [`estimated_decoder_workspace_bytes`]`(width)` = `16 * width + 64 KiB` (two raw rows, each at most 8 bytes/pixel,
-//!   plus 64 KiB in reserve for the zlib state and small chunks), proportional to one row and not to the whole image. An
-//!   image whose estimate exceeds `max_workspace_bytes` is rejected before allocation; the same number is set as
-//!   `Limits::bytes` of `png` (the limit mechanism of `png` itself).
+//!   `try_reserve_exact`; out of memory is [`Error::Budget`], no panic/abort), written row by row, and that same `Vec` is
+//!   moved into the [`DecodedImage`] (no copy). This is an exact number, because we allocate it ourselves.
+//! - Workspace (`max_workspace_bytes`): the **estimate** [`estimated_decoder_workspace_bytes`]`(width)` =
+//!   `16 * width + 64 KiB` (two raw rows, each at most 8 bytes/pixel, plus 64 KiB for the window and the tables of the
+//!   decompressor), proportional to one row and not to the whole image. An image whose estimate exceeds
+//!   `max_workspace_bytes` is rejected before allocation.
 //!
-//! Measured (`tests/image_decode.rs`, a binary search for the smallest `Limits::bytes` with which `png` can still decode,
-//! for each colour type and bit depth, widths 1/100/4096): `png` needs about `width * number of channels` bytes, much less
-//! than the estimate. Not proven: that the estimate is an absolute upper bound of EVERY allocation inside `png`/zlib (the
-//! `Limits` counter of `png` does not count every temporary allocation, and we cannot measure the allocator in code without
-//! `unsafe`). So [`DecodeLimits::total_budget_bytes`] is the sum of the two budgets, for the application to plan its
-//! reserve, not a promised peak memory.
+//! The decoder is part of the engine: its two rows, its window and its tables stay within the estimate for every image
+//! (checked when it is compiled and by a test). [`DecodeLimits::total_budget_bytes`] is the sum of the two budgets, for
+//! the application to plan its reserve; what the allocator adds is not in it. A chunk `eXIf` larger than the workspace is
+//! also rejected with [`Error::Budget`].
 //!
 //! # Suggested limits by device class (a PROPOSAL, waiting for approval; the default does NOT change)
 //! The default of 256 MiB / 16384 px suits desktop machines. Low-end devices (mobile, little RAM) should set their own
@@ -47,14 +43,16 @@
 //! workspace is computed exactly, not estimated. A progressive file also keeps its coefficients until the last scan; they
 //! count against `max_decoded_bytes` together with the output (see [`decode_jpeg`]).
 
-use std::io::Cursor;
 use std::sync::Arc;
 
 use crate::error::Error;
 
 mod jpeg;
+mod png_decoder;
+mod png_encoder;
 
 pub use jpeg::{decode_jpeg, decode_jpeg_upright};
+pub(crate) use png_encoder::encode_png;
 
 /// The limits for decoding one image.
 ///
@@ -182,12 +180,16 @@ fn to_usize(value: u64, what: &str) -> Result<usize, Error> {
         .map_err(|_| Error::Budget(format!("{what} ({value} bytes) does not fit in memory")))
 }
 
-/// The ESTIMATE of the workspace (bytes) of the `png` decoder for an image `width` pixels wide: proportional to one row (at
+/// The part of the workspace of the PNG decoder that does not depend on the image.
+const WORKSPACE_BASE: usize = 64 << 10;
+
+/// The ESTIMATE of the workspace (bytes) of the PNG decoder for an image `width` pixels wide: proportional to one row (at
 /// most 8 bytes/pixel for 16-bit RGBA, doubled for the current row and the previous row) plus a fixed 64 KiB; it does not
-/// depend on the number of rows. It is compared with `max_workspace_bytes` and set as `Limits::bytes` of `png`. It is not a
-/// proven upper bound of every allocation in `png` (see the module documentation).
+/// depend on the number of rows. It is compared with `max_workspace_bytes` (see the module documentation).
 pub fn estimated_decoder_workspace_bytes(width: u32) -> u64 {
-    u64::from(width).saturating_mul(16).saturating_add(64 << 10)
+    u64::from(width)
+        .saturating_mul(16)
+        .saturating_add(WORKSPACE_BASE as u64)
 }
 
 /// Decodes the PNG in `data` into RGBA8 within `limits`.
@@ -195,15 +197,9 @@ pub fn estimated_decoder_workspace_bytes(width: u32) -> u64 {
 /// The header is read and the size/bytes are checked **before** the decode buffer is allocated. Errors: data that is not
 /// PNG, is truncated or has a wrong CRC → [`Error::Image`]; over `limits` (side or bytes) → [`Error::Budget`].
 pub fn decode_png(data: &[u8], limits: &DecodeLimits) -> Result<DecodedImage, Error> {
-    let mut decoder = png::Decoder::new(Cursor::new(data));
-    // EXPAND: bảng màu, xám < 8 bit và tRNS thành 8 bit/kênh; STRIP_16: 16 bit thành 8 bit.
-    decoder.set_transformations(png::Transformations::EXPAND | png::Transformations::STRIP_16);
-    // Gamma/ICC/text không dùng: bỏ qua để không cấp phát và giải nén dữ liệu phụ.
-    decoder.set_ignore_text_chunk(true);
-    decoder.set_ignore_iccp_chunk(true);
-
-    // Chỉ đọc header, kiểm kích thước, rồi mới cho bộ giải mã đọc phần còn lại với vùng làm việc nhỏ.
-    let (width, height) = decoder.read_header_info().map_err(map_png_error)?.size();
+    // Chỉ đọc header, kiểm kích thước, rồi mới đọc phần còn lại.
+    let header = png_decoder::read_header(data)?;
+    let (width, height) = (header.width, header.height);
     if width > limits.max_dimension || height > limits.max_dimension {
         return Err(Error::Budget(format!(
             "PNG is {width}x{height}, above the limit of {} pixels per side",
@@ -224,101 +220,21 @@ pub fn decode_png(data: &[u8], limits: &DecodeLimits) -> Result<DecodedImage, Er
             limits.max_workspace_bytes
         )));
     }
-    decoder.set_limits(png::Limits {
-        bytes: to_usize(workspace, "decoder workspace")?,
-    });
-    let mut reader = decoder.read_info().map_err(map_png_error)?;
+    // Mọi chunk được kiểm trước khi cấp phát ảnh: tệp cụt không tốn bộ nhớ.
+    let body = png_decoder::read_body(data, header, workspace)?;
+    let mut rgba = zeroed(to_usize(rgba_len, "RGBA8 image")?)?;
+    body.decode(&mut rgba)?;
+    DecodedImage::from_rgba8(width, height, rgba)
+}
 
-    let (color, depth) = reader.output_color_type();
-    if depth != png::BitDepth::Eight {
-        return Err(Error::Image(format!(
-            "unexpected PNG output depth {depth:?}"
-        )));
-    }
-    let channels = channels_of(color)?;
-    let source_len = reader
-        .output_buffer_size()
-        .ok_or_else(|| Error::Budget(format!("{width}x{height} PNG output size overflows")))?;
-    let rgba_len = to_usize(rgba_len, "RGBA8 image")?;
-    if source_len > rgba_len {
-        // Không xảy ra với <= 4 kênh 8 bit, nhưng không tin: bộ đệm RGBA phải chứa được dữ liệu nguồn.
-        return Err(Error::Image(format!(
-            "PNG decodes to {source_len} bytes, more than its {rgba_len} byte RGBA image"
-        )));
-    }
-
-    // Một bộ đệm duy nhất: giải mã vào phần đầu, mở rộng tại chỗ lên RGBA, rồi chuyển cả `Vec`.
-    // `try_reserve_exact`: cấp phát thất bại (hết bộ nhớ, kích thước vượt khả năng) là `Err`, không
-    // abort như `vec![0; n]`. Sau đó `resize` ghi 0 vào phần đã dành, không cấp phát lại.
+/// `len` byte 0. Cấp phát thất bại (hết bộ nhớ, kích thước vượt khả năng) là `Err`, không abort như `vec![0; n]`.
+fn zeroed(len: usize) -> Result<Vec<u8>, Error> {
     let mut buffer = Vec::new();
-    buffer.try_reserve_exact(rgba_len).map_err(|_| {
-        Error::Budget(format!(
-            "cannot allocate {rgba_len} bytes for the {width}x{height} decoded image"
-        ))
-    })?;
-    buffer.resize(rgba_len, 0);
-    let frame = reader
-        .next_frame(&mut buffer[..source_len])
-        .map_err(map_png_error)?;
-    if frame.buffer_size() != source_len {
-        return Err(Error::Image(format!(
-            "PNG decoded to {} bytes, expected {source_len}",
-            frame.buffer_size()
-        )));
-    }
-    expand_to_rgba_in_place(&mut buffer, color, channels)?;
-    DecodedImage::from_rgba8(width, height, buffer)
-}
-
-fn map_png_error(error: png::DecodingError) -> Error {
-    match error {
-        png::DecodingError::LimitsExceeded => {
-            Error::Budget("PNG exceeds the decoder memory limit".into())
-        }
-        other => Error::Image(format!("cannot decode PNG: {other}")),
-    }
-}
-
-/// Số kênh 8 bit của đầu ra bộ giải mã (bảng màu đã được `EXPAND` thành RGB/RGBA).
-fn channels_of(color: png::ColorType) -> Result<usize, Error> {
-    match color {
-        png::ColorType::Grayscale => Ok(1),
-        png::ColorType::GrayscaleAlpha => Ok(2),
-        png::ColorType::Rgb => Ok(3),
-        png::ColorType::Rgba => Ok(4),
-        png::ColorType::Indexed => Err(Error::Image("palette PNG was not expanded".into())),
-    }
-}
-
-/// Mở rộng dữ liệu `channels` kênh nằm ở đầu `buffer` thành RGBA8 chiếm cả `buffer`, đi từ pixel cuối
-/// về đầu. Pixel `i` đọc từ `[i * channels, (i + 1) * channels)` và ghi vào `[i * 4, i * 4 + 4)`; vì
-/// `channels <= 4`, vùng ghi của pixel `i` không đè lên vùng nguồn của pixel nào nhỏ hơn `i`.
-fn expand_to_rgba_in_place(
-    buffer: &mut [u8],
-    color: png::ColorType,
-    channels: usize,
-) -> Result<(), Error> {
-    if channels == 4 {
-        return Ok(());
-    }
-    if !buffer.len().is_multiple_of(4) {
-        return Err(Error::Image(
-            "RGBA buffer length is not a multiple of 4".into(),
-        ));
-    }
-    for pixel in (0..buffer.len() / 4).rev() {
-        let from = pixel * channels;
-        let rgba = match color {
-            png::ColorType::Grayscale => [buffer[from], buffer[from], buffer[from], 255],
-            png::ColorType::GrayscaleAlpha => {
-                [buffer[from], buffer[from], buffer[from], buffer[from + 1]]
-            }
-            png::ColorType::Rgb => [buffer[from], buffer[from + 1], buffer[from + 2], 255],
-            _ => return Err(Error::Image("unexpected PNG colour type".into())),
-        };
-        buffer[pixel * 4..pixel * 4 + 4].copy_from_slice(&rgba);
-    }
-    Ok(())
+    buffer
+        .try_reserve_exact(len)
+        .map_err(|_| Error::Budget(format!("cannot allocate {len} bytes to decode an image")))?;
+    buffer.resize(len, 0);
+    Ok(buffer)
 }
 
 #[cfg(test)]
@@ -353,37 +269,6 @@ mod tests {
         // Sao chép ảnh dùng chung dữ liệu.
         let clone = image.clone();
         assert_eq!(clone.rgba().as_ptr(), address);
-    }
-
-    #[test]
-    fn expansion_in_place_matches_a_separate_buffer() {
-        // Mọi số kênh, so với phép mở rộng dùng bộ đệm riêng.
-        for (color, channels) in [
-            (png::ColorType::Grayscale, 1usize),
-            (png::ColorType::GrayscaleAlpha, 2),
-            (png::ColorType::Rgb, 3),
-        ] {
-            let pixels = 37;
-            let source: Vec<u8> = (0..pixels * channels).map(|i| (i * 7 + 3) as u8).collect();
-            let mut expected = Vec::new();
-            for p in source.chunks(channels) {
-                expected.extend_from_slice(&match color {
-                    png::ColorType::Grayscale => [p[0], p[0], p[0], 255],
-                    png::ColorType::GrayscaleAlpha => [p[0], p[0], p[0], p[1]],
-                    _ => [p[0], p[1], p[2], 255],
-                });
-            }
-            let mut buffer = vec![0u8; pixels * 4];
-            buffer[..source.len()].copy_from_slice(&source);
-            expand_to_rgba_in_place(&mut buffer, color, channels).expect("expand");
-            assert_eq!(buffer, expected, "{color:?}");
-        }
-    }
-
-    #[test]
-    fn expansion_rejects_a_buffer_that_is_not_whole_pixels() {
-        let mut odd = vec![0u8; 7];
-        assert!(expand_to_rgba_in_place(&mut odd, png::ColorType::Rgb, 3).is_err());
     }
 
     #[test]

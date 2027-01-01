@@ -4,7 +4,7 @@ Hướng dẫn cho người đóng góp vào workspace `engine/`. Câu ngắn, l
 
 ## 1. Bối cảnh
 
-- Một workspace, một crate: `crates/pavo-engine` (version `1.7.2`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
+- Một workspace, một crate: `crates/pavo-engine` (version `1.8.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
 - Engine là nền tảng runtime và đồ họa 2D dùng chung (wgpu, winit, cosmic-text). Không biết widget.
 - Quan hệ một chiều: `pavo-ui` phụ thuộc engine, không ngược lại.
 - `docs/ARCHITECTURE.md` là tổng quan viết tay: các tầng, đường đi một khung, vòng đời tài nguyên, ranh giới, trạng thái tính năng.
@@ -114,6 +114,7 @@ cargo run -p pavo-engine --locked --example runtime_headless -- --software --che
   - `std::time::Instant` chỉ nêu trong `src/time.rs` (seam thời gian, ADR 0018 QĐ-2); mã khác (trừ test) dùng `crate::time::Instant`.
 - Toán 3D của mã sản phẩm dùng `src/graphics/math3d.rs`. `glam` chỉ là `dev-dependency`: mốc so trong test, và toán cho ví dụ. Thêm một phép vào `math3d` thì thêm test so từng bit với `glam`.
 - Sẵn sàng cho web (ADR 0018 mục 3): mã mới không thêm `Instant::now`, `SystemTime`, `std::thread`, `block_on` (hàm nội bộ ở `src/block_on.rs`, chặn luồng), `std::fs`, `std::env`, `std::process` ngoài mô-đun nền tảng/seam. Phụ thuộc chỉ native đặt dưới `cfg(not(target_arch = "wasm32"))`; riêng `arboard` chỉ dành cho desktop, đặt dưới `cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))`, và mã dùng nó (`platform/clipboard.rs`) theo đúng cổng đó. Điểm vào còn chặn luồng (vòng lặp cửa sổ, tạo GPU, headless thời gian thật) trả lỗi trên `wasm32` bằng `if cfg!(target_arch = "wasm32") { return Err(..) }` (`cfg!`, không `#[cfg]`, để phần sau vẫn biên dịch, không thành mã chết).
+- PNG và DEFLATE do engine tự đọc và ghi (`src/graphics/image/png_decoder.rs`, `png_encoder.rs`, `src/zlib`). Crate `png` chỉ nằm trong `[dev-dependencies]`, làm mốc so cho test; mã sản phẩm không dùng. Đo tay ở bản release: `cargo test --release -p pavo-engine --lib large_ -- --ignored --nocapture`.
 - `docs/CODEMAP.md` và `docs/CODEMAP.json` (bản máy đọc, schema mô tả ở đầu `CODEMAP.md`) do `tools/generate_codemap.py` sinh cùng lúc: KHÔNG sửa tay. Đổi module, mục `pub`, phương thức trong `impl`, `//!` hoặc test thì chạy `python tools/generate_codemap.py` rồi `python tools/generate_codemap.py --check`, và commit cả hai tệp. `--check` xác nhận nội dung trên đĩa; dùng checkout sạch khi cần xác nhận hai tệp trong commit. Chạy một lượt ghi tại một thời điểm: hai lượt đồng thời có thể để cặp lệch. Dòng mô tả crate là đoạn đầu của `//!` ở `lib.rs`. Bộ quét văn bản Rust dùng chung với `check_boundaries.py` nằm ở `tools/rust_scan.py`.
 - Thêm test GPU tích hợp thì thêm đúng một dòng (tên tệp, không `.rs`) vào `GPU_TESTS` trong `ci.yml`.
 - `PlatformEvent`, `Primitive`, `NamedKey`, `Key`, `PhysicalKey`, `CursorIcon`, `PinchPhase`, `TextureStatus`, `TextureFailure`, `Msaa` (và `Error`) là `#[non_exhaustive]`: bên ngoài crate `match` phải có nhánh `_`. Biến thể `PlatformEvent::Key`, `Pinch`, `FilesHovered` và `FilesDropped` cũng `#[non_exhaustive]`: dựng bằng `PlatformEvent::key(..)`/`key_with_physical(..)`, `pinch(..)`, `files_hovered(..)` và `files_dropped(..)`, pattern phải có `..`.

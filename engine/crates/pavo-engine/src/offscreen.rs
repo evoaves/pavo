@@ -16,7 +16,7 @@ use crate::gpu::{
     Gpu, Released, check_card, checked_target_size, lock_gpu, lock_gpu_unless_stuck, memory_hints,
     require_msaa, safe_to_drop, scene_readers, wgpu_instance,
 };
-use crate::graphics::image::DecodedImage;
+use crate::graphics::image::{DecodedImage, encode_png};
 use crate::graphics::msaa::Msaa;
 use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
@@ -334,20 +334,12 @@ impl Image {
 
     /// Writes the image to a PNG file.
     pub fn write_png(&self, path: impl AsRef<Path>) -> Result<(), Error> {
-        let io = |e: &dyn std::fmt::Display| Error::Image(e.to_string());
-        let png = self.png_bytes().map_err(|e| io(&e))?;
-        std::fs::write(path, png).map_err(|e| io(&e))
+        let png = self.png_bytes().map_err(Error::Image)?;
+        std::fs::write(path, png).map_err(|e| Error::Image(e.to_string()))
     }
 
-    fn png_bytes(&self) -> Result<Vec<u8>, png::EncodingError> {
-        let mut bytes = Vec::new();
-        let mut encoder = png::Encoder::new(&mut bytes, self.width, self.height);
-        encoder.set_color(png::ColorType::Rgba);
-        encoder.set_depth(png::BitDepth::Eight);
-        let mut writer = encoder.write_header()?;
-        writer.write_image_data(&self.rgba)?;
-        writer.finish()?;
-        Ok(bytes)
+    fn png_bytes(&self) -> Result<Vec<u8>, String> {
+        encode_png(self.width, self.height, &self.rgba)
     }
 }
 

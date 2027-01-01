@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -1281,7 +1281,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1345,7 +1345,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the

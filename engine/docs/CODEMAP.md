@@ -11,7 +11,7 @@ Tổng quan kiến trúc (viết tay: các tầng, hành trình một khung, vò
 - Ứng dụng, vòng lặp và nền tảng: [`runtime`](#runtime), [`platform`](#platform), [`headless`](#headless), [`time`](#time), [`block_on`](#block_on), [`accessibility`](#accessibility)
 - Mô tả cảnh (dữ liệu thuần, theo dp): [`display_list`](#display_list), [`geometry`](#geometry), [`graphics`](#graphics), [`text`](#text), [`text_index`](#text_index)
 - Vẽ (GPU, offscreen, damage phía CPU): [`gpu`](#gpu), [`offscreen`](#offscreen), [`damage`](#damage)
-- Tài nguyên, bộ nhớ và chẩn đoán: [`resource`](#resource), [`memory`](#memory), [`profile`](#profile), [`error`](#error)
+- Tài nguyên, bộ nhớ và chẩn đoán: [`resource`](#resource), [`memory`](#memory), [`profile`](#profile), [`error`](#error), [`zlib`](#zlib)
 - Shader: [Shader (WGSL)](#shader-wgsl) (20 tệp `.wgsl`)
 
 Nguồn: cây module của `crates/pavo-engine/src` (theo `mod x;` từ `lib.rs`: `foo.rs` cùng thư mục `foo/`, `foo/mod.rs`, tệp nạp bằng `#[path]`) và `crates/pavo-engine/tests/*.rs`; không gồm `target/` hay dependency ngoài. Đường dẫn tương đối thư mục crate.
@@ -59,6 +59,7 @@ Tra cứu theo tên (thứ tự chữ cái):
 - [`text`](#text): `pub mod`
 - [`text_index`](#text_index): `pub mod`
 - [`time`](#time): `pub mod`
+- [`zlib`](#zlib): `mod` (nội bộ)
 
 ## Thiếu tài liệu module
 
@@ -700,6 +701,10 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/graphics/image/jpeg/idct.rs`: Biến đổi cosin ngược 8×8 bằng số nguyên (ITU-T T.81, mục A.3.3).
   - `src/graphics/image/jpeg/raster.rs`: Từ mẫu của các thành phần tới RGBA: nội suy thành phần màu, đổi YCbCr (JFIF), và hướng ảnh.
   - `src/graphics/image/jpeg/scan.rs`: Giải mã một lượt quét (ITU-T T.81, phụ lục F và G): tuần tự ghi thẳng ra mẫu, hoặc gom hệ số của nhiều lượt.
+  - `src/graphics/image/png_decoder.rs`: Giải mã PNG có giới hạn, viết từ đặc tả PNG của W3C.
+  - `src/graphics/image/png_decoder/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/image/png_encoder.rs`: Ghi PNG RGBA 8 bit, không xen dòng.
+  - `src/graphics/image/png_encoder/tests.rs` (test-only): (test đơn vị)
   - `src/graphics/layer_ref.rs` (test-only): Tham chiếu CPU của lớp (`Primitive::Layer`): ghép nhóm có opacity, lồng, lùi, mặt nạ SDF của hình (chỉ test, không thuộc API, không gọi mã vẽ của engine).
   - `src/graphics/layer_ref/tests.rs` (test-only): (test đơn vị)
   - `src/graphics/math3d.rs`: Véctơ và ma trận `f64` cho phần 3D (ADR 0020): đúng những phép mà camera, lưới và bản ghi vật cần.
@@ -742,8 +747,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `GradientStop` (`src/graphics/gradient.rs:47`): `new` L49
   - `LinearGradient` (`src/graphics/gradient.rs:195`): `new` L198, `start` L224, `end` L229, `stops` L234, `spread` L239, `interpolation` L244, `sample` L264
   - `RadialGradient` (`src/graphics/gradient.rs:284`): `new` L287, `center` L313, `radius` L318, `stops` L323, `spread` L328, `interpolation` L333, `sample` L352
-  - `DecodeLimits` (`src/graphics/image.rs:81`): `new` L84, `with_max_workspace_bytes` L94, `total_budget_bytes` L101
-  - `DecodedImage` (`src/graphics/image.rs:134`): `from_rgba8` L137, `width` L153, `height` L158, `rgba` L163
+  - `DecodeLimits` (`src/graphics/image.rs:79`): `new` L82, `with_max_workspace_bytes` L92, `total_budget_bytes` L99
+  - `DecodedImage` (`src/graphics/image.rs:132`): `from_rgba8` L135, `width` L151, `height` L156, `rgba` L161
   - `PathBuilder` (`src/graphics/path/builder.rs:34`): `new` L36, `move_to` L82, `line_to` L108, `quad_to` L116, `cubic_to` L127, `close` L138, `finish` L148
   - `Path` (`src/graphics/path/builder.rs:268`): `segment_count` L270
   - `Dash` (`src/graphics/path/dash.rs:52`): `new` L57, `with_offset` L79
@@ -769,11 +774,12 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `From<Color> for Paint` (`src/graphics/gradient.rs:372`): `from`
   - `From<LinearGradient> for Paint` (`src/graphics/gradient.rs:378`): `from`
   - `From<RadialGradient> for Paint` (`src/graphics/gradient.rs:384`): `from`
-  - `Default for DecodeLimits` (`src/graphics/image.rs:107`): `default`
-  - `std::fmt::Debug for DecodedImage` (`src/graphics/image.rs:125`): `fmt`
+  - `Default for DecodeLimits` (`src/graphics/image.rs:105`): `default`
+  - `std::fmt::Debug for DecodedImage` (`src/graphics/image.rs:123`): `fmt`
   - `Zero for u8` (`src/graphics/image/jpeg.rs:79`): (không có `fn`)
   - `Zero for Block` (`src/graphics/image/jpeg.rs:83`): (không có `fn`)
   - `From<Fault> for Error` (`src/graphics/image/jpeg/bits.rs:20`): `from`
+  - `Iterator for ImageData` (`src/graphics/image/png_decoder.rs:227`): `next`
   - `Sub for DVec3` (`src/graphics/math3d.rs:83`): `sub`
   - `Mul<f64> for DVec3` (`src/graphics/math3d.rs:92`): `mul`
   - `Mul for DMat4` (`src/graphics/math3d.rs:126`): `mul`
@@ -793,9 +799,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `fmt::Debug for SimulatedGpu` (`src/graphics/simulated.rs:182`): `fmt`
   - `Default for ByTexture` (`src/graphics/texture.rs:256`): `default`
   - `Drop for AbandonOnUnwind` (`src/graphics/texture.rs:784`): `drop`
-- Phụ thuộc: `error`, `geometry`, `resource`
+- Phụ thuộc: `error`, `geometry`, `resource`, `zlib`
 - Được dùng bởi: `damage`, `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `runtime`
-- Test đơn vị trong module (`#[test]`): 449
+- Test đơn vị trong module (`#[test]`): 467
 - Test tích hợp (`tests/`):
   - `api_hygiene.rs` (theo import; 18 test)
   - `clip.rs` (theo import; 13 test)
@@ -937,11 +943,11 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/offscreen/texture_tests.rs` (test-only): Texture của ứng dụng trên adapter thật (lavapipe/WARP; `PAVO_REQUIRE_GPU=1` ở CI): V4, V5, V6 của ADR 0013, ngân sách, kết quả GPU thật gắn với từng thao tác (lỗi validation thật tiêm trong scope của thao tác), hợp đồng của `make` thật, 1.000 vòng tạo/huỷ, 100.000 vòng tạo/huỷ không vẽ.
   - `src/offscreen/zoom_tests.rs` (test-only): Hệ số phóng của chữ và path (`geometry::Zoom`) trên bộ vẽ offscreen: cỡ hình, không dựng lại khi chỉ đổi mức phóng, giữ bản cũ khi lưới nét chưa xong, và các đường vẽ khác (clip bo góc, lớp, damage) với hình đã phóng.
 - API (mục `pub` cấp tệp gốc `src/offscreen.rs`):
-  - struct: `Image` [L272](../crates/pavo-engine/src/offscreen.rs#L272), `OffscreenConfig` [L153](../crates/pavo-engine/src/offscreen.rs#L153), `OffscreenRenderer` [L355](../crates/pavo-engine/src/offscreen.rs#L355)
+  - struct: `Image` [L272](../crates/pavo-engine/src/offscreen.rs#L272), `OffscreenConfig` [L153](../crates/pavo-engine/src/offscreen.rs#L153), `OffscreenRenderer` [L347](../crates/pavo-engine/src/offscreen.rs#L347)
 - Phương thức (`impl Type`):
   - `OffscreenConfig` (`src/offscreen.rs:166`): `new` L178, `with_prefer_software` L189, `with_profile_level` L207, `with_retained_target` L244, `with_msaa` L262
   - `Image` (`src/offscreen.rs:281`): `pixel` L283, `max_channel_diff` L298, `encode_png` L324, `write_png` L336
-  - `OffscreenRenderer` (`src/offscreen.rs:366`): `new` L380, `set_profile_level` L501, `last_frame_stats` L508, `resource_stats` L513, `set_gpu_timing` L521, `take_gpu_time_ns` L532, `adapter_name` L537, `render` L563, `set_budget` L872, `create_texture` L913, `create_mesh` L931, `destroy_mesh` L941, `mesh_status` L951, `update_texture` L968, `destroy_texture` L981, `create_quads` L994, `update_quads` L1004, `set_quad_colors` L1016, `set_quad_edges` L1035, `destroy_quads` L1047, `quad_group_status` L1058, `texture_info` L1064, `texture_status` L1090, `flush_resources` L1127, `create_texture_blocking` L1154, `update_texture_blocking` L1194, `max_texture_dimension` L1205
+  - `OffscreenRenderer` (`src/offscreen.rs:358`): `new` L372, `set_profile_level` L493, `last_frame_stats` L500, `resource_stats` L505, `set_gpu_timing` L513, `take_gpu_time_ns` L524, `adapter_name` L529, `render` L555, `set_budget` L864, `create_texture` L905, `create_mesh` L923, `destroy_mesh` L933, `mesh_status` L943, `update_texture` L960, `destroy_texture` L973, `create_quads` L986, `update_quads` L996, `set_quad_colors` L1008, `set_quad_edges` L1027, `destroy_quads` L1039, `quad_group_status` L1050, `texture_info` L1056, `texture_status` L1082, `flush_resources` L1119, `create_texture_blocking` L1146, `update_texture_blocking` L1186, `max_texture_dimension` L1197
 - `impl Trait for Type`:
   - `std::ops::Deref for Serialized` (`src/offscreen.rs:100`): `deref`
   - `std::ops::DerefMut for Serialized` (`src/offscreen.rs:107`): `deref_mut`
@@ -1350,7 +1356,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/text/svg.rs`: Vẽ glyph SVG (bảng `SVG ` của OpenType) thành ảnh RGBA8 đã nhân alpha, trên CPU, bằng băng lệnh của `colr.rs` và mọi trần của nó. Swash không đọc bảng này.
   - `src/text/svg/color.rs`: Màu của SVG: tên, `#rgb`, `rgb()`, `var(--colorN)`.
   - `src/text/svg/gzip_samples.rs` (test-only): Cùng một tài liệu SVG (mười thanh đỏ, `glyph1`) nén bằng zlib theo ba kiểu khối của DEFLATE.
-  - `src/text/svg/inflate.rs`: Giải nén gzip (RFC 1951, 1952) cho tài liệu SVG trong font. `png` có kéo một bộ giải nén nhưng không cho dùng riêng, và thêm phụ thuộc trực tiếp chỉ vì vài trăm byte thì không đáng.
+  - `src/text/svg/inflate.rs`: Đọc khung gzip (RFC 1952) của tài liệu SVG trong font; phần nén do [`crate::zlib`] giải.
   - `src/text/svg/path.rs`: Các cú pháp số của SVG: dữ liệu đường (`d`), danh sách số, biến đổi. Sai cú pháp thì cả chuỗi bị từ chối.
   - `src/text/svg/tests.rs` (test-only): (test đơn vị)
   - `src/text/svg/xml.rs`: Đọc XML vừa đủ cho tài liệu SVG trong font: phần tử, thuộc tính, `id`. Chữ giữa các thẻ bị bỏ qua; thực thể (`&amp;`) giữ nguyên dạng viết. Tài liệu tự khai thực thể (`<!DOCTYPE ... [`) bị từ chối.
@@ -1385,7 +1391,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `std::error::Error for TextLayoutError` (`src/text/layout.rs:159`): (không có `fn`)
   - `Default for Style` (`src/text/svg.rs:123`): `default`
   - `PathBuilder for Outline` (`src/text/svg.rs:182`): `current_point`, `move_to`, `line_to`, `quad_to`, `curve_to`, `close`
-- Phụ thuộc: `error`, `geometry`, `memory`, `text_index`
+- Phụ thuộc: `error`, `geometry`, `memory`, `text_index`, `zlib`
 - Được dùng bởi: `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
 - Test đơn vị trong module (`#[test]`): 262
 - Test tích hợp (`tests/`):
@@ -1460,6 +1466,32 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Phụ thuộc: (không module nào trong crate)
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
 - Test đơn vị trong module (`#[test]`): 4
+- Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
+
+## zlib
+
+- Hiển thị: `mod` (nội bộ)
+- Trách nhiệm: Nén và giải nén DEFLATE (RFC 1951) cùng khung zlib (RFC 1950), và hai tổng kiểm CRC-32 và Adler-32.
+- Tệp:
+  - `src/zlib.rs`: (gốc module, mô tả ở trên)
+  - `src/zlib/checksum.rs`: CRC-32 (PNG, gzip) và Adler-32 (zlib).
+  - `src/zlib/deflate.rs`: Nén thành luồng zlib: tìm đoạn lặp bằng chuỗi băm, chờ thêm một byte để lấy đoạn dài hơn, và mã Huffman theo khối. Các ngưỡng gần với zlib mức 6.
+  - `src/zlib/inflate.rs`: Giải nén DEFLATE theo bảng, từ nhiều mảnh dữ liệu vào, mỗi lần ra một đoạn.
+  - `src/zlib/table.rs`: Bảng tra mã Huffman: `ROOT` bit đầu tra một lần, mã dài hơn tra thêm một bảng con.
+  - `src/zlib/tests.rs` (test-only): (test đơn vị)
+- API (mục `pub` cấp tệp gốc `src/zlib.rs`):
+  - `pub use`: `Adler32` [L14](../crates/pavo-engine/src/zlib.rs#L14), `Codes` [L16](../crates/pavo-engine/src/zlib.rs#L16), `InflateError` [L16](../crates/pavo-engine/src/zlib.rs#L16), `Inflater` [L16](../crates/pavo-engine/src/zlib.rs#L16), `READER_BYTES` [L16](../crates/pavo-engine/src/zlib.rs#L16), `ZlibReader` [L16](../crates/pavo-engine/src/zlib.rs#L16), `ZlibWriter` [L15](../crates/pavo-engine/src/zlib.rs#L15), `crc32` [L14](../crates/pavo-engine/src/zlib.rs#L14)
+- Phương thức (`impl Type`):
+  - `Adler32` (`src/zlib/checksum.rs:133`): `new` L134, `update` L138, `value` L150
+  - `ZlibWriter` (`src/zlib/deflate.rs:43`): `new` L44, `write` L62, `finish` L77
+  - `Inflater` (`src/zlib/inflate.rs:198`): `new` L199, `is_done` L219, `trailer` L224, `inflate` L236
+  - `ZlibReader` (`src/zlib/inflate.rs:584`): `new` L587, `read` L616, `finish` L678
+  - `Table` (`src/zlib/table.rs:62`): `new` L65, `build` L72, `pair_literals` L169, `root` L187, `resolve` L193, `get` L202
+- `impl Trait for Type`:
+  - `fmt::Display for InflateError` (`src/zlib/inflate.rs:47`): `fmt`
+- Phụ thuộc: (không module nào trong crate)
+- Được dùng bởi: `graphics`, `text`
+- Test đơn vị trong module (`#[test]`): 14
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
 
 ## Shader (WGSL)

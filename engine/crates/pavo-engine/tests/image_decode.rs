@@ -519,9 +519,9 @@ fn default_workspace_budget_is_documented_and_covers_the_default_dimension() {
     assert_eq!(huge.total_budget_bytes(), u64::MAX);
 }
 
-/// Vùng làm việc theo công thức phải đủ cho bộ giải mã thật, ở mọi kiểu màu và độ sâu: tìm giới hạn
-/// `Limits::bytes` NHỎ NHẤT mà `png` còn giải mã được (tìm nhị phân) và so với công thức. Số đo in
-/// ra (`--nocapture`) để ghi vào mô tả PR.
+/// Công thức vùng làm việc có từ khi engine giải mã bằng crate `png`, nên phải đủ cho crate đó, ở mọi kiểu màu và độ sâu:
+/// tìm giới hạn `Limits::bytes` NHỎ NHẤT mà `png` còn giải mã được (tìm nhị phân) và so với công thức. Số đo in ra
+/// (`--nocapture`). Bộ giải mã của engine được kiểm với cùng công thức ở test của `png_decoder`.
 #[test]
 fn png_decoder_never_needs_more_than_the_granted_workspace() {
     use png::{BitDepth, ColorType};

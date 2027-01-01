@@ -1,6 +1,6 @@
 # Hướng dẫn dùng SDK: pavo-engine
 
-Tài liệu cho người dùng crate `pavo-engine` (`1.7.2`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
+Tài liệu cho người dùng crate `pavo-engine` (`1.8.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
 Tên mục trong tài liệu này khớp mã trong `crates/pavo-engine/src`. Rustdoc đầy đủ: `cargo doc -p pavo-engine --no-deps --open`. Bản đồ module: [`CODEMAP.md`](CODEMAP.md).
 
 Khối mã có dòng `use pavo_engine::...` biên dịch được khi chép vào một dự án; khối có `?` mà không có `fn` thì đặt trong một hàm trả `Result<(), pavo_engine::Error>`. Khối không có dòng đó là đoạn trích, chỉ để đọc.

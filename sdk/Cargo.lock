@@ -1466,7 +1466,7 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pavo-engine"
-version = "1.7.2"
+version = "1.8.0"
 dependencies = [
  "accesskit",
  "accesskit_windows",
@@ -1476,7 +1476,6 @@ dependencies = [
  "lyon_tessellation",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
- "png",
  "rfd",
  "rustix 1.1.6",
  "swash",
@@ -1495,7 +1494,7 @@ dependencies = [
 
 [[package]]
 name = "pavo-sdk"
-version = "1.7.2"
+version = "1.8.0"
 dependencies = [
  "pavo-ui",
  "png",
@@ -1503,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "pavo-ui"
-version = "1.7.2"
+version = "1.8.0"
 dependencies = [
  "pavo-engine",
 ]

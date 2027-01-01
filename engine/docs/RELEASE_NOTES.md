@@ -1,6 +1,14 @@
-# Pavo Engine `1.7.2` (phát hành 2027-01-01): giới hạn đã biết
+# Pavo Engine `1.8.0` (phát hành 2027-01-01): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.8.0 (2027-01-01)
+
+- **Engine tự đọc và ghi PNG, không còn dùng `png`** (và tám gói chỉ nó kéo vào: `fdeflate`, `flate2`, `miniz_oxide` hai bản, `zlib-rs`, `crc32fast`, `adler2`, `simd-adler32`). Không `unsafe`. Bộ giải nén DEFLATE dùng chung với SVG nén gzip trong font.
+  - **Đọc:** `decode_png` cho cùng điểm ảnh như trước, cùng nghĩa của `DecodeLimits` và cùng loại lỗi; câu chữ trong lỗi có thể khác. Có ba khác biệt, đều với tệp sai đặc tả. (1) Khi đã đủ điểm ảnh, lỗi trong dữ liệu nén phía sau điểm ảnh cuối không còn ảnh hưởng; trước đây một số tệp như vậy bị từ chối, tuỳ cách chia chunk. (2) Bảng màu dài không chia hết cho 3 nay là `Error::Image`, trước đây là panic. (3) Ký hiệu độ dài không có trong DEFLATE (286, 287) nay là `Error::Image`, trước đây được coi là hết khối. Như trước, Adler-32 của dữ liệu ảnh không được kiểm (CRC thì có), và hồ sơ màu bị bỏ qua.
+  - **Tốc độ đọc** ảnh 2048 x 2048, một máy Linux, với tệp có một chunk `IDAT` lớn và tệp chia chunk 8 KiB: phần lớn tệp mất từ ít hơn 30 % tới nhiều hơn 10 % thời gian so với trước. Chậm hơn mức đó, đều ở tệp chia chunk 8 KiB: ảnh RGBA kiểu ảnh chụp không dùng bộ lọc dòng, 8 tới 11 % với 8 bit mỗi kênh (96 ms thành 107 ms ở lượt đo chậm hơn) và 12 tới 14 % với 16 bit (149 ms thành 170 ms); ảnh nhiễu không nén được, 26 tới 59 % (6 tới 13 ms thành 10 tới 16 ms).
+  - **Ghi:** `Image::encode_png` và `write_png` cho tệp khác từng byte so với trước, cùng điểm ảnh. Cỡ trong test: từ nhỏ hơn 11 % tới lớn hơn 5 %. Ảnh 2048 x 2048 kiểu ảnh chụp ghi nhanh hơn hai lần; ảnh đơn giản mất 60 tới 100 ms, khoảng 1,3 lần trước.
+  - **Mức đã kiểm:** test tự động, so với `png` 0.18.1 trên tệp tự tạo, tệp cắt cụt và tệp hỏng; chưa thử với tệp từ các phần mềm vẽ khác.
 
 ## 1.7.2 (2027-01-01)
 

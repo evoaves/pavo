@@ -37,7 +37,8 @@
         "resource",
         "memory",
         "profile",
-        "error"
+        "error",
+        "zlib"
       ],
       "title": "Tài nguyên, bộ nhớ và chẩn đoán"
     }
@@ -11895,7 +11896,8 @@
       "depends_on": [
         "error",
         "geometry",
-        "resource"
+        "resource",
+        "zlib"
       ],
       "doc": "2D graphics: the drawing logic of each feature, separate from `gpu/`.",
       "doc_items": [],
@@ -12040,6 +12042,34 @@
           "doc": "Giải mã một lượt quét (ITU-T T.81, phụ lục F và G): tuần tự ghi thẳng ra mẫu, hoặc gom hệ số của nhiều lượt.",
           "doc_items": [],
           "path": "src/graphics/image/jpeg/scan.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Giải mã PNG có giới hạn, viết từ đặc tả PNG của W3C.",
+          "doc_items": [],
+          "path": "src/graphics/image/png_decoder.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "So với crate `png`, với đúng cấu hình mà engine từng dùng.",
+          "doc_items": [],
+          "path": "src/graphics/image/png_decoder/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Ghi PNG RGBA 8 bit, không xen dòng.",
+          "doc_items": [],
+          "path": "src/graphics/image/png_encoder.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Mọi tệp ta ghi được đọc lại bằng crate `png`, và so cỡ với tệp của nó.",
+          "doc_items": [],
+          "path": "src/graphics/image/png_encoder/tests.rs"
         },
         {
           "class": "test-only",
@@ -12549,23 +12579,23 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 81,
+          "line": 79,
           "methods": [
             {
               "class": "production",
-              "line": 84,
+              "line": 82,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 94,
+              "line": 92,
               "name": "with_max_workspace_bytes",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 101,
+              "line": 99,
               "name": "total_budget_bytes",
               "vis": "pub"
             }
@@ -12577,29 +12607,29 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 134,
+          "line": 132,
           "methods": [
             {
               "class": "production",
-              "line": 137,
+              "line": 135,
               "name": "from_rgba8",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 153,
+              "line": 151,
               "name": "width",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 158,
+              "line": 156,
               "name": "height",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 163,
+              "line": 161,
               "name": "rgba",
               "vis": "pub"
             }
@@ -13229,11 +13259,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 107,
+          "line": 105,
           "methods": [
             {
               "class": "production",
-              "line": 110,
+              "line": 108,
               "name": "default",
               "vis": ""
             }
@@ -13245,11 +13275,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 125,
+          "line": 123,
           "methods": [
             {
               "class": "production",
-              "line": 126,
+              "line": 124,
               "name": "fmt",
               "vis": ""
             }
@@ -13291,6 +13321,22 @@
           "path": "src/graphics/image/jpeg/bits.rs",
           "trait": "From<Fault>",
           "type": "Error"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 227,
+          "methods": [
+            {
+              "class": "production",
+              "line": 230,
+              "name": "next",
+              "vis": ""
+            }
+          ],
+          "path": "src/graphics/image/png_decoder.rs",
+          "trait": "Iterator",
+          "type": "ImageData"
         },
         {
           "class": "production",
@@ -13673,7 +13719,7 @@
             "tests": 22
           }
         ],
-        "unit": 449
+        "unit": 467
       },
       "used_by": [
         "damage",
@@ -14664,7 +14710,7 @@
         {
           "class": "production",
           "kind": "struct",
-          "line": 355,
+          "line": 347,
           "name": "OffscreenRenderer",
           "path": "src/offscreen.rs",
           "vis": "pub"
@@ -15131,167 +15177,167 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 366,
+          "line": 358,
           "methods": [
             {
               "class": "production",
-              "line": 380,
+              "line": 372,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 501,
+              "line": 493,
               "name": "set_profile_level",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 508,
+              "line": 500,
               "name": "last_frame_stats",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 513,
+              "line": 505,
               "name": "resource_stats",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 521,
+              "line": 513,
               "name": "set_gpu_timing",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 532,
+              "line": 524,
               "name": "take_gpu_time_ns",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 537,
+              "line": 529,
               "name": "adapter_name",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 563,
+              "line": 555,
               "name": "render",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 872,
+              "line": 864,
               "name": "set_budget",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 913,
+              "line": 905,
               "name": "create_texture",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 931,
+              "line": 923,
               "name": "create_mesh",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 941,
+              "line": 933,
               "name": "destroy_mesh",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 951,
+              "line": 943,
               "name": "mesh_status",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 968,
+              "line": 960,
               "name": "update_texture",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 981,
+              "line": 973,
               "name": "destroy_texture",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 994,
+              "line": 986,
               "name": "create_quads",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1004,
+              "line": 996,
               "name": "update_quads",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1016,
+              "line": 1008,
               "name": "set_quad_colors",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1035,
+              "line": 1027,
               "name": "set_quad_edges",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1047,
+              "line": 1039,
               "name": "destroy_quads",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1058,
+              "line": 1050,
               "name": "quad_group_status",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1064,
+              "line": 1056,
               "name": "texture_info",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1090,
+              "line": 1082,
               "name": "texture_status",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1127,
+              "line": 1119,
               "name": "flush_resources",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1154,
+              "line": 1146,
               "name": "create_texture_blocking",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1194,
+              "line": 1186,
               "name": "update_texture_blocking",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1205,
+              "line": 1197,
               "name": "max_texture_dimension",
               "vis": "pub"
             }
@@ -21487,7 +21533,8 @@
         "error",
         "geometry",
         "memory",
-        "text_index"
+        "text_index",
+        "zlib"
       ],
       "doc": "Text measuring and layout with cosmic-text. The types of cosmic-text do not leak outside this module and `render`.",
       "doc_items": [],
@@ -21769,7 +21816,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Giải nén gzip (RFC 1951, 1952) cho tài liệu SVG trong font. `png` có kéo một bộ giải nén nhưng không cho dùng riêng, và thêm phụ thuộc trực tiếp chỉ vì vài trăm byte thì không đáng.",
+          "doc": "Đọc khung gzip (RFC 1952) của tài liệu SVG trong font; phần nén do [`crate::zlib`] giải.",
           "doc_items": [],
           "path": "src/text/svg/inflate.rs"
         },
@@ -23054,6 +23101,316 @@
         "runtime"
       ],
       "visibility": "pub"
+    },
+    {
+      "api": [
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 14,
+          "name": "Adler32",
+          "path": "src/zlib.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 16,
+          "name": "Codes",
+          "path": "src/zlib.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 16,
+          "name": "InflateError",
+          "path": "src/zlib.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 16,
+          "name": "Inflater",
+          "path": "src/zlib.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 16,
+          "name": "READER_BYTES",
+          "path": "src/zlib.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 16,
+          "name": "ZlibReader",
+          "path": "src/zlib.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 15,
+          "name": "ZlibWriter",
+          "path": "src/zlib.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 14,
+          "name": "crc32",
+          "path": "src/zlib.rs",
+          "vis": "pub(crate)"
+        }
+      ],
+      "depends_on": [],
+      "doc": "Nén và giải nén DEFLATE (RFC 1951) cùng khung zlib (RFC 1950), và hai tổng kiểm CRC-32 và Adler-32.",
+      "doc_items": [],
+      "file_groups": [],
+      "files": [
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Nén và giải nén DEFLATE (RFC 1951) cùng khung zlib (RFC 1950), và hai tổng kiểm CRC-32 và Adler-32.",
+          "doc_items": [],
+          "path": "src/zlib.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "CRC-32 (PNG, gzip) và Adler-32 (zlib).",
+          "doc_items": [],
+          "path": "src/zlib/checksum.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Nén thành luồng zlib: tìm đoạn lặp bằng chuỗi băm, chờ thêm một byte để lấy đoạn dài hơn, và mã Huffman theo khối. Các ngưỡng gần với zlib mức 6.",
+          "doc_items": [],
+          "path": "src/zlib/deflate.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Giải nén DEFLATE theo bảng, từ nhiều mảnh dữ liệu vào, mỗi lần ra một đoạn.",
+          "doc_items": [],
+          "path": "src/zlib/inflate.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Bảng tra mã Huffman: `ROOT` bit đầu tra một lần, mã dài hơn tra thêm một bảng con.",
+          "doc_items": [],
+          "path": "src/zlib/table.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "",
+          "doc_items": [],
+          "path": "src/zlib/tests.rs"
+        }
+      ],
+      "methods": [
+        {
+          "class": "production",
+          "impl": "inherent",
+          "line": 133,
+          "methods": [
+            {
+              "class": "production",
+              "line": 134,
+              "name": "new",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 138,
+              "name": "update",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 150,
+              "name": "value",
+              "vis": "pub(crate)"
+            }
+          ],
+          "path": "src/zlib/checksum.rs",
+          "trait": null,
+          "type": "Adler32"
+        },
+        {
+          "class": "production",
+          "impl": "inherent",
+          "line": 43,
+          "methods": [
+            {
+              "class": "production",
+              "line": 44,
+              "name": "new",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 62,
+              "name": "write",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 77,
+              "name": "finish",
+              "vis": "pub(crate)"
+            }
+          ],
+          "path": "src/zlib/deflate.rs",
+          "trait": null,
+          "type": "ZlibWriter"
+        },
+        {
+          "class": "production",
+          "impl": "inherent",
+          "line": 198,
+          "methods": [
+            {
+              "class": "production",
+              "line": 199,
+              "name": "new",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 219,
+              "name": "is_done",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 224,
+              "name": "trailer",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 236,
+              "name": "inflate",
+              "vis": "pub(crate)"
+            }
+          ],
+          "path": "src/zlib/inflate.rs",
+          "trait": null,
+          "type": "Inflater"
+        },
+        {
+          "class": "production",
+          "impl": "inherent",
+          "line": 584,
+          "methods": [
+            {
+              "class": "production",
+              "line": 587,
+              "name": "new",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 616,
+              "name": "read",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 678,
+              "name": "finish",
+              "vis": "pub(crate)"
+            }
+          ],
+          "path": "src/zlib/inflate.rs",
+          "trait": null,
+          "type": "ZlibReader"
+        },
+        {
+          "class": "production",
+          "impl": "inherent",
+          "line": 62,
+          "methods": [
+            {
+              "class": "production",
+              "line": 65,
+              "name": "new",
+              "vis": "pub(super)"
+            },
+            {
+              "class": "production",
+              "line": 72,
+              "name": "build",
+              "vis": "pub(super)"
+            },
+            {
+              "class": "production",
+              "line": 169,
+              "name": "pair_literals",
+              "vis": "pub(super)"
+            },
+            {
+              "class": "production",
+              "line": 187,
+              "name": "root",
+              "vis": "pub(super)"
+            },
+            {
+              "class": "production",
+              "line": 193,
+              "name": "resolve",
+              "vis": "pub(super)"
+            },
+            {
+              "class": "production",
+              "line": 202,
+              "name": "get",
+              "vis": "pub(super)"
+            }
+          ],
+          "path": "src/zlib/table.rs",
+          "trait": null,
+          "type": "Table"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 47,
+          "methods": [
+            {
+              "class": "production",
+              "line": 48,
+              "name": "fmt",
+              "vis": ""
+            }
+          ],
+          "path": "src/zlib/inflate.rs",
+          "trait": "fmt::Display",
+          "type": "InflateError"
+        }
+      ],
+      "name": "zlib",
+      "reexported_at_crate_root": [],
+      "root": "src/zlib.rs",
+      "tests": {
+        "integration": [],
+        "unit": 14
+      },
+      "used_by": [
+        "graphics",
+        "text"
+      ],
+      "visibility": "private"
     }
   ],
   "schema_version": 1,
@@ -23755,7 +24112,7 @@
       ]
     }
   ],
-  "src_tests": 3241,
+  "src_tests": 3273,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",

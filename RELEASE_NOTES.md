@@ -1,10 +1,41 @@
 # Release notes
 
+## 1.8.0 (2027-01-01)
+
+Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
+```
+
+### Changed
+
+- **Nine crates less: the engine reads and writes PNG images with its own code** (`pavo-engine`, and with it `pavo-ui` and the SDK), without `unsafe`. `png` and the eight packages that only it brought in are gone: `fdeflate`, `flate2`, `miniz_oxide` (two versions), `zlib-rs`, `crc32fast`, `adler2` and `simd-adler32`. The API, the limits of `DecodeLimits` and the kinds of errors are the same; the text inside an error can differ.
+  - `decode_png` gives the same pixels as before. The tests compare it with the crate `png` on generated files of every kind, and on cut and damaged ones. It differs from before in three cases, all of them files that do not follow the specification:
+    - When all pixels are there, an error in the compressed data behind the last pixel no longer matters. Before, some of these files were refused, depending on how the data was split into chunks.
+    - A palette with an incomplete last color is now an error; before, it was a panic.
+    - A length symbol that does not exist in DEFLATE (286 or 287) is now an error; before, it ended the block.
+  - **Decoding speed**, 2048 x 2048 pixels, on one Linux computer, for files with one large `IDAT` chunk and for files with chunks of 8 KiB: most files take between 30 % less and 10 % more time than before. These are slower than that, all with chunks of 8 KiB:
+    - RGBA pictures like a photo that were written without row filters: 8 to 11 % with 8 bits per channel (96 ms before, 107 ms now, in the slower run) and 12 to 14 % with 16 bits (149 ms before, 170 ms now).
+    - Pure noise, which does not compress: 26 to 59 % (6 to 13 ms before, 10 to 16 ms now).
+  - **Written files** (`Image::encode_png`, `Image::write_png`) have other bytes than before, but the same pixels. In the tests, they are between 11 % smaller and 5 % larger. A picture like a photo is written in less than half the time; a simple one of 2048 x 2048 pixels takes 60 to 100 ms, about 1.3 times as long as before.
+  - The tests of the engine still use `png`, to compare with it.
+
+### Known limits
+
+- The new PNG code was tested automatically only, with generated files. It was not tried with files from drawing programs or by hand in an application.
+- The limits of [1.7.2](#172-2027-01-01) and before still apply, except where this version says otherwise.
+
 ## 1.7.2 (2027-01-01)
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -31,7 +62,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -56,7 +87,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -106,7 +137,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -167,7 +198,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -221,7 +252,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -265,7 +296,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 

@@ -140,7 +140,7 @@ MODULE_GROUPS = (
     ("Ứng dụng, vòng lặp và nền tảng", ("runtime", "platform", "headless", "time", "block_on", "accessibility")),
     ("Mô tả cảnh (dữ liệu thuần, theo dp)", ("display_list", "geometry", "graphics", "text", "text_index")),
     ("Vẽ (GPU, offscreen, damage phía CPU)", ("gpu", "offscreen", "damage")),
-    ("Tài nguyên, bộ nhớ và chẩn đoán", ("resource", "memory", "profile", "error")),
+    ("Tài nguyên, bộ nhớ và chẩn đoán", ("resource", "memory", "profile", "error", "zlib")),
 )
 UNGROUPED = "Chưa xếp nhóm"
 

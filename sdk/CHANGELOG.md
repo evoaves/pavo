@@ -2,6 +2,10 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.8.0 (2027-01-01)
+
+No change in the SDK itself. The engine reads and writes PNG images with its own code: see the [release notes](../RELEASE_NOTES.md).
+
 ## 1.7.2 (2027-01-01)
 
 No change in the SDK itself. The engine has one dependency less and fixes keys on Android: see the [release notes](../RELEASE_NOTES.md).
