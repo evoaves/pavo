@@ -21,6 +21,11 @@ pub(crate) struct FileFilter {
     pub(crate) extensions: Vec<String>,
 }
 
+/// Ký tự NUL làm thông điệp D-Bus sai giao thức, cắt cụt chuỗi trên Windows và làm `rfd` panic.
+fn without_nul(text: &str) -> String {
+    text.replace('\0', "")
+}
+
 /// **Experimental.** A dialog of the operating system to choose files or a folder.
 ///
 /// ```
@@ -76,7 +81,7 @@ impl FileDialog {
 
     /// The title of the dialog. Without it, the system uses its own.
     pub fn with_title(mut self, title: impl Into<String>) -> Self {
-        self.title = Some(title.into());
+        self.title = Some(without_nul(&title.into()));
         self
     }
 
@@ -88,7 +93,7 @@ impl FileDialog {
 
     /// The suggested file name, for [`save_file`](Self::save_file).
     pub fn with_file_name(mut self, name: impl Into<String>) -> Self {
-        self.file_name = Some(name.into());
+        self.file_name = Some(without_nul(&name.into()));
         self
     }
 
@@ -96,12 +101,10 @@ impl FileDialog {
     /// filter is the one selected at the start. A filter without extensions is ignored. The user can still type the name of any
     /// file, so check what you open.
     pub fn with_filter(mut self, name: impl Into<String>, extensions: &[&str]) -> Self {
-        // Ký tự NUL làm `rfd` panic trên Linux và cắt cụt chuỗi trên Windows.
-        let clean = |text: &str| text.replace('\0', "");
-        let extensions: Vec<_> = extensions.iter().map(|e| clean(e)).collect();
+        let extensions: Vec<_> = extensions.iter().map(|e| without_nul(e)).collect();
         if !extensions.is_empty() {
             self.filters.push(FileFilter {
-                name: clean(&name.into()),
+                name: without_nul(&name.into()),
                 extensions,
             });
         }
@@ -133,7 +136,8 @@ pub enum FileDialogError {
     /// on Windows, or on Linux a URI from the portal that is not `file://`. Of several chosen files, one such item gives
     /// this value on Windows; on Linux it is left out of the paths.
     Cancelled,
-    /// The dialog could not be opened, so the user has seen nothing: tell them. The text says why, for a log.
+    /// The dialog could not be opened, or the system lost it before the user had answered: tell them. The text says why, for
+    /// a log.
     Failed(String),
 }
 
@@ -162,5 +166,15 @@ mod tests {
             extensions: vec!["png".into(), "jpg".into()],
         };
         assert_eq!(dialog.filters, [images]);
+    }
+
+    /// Một ký tự NUL làm cả lời gọi D-Bus sai giao thức, và cắt cụt chuỗi trên Windows.
+    #[test]
+    fn nul_is_removed_from_the_title_and_the_suggested_name() {
+        let dialog = FileDialog::save_file()
+            .with_title("Sa\0ve")
+            .with_file_name("a\0.txt");
+        assert_eq!(dialog.title.as_deref(), Some("Save"));
+        assert_eq!(dialog.file_name.as_deref(), Some("a.txt"));
     }
 }

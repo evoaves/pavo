@@ -3,7 +3,6 @@
 //! Luồng đọc ([`Service`]) nhận mọi thông điệp của bus, trả lời desktop từ [`Face`] và theo dõi khay của desktop; mọi việc khác chạy trên
 //! luồng khay. Kết nối D-Bus thuộc [`SystemBackend`]: dựng lại icon là mở kết nối mới.
 
-mod bus;
 #[cfg(feature = "notifications")]
 pub(super) mod notification;
 mod objects;
@@ -11,7 +10,6 @@ mod objects;
 mod sample;
 #[cfg(test)]
 mod tests;
-mod wire;
 
 use std::io;
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -26,6 +24,7 @@ use super::rules::{ClickQueue, MenuChange, NextClick, NumberedMenu, TOKEN_WAIT, 
 use super::worker::{Backend, Changes, Desired, Refused, Sink};
 use super::{Item, TrayError, TrayEvent};
 use crate::graphics::image::DecodedImage;
+use crate::platform::{bus, wire};
 use crate::time::Instant;
 use bus::{BUS, BUS_PATH, Connection, Input};
 use objects::{ITEM, ITEM_PATH, MENU, MENU_PATH, PROPERTIES};

@@ -1,10 +1,41 @@
 # Release notes
 
+## 1.10.0 (2027-01-02)
+
+File dialogs on Linux and Windows no longer use `rfd`: the engine opens them with its own code. An application that compiles with 1.9.0 compiles with this version. **This version was not tried by hand.**
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
+```
+
+### Changed
+
+- **File dialogs on Linux and Windows no longer use `rfd`** (`pavo-engine` with the Cargo feature `file-dialog`, and with it `pavo-ui` and the SDK). On Linux the engine now asks the portal of the desktop itself and, where there is none, `zenity`, as `rfd` did. On Windows it opens the dialogs of Windows itself, through the crate `windows`, which was already there. No crate is new and the API is the same. An application for Linux or Windows no longer builds `rfd`, and on Linux no longer `pollster`. **macOS still uses `rfd`**, so `Cargo.lock` still names it with everything it needs, `pollster` included. What is different:
+  - **Cancelling and failing are told apart by what the system says**, no longer by time. Before, an empty answer within a tenth of a second was a failure and any later one was `Cancelled`. Now a very quick cancel is `Cancelled`, and a failure that takes long is `Failed`. macOS still goes by time, and so does one answer on Linux that has two meanings: many portals of GTK and GNOME say "ended in some other way" when the user presses Escape or closes the dialog, and every portal says it when it cannot show one. Within a tenth of a second it is `Failed`, later `Cancelled`, as before.
+  - **On Wayland the dialog is attached to the window of the application, as before**, now by code of the engine: it exports the window with the protocol `xdg-foreign` and gives its name to the portal. New: a compositor that has only version 1 of that protocol is enough. Where the compositor has neither version, gives no answer within a second or answers with an empty name, the dialog opens without being attached: it can be behind the window, and the window still takes keys and clicks. The dialog of `zenity` is not attached, as before. The window is kept until the dialog closes.
+  - On Linux a portal that goes away while its dialog is open is now `Failed`. Before, no answer came at all. Only the portal that took the request can answer it, and a wrong answer is `Failed` instead of a second dialog from `zenity`. A file on another computer (`file://server/...`) or with a broken `%` code is left out; before, it came as a wrong path.
+  - With `zenity`, the title is now shown, and a start folder that does not exist no longer makes the dialog fail. File types are no longer sent when choosing a folder, as the documentation says. Of several chosen files, one with a line break in its name is one path; before, it came as two wrong ones. A `|` in the name of a file type is shown as `/`, because `zenity` ends the name there. An item without a path is left out; before, it came as the path `(null)`.
+  - On Windows, choosing several files or a folder now keeps the other settings of the system, such as accepting only what exists. A start folder of the form `\\?\UNC\server\share` works. A first file type of `*` no longer counts as an ending to add to the name of a saved file, and an empty one means any file, as on Linux. A start folder that Windows refuses no longer makes the dialog fail, and one whose name is not valid Unicode is no longer ignored.
+  - On Windows and on X11 the window is no longer kept until the dialog closes: if the event loop ends while a dialog is open, the window goes away at once. On Wayland it is still kept, if it could be exported.
+  - **The feature `file-dialog` now adds one module with `unsafe` code on Windows, and one on Linux.** Every build for Linux with this feature has it, also one that only ever runs on X11. It makes two calls, to get the Wayland connection and the window of `winit`. A build for Linux without the feature still forbids `unsafe` in the whole engine.
+  - **Tested only with simulated systems.** On Linux: a simulated portal on a real D-Bus, a simulated `zenity` and, for Wayland, a real window of `winit` on a simulated compositor, with `rfd` for comparison. Whether a real compositor keeps the dialog in front of the window has not been checked. On Windows the code was only compiled, apart from the part that does not touch the system; two tests that create a real dialog without showing it run on a Windows machine of the continuous integration. Nobody has tried the new code with a real dialog ([steps](engine/docs/CHECK-FILE-DIALOG.md)).
+
+### Known limits
+
+- The file dialogs were not tried by hand, neither on Windows nor on Linux. On Linux the tests use a simulated portal, a simulated `zenity` and a simulated compositor. Open, save and cancel a dialog in your application before you give it to users.
+- macOS still uses `rfd`, and `Cargo.lock` still names it.
+- The limits of [1.9.0](#190-2027-01-01) and before still apply, except where this version says otherwise.
+
 ## 1.9.0 (2027-01-01)
 
 Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -43,7 +74,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -74,7 +105,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -101,7 +132,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -126,7 +157,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -176,7 +207,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -237,7 +268,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -291,7 +322,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 
@@ -335,7 +366,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-8).
+What was not tried is under [Known limits](#known-limits-9).
 
 ### Use it
 

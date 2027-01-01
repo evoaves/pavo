@@ -188,6 +188,9 @@ vẽ (hình, chữ, chữ màu, ghép viewport) được giữ. Danh sách đầ
 - Thông báo của hệ thống (Experimental, cờ `notifications`, ADR 0028): `platform/notification.rs` có luồng riêng cho mỗi `Notifier`, và luật
   thuần ở `notification/rules.rs`. Phần nối nằm cạnh khay vì dùng chung mã: `tray/windows/notification.rs` (cửa sổ ẩn, bong bóng của icon tạm) và
   `tray/linux/notification.rs` (D-Bus). Nơi khác trả `Unsupported`.
+- Hộp thoại chọn tệp (Experimental, cờ `file-dialog`, ADR 0026, ADR 0031): `platform/file_dialog.rs` chọn phần nối, và chờ ở luồng của
+  `platform/background.rs`. Linux hỏi portal (`file_dialog/linux/portal.rs`, trên `tray/linux/bus.rs` và `wire.rs` của khay), không có thì chạy `zenity`
+  (`linux/zenity.rs`). Windows đổi yêu cầu ở `file_dialog/windows.rs` và gọi COM ở `windows/win32.rs`. macOS dùng `rfd` (`with_rfd.rs`).
 - Mở tệp bằng ứng dụng mặc định (Experimental, cờ `open-file`, ADR 0029): `platform/open_file.rs` chạy ở luồng của `platform/background.rs`. Luật thuần của Windows
   ở `open_file/rules.rs`, lời gọi Win32 ở `open_file/windows/win32.rs`; Linux và macOS chạy một chương trình của hệ thống (`open_file/command.rs`).
 - Kéo thả tệp (Experimental): `platform/file_drop.rs` gom các sự kiện từng tệp của winit; `Runner` phát danh sách trước sự kiện kế tiếp của
@@ -237,8 +240,9 @@ Các luật dưới đây là những gì `CONTRIBUTING.md` (mục 3) nêu và `
   `platform`.
 - Kiểu `wgpu`/`winit`/`glam`, và của các crate khay (`windows_sys`, `zbus`), không lộ ở chữ ký `pub` của API công khai. `glam` chỉ có trong test và ví dụ; mã sản phẩm dùng `graphics/math3d.rs`.
 - `unsafe` chỉ được có trong `platform/tray/windows/win32.rs` (ADR 0024 QĐ-3), `platform/instance/windows/win32.rs`
-  (ADR 0027 QĐ-4), `platform/open_file/windows/win32.rs` (ADR 0029 QĐ-5) và `platform/clipboard_windows/win32.rs` (ADR 0030).
-  Workspace đặt `unsafe_code = "deny"`, `lib.rs` nâng lên `forbid` cho mọi bản không phải Windows.
+  (ADR 0027 QĐ-4), `platform/open_file/windows/win32.rs` (ADR 0029 QĐ-5), `platform/clipboard_windows/win32.rs` (ADR 0030),
+  `platform/file_dialog/windows/win32.rs` và `platform/file_dialog/linux/wayland/foreign.rs` (ADR 0031).
+  Workspace đặt `unsafe_code = "deny"`, `lib.rs` nâng lên `forbid` cho mọi bản, trừ Windows và Linux có cờ `file-dialog`.
 - `runtime/` không import `platform`, `headless`, `gpu` hay `offscreen`, và không dùng `winit`/`wgpu`.
 - `headless` được dùng `offscreen` (ngoại lệ có chủ đích, để dựng ảnh) nhưng không import trực tiếp `platform` hay
   `gpu`, và không dùng `winit`/`wgpu`.
@@ -276,7 +280,7 @@ Test tích hợp ở `crates/pavo-engine/tests/`, test đơn vị ở `src/`.
 | Headless | Hoạt động | `headless::run`, `HeadlessRunner`, `InputScript`, thời gian thật hoặc ảo | `tests/headless.rs`, `tests/headless_script.rs`; SDK mục 5 |
 | Profiler khung, thời gian GPU | Hoạt động | `FrameStats`, `ProfileLevel::GpuTimings`, `FrameReport`; profiler cửa sổ mới kiểm tay | `tests/headless.rs`, `src/offscreen/stats_tests.rs`; SDK "Profiler khung", "Cần kiểm tay" |
 | Ngân sách tài nguyên, áp lực bộ nhớ | Hoạt động | Trần cứng `ResourceBudget`; `MemoryLedger` hợp tác | `tests/budget.rs`, `tests/resource_snapshot.rs`, `src/memory/tests.rs`; SDK mục 7, 7.1 |
-| Hộp thoại chọn tệp | Experimental, Cargo feature `file-dialog` | Huỷ và lỗi đều là `None`; chưa thử trên Linux, macOS | ADR 0026; `CHECK-DESKTOP.md` |
+| Hộp thoại chọn tệp | Experimental, Cargo feature `file-dialog` | Windows gọi thẳng COM, mới biên dịch; Linux qua portal hay `zenity`, mới chạy với portal giả và `zenity` giả; macOS qua `rfd`, chưa chạy | `src/platform/file_dialog/linux/tests.rs`, `src/platform/file_dialog/windows/tests.rs`; ADR 0026, ADR 0031; `docs/CHECK-FILE-DIALOG.md` |
 | Clipboard | Hoạt động (native) | Văn bản UTF-8, danh sách tệp; ảnh chỉ đọc, Windows, Linux và macOS (ADR 0026); Windows gọi thẳng Win32 (ADR 0030), mới thử với clipboard giả; `wasm32` không có clipboard hệ thống | `tests/headless_clipboard.rs`, `src/platform/clipboard_windows/tests.rs`, `src/platform/clipboard_linux/tests.rs`; SDK "Clipboard"; `docs/CHECK-CLIPBOARD.md` |
 | Icon khay | Experimental, cờ `tray` | Windows (mới kiểm tay phần cơ bản) và Linux (mới chạy với desktop giả); ẩn cửa sổ xuống khay (`WindowCommand::Hide`) mới thử với cửa sổ giả | `src/platform/tray/tests.rs`, `src/platform/tray/linux/tests.rs`, `tests/tray_dbus.rs`, `tests/tray_dbus_wire.rs`; SDK "Icon khay"; `docs/CHECK-TRAY.md` |
 | Thông báo của hệ thống | Experimental, cờ `notifications` | Windows (mới biên dịch và thử với Explorer giả) và Linux (mới chạy với máy chủ giả); `Sent` không có nghĩa người dùng đã thấy | `src/platform/notification/tests.rs`, `src/platform/notification/rules.rs`, `tests/notification_dbus.rs`; ADR 0028; SDK "Thông báo của hệ thống"; `docs/CHECK-NOTIFICATIONS.md` |

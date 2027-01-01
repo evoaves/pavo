@@ -1002,11 +1002,22 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/clipboard_linux/x11.rs`: Đọc selection `CLIPBOARD` của X11 (ICCCM mục 2), kể cả khi dữ liệu tới từng đợt (INCR): ảnh ở [`read`], văn bản và tệp ở `selection.rs`. Dùng kết nối và cửa sổ riêng, bỏ đi khi xong.
   - `src/platform/clipboard_windows.rs`: Clipboard của Windows: văn bản, danh sách tệp và ảnh (ADR 0030). Ở đây là phần an toàn: đổi định dạng, kiểm cỡ, thử mở lại, đổi lỗi. Nó chạy trên [`Open`], nên test được trên mọi hệ. Lời gọi Win32 nằm hết ở `win32`.
   - `src/platform/clipboard_windows/tests.rs` (test-only): (test đơn vị)
-  - `src/platform/clipboard_windows/win32.rs`: Mọi lời gọi Win32 của clipboard, bọc thành hàm an toàn (ADR 0030). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows` và `platform/open_file/windows`.
+  - `src/platform/clipboard_windows/win32.rs`: Mọi lời gọi Win32 của clipboard, bọc thành hàm an toàn (ADR 0030). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows`, `platform/open_file/windows` và `platform/file_dialog/windows`.
   - `src/platform/dib.rs`: Bộ đọc nhỏ cho `CF_DIBV5`, định dạng ảnh mà Windows luôn dựng được từ mọi ảnh bitmap trên clipboard. Thuần Rust, chỉ nhận byte, nên test chạy trên mọi hệ điều hành. Dữ liệu do tiến trình khác ghi: mọi số trong header được kiểm trước khi cấp phát, và dữ liệu hỏng là `Error::Image`, không panic.
   - `src/platform/dispatch.rs`: Đưa sự kiện cho ứng dụng: thứ tự phát, lệnh clipboard, lúc hiện cửa sổ và phần cửa sổ ở cuối một lượt phát. Tách khỏi winit để test chạy đúng mã mà cửa sổ dùng.
   - `src/platform/events.rs`: Callback của winit ([`ApplicationHandler`]) và việc đổi sự kiện của winit, kể cả IME, sang `PlatformEvent`.
-  - `src/platform/file_dialog.rs`: Hộp thoại chọn tệp qua `rfd` (ADR 0026). Kiểu của `rfd` không ra khỏi tệp này.
+  - `src/platform/file_dialog.rs`: Hộp thoại chọn tệp của hệ điều hành (ADR 0026, ADR 0031): portal hay `zenity` trên Linux, COM trên Windows, `rfd` trên macOS và các Unix khác.
+  - `src/platform/file_dialog/linux.rs`: Hộp thoại chọn tệp trên Linux (ADR 0031): portal của desktop, không có thì `zenity`.
+  - `src/platform/file_dialog/linux/portal.rs`: `org.freedesktop.portal.FileChooser`, trên phần D-Bus của engine (ADR 0031 QĐ-2).
+  - `src/platform/file_dialog/linux/tests.rs` (test-only): (test đơn vị)
+  - `src/platform/file_dialog/linux/tests/wayland.rs` (test-only): Gắn hộp thoại vào cửa sổ trên Wayland (ADR 0031 QĐ-3): một cửa sổ thật của `winit`, trên một compositor giả chỉ nói vừa đủ giao thức cho nó và cho `xdg-foreign`. Mốc so là `rfd`: nó phải đưa cho portal cùng một cửa sổ cha.
+  - `src/platform/file_dialog/linux/wayland.rs`: Xuất một cửa sổ Wayland bằng `xdg-foreign`, để portal gắn hộp thoại vào nó (ADR 0031 QĐ-3).
+  - `src/platform/file_dialog/linux/wayland/foreign.rs`: Kết nối Wayland và bề mặt của một cửa sổ `winit`, dựng lại từ con trỏ thô (ADR 0031 QĐ-3). Tệp duy nhất của bản Linux được có `unsafe`, và chỉ có hai lời gọi; năm tệp kia của engine là các `win32.rs`.
+  - `src/platform/file_dialog/linux/zenity.rs`: `zenity`, cho desktop không có portal (ADR 0031 QĐ-2). Đối số theo `rfd` 0.18, thêm tiêu đề và trừ [`SEPARATOR`].
+  - `src/platform/file_dialog/windows.rs`: Hộp thoại chọn tệp của Windows (ADR 0031): đổi yêu cầu sang cách nói của Windows, và đọc câu trả lời. Không có lời gọi hệ điều hành nào ở đây, nên phần này được test trên mọi hệ; `windows/win32.rs` gọi COM.
+  - `src/platform/file_dialog/windows/tests.rs` (test-only): (test đơn vị)
+  - `src/platform/file_dialog/windows/win32.rs`: Mọi lời gọi COM của hộp thoại chọn tệp, bọc thành một hàm an toàn (ADR 0031 QĐ-4). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows`, `platform/open_file/windows` và `platform/clipboard_windows`.
+  - `src/platform/file_dialog/with_rfd.rs`: Hộp thoại chọn tệp của macOS và các Unix khác Linux, qua `rfd` (ADR 0026). Kiểu của `rfd` không ra khỏi tệp này.
   - `src/platform/file_drop.rs`: Kéo thả tệp: winit phát từng tệp một, ở đây gom thành một `PlatformEvent` cho mỗi lần rê vào hoặc thả. Không chạm cửa sổ.
   - `src/platform/gpu_slot.rs`: Chỗ giữ bộ vẽ của cửa sổ, và việc thay nó khi GPU mất: thả bộ vẽ cũ TRƯỚC, tạo bộ vẽ mới SAU (D3D12 chỉ cho một device mỗi card trong một tiến trình, và một cửa sổ chỉ nhận một swapchain).
   - `src/platform/host.rs`: Vòng lặp cửa sổ nhìn từ các bước không biết winit: thay bộ vẽ, treo và chạy lại, dừng, và một `user_event`.
@@ -1017,7 +1028,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/instance/unix.rs`: Linux và macOS: khoá là một tệp với `flock`, đường truyền là Unix socket, cả hai trong một thư mục chỉ người dùng mở được.
   - `src/platform/instance/unsupported.rs`: Nền không có cách nào ở đây (web, Android, iOS và các hệ khác): tiến trình nào cũng là bản đầu, và không lần mở nào tới.
   - `src/platform/instance/windows.rs`: Windows: khoá là một mutex có tên trong phiên, đường truyền là một named pipe.
-  - `src/platform/instance/windows/win32.rs`: Mọi lời gọi Win32 của phần một bản chạy, bọc thành hàm an toàn (ADR 0027 QĐ-4). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/open_file/windows` và `platform/clipboard_windows`.
+  - `src/platform/instance/windows/win32.rs`: Mọi lời gọi Win32 của phần một bản chạy, bọc thành hàm an toàn (ADR 0027 QĐ-4). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là `win32.rs` của `platform/tray/windows`, `platform/open_file/windows`, `platform/clipboard_windows` và `platform/file_dialog/windows`.
   - `src/platform/instance/wire.rs`: Thông điệp giữa hai tiến trình: phần đầu 9 byte (tên giao thức, phiên bản, độ dài), rồi thư mục và các tham số, mỗi thứ là độ dài kèm byte. Số viết kiểu little-endian. Hai bản đang nói chuyện có thể dựng từ hai phiên bản engine, nên định dạng này không được đổi mà không tăng [`VERSION`].
   - `src/platform/maintenance.rs`: Hẹn bảo trì nội bộ của vòng lặp cửa sổ (Q-P16): cửa sổ đứng yên vẫn trả byte của target đã thả khi GPU xong, dù không có khung nào. Lần thức vì hẹn này không phát sự kiện nào cho ứng dụng và không xin khung.
   - `src/platform/maintenance/retry_tests.rs` (test-only): Hẹn thử lại của lớp thiếu chất lượng (ADR 0015 QĐ-15, T-degrade c, d) trên device phần mềm thật và đồng hồ ảo: cửa sổ đứng yên chỉ vẽ ở đúng các hẹn, thôi sau sáu lần, và vẽ ngay khi ngân sách đủ. Thiếu chỗ là lỗi giả (móc `Deny`).
@@ -1035,7 +1046,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/open_file/rules.rs`: Luật của phần Windows, không gọi Win32 nên chạy thử được trên mọi hệ: đường dẫn nào shell hiểu đúng, và mã lỗi của nó nghĩa là gì.
   - `src/platform/open_file/tests.rs` (test-only): (test đơn vị)
   - `src/platform/open_file/windows.rs`: Windows: shell mở tệp (ADR 0029 QĐ-2). Luật nằm ở `rules.rs`, lời gọi Win32 ở `win32.rs`.
-  - `src/platform/open_file/windows/win32.rs`: Mọi lời gọi Win32 của việc mở tệp, bọc thành một hàm an toàn (ADR 0029 QĐ-5). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows` và `platform/clipboard_windows`.
+  - `src/platform/open_file/windows/win32.rs`: Mọi lời gọi Win32 của việc mở tệp, bọc thành một hàm an toàn (ADR 0029 QĐ-5). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows`, `platform/clipboard_windows` và `platform/file_dialog/windows`.
   - `src/platform/opening.rs`: Việc bất đồng bộ do vòng lặp winit hỏi vòng (ADR 0018 QĐ-3): trên web, bộ vẽ được tạo mà không chặn luồng và không cần bộ chạy tác vụ riêng. Future gọi `Waker` khi có tiến triển; `Waker` gửi một sự kiện vào vòng lặp, và vòng lặp hỏi lại.
   - `src/platform/page.rs`: Quyết định của `web.rs` về `<canvas>` của trang, tách ra để test được trên native (`web.rs` chỉ biên dịch cho `wasm32`).
   - `src/platform/pinch.rs`: Chụm hai ngón (`WindowConfig::with_pinch`): theo dõi mọi ngón đang chạm và đổi cặp ngón đầu thành `PlatformEvent::Pinch`.
@@ -1054,19 +1065,19 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/touch.rs`: Cảm ứng thành sự kiện con trỏ (Windows, Android, iOS, web): ngón chạm đầu tiên đóng vai nút chính của chuột. Ứng dụng bật chụm thì ngón thứ hai huỷ vai đó và mở cử chỉ của `pinch.rs`.
   - `src/platform/tray.rs`: **Experimental.** An icon in the system tray, with a tooltip and a small menu. Needs the `tray` feature.
   - `src/platform/tray/linux.rs`: Khay trên Linux: giao thức StatusNotifierItem và menu `com.canonical.dbusmenu` trên phần D-Bus của chính engine (ADR 0024 QĐ-2).
-  - `src/platform/tray/linux/bus.rs`: Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2).
+  - `src/platform/tray/linux/bus.rs`: Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2). Khay, thông báo và hộp thoại chọn tệp dùng chung; `platform/mod.rs` khai báo.
   - `src/platform/tray/linux/notification.rs`: Thông báo trên Linux: `org.freedesktop.Notifications` trên phần D-Bus của khay (ADR 0028 QĐ-3).
   - `src/platform/tray/linux/objects.rs`: Các đối tượng mà desktop gọi tới: icon, menu, và ba giao diện chuẩn của D-Bus (ADR 0024 QĐ-2).
   - `src/platform/tray/linux/sample.rs` (test-only): Thông điệp D-Bus dựng từng byte cho test, đúng và hỏng, cả hai thứ tự byte.
   - `src/platform/tray/linux/tests.rs` (test-only): (test đơn vị)
-  - `src/platform/tray/linux/wire.rs`: Kiểu dữ liệu và thông điệp D-Bus trên dây, chỉ phần mà khay cần (ADR 0024 QĐ-2).
+  - `src/platform/tray/linux/wire.rs`: Kiểu dữ liệu và thông điệp D-Bus trên dây, chỉ phần mà khay, thông báo và hộp thoại chọn tệp cần (ADR 0024 QĐ-2).
   - `src/platform/tray/rules.rs`: Luật thuần của khay: chữ, cú bấm, mục menu, điểm ảnh, icon có hay chưa, dấu đánh thức. Không gọi hệ điều hành, nên test được ở mọi máy.
   - `src/platform/tray/tests.rs` (test-only): (test đơn vị)
   - `src/platform/tray/tests/windows.rs` (test-only): Khay với cửa sổ ẩn, menu và ảnh thật của Windows. Explorer thì giả, trừ hai test ghi rõ: không test nào chứng minh icon hiện ra, việc đó cần người xem (`docs/CHECK-TRAY.md`).
   - `src/platform/tray/unsupported.rs`: Hệ điều hành chưa có khay: `Tray::new` trả `Unsupported` trước khi tới đây. Có mặt để phần còn lại vẫn biên dịch.
   - `src/platform/tray/windows.rs`: Khay trên Windows: đổi trạng thái mong muốn thành lời gọi Win32, và cú bấm thành sự kiện. `unsafe` nằm hết ở `win32.rs`.
   - `src/platform/tray/windows/notification.rs`: Thông báo trên Windows: mỗi thông báo là bong bóng của một icon tạm ở khay, trên một luồng có cửa sổ ẩn như của khay (ADR 0028 QĐ-2).
-  - `src/platform/tray/windows/win32.rs`: Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Một trong bốn tệp của engine được có `unsafe` (ADR 0024 QĐ-3).
+  - `src/platform/tray/windows/win32.rs`: Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Một trong năm tệp `unsafe` của bản Windows (ADR 0024 QĐ-3).
   - `src/platform/tray/worker.rs`: Luồng của khay: giữ trạng thái mong muốn, xếp hàng sự kiện, gọi phần nối của hệ điều hành và hàm của ứng dụng.
   - `src/platform/web.rs`: Cửa sổ trên trình duyệt (ADR 0018, chỉ `wasm32`): gắn vào một `<canvas>` có sẵn trong trang, chạy vòng lặp của trình duyệt, báo trạng thái ra trang, và dừng theo lời của trang. Kiểu của `web-sys` lấy qua `wgpu` (cùng bản mà `wgpu` và `winit` dùng).
   - `src/platform/window_frame.rs`: Khung cửa sổ tự vẽ: thuộc tính theo hệ điều hành, áp `WindowCommand`, trạng thái phóng to và dải đổi cỡ ở mép. Phần quyết định không chạm cửa sổ thật mà qua `FrameWindow`, nên test được bằng cửa sổ giả.
@@ -1076,9 +1087,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/window_options.rs`: Thuộc tính cửa sổ lúc mở, lấy từ `WindowConfig`: tiêu đề, cỡ, cỡ nhỏ nhất, đổi cỡ được hay không, biểu tượng, mã ứng dụng, kiểu khung. Chỉ dựng giá trị, không chạm cửa sổ thật.
   - `src/platform/window_redraw_tests.rs` (test-only): Cửa sổ thật chỉ vẽ lại vùng đổi (cờ nội bộ `WindowConfig::damage_rendering`): đường mà từng khung đi, vùng đổi báo khi trình, và phép đo thời gian so với vẽ đủ khung. Ảnh so từng byte với khung vẽ đủ nằm ở `gpu/window_scene_tests.rs`: bề mặt thật không đọc ảnh về được.
 - API (mục `pub` cấp tệp gốc `src/platform/mod.rs`):
-  - fn: `run` [L133](../crates/pavo-engine/src/platform/mod.rs#L133)
-  - mod: `android` [L6](../crates/pavo-engine/src/platform/mod.rs#L6), `instance` [L26](../crates/pavo-engine/src/platform/mod.rs#L26), `notification` [L31](../crates/pavo-engine/src/platform/mod.rs#L31), `tray` [L46](../crates/pavo-engine/src/platform/mod.rs#L46)
-  - `pub use`: `App` [L75](../crates/pavo-engine/src/platform/mod.rs#L75), `Context` [L74](../crates/pavo-engine/src/platform/mod.rs#L74), `PlatformEvent` [L75](../crates/pavo-engine/src/platform/mod.rs#L75), `RedrawMode` [L75](../crates/pavo-engine/src/platform/mod.rs#L75), `SystemTheme` [L76](../crates/pavo-engine/src/platform/mod.rs#L76), `WindowCommand` [L76](../crates/pavo-engine/src/platform/mod.rs#L76), `WindowConfig` [L75](../crates/pavo-engine/src/platform/mod.rs#L75), `WindowFrame` [L76](../crates/pavo-engine/src/platform/mod.rs#L76), `WindowMaterial` [L76](../crates/pavo-engine/src/platform/mod.rs#L76), `run_on_canvas` [L73](../crates/pavo-engine/src/platform/mod.rs#L73), `stop_on_canvas` [L73](../crates/pavo-engine/src/platform/mod.rs#L73)
+  - fn: `run` [L142](../crates/pavo-engine/src/platform/mod.rs#L142)
+  - mod: `android` [L6](../crates/pavo-engine/src/platform/mod.rs#L6), `instance` [L31](../crates/pavo-engine/src/platform/mod.rs#L31), `notification` [L36](../crates/pavo-engine/src/platform/mod.rs#L36), `tray` [L51](../crates/pavo-engine/src/platform/mod.rs#L51)
+  - `pub use`: `App` [L84](../crates/pavo-engine/src/platform/mod.rs#L84), `Context` [L83](../crates/pavo-engine/src/platform/mod.rs#L83), `PlatformEvent` [L84](../crates/pavo-engine/src/platform/mod.rs#L84), `RedrawMode` [L84](../crates/pavo-engine/src/platform/mod.rs#L84), `SystemTheme` [L85](../crates/pavo-engine/src/platform/mod.rs#L85), `WindowCommand` [L85](../crates/pavo-engine/src/platform/mod.rs#L85), `WindowConfig` [L84](../crates/pavo-engine/src/platform/mod.rs#L84), `WindowFrame` [L85](../crates/pavo-engine/src/platform/mod.rs#L85), `WindowMaterial` [L85](../crates/pavo-engine/src/platform/mod.rs#L85), `run_on_canvas` [L82](../crates/pavo-engine/src/platform/mod.rs#L82), `stop_on_canvas` [L82](../crates/pavo-engine/src/platform/mod.rs#L82)
 - Phương thức (`impl Type`):
   - `Launch` (`src/platform/instance.rs:84`): `new` L86, `of_this_process` L97, `arguments` L105, `directory` L111
   - `Instance` (`src/platform/instance.rs:168`): `attach` L172, `take` L177
@@ -1109,6 +1120,13 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for Memory` (`src/platform/clipboard_windows/win32.rs:212`): `drop`
   - `Drop for Anonymous` (`src/platform/clipboard_windows/win32.rs:233`): `drop`
   - `ApplicationHandler for Runner` (`src/platform/events.rs:57`): `resumed`, `suspended`, `user_event`, `new_events`, `about_to_wait`, `exiting`, `window_event`
+  - `Drop for Exported` (`src/platform/file_dialog/linux/wayland.rs:42`): `drop`
+  - `Dispatch<WlRegistry, ()> for Desk` (`src/platform/file_dialog/linux/wayland.rs:160`): `event`
+  - `Dispatch<WlCallback, ()> for Desk` (`src/platform/file_dialog/linux/wayland.rs:182`): `event`
+  - `Dispatch<ZxdgExportedV1, ()> for Desk` (`src/platform/file_dialog/linux/wayland.rs:198`): `event`
+  - `Dispatch<ZxdgExportedV2, ()> for Desk` (`src/platform/file_dialog/linux/wayland.rs:213`): `event`
+  - `Drop for Com` (`src/platform/file_dialog/windows/win32.rs:45`): `drop`
+  - `Drop for Allocated` (`src/platform/file_dialog/windows/win32.rs:78`): `drop`
   - `WindowRenderer for Renderer` (`src/platform/gpu_slot.rs:55`): `broken`, `take_loss_report`, `next_late_frame`, `take_awaited_frame`, `handover`, `take_over`, `close`, `closes_explicitly`, `release_surface`, `restore_surface`, `set_budget`, `stats`, `card`, `resources`, `texture_turns`
   - `GpuHost for WindowHost` (`src/platform/host.rs:52`): `slot`, `now`, `exiting`, `create`, `dispatch`, `request_frame`, `frame_failed`
   - `StopHost for WindowHost` (`src/platform/host.rs:96`): `stop_requested`, `opening`, `running`, `ended`, `tell_app`, `leave`
@@ -1122,8 +1140,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Clone for MenuQueue` (`src/platform/menu.rs:33`): `clone`
   - `Default for MenuQueue` (`src/platform/menu.rs:41`): `default`
   - `FrameWindow for MenuWindow` (`src/platform/menu.rs:136`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `set_visible`, `is_visible`, `inner_size`, `show_menu`, `leave_modal`
-  - `Waker for WinitWaker` (`src/platform/mod.rs:175`): `wake`
-  - `std::task::Wake for WinitWaker` (`src/platform/mod.rs:185`): `wake`
+  - `Waker for WinitWaker` (`src/platform/mod.rs:184`): `wake`
+  - `std::task::Wake for WinitWaker` (`src/platform/mod.rs:194`): `wake`
   - `fmt::Display for NotificationError` (`src/platform/notification.rs:181`): `fmt`
   - `std::error::Error for NotificationError` (`src/platform/notification.rs:194`): (không có `fn`)
   - `fmt::Debug for Notifier` (`src/platform/notification.rs:217`): `fmt`
@@ -1134,9 +1152,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `fmt::Display for TrayError` (`src/platform/tray.rs:376`): `fmt`
   - `std::error::Error for TrayError` (`src/platform/tray.rs:387`): (không có `fn`)
   - `Drop for Tray` (`src/platform/tray.rs:476`): `drop`
-  - `Drop for Service` (`src/platform/tray/linux.rs:431`): `drop`
-  - `Backend for SystemBackend` (`src/platform/tray/linux.rs:516`): `block_on`, `apply`, `poll_broken`, `loss_limit`
-  - `Drop for SystemBackend` (`src/platform/tray/linux.rs:542`): `drop`
+  - `Drop for Service` (`src/platform/tray/linux.rs:430`): `drop`
+  - `Backend for SystemBackend` (`src/platform/tray/linux.rs:515`): `block_on`, `apply`, `poll_broken`, `loss_limit`
+  - `Drop for SystemBackend` (`src/platform/tray/linux.rs:541`): `drop`
   - `Drop for Link` (`src/platform/tray/linux/notification.rs:78`): `drop`
   - `Drop for Bus` (`src/platform/tray/linux/notification.rs:98`): `drop`
   - `From<Invalid> for Failure` (`src/platform/tray/linux/objects.rs:60`): `from`
@@ -1157,7 +1175,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `FrameWindow for Window` (`src/platform/window_frame.rs:56`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `set_visible`, `is_visible`, `inner_size`, `show_menu`, `leave_modal`
 - Phụ thuộc: `accessibility`, `block_on`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: (không module nào trong crate)
-- Test đơn vị trong module (`#[test]`): 678
+- Test đơn vị trong module (`#[test]`): 706
 - Test tích hợp (`tests/`):
   - `alpha_pixels.rs` (theo import; 11 test)
   - `api_hygiene.rs` (theo import; 18 test)
@@ -1289,10 +1307,10 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `HeldTree` (`src/runtime/accessibility.rs:16`): `replace` L18, `tree` L35
   - `EventOrigin` (`src/runtime/clipboard.rs:200`): `of` L202
   - `Context` (`src/runtime/context.rs:78`): `new` L80, `service` L113, `into_commands` L123
-  - `Context` (`src/runtime/context.rs:132`): `request_redraw` L134, `proxy` L140, `request_redraw_after` L146, `request_redraw_at` L151, `set_timer_after` L156, `set_timer_at` L161, `cancel_timer` L167, `set_redraw_mode` L172, `safe_area_insets` L188, `system_theme` L202, `window_material` L216, `has_window` L222, `can_hide_window` L230, `accessibility_active` L242, `set_accessibility_tree` L290, `resource_stats` L301, `set_budget` L308, `create_texture` L349, `update_texture` L378, `destroy_texture` L408, `create_quads` L432, `update_quads` L444, `set_quad_colors` L455, `set_quad_edges` L473, `destroy_quads` L484, `quad_group_status` L512, `texture_info` L529, `texture_status` L547, `create_mesh` L594, `destroy_mesh` L607, `mesh_status` L618, `max_texture_dimension` L635, `create_texture_blocking` L659, `update_texture_blocking` L696, `frame_stats` L713, `frame_attempt_id` L721, `set_profile_level` L727, `exit` L732, `draw` L740, `clear` L745, `set_cursor` L750, `set_title` L768, `window_command` L779, `set_ime_cursor_area` L792, `set_ime_allowed` L824, `set_clipboard_text` L844, `request_clipboard_text` L916, `request_clipboard_files` L960, `request_clipboard_image` L1027, `open_file_dialog` L1077, `open_with_default_app` L1155, `measure_text` L1171, `layout_text` L1190, `load_font` L1209, `font_by_name` L1216, `system_font` L1251, `font_families` L1274, `find_font` L1281, `is_monospace` L1287, `set_generic` L1293, `set_font_config` L1299, `text_generation` L1330, `register_cache` L1430, `unregister_cache` L1436, `set_cache_weight` L1442, `try_reserve` L1447, `release` L1452, `report_cache` L1457, `cache_quota` L1462, `memory_profile` L1467, `set_memory_profile` L1475, `memory_pressure` L1480, `memory_stats` L1485
+  - `Context` (`src/runtime/context.rs:132`): `request_redraw` L134, `proxy` L140, `request_redraw_after` L146, `request_redraw_at` L151, `set_timer_after` L156, `set_timer_at` L161, `cancel_timer` L167, `set_redraw_mode` L172, `safe_area_insets` L188, `system_theme` L202, `window_material` L216, `has_window` L222, `can_hide_window` L230, `accessibility_active` L242, `set_accessibility_tree` L290, `resource_stats` L301, `set_budget` L308, `create_texture` L349, `update_texture` L378, `destroy_texture` L408, `create_quads` L432, `update_quads` L444, `set_quad_colors` L455, `set_quad_edges` L473, `destroy_quads` L484, `quad_group_status` L512, `texture_info` L529, `texture_status` L547, `create_mesh` L594, `destroy_mesh` L607, `mesh_status` L618, `max_texture_dimension` L635, `create_texture_blocking` L659, `update_texture_blocking` L696, `frame_stats` L713, `frame_attempt_id` L721, `set_profile_level` L727, `exit` L732, `draw` L740, `clear` L745, `set_cursor` L750, `set_title` L768, `window_command` L779, `set_ime_cursor_area` L792, `set_ime_allowed` L824, `set_clipboard_text` L844, `request_clipboard_text` L916, `request_clipboard_files` L960, `request_clipboard_image` L1027, `open_file_dialog` L1078, `open_with_default_app` L1156, `measure_text` L1172, `layout_text` L1191, `load_font` L1210, `font_by_name` L1217, `system_font` L1252, `font_families` L1275, `find_font` L1282, `is_monospace` L1288, `set_generic` L1294, `set_font_config` L1300, `text_generation` L1331, `register_cache` L1431, `unregister_cache` L1437, `set_cache_weight` L1443, `try_reserve` L1448, `release` L1453, `report_cache` L1458, `cache_quota` L1463, `memory_profile` L1468, `set_memory_profile` L1476, `memory_pressure` L1481, `memory_stats` L1486
   - `WindowConfig` (`src/runtime/event.rs:129`): `new` L142, `with_title` L160, `with_size` L170, `with_msaa` L191, `with_frame` L207, `with_min_size` L232, `with_resizable` L256, `with_icon` L284, `with_pinch` L307, `with_app_id` L332, `with_material` L384, `check` L390
   - `PlatformEvent` (`src/runtime/event.rs:1127`): `key` L1171, `key_with_physical` L1205, `resized` L1234, `safe_area_changed` L1248, `system_theme_changed` L1261, `pointer_moved` L1277, `pointer_button` L1295, `scroll` L1320, `ime_preedit` L1335, `texture_status` L1352, `pinch` L1370, `files_hovered` L1387, `files_dropped` L1400, `accessibility_action` L1414, `with_text` L1440
-  - `FileDialog` (`src/runtime/file_dialog.rs:45`): `open_file` L57, `open_files` L62, `open_folder` L67, `save_file` L73, `with_title` L78, `with_directory` L84, `with_file_name` L90, `with_filter` L98
+  - `FileDialog` (`src/runtime/file_dialog.rs:50`): `open_file` L62, `open_files` L67, `open_folder` L72, `save_file` L78, `with_title` L83, `with_directory` L89, `with_file_name` L95, `with_filter` L103
   - `FrameOutcome` (`src/runtime/frame.rs:54`): `wants_redraw` L56, `into_failure` L61, `should_report` L66
   - `GpuRecovery` (`src/runtime/gpu_recovery.rs:63`): `lost` L65, `next_attempt` L83, `due` L95, `restored` L110, `failed` L123, `abandon` L143, `nudge` L155, `suspend` L162, `is_suspended` L167, `resume` L173
   - `ScrollDelta` (`src/runtime/input.rs:62`): `lines` L71, `points` L83
@@ -1309,8 +1327,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `std::error::Error for ClipboardError` (`src/runtime/clipboard.rs:128`): (không có `fn`)
   - `ClipboardBackend for MemoryClipboard` (`src/runtime/clipboard.rs:165`): `get_text`, `set_text`
   - `fmt::Debug for PendingWrite` (`src/runtime/clipboard.rs:180`): `fmt`
-  - `fmt::Display for FileDialogError` (`src/runtime/file_dialog.rs:140`): `fmt`
-  - `std::error::Error for FileDialogError` (`src/runtime/file_dialog.rs:149`): (không có `fn`)
+  - `fmt::Display for FileDialogError` (`src/runtime/file_dialog.rs:144`): `fmt`
+  - `std::error::Error for FileDialogError` (`src/runtime/file_dialog.rs:153`): (không có `fn`)
   - `fmt::Display for OpenFileError` (`src/runtime/open_file.rs:43`): `fmt`
   - `std::error::Error for OpenFileError` (`src/runtime/open_file.rs:57`): (không có `fn`)
   - `Shareable for T` (`src/runtime/resources.rs:17`): (không có `fn`)
@@ -1319,7 +1337,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `std::fmt::Debug for Proxy` (`src/runtime/scheduler.rs:240`): `fmt`
 - Phụ thuộc: `accessibility`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `text`, `time`
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`
-- Test đơn vị trong module (`#[test]`): 110
+- Test đơn vị trong module (`#[test]`): 111
 - Test tích hợp (`tests/`):
   - `api_hygiene.rs` (theo import; 18 test)
   - `headless.rs` (theo import; 8 test)

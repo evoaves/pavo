@@ -1,5 +1,5 @@
-//! Mọi lời gọi Win32 của clipboard, bọc thành hàm an toàn (ADR 0030). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là
-//! `win32.rs` của `platform/tray/windows`, `platform/instance/windows` và `platform/open_file/windows`.
+//! Mọi lời gọi Win32 của clipboard, bọc thành hàm an toàn (ADR 0030). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là
+//! `win32.rs` của `platform/tray/windows`, `platform/instance/windows`, `platform/open_file/windows` và `platform/file_dialog/windows`.
 //!
 //! Không handle hay con trỏ nào ra khỏi tệp này. Hai loại khối nhớ, hai chủ: khối đọc được là của clipboard, không bao giờ giải phóng ở
 //! đây; khối sắp ghi là của [`Memory`], tới khi clipboard nhận nó.

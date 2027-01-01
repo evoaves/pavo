@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-# Hộp chọn tệp của hệ điều hành (`UiCx::open_file_dialog`). Tắt mặc định vì engine kéo thêm crate `rfd`.
+# Hộp chọn tệp của hệ điều hành (`UiCx::open_file_dialog`). Tắt mặc định vì engine cần `unsafe` trên Windows và Linux, và crate `rfd` trên macOS.
 file-dialog = ["pavo-engine/file-dialog"]
 # Chỉ một bản chạy (`pavo_ui::engine::platform::instance`). Tắt mặc định, như ở engine.
 single-instance = ["pavo-engine/single-instance"]

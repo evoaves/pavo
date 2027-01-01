@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -1152,7 +1152,8 @@ assert_eq!(ui.app().status, "1 files");
 
 ### Choosing files and folders
 
-This is experimental and behind a Cargo feature, because it needs one more crate:
+This is experimental and behind a Cargo feature, because it needs `unsafe` code in the engine on
+Windows and Linux, and one more crate on macOS:
 
 ```toml
 [dependencies]
@@ -1168,9 +1169,13 @@ complete example with its test.
 - The window keeps drawing while the dialog is open, and timers still run.
 - The folder of `with_directory` may be written with `/` on Windows too.
 - `save_file` only returns a path. Your application writes the file.
-- On Linux the dialog comes from the portal of the desktop, or from `zenity`.
-- Choosing a folder, several files and a place to save was tried on one Windows 11 machine. Cancelling was not tried by hand,
-  and nothing was tried on Linux or macOS.
+- On Linux the dialog comes from the portal of the desktop, or from `zenity`. The one of the portal
+  belongs to your window and stays in front of it. On Wayland that needs a compositor with the protocol `xdg-foreign`; without
+  it, and with `zenity`, the dialog can be behind your window, which still takes keys and clicks. Tried only with a simulated
+  desktop.
+- Choosing a folder, several files and a place to save was tried on one Windows 11 machine. Cancelling was not tried by hand.
+  That was before the engine opened the dialogs of Windows and Linux itself: the new code was not tried with a real dialog on any
+  system.
 
 ### Opening a file in another application
 
@@ -1279,7 +1284,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1343,7 +1348,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the
@@ -1747,7 +1752,7 @@ Not tried on a machine without an adapter.
 Two more things before you hand the program to others:
 
 - **Ship the licence notices.** Put [`THIRD_PARTY_NOTICES.md`](../../engine/THIRD_PARTY_NOTICES.md) next to the program: it
-  covers the parts of AccessKit that come from Chromium, and `rfd`, which the feature `file-dialog` adds. The notices of all
+  covers the parts of AccessKit that come from Chromium, and `rfd`, which the feature `file-dialog` adds on macOS. The notices of all
   other crates are not in it; collect them from your own `Cargo.lock`, for example with `cargo about`.
 - **Keep the paths of your computer out of the program.** By default a release build contains the full paths of the files it was
   built from, often with your user name. In the `Cargo.toml` at the root of your workspace:

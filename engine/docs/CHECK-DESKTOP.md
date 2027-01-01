@@ -1,7 +1,7 @@
 # Checking file dialogs and the clipboard by hand
 
 Automatic tests cover the decoders, the limits, the order of events and the threads. They cannot see a real dialog or a real
-screenshot. The results so far are in section 4. Do these steps after a change to `platform/file_dialog.rs`,
+screenshot. Since 2027-01-01 the dialogs of Windows and Linux are code of the engine: [CHECK-FILE-DIALOG.md](CHECK-FILE-DIALOG.md) has more steps for them. The results so far are in section 4. Do these steps after a change to `platform/file_dialog.rs`, `platform/file_dialog/`,
 `platform/clipboard.rs`, `platform/clipboard_linux`, `platform/clipboard_windows`, `platform/clipboard_image.rs`, `platform/dib.rs` or `platform/background.rs`. The design is in [ADR 0026](adr/0026-file-dialog-clipboard-image.md).
 
 Run the example in `engine/`:
@@ -32,7 +32,7 @@ Write down the operating system, its version, the desktop (Linux) and the result
 | D11 | Run with `-- --open --seconds 5` and do not touch the dialog | After 5 seconds both the dialog and the window are gone and the program has ended |
 | D12 | Linux: repeat D1 and D5 on X11 and on Wayland | Same results. Without a desktop portal and without `zenity`: "the file dialog could not be opened" at once |
 
-A dialog that never appears must give "the file dialog could not be opened" at once, not "cancelled".
+A dialog that never appears must give "the file dialog could not be opened", not "cancelled".
 
 ## 2. Pasting an image (Windows, Linux and macOS)
 

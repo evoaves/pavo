@@ -6,7 +6,7 @@
 //!
 //! # Status
 //!
-//! Version 1.9.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
+//! Version 1.10.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
 //! Known limits and how far they have been checked: `docs/RELEASE_NOTES.md`.
 //!
 //! # Module map
@@ -159,9 +159,12 @@
 //!   the time is over (`cargo run -p pavo-engine --example runtime_animation`; needs a screen).
 //!
 
-// `unsafe` (ADR 0024 QĐ-3, ADR 0030): chỉ bản Windows ở mức `deny` của workspace, để bốn module `win32` được nới; mọi bản khác cấm
-// tuyệt đối. `tools/check_boundaries.py` so nguyên văn thuộc tính này.
-#![cfg_attr(not(windows), forbid(unsafe_code))]
+// `unsafe` (ADR 0024 QĐ-3, ADR 0030, ADR 0031 QĐ-3): chỉ bản Windows, và bản Linux có cờ `file-dialog`, ở mức `deny` của workspace, để
+// năm module `win32` và một module `foreign` được nới; mọi bản khác cấm tuyệt đối. `tools/check_boundaries.py` so nguyên văn thuộc tính này.
+#![cfg_attr(
+    not(any(windows, all(target_os = "linux", feature = "file-dialog"))),
+    forbid(unsafe_code)
+)]
 
 pub mod accessibility;
 mod block_on;

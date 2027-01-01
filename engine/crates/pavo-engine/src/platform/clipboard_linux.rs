@@ -10,7 +10,7 @@ mod wayland;
 mod x11;
 
 #[cfg(test)]
-mod tests;
+pub(in crate::platform) mod tests;
 
 use std::fmt::Display;
 use std::os::fd::AsFd;

@@ -17,7 +17,7 @@ CLI_TIMEOUT = 60
 # Cấu hình `unsafe` (ADR 0024 QĐ-3) mà mọi workspace giả phải có để script thật thoát 0.
 ROOT_LINTS = '[workspace.lints.rust]\nunsafe_code = "deny"\n'
 CRATE_LINTS = "[lints]\nworkspace = true\n"
-FORBID = "#![cfg_attr(not(windows), forbid(unsafe_code))]\n"
+FORBID = '#![cfg_attr(\n    not(any(windows, all(target_os = "linux", feature = "file-dialog"))),\n    forbid(unsafe_code)\n)]\n'
 
 
 def pkg(name, deps=(), manifest="/x/crates/c/Cargo.toml"):
@@ -1161,7 +1161,7 @@ class LayersEndToEnd(unittest.TestCase):
 
 
 class UnsafeCode(unittest.TestCase):
-    """ADR 0024 QĐ-3: `unsafe` chỉ ở bốn tệp `win32.rs`, và cấu hình lint canh nó còn nguyên."""
+    """ADR 0024 QĐ-3: `unsafe` chỉ ở năm tệp `win32.rs` và một tệp `foreign.rs`, và cấu hình lint canh nó còn nguyên."""
 
     WIN32 = "src/platform/tray/windows/win32.rs"
     PARENT = "src/platform/tray/windows.rs"
@@ -1251,6 +1251,27 @@ class UnsafeCode(unittest.TestCase):
         for rel in (parent, "src/platform/clipboard_windows/tests.rs", "src/platform/clipboard.rs", "src/platform/clipboard_image.rs"):
             self.assert_one(self.check({rel: call}), f"{rel}:1:", "`unsafe`")
 
+    def test_the_module_of_the_windows_file_dialog_may_use_unsafe_and_nothing_beside_it(self):
+        folder = "src/platform/file_dialog"
+        allow = "#[cfg(windows)]\n#[allow(unsafe_code)]\nmod win32;\n"
+        call = "fn f() { unsafe { g() } }"
+        self.assertEqual(self.check({f"{folder}/windows.rs": allow, f"{folder}/windows/win32.rs": call}), [])
+        for rel in (f"{folder}.rs", f"{folder}/windows.rs", f"{folder}/windows/tests.rs", f"{folder}/linux.rs", f"{folder}/linux/portal.rs", f"{folder}/with_rfd.rs"):
+            self.assert_one(self.check({rel: call}), f"{rel}:1:", "`unsafe`")
+
+    def test_the_module_of_the_wayland_window_may_use_unsafe_and_nothing_beside_it(self):
+        folder = "src/platform/file_dialog/linux"
+        allow = "#[allow(unsafe_code)]\nmod foreign;\n"
+        call = "fn f() { unsafe { g() } }"
+        self.assertEqual(self.check({f"{folder}/wayland.rs": allow, f"{folder}/wayland/foreign.rs": call}), [])
+        for rel in (f"{folder}.rs", f"{folder}/wayland.rs", f"{folder}/foreign.rs", f"{folder}/tests/wayland.rs", "src/platform/clipboard_linux/wayland.rs"):
+            self.assert_one(self.check({rel: call}), f"{rel}:1:", "`unsafe`")
+
+    def test_each_parent_may_only_open_its_own_module(self):
+        wayland = "src/platform/file_dialog/linux/wayland.rs"
+        for rel, name in ((wayland, "win32"), (self.PARENT, "foreign")):
+            self.assert_one(self.check({rel: f"#[allow(unsafe_code)]\nmod {name};"}), f"{rel}:1:", "unsafe_code")
+
     def test_the_allow_appears_at_most_once(self):
         once = "#[allow(unsafe_code)]\nmod win32;\n"
         self.assert_one(self.check({self.PARENT: once + once}), "windows.rs:3:", "một lần")
@@ -1291,12 +1312,12 @@ class UnsafeCode(unittest.TestCase):
         for toml in ("", "[lints]\nworkspace = false\n", "[package]\nworkspace = true\n", "[lints]\n# workspace = true\n"):
             self.assert_one(self.check(crate_toml=toml), "pavo-engine/Cargo.toml", "[lints]")
 
-    def test_lib_rs_must_forbid_outside_windows(self):
+    def test_lib_rs_must_forbid_everywhere_else(self):
         line = FORBID.strip()
         for lib in (
             "", "// " + line, f"/*\n{line}\n*/", f'const A: &str = r#"\n{line}\n"#;', f"mod a {{\n{line}\n}}",
-            line.replace("forbid", "deny"), line.replace("not(windows)", "windows"), line.replace("not(windows)", "not(unix)"),
-            line.replace("not(windows)", "not(any(windows, unix))"),
+            line.replace("forbid", "deny"), line.replace("not(any(", "any((", 1), line.replace("windows", "unix"),
+            line.replace(', feature = "file-dialog"', ""), line.replace('target_os = "linux"', "unix"),
         ):
             self.assert_one(self.check(lib=lib), "lib.rs", "forbid(unsafe_code)")
         self.assertEqual(self.check(lib="//! Doc.\n\n" + line + "\n\nmod a;\n"), [])

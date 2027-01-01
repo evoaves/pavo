@@ -10,8 +10,8 @@ use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::Duration;
 
-use super::bus::{BUS, BUS_PATH, Connection, Input};
-use super::wire::{Incoming, Kind, Message, Outgoing, Writer};
+use super::bus::{Connection, Input, ask_bus};
+use super::wire::{Incoming, Kind, Message, Outgoing};
 use crate::platform::notification::{
     BODY_LIMIT, Handler, Job, NotificationError, NotificationEvent, clean, linux_text, server_can,
 };
@@ -262,8 +262,8 @@ impl Service {
 
     fn connect(&mut self) -> io::Result<Bus> {
         let (connection, mut input) = Connection::session()?;
-        greet(&connection, &mut input, "Hello", "", |_| {})?;
-        greet(&connection, &mut input, "AddMatch", "s", |body| {
+        ask_bus(&connection, &mut input, "Hello", "", |_| {})?;
+        ask_bus(&connection, &mut input, "AddMatch", "s", |body| {
             body.str(RULE);
         })?;
         connection.wait_for_messages()?;
@@ -329,30 +329,6 @@ impl Service {
                 }
             }
             _ => {}
-        }
-    }
-}
-
-/// Gọi một hàm của bus khi chưa có luồng đọc. `Connection::session` đã đặt hạn cho mỗi lần đọc.
-fn greet(
-    connection: &Connection,
-    input: &mut Input,
-    member: &str,
-    signature: &'static str,
-    body: impl FnOnce(&mut Writer),
-) -> io::Result<()> {
-    let call = Outgoing::call(BUS, BUS_PATH, BUS, member).with(signature, body);
-    let serial = connection.send(&call)?;
-    loop {
-        if let Incoming::Message(message) = Message::read(input)?
-            && message.kind != Kind::Signal
-            && message.reply_to == serial
-            && message.sender.as_deref() == Some(BUS)
-        {
-            return match message.kind {
-                Kind::Error => Err(io::Error::other(message.problem())),
-                _ => Ok(()),
-            };
         }
     }
 }

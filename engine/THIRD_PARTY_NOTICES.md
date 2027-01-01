@@ -1,6 +1,6 @@
 # Third-party notices
 
-An application built with Pavo for Windows contains code from three crates of [AccessKit](https://github.com/AccessKit/accesskit): `accesskit`, `accesskit_consumer` and `accesskit_windows`. They are licensed under MIT or Apache-2.0, and parts of them are derived from Chromium, under the licence below. Ship this notice with your application, for example in its "About" window or next to its executable. Applications for other systems do not contain these crates.
+An application built with Pavo for Windows contains code from three crates of [AccessKit](https://github.com/AccessKit/accesskit): `accesskit`, `accesskit_consumer` and `accesskit_windows`. They are licensed under MIT or Apache-2.0, and parts of them are derived from Chromium, under the licence below. Ship this notice with your application, for example in its "About" window or next to its executable. Applications for other systems do not contain these three crates.
 
 **This file covers only the parts of AccessKit that come from Chromium, and `rfd` (see [File dialogs](#file-dialogs)). It is not the full list of notices for your application.** On every system the program contains many more crates, and most of their licences ask you to ship their notice too: for example `harfrust` and `fontdb` (MIT), `winit` and `codespan-reporting` (Apache-2.0) and `libloading` (ISC). Collect those from your own `Cargo.lock`, for example with [`cargo about`](https://github.com/EmbarkStudios/cargo-about). This is a hint, not legal advice.
 
@@ -45,7 +45,7 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ## File dialogs
 
-An application built with the Cargo feature `file-dialog`, for any desktop system, also contains the crate [`rfd`](https://github.com/PolyMeilex/rfd), under this licence:
+An application for macOS built with the Cargo feature `file-dialog` also contains the crate [`rfd`](https://github.com/PolyMeilex/rfd), under this licence:
 
 ```text
 MIT License

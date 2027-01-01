@@ -2,6 +2,10 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.10.0 (2027-01-02)
+
+No change in the SDK itself. The engine opens the file dialogs of Linux and Windows with its own code: see the [release notes](../RELEASE_NOTES.md).
+
 ## 1.9.0 (2027-01-01)
 
 No change in the SDK itself. The engine copies and pastes with its own code on Linux and Windows: see the [release notes](../RELEASE_NOTES.md).

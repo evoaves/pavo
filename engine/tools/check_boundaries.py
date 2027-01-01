@@ -13,7 +13,7 @@ Bảy kiểm tra:
      `winit`, `wgpu`; `platform` và `gpu` phụ thuộc runtime, không ngược lại (xem `check_layers`).
   6. Seam thời gian (ADR 0018 QĐ-2): `std::time::Instant` chỉ được nêu trong `src/time.rs`; mã khác (trừ test) lấy
      `crate::time::Instant` (xem `check_std_instant`).
-  7. `unsafe` chỉ nằm trong bốn module (`UNSAFE_MODULES`): từ khoá, `allow(unsafe_code)` và cấu hình lint (xem `check_unsafe`).
+  7. `unsafe` chỉ nằm trong sáu module (`UNSAFE_MODULES`): từ khoá, `allow(unsafe_code)` và cấu hình lint (xem `check_unsafe`).
 
 Đồ thị module (kiểm tra 3 và 5) lấy từ `tools/rust_scan.py`; `tools/generate_codemap.py` dùng chung bộ quét nhưng ở
 chế độ thường, nên CODEMAP có thể ít cạnh hơn đồ thị bảo thủ ở đây (xem dưới). Cây module
@@ -773,23 +773,28 @@ def check_std_instant(src):
     return errors
 
 
-# `unsafe` (ADR 0024 QĐ-3, ADR 0027 QĐ-4, ADR 0029 QĐ-5, ADR 0030): các tệp DUY NHẤT được có từ khoá đó -> tệp khai báo module ấy, nơi duy nhất được
+# `unsafe` (ADR 0024 QĐ-3, ADR 0027 QĐ-4, ADR 0029 QĐ-5, ADR 0030, ADR 0031): các tệp DUY NHẤT được có từ khoá đó -> tệp khai báo module ấy, nơi duy nhất được
 # có `#[allow(unsafe_code)]`, mỗi tệp một lần (tương đối thư mục crate). Thêm mục ở đây phải có ADR.
 UNSAFE_MODULES = {
     "src/platform/tray/windows/win32.rs": "src/platform/tray/windows.rs",
     "src/platform/instance/windows/win32.rs": "src/platform/instance/windows.rs",
     "src/platform/open_file/windows/win32.rs": "src/platform/open_file/windows.rs",
     "src/platform/clipboard_windows/win32.rs": "src/platform/clipboard_windows.rs",
+    "src/platform/file_dialog/windows/win32.rs": "src/platform/file_dialog/windows.rs",
+    "src/platform/file_dialog/linux/wayland/foreign.rs": "src/platform/file_dialog/linux/wayland.rs",
 }
 _UNSAFE_NAMES = ", ".join(f"`{name}`" for name in UNSAFE_MODULES)
 _UNSAFE_PARENTS = ", ".join(f"`{name}`" for name in UNSAFE_MODULES.values())
-# Thuộc tính ở `lib.rs` cấm tuyệt đối `unsafe` trong thư viện ở mọi bản không phải Windows; so nguyên văn.
-UNSAFE_FORBID = "#![cfg_attr(not(windows), forbid(unsafe_code))]"
+# Thuộc tính ở `lib.rs` cấm tuyệt đối `unsafe` trong thư viện ở mọi bản, trừ Windows và Linux có cờ `file-dialog`; so nguyên văn.
+UNSAFE_FORBID = """#![cfg_attr(
+    not(any(windows, all(target_os = "linux", feature = "file-dialog"))),
+    forbid(unsafe_code)
+)]"""
 _UNSAFE = re.compile(r"(?<!r#)\bunsafe\b")
 _UNSAFE_LINT = re.compile(r"\bunsafe_code\b")
 _LINT_LEVEL = re.compile(r"(\w+)\s*\([^()]*$")
 _ALLOW_ON_MODULE = re.compile(
-    r"#\[allow\(unsafe_code\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s*(?:\([^)]*\)\s*)?)?mod\s+win32\s*;"
+    r"#\[allow\(unsafe_code\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub\s*(?:\([^)]*\)\s*)?)?mod\s+(\w+)\s*;"
 )
 
 
@@ -834,11 +839,11 @@ def _has_forbid_line(text):
 
 
 def check_unsafe(root, crate_dir):
-    """`unsafe` chỉ ở `UNSAFE_MODULES` (ADR 0024 QĐ-3, ADR 0027 QĐ-4, ADR 0029 QĐ-5, ADR 0030). Quét mọi tệp `.rs` của crate (`src`, `tests`, `examples`,
+    """`unsafe` chỉ ở `UNSAFE_MODULES` (ADR 0024 QĐ-3, ADR 0027 QĐ-4, ADR 0029 QĐ-5, ADR 0030, ADR 0031). Quét mọi tệp `.rs` của crate (`src`, `tests`, `examples`,
     `benches`, `build.rs`), kể cả mã test, bỏ comment và chuỗi:
       - từ khoá `unsafe` ngoài `UNSAFE_MODULES` là lỗi;
       - nhắc `unsafe_code` mà không phải để `deny`/`forbid` là lỗi, trừ đúng MỘT `#[allow(unsafe_code)]` ở câu
-        `mod win32;` của mỗi tệp cha trong `UNSAFE_MODULES`;
+        khai báo module đó (`mod win32;`, `mod foreign;`) của mỗi tệp cha trong `UNSAFE_MODULES`;
       - thuộc tính `path` trỏ ra ngoài crate là lỗi: tệp ở đó không được quét;
       - cấu hình lint phải còn nguyên: `deny` ở `Cargo.toml` gốc, `[lints] workspace = true` ở crate, `UNSAFE_FORBID`
         ở `lib.rs`.
@@ -865,14 +870,15 @@ def check_unsafe(root, crate_dir):
                 errors.append(f"{at(m.start())}: `unsafe` chỉ được có trong {_UNSAFE_NAMES} (ADR 0024 QĐ-3)")
         for pos in _modules_outside(path, crate_dir):
             errors.append(f"{at(pos)}: `path` không được trỏ ra ngoài crate: tệp đó không được quét `unsafe` (ADR 0024 QĐ-3)")
-        exempt = {m.start() + len("#[allow(") for m in _ALLOW_ON_MODULE.finditer(text)} if rel in UNSAFE_MODULES.values() else set()
+        opened = {Path(module).stem for module, parent in UNSAFE_MODULES.items() if parent == rel}
+        exempt = {m.start() + len("#[allow(") for m in _ALLOW_ON_MODULE.finditer(text) if m.group(1) in opened}
         for m in _UNSAFE_LINT.finditer(text):
             level = _LINT_LEVEL.search(text, 0, m.start())
             if level and level.group(1) in ("deny", "forbid"):
                 continue
             if m.start() not in exempt:
                 errors.append(
-                    f"{at(m.start())}: chỉ `#[allow(unsafe_code)]` ở câu `mod win32;` của {_UNSAFE_PARENTS} được nới lint "
+                    f"{at(m.start())}: chỉ `#[allow(unsafe_code)]` ở câu khai báo module `unsafe` của {_UNSAFE_PARENTS} được nới lint "
                     "`unsafe_code` (ADR 0024 QĐ-3)"
                 )
                 continue

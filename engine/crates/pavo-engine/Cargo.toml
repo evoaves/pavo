@@ -27,8 +27,16 @@ tray = []
 # Thông báo của hệ điều hành (ADR 0028). Kéo theo `tray`: Windows hiện thông báo qua một icon khay, Linux dùng phần D-Bus của khay. Không thêm
 # gói nào.
 notifications = ["tray"]
-# Hộp thoại chọn tệp và thư mục của hệ điều hành (ADR 0026). Tắt mặc định: ứng dụng không dùng thì không kéo `rfd`.
-file-dialog = ["dep:rfd"]
+# Hộp thoại chọn tệp và thư mục của hệ điều hành (ADR 0026, ADR 0031). Tắt mặc định vì trên Windows và Linux nó cần `unsafe`, và trên macOS
+# nó kéo `rfd`. Hai feature `wayland-*`: gắn hộp thoại vào cửa sổ trên Wayland; `winit` đã bật sẵn phần libwayland mà `system` cần.
+file-dialog = [
+    "dep:rfd",
+    "wayland-client/system",
+    "wayland-protocols/unstable",
+    "windows/Win32_System_Com",
+    "windows/Win32_UI_Shell",
+    "windows/Win32_UI_Shell_Common",
+]
 # Chỉ một bản chạy (ADR 0027). Tắt mặc định vì trên Windows nó cần `unsafe`; không thêm gói nào vào `Cargo.lock`.
 single-instance = [
     "dep:rustix",
@@ -95,10 +103,9 @@ png = "0.18.1"
 [target.'cfg(not(any(windows, target_arch = "wasm32", target_os = "android", target_os = "ios", target_os = "linux")))'.dependencies]
 # Tắt `image-data` (kéo `image`).
 arboard = { version = "3.7", default-features = false }
-
-[target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
-# Chỉ khi bật `file-dialog`. Kiểu của nó không lộ ra API công khai (`tools/check_boundaries.py` kiểm). Hai feature chỉ có tác dụng
-# trên Linux: portal của desktop, và gắn cửa sổ cha trên Wayland.
+# Chỉ khi bật `file-dialog`, cho macOS và các Unix khác; Linux và Windows có mã riêng ở `platform/file_dialog` (ADR 0031). Kiểu của nó không
+# lộ ra API công khai (`tools/check_boundaries.py` kiểm). Hai feature không có tác dụng trên macOS: portal của desktop, và gắn cửa sổ cha
+# trên Wayland.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
 
 # Chỉ khi bật `single-instance`: hỏi số hiệu người dùng bằng hàm an toàn. Bản 1.x đã có trong `Cargo.lock`.
@@ -106,7 +113,8 @@ rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "w
 rustix = { version = "1.1", default-features = false, features = ["std", "process"], optional = true }
 
 [target.'cfg(windows)'.dependencies]
-# Hỏi số bản dựng bằng hàm WinRT an toàn (ADR 0025 QĐ-5). Phải là bản mà wgpu đã kéo, để `Cargo.lock` không có hai bản.
+# Hỏi số bản dựng bằng hàm WinRT an toàn (ADR 0025 QĐ-5); hộp thoại chọn tệp qua COM khi bật `file-dialog` (ADR 0031). Phải là bản mà wgpu
+# đã kéo, để `Cargo.lock` không có hai bản.
 windows = { version = "0.62", default-features = false, features = ["System_Profile"] }
 # Clipboard (luôn có), khay (cờ `tray`), một bản chạy (cờ `single-instance`) và mở tệp (cờ `open-file`): chỉ là khai báo hàm Win32, dùng
 # trong bốn tệp `win32.rs` của `platform/clipboard_windows` (ADR 0030), `platform/tray/windows` (ADR 0024 QĐ-1),
@@ -156,6 +164,8 @@ x11rb = { version = "0.13", default-features = false }
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 # Mốc so của phần chép và dán tự viết, trong test của `platform/clipboard_linux`.
 arboard = { version = "3.7", default-features = false }
+# Mốc so của hộp thoại chọn tệp tự viết, trong test của `platform/file_dialog/linux`.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
 # Nhận tệp mô tả qua socket, cho compositor giả trong test của `platform/clipboard_linux`.
 rustix = { version = "1", features = ["net"] }
 serde_json = "1"

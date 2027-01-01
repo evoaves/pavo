@@ -128,6 +128,8 @@
 | `platform/tray/linux/bus.rs` | Tìm địa chỉ của bus, xác thực, gửi |
 | `platform/tray/linux/wire.rs` | Đọc và ghi kiểu dữ liệu, thông điệp |
 
+Từ 2027-01-01 `platform/mod.rs` khai báo `bus.rs` và `wire.rs`, vì hộp thoại chọn tệp cũng dùng chúng (ADR 0031 QĐ-2).
+
 **Dữ liệu từ bus là không tin cậy.** Tiến trình nào cùng phiên cũng gửi tới khay được. Đây là loại lỗi đã gặp ở `zbus` (RUSTSEC-2026-0740). Luật:
 
 - Thân dài nhất được đọc vào bộ nhớ là 1 MiB, phần trường của header là 64 KiB, và độ dài được kiểm **trước** khi cấp phát. Dài hơn thì đọc bỏ từng khúc; lời gọi có header đúng
@@ -210,7 +212,7 @@ Cùng script đó: thêm `zbus` vào danh sách API hệ điều hành (`windows
 script khi crate đó thật sự bị gỡ: `tray_icon`, `muda`, `winmsg_executor` ở bước 2, `ksni` ở bước 3.
 
 **Quyền này chỉ cho khay.** Chỗ khác muốn `unsafe` (clipboard, khung cửa sổ, bộ đếm cấp phát) phải có ADR riêng. Đã có: ADR 0027, 0029 và 0030. Từ ADR 0030, lớp 2 là
-`#![cfg_attr(not(windows), forbid(unsafe_code))]`, vì clipboard có trong mọi bản Windows.
+`#![cfg_attr(not(windows), forbid(unsafe_code))]`, vì clipboard có trong mọi bản Windows. Từ ADR 0031 QĐ-3 (2027-01-02), bản Linux có cờ `file-dialog` cũng ở mức `deny`, cho một module.
 [ADR 0027](0027-single-instance.md) là ADR như vậy: một module thứ hai, sau cờ `single-instance`.
 
 **Điều kiện an toàn của `win32.rs`:**

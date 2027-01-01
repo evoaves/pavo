@@ -26,6 +26,7 @@ Các ADR cũ được viết khi engine và UI còn là hai repo riêng; nay c�
 | 0028 | Thông báo của hệ điều hành | Chấp nhận, API Experimental (2027-01-01) | [0028-notifications.md](0028-notifications.md) |
 | 0029 | Mở tệp bằng ứng dụng mặc định của hệ điều hành | Chấp nhận, API Experimental (2027-01-01) | [0029-open-file.md](0029-open-file.md) |
 | 0030 | Clipboard của Windows: gọi thẳng Win32, `unsafe` trong một module | Chấp nhận (2027-01-01) | [0030-windows-clipboard.md](0030-windows-clipboard.md) |
+| 0031 | Hộp thoại chọn tệp của Linux và Windows: portal và COM, `unsafe` trong một module mỗi hệ | Chấp nhận (2027-01-01) | [0031-own-file-dialog.md](0031-own-file-dialog.md) |
 
 ## Được tham chiếu nhưng chưa có văn bản trong repo này
 

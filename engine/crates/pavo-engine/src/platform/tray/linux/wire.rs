@@ -1,4 +1,4 @@
-//! Kiểu dữ liệu và thông điệp D-Bus trên dây, chỉ phần mà khay cần (ADR 0024 QĐ-2).
+//! Kiểu dữ liệu và thông điệp D-Bus trên dây, chỉ phần mà khay, thông báo và hộp thoại chọn tệp cần (ADR 0024 QĐ-2).
 //!
 //! Dữ liệu từ bus là **không tin cậy**: tiến trình nào cùng phiên cũng gửi tới được. Mọi độ dài được kiểm trước khi cấp phát, độ sâu
 //! lồng nhau có trần, và thông điệp hỏng mà biết chỗ kết thúc thì bị bỏ qua, không làm mất kết nối.
@@ -175,7 +175,7 @@ impl<'a> Reader<'a> {
         check(padding.iter().all(|byte| *byte == 0), "padding is not zero")
     }
 
-    fn u8(&mut self) -> Parsed<u8> {
+    pub(super) fn u8(&mut self) -> Parsed<u8> {
         Ok(self.take(1)?.first().copied().unwrap_or_default())
     }
 
@@ -210,7 +210,7 @@ impl<'a> Reader<'a> {
         std::str::from_utf8(bytes).map_err(|_| Invalid("a string is not UTF-8"))
     }
 
-    fn object_path(&mut self) -> Parsed<&'a str> {
+    pub(super) fn object_path(&mut self) -> Parsed<&'a str> {
         let path = self.str()?;
         check(is_object_path(path), "invalid object path")?;
         Ok(path)
@@ -428,7 +428,7 @@ pub(super) struct Message {
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Incoming {
     Message(Message),
-    /// Thân dài hơn [`MAX_BODY`], đã bỏ; header thì đúng.
+    /// Thân dài hơn trần ([`MAX_BODY`] nếu bên đọc không chọn khác), đã bỏ; header thì đúng.
     TooLarge(Message),
     /// Sai giao thức, hoặc loại chưa biết: đã đọc hết, bỏ qua.
     Ignored(Invalid),
@@ -455,6 +455,11 @@ fn read_exact(input: &mut impl Read, count: usize) -> io::Result<Vec<u8>> {
 impl Message {
     /// Đọc một thông điệp. `Err`: kết nối đã hết, hoặc không còn biết thông điệp kết thúc ở đâu.
     pub(super) fn read(input: &mut impl Read) -> io::Result<Incoming> {
+        Self::read_up_to(input, MAX_BODY)
+    }
+
+    /// Như [`Message::read`], với trần khác cho thân.
+    pub(super) fn read_up_to(input: &mut impl Read, max_body: usize) -> io::Result<Incoming> {
         let mut start = [0; START];
         input.read_exact(&mut start)?;
         let [order, kind, flags, version, numbers @ ..] = start;
@@ -480,7 +485,7 @@ impl Message {
             return Ok(Incoming::Ignored(Invalid("the header is too long")));
         }
         let header = read_exact(input, padded)?;
-        let large = body > MAX_BODY;
+        let large = body > max_body;
         let body = if large {
             discard(input, body)?;
             Vec::new()

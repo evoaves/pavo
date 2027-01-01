@@ -19,8 +19,8 @@ name = "pavo"
 workspace = true
 
 [features]
-# The dialogs of the system for files and folders (`UiCx::open_file_dialog`). Off by default, because the engine needs the
-# crate `rfd` for them.
+# The dialogs of the system for files and folders (`UiCx::open_file_dialog`). Off by default, because the engine needs
+# `unsafe` code for them on Windows and Linux, and the crate `rfd` on macOS.
 file-dialog = ["pavo-ui/file-dialog"]
 # One running copy of the application (`Application::single_instance`). Off by default, because the engine needs `unsafe`
 # code for it on Windows. It adds no crate that is not in `Cargo.lock` already.

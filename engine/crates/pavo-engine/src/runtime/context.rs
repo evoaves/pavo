@@ -1042,11 +1042,12 @@ impl Context<'_> {
     /// input to the window until the dialog closes. If the application exits first, the answer is lost.
     ///
     /// The answer is the chosen paths, [`FileDialogError::Cancelled`](crate::runtime::file_dialog::FileDialogError::Cancelled) or
-    /// [`FileDialogError::Failed`](crate::runtime::file_dialog::FileDialogError::Failed). The library behind the dialogs reports
-    /// both as "nothing chosen", so the engine tells them apart by time: an answer sooner than a user can give one, within a
-    /// tenth of a second, is a failure. A system that needs longer to refuse is still reported as `Cancelled`. On Linux the
-    /// dialog comes from the desktop portal, or from `zenity` if there is no portal; with neither, it fails. Not yet checked on
-    /// Linux or macOS.
+    /// [`FileDialogError::Failed`](crate::runtime::file_dialog::FileDialogError::Failed). Windows and Linux say which of the two it
+    /// is. On macOS they look the same to the engine, which tells them apart by time: an answer within a tenth of a second,
+    /// sooner than a user can give one, is a failure, and a later one is reported as `Cancelled`. On Linux the dialog comes from
+    /// the desktop portal, or from `zenity` if there is no portal; with neither, it fails. On Wayland it is attached to this
+    /// window only if the compositor has the protocol `xdg-foreign`; otherwise, and with `zenity`, the window still takes input. Not yet
+    /// checked on a real Linux desktop or on macOS.
     ///
     /// ```no_run
     /// use pavo_engine::file_dialog::{FileDialog, FileDialogError};

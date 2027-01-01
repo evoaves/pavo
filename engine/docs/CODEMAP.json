@@ -15503,7 +15503,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 133,
+          "line": 142,
           "name": "run",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15519,7 +15519,7 @@
         {
           "class": "production",
           "kind": "mod",
-          "line": 26,
+          "line": 31,
           "name": "instance",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15527,7 +15527,7 @@
         {
           "class": "production",
           "kind": "mod",
-          "line": 31,
+          "line": 36,
           "name": "notification",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15535,7 +15535,7 @@
         {
           "class": "production",
           "kind": "mod",
-          "line": 46,
+          "line": 51,
           "name": "tray",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15543,7 +15543,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 75,
+          "line": 84,
           "name": "App",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15551,7 +15551,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 74,
+          "line": 83,
           "name": "Context",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15559,7 +15559,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 75,
+          "line": 84,
           "name": "PlatformEvent",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15567,7 +15567,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 75,
+          "line": 84,
           "name": "RedrawMode",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15575,7 +15575,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 76,
+          "line": 85,
           "name": "SystemTheme",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15583,7 +15583,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 76,
+          "line": 85,
           "name": "WindowCommand",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15591,7 +15591,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 75,
+          "line": 84,
           "name": "WindowConfig",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15599,7 +15599,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 76,
+          "line": 85,
           "name": "WindowFrame",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15607,7 +15607,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 76,
+          "line": 85,
           "name": "WindowMaterial",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15615,7 +15615,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 73,
+          "line": 82,
           "name": "run_on_canvas",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15623,7 +15623,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 73,
+          "line": 82,
           "name": "stop_on_canvas",
           "path": "src/platform/mod.rs",
           "vis": "pub"
@@ -15804,7 +15804,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Mọi lời gọi Win32 của clipboard, bọc thành hàm an toàn (ADR 0030). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows` và `platform/open_file/windows`.",
+          "doc": "Mọi lời gọi Win32 của clipboard, bọc thành hàm an toàn (ADR 0030). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows`, `platform/open_file/windows` và `platform/file_dialog/windows`.",
           "doc_items": [],
           "path": "src/platform/clipboard_windows/win32.rs"
         },
@@ -15832,9 +15832,86 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Hộp thoại chọn tệp qua `rfd` (ADR 0026). Kiểu của `rfd` không ra khỏi tệp này.",
+          "doc": "Hộp thoại chọn tệp của hệ điều hành (ADR 0026, ADR 0031): portal hay `zenity` trên Linux, COM trên Windows, `rfd` trên macOS và các Unix khác.",
           "doc_items": [],
           "path": "src/platform/file_dialog.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Hộp thoại chọn tệp trên Linux (ADR 0031): portal của desktop, không có thì `zenity`.",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/linux.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "`org.freedesktop.portal.FileChooser`, trên phần D-Bus của engine (ADR 0031 QĐ-2).",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/linux/portal.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Hộp thoại chọn tệp của Linux với một portal giả trên D-Bus riêng (`dbus-run-session`), và với một `zenity` giả; không chạm desktop của máy.",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/linux/tests.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Gắn hộp thoại vào cửa sổ trên Wayland (ADR 0031 QĐ-3): một cửa sổ thật của `winit`, trên một compositor giả chỉ nói vừa đủ giao thức cho nó và cho `xdg-foreign`. Mốc so là `rfd`: nó phải đưa cho portal cùng một cửa sổ cha.",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/linux/tests/wayland.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Xuất một cửa sổ Wayland bằng `xdg-foreign`, để portal gắn hộp thoại vào nó (ADR 0031 QĐ-3).",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/linux/wayland.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Kết nối Wayland và bề mặt của một cửa sổ `winit`, dựng lại từ con trỏ thô (ADR 0031 QĐ-3). Tệp duy nhất của bản Linux được có `unsafe`, và chỉ có hai lời gọi; năm tệp kia của engine là các `win32.rs`.",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/linux/wayland/foreign.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "`zenity`, cho desktop không có portal (ADR 0031 QĐ-2). Đối số theo `rfd` 0.18, thêm tiêu đề và trừ [`SEPARATOR`].",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/linux/zenity.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Hộp thoại chọn tệp của Windows (ADR 0031): đổi yêu cầu sang cách nói của Windows, và đọc câu trả lời. Không có lời gọi hệ điều hành nào ở đây, nên phần này được test trên mọi hệ; `windows/win32.rs` gọi COM.",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/windows.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Phần không chạm Windows của hộp thoại chọn tệp; chạy trên mọi hệ.",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/windows/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Mọi lời gọi COM của hộp thoại chọn tệp, bọc thành một hàm an toàn (ADR 0031 QĐ-4). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows`, `platform/open_file/windows` và `platform/clipboard_windows`.",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/windows/win32.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Hộp thoại chọn tệp của macOS và các Unix khác Linux, qua `rfd` (ADR 0026). Kiểu của `rfd` không ra khỏi tệp này.",
+          "doc_items": [],
+          "path": "src/platform/file_dialog/with_rfd.rs"
         },
         {
           "class": "production",
@@ -15909,7 +15986,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Mọi lời gọi Win32 của phần một bản chạy, bọc thành hàm an toàn (ADR 0027 QĐ-4). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/open_file/windows` và `platform/clipboard_windows`.",
+          "doc": "Mọi lời gọi Win32 của phần một bản chạy, bọc thành hàm an toàn (ADR 0027 QĐ-4). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là `win32.rs` của `platform/tray/windows`, `platform/open_file/windows`, `platform/clipboard_windows` và `platform/file_dialog/windows`.",
           "doc_items": [],
           "path": "src/platform/instance/windows/win32.rs"
         },
@@ -16035,7 +16112,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Mọi lời gọi Win32 của việc mở tệp, bọc thành một hàm an toàn (ADR 0029 QĐ-5). Một trong bốn tệp của engine được có `unsafe`; ba tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows` và `platform/clipboard_windows`.",
+          "doc": "Mọi lời gọi Win32 của việc mở tệp, bọc thành một hàm an toàn (ADR 0029 QĐ-5). Một trong năm tệp `unsafe` của bản Windows; bốn tệp kia là `win32.rs` của `platform/tray/windows`, `platform/instance/windows`, `platform/clipboard_windows` và `platform/file_dialog/windows`.",
           "doc_items": [],
           "path": "src/platform/open_file/windows/win32.rs"
         },
@@ -16168,7 +16245,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2).",
+          "doc": "Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2). Khay, thông báo và hộp thoại chọn tệp dùng chung; `platform/mod.rs` khai báo.",
           "doc_items": [],
           "path": "src/platform/tray/linux/bus.rs"
         },
@@ -16203,7 +16280,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Kiểu dữ liệu và thông điệp D-Bus trên dây, chỉ phần mà khay cần (ADR 0024 QĐ-2).",
+          "doc": "Kiểu dữ liệu và thông điệp D-Bus trên dây, chỉ phần mà khay, thông báo và hộp thoại chọn tệp cần (ADR 0024 QĐ-2).",
           "doc_items": [],
           "path": "src/platform/tray/linux/wire.rs"
         },
@@ -16252,7 +16329,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Một trong bốn tệp của engine được có `unsafe` (ADR 0024 QĐ-3).",
+          "doc": "Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Một trong năm tệp `unsafe` của bản Windows (ADR 0024 QĐ-3).",
           "doc_items": [],
           "path": "src/platform/tray/windows/win32.rs"
         },
@@ -17017,6 +17094,118 @@
         {
           "class": "production",
           "impl": "trait",
+          "line": 42,
+          "methods": [
+            {
+              "class": "production",
+              "line": 44,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/file_dialog/linux/wayland.rs",
+          "trait": "Drop",
+          "type": "Exported"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 160,
+          "methods": [
+            {
+              "class": "production",
+              "line": 161,
+              "name": "event",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/file_dialog/linux/wayland.rs",
+          "trait": "Dispatch<WlRegistry, ()>",
+          "type": "Desk"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 182,
+          "methods": [
+            {
+              "class": "production",
+              "line": 183,
+              "name": "event",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/file_dialog/linux/wayland.rs",
+          "trait": "Dispatch<WlCallback, ()>",
+          "type": "Desk"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 198,
+          "methods": [
+            {
+              "class": "production",
+              "line": 199,
+              "name": "event",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/file_dialog/linux/wayland.rs",
+          "trait": "Dispatch<ZxdgExportedV1, ()>",
+          "type": "Desk"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 213,
+          "methods": [
+            {
+              "class": "production",
+              "line": 214,
+              "name": "event",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/file_dialog/linux/wayland.rs",
+          "trait": "Dispatch<ZxdgExportedV2, ()>",
+          "type": "Desk"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 45,
+          "methods": [
+            {
+              "class": "production",
+              "line": 46,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/file_dialog/windows/win32.rs",
+          "trait": "Drop",
+          "type": "Com"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 78,
+          "methods": [
+            {
+              "class": "production",
+              "line": 79,
+              "name": "drop",
+              "vis": ""
+            }
+          ],
+          "path": "src/platform/file_dialog/windows/win32.rs",
+          "trait": "Drop",
+          "type": "Allocated"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
           "line": 55,
           "methods": [
             {
@@ -17524,11 +17713,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 175,
+          "line": 184,
           "methods": [
             {
               "class": "production",
-              "line": 176,
+              "line": 185,
               "name": "wake",
               "vis": ""
             }
@@ -17540,11 +17729,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 185,
+          "line": 194,
           "methods": [
             {
               "class": "production",
-              "line": 186,
+              "line": 195,
               "name": "wake",
               "vis": ""
             }
@@ -17702,11 +17891,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 431,
+          "line": 430,
           "methods": [
             {
               "class": "production",
-              "line": 433,
+              "line": 432,
               "name": "drop",
               "vis": ""
             }
@@ -17718,29 +17907,29 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 516,
+          "line": 515,
           "methods": [
             {
               "class": "production",
-              "line": 517,
+              "line": 516,
               "name": "block_on",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 522,
+              "line": 521,
               "name": "apply",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 528,
+              "line": 527,
               "name": "poll_broken",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 537,
+              "line": 536,
               "name": "loss_limit",
               "vis": ""
             }
@@ -17752,11 +17941,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 542,
+          "line": 541,
           "methods": [
             {
               "class": "production",
-              "line": 544,
+              "line": 543,
               "name": "drop",
               "vis": ""
             }
@@ -18257,7 +18446,7 @@
             "tests": 22
           }
         ],
-        "unit": 678
+        "unit": 706
       },
       "used_by": [],
       "visibility": "pub"
@@ -20246,145 +20435,145 @@
             },
             {
               "class": "production",
-              "line": 1077,
+              "line": 1078,
               "name": "open_file_dialog",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1155,
+              "line": 1156,
               "name": "open_with_default_app",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1171,
+              "line": 1172,
               "name": "measure_text",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1190,
+              "line": 1191,
               "name": "layout_text",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1209,
+              "line": 1210,
               "name": "load_font",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1216,
+              "line": 1217,
               "name": "font_by_name",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1251,
+              "line": 1252,
               "name": "system_font",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1274,
+              "line": 1275,
               "name": "font_families",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1281,
+              "line": 1282,
               "name": "find_font",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1287,
+              "line": 1288,
               "name": "is_monospace",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1293,
+              "line": 1294,
               "name": "set_generic",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1299,
+              "line": 1300,
               "name": "set_font_config",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1330,
+              "line": 1331,
               "name": "text_generation",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1430,
+              "line": 1431,
               "name": "register_cache",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1436,
+              "line": 1437,
               "name": "unregister_cache",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1442,
+              "line": 1443,
               "name": "set_cache_weight",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1447,
+              "line": 1448,
               "name": "try_reserve",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1452,
+              "line": 1453,
               "name": "release",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1457,
+              "line": 1458,
               "name": "report_cache",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1462,
+              "line": 1463,
               "name": "cache_quota",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1467,
+              "line": 1468,
               "name": "memory_profile",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1475,
+              "line": 1476,
               "name": "set_memory_profile",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1480,
+              "line": 1481,
               "name": "memory_pressure",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 1485,
+              "line": 1486,
               "name": "memory_stats",
               "vis": "pub"
             }
@@ -20578,53 +20767,53 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 45,
+          "line": 50,
           "methods": [
             {
               "class": "production",
-              "line": 57,
+              "line": 62,
               "name": "open_file",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 62,
+              "line": 67,
               "name": "open_files",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 67,
+              "line": 72,
               "name": "open_folder",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 73,
+              "line": 78,
               "name": "save_file",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 78,
+              "line": 83,
               "name": "with_title",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 84,
+              "line": 89,
               "name": "with_directory",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 90,
+              "line": 95,
               "name": "with_file_name",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 98,
+              "line": 103,
               "name": "with_filter",
               "vis": "pub"
             }
@@ -21319,11 +21508,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 140,
+          "line": 144,
           "methods": [
             {
               "class": "production",
-              "line": 141,
+              "line": 145,
               "name": "fmt",
               "vis": ""
             }
@@ -21335,7 +21524,7 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 149,
+          "line": 153,
           "methods": [],
           "path": "src/runtime/file_dialog.rs",
           "trait": "std::error::Error",
@@ -21557,7 +21746,7 @@
             "tests": 22
           }
         ],
-        "unit": 110
+        "unit": 111
       },
       "used_by": [
         "gpu",
@@ -24329,7 +24518,7 @@
       ]
     }
   ],
-  "src_tests": 3356,
+  "src_tests": 3385,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",

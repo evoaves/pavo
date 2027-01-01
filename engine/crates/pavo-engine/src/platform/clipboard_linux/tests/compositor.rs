@@ -49,7 +49,7 @@ pub(super) const OLD_PNG: Desk = Desk {
 /// `id` đầu tiên mà compositor tự đặt cho offer, ở mỗi kết nối.
 const OFFER: u32 = 0xff00_0000;
 
-fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
+pub(in crate::platform) fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
     let len = (8 + args.len()) as u32;
     let mut out = object.to_ne_bytes().to_vec();
     out.extend(((len << 16) | u32::from(opcode)).to_ne_bytes());
@@ -57,19 +57,19 @@ fn message(object: u32, opcode: u16, args: &[u8]) -> Vec<u8> {
     out
 }
 
-fn text(value: &str) -> Vec<u8> {
+pub(in crate::platform) fn text(value: &str) -> Vec<u8> {
     let mut out = (value.len() as u32 + 1).to_ne_bytes().to_vec();
     out.extend(value.as_bytes());
     out.resize(4 + (value.len() + 1).next_multiple_of(4), 0);
     out
 }
 
-fn word(bytes: &[u8], index: usize) -> u32 {
+pub(in crate::platform) fn word(bytes: &[u8], index: usize) -> u32 {
     u32::from_ne_bytes(bytes[index * 4..][..4].try_into().unwrap())
 }
 
 /// Chuỗi ở đầu `args`.
-fn string(args: &[u8]) -> String {
+pub(in crate::platform) fn string(args: &[u8]) -> String {
     let len = word(args, 0) as usize;
     String::from_utf8(args[4..4 + len - 1].to_vec()).unwrap()
 }

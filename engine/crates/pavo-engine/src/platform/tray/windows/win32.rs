@@ -1,4 +1,4 @@
-//! Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Một trong bốn tệp của engine được có `unsafe` (ADR 0024 QĐ-3).
+//! Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Một trong năm tệp `unsafe` của bản Windows (ADR 0024 QĐ-3).
 //!
 //! S1 đến S9 trong comment là các điều kiện an toàn ở QĐ-3 của ADR. Ba điều giữ cho cả tệp:
 //!

@@ -5,6 +5,11 @@ mod alarm;
 #[cfg(target_os = "android")]
 pub mod android;
 mod background;
+// D-Bus của khay, hộp thoại chọn tệp cũng dùng.
+#[cfg(all(target_os = "linux", any(feature = "tray", feature = "file-dialog")))]
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+#[path = "tray/linux/bus.rs"]
+mod bus;
 mod clipboard;
 #[cfg(any(windows, target_os = "macos", test))]
 mod clipboard_image;
@@ -54,6 +59,10 @@ mod window_options;
 #[cfg(test)]
 #[cfg(any(windows, target_os = "linux"))]
 mod window_redraw_tests;
+#[cfg(all(target_os = "linux", any(feature = "tray", feature = "file-dialog")))]
+#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+#[path = "tray/linux/wire.rs"]
+mod wire;
 
 use std::sync::{Arc, Mutex};
 

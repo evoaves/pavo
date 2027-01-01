@@ -1,4 +1,5 @@
-//! Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2).
+//! Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2). Khay, thông báo và hộp thoại chọn tệp dùng chung;
+//! `platform/mod.rs` khai báo.
 
 use std::ffi::OsString;
 use std::io::{self, BufReader, Read, Write};
@@ -84,7 +85,7 @@ impl Address {
 }
 
 /// Đổi `%XX` thành byte. `None`: sai cách viết.
-fn unescape(text: &str) -> Option<Vec<u8>> {
+pub(super) fn unescape(text: &str) -> Option<Vec<u8>> {
     let mut bytes = Vec::with_capacity(text.len());
     let mut rest = text.bytes();
     while let Some(byte) = rest.next() {
@@ -196,6 +197,12 @@ impl Connection {
         self.stream.set_read_timeout(None)
     }
 
+    /// Lần đọc kế tiếp chờ tối đa chừng này, khác 0. Hết hạn thì kết nối không còn đọc tiếp được: có thể đã đọc một nửa thông điệp.
+    #[cfg(feature = "file-dialog")]
+    pub(super) fn wait_at_most(&self, limit: Duration) -> io::Result<()> {
+        self.stream.set_read_timeout(Some(limit))
+    }
+
     /// Gửi, và trả số của thông điệp. `None`: nó quá dài nên không gửi; kết nối vẫn tốt.
     pub(super) fn send(&self, message: &Outgoing<'_>) -> io::Result<Option<u32>> {
         let mut serial = self.serial.lock().unwrap_or_else(PoisonError::into_inner);
@@ -216,6 +223,33 @@ impl Connection {
     /// Đóng hai chiều. Luồng đang đọc hay đang gửi thì dừng ngay.
     pub(super) fn close(&self) {
         let _ = self.stream.shutdown(Shutdown::Both);
+    }
+}
+
+/// Gọi một hàm của chính bus khi chưa có luồng đọc. [`Connection::session`] đã đặt hạn cho mỗi lần đọc.
+#[cfg(any(feature = "notifications", feature = "file-dialog"))]
+pub(super) fn ask_bus(
+    connection: &Connection,
+    input: &mut Input,
+    member: &str,
+    signature: &'static str,
+    body: impl FnOnce(&mut super::wire::Writer),
+) -> io::Result<()> {
+    use super::wire::{Incoming, Kind, Message};
+
+    let call = Outgoing::call(BUS, BUS_PATH, BUS, member).with(signature, body);
+    let serial = connection.send(&call)?;
+    loop {
+        if let Incoming::Message(message) = Message::read(input)?
+            && message.kind != Kind::Signal
+            && message.reply_to == serial
+            && message.sender.as_deref() == Some(BUS)
+        {
+            return match message.kind {
+                Kind::Error => Err(io::Error::other(message.problem())),
+                _ => Ok(()),
+            };
+        }
     }
 }
 
