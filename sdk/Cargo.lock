@@ -655,12 +655,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "glam"
-version = "0.34.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b93da4f759d49f7398a60c73c09a2a417115ca8056950037a3a7a8fa236ae73c"
-
-[[package]]
 name = "glow"
 version = "0.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1472,14 +1466,13 @@ checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
 
 [[package]]
 name = "pavo-engine"
-version = "1.7.1"
+version = "1.7.2"
 dependencies = [
  "accesskit",
  "accesskit_windows",
  "arboard",
  "clipboard-win",
  "cosmic-text",
- "glam",
  "lyon_tessellation",
  "objc2-app-kit 0.3.2",
  "objc2-foundation 0.3.2",
@@ -1502,7 +1495,7 @@ dependencies = [
 
 [[package]]
 name = "pavo-sdk"
-version = "1.7.1"
+version = "1.7.2"
 dependencies = [
  "pavo-ui",
  "png",
@@ -1510,7 +1503,7 @@ dependencies = [
 
 [[package]]
 name = "pavo-ui"
-version = "1.7.1"
+version = "1.7.2"
 dependencies = [
  "pavo-engine",
 ]

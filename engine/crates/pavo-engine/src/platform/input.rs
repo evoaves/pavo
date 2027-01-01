@@ -213,9 +213,24 @@ pub(crate) fn keyboard_events(
 pub(crate) fn map_key(key: &WinitKey) -> Key {
     match key {
         WinitKey::Named(named) => map_named(*named).map_or(Key::Unidentified, Key::Named),
-        WinitKey::Character(text) => Key::Character(text.to_string()),
+        WinitKey::Character(text) => {
+            control_key(text).map_or_else(|| Key::Character(text.to_string()), Key::Named)
+        }
         _ => Key::Unidentified,
     }
+}
+
+/// winit 0.30 trên Android đưa mọi phím có ký tự Unicode thành `Character`, nên Enter tới đây là `"\n"`, Tab là
+/// `"\t"`. Ứng dụng so phím với [`NamedKey`], nên ký tự điều khiển của một phím có tên được đổi lại thành tên đó.
+fn control_key(text: &str) -> Option<NamedKey> {
+    Some(match text {
+        "\r" | "\n" => NamedKey::Enter,
+        "\t" => NamedKey::Tab,
+        "\u{8}" => NamedKey::Backspace,
+        "\u{1b}" => NamedKey::Escape,
+        "\u{7f}" => NamedKey::Delete,
+        _ => return None,
+    })
 }
 
 fn map_named(key: WinitNamed) -> Option<NamedKey> {
@@ -744,6 +759,33 @@ mod tests {
             Key::Character("Đ".into())
         );
         assert_eq!(map_key(&WinitKey::Dead(None)), Key::Unidentified);
+    }
+
+    /// Android: winit đưa phím có tên dưới dạng ký tự điều khiển của nó.
+    #[test]
+    fn control_characters_of_named_keys_are_the_named_keys() {
+        for (text, named) in [
+            ("\n", NamedKey::Enter),
+            ("\r", NamedKey::Enter),
+            ("\t", NamedKey::Tab),
+            ("\u{8}", NamedKey::Backspace),
+            ("\u{1b}", NamedKey::Escape),
+            ("\u{7f}", NamedKey::Delete),
+        ] {
+            assert_eq!(
+                map_key(&WinitKey::Character(text.into())),
+                Key::Named(named),
+                "{text:?}"
+            );
+        }
+        // Ký tự thường và chuỗi dài hơn một ký tự điều khiển giữ nguyên.
+        for text in ["a", " ", "Đ", "\r\n", "\u{3}"] {
+            assert_eq!(
+                map_key(&WinitKey::Character(text.into())),
+                Key::Character(text.into()),
+                "{text:?}"
+            );
+        }
     }
 
     /// Mọi `KeyCode` có tên trong `PhysicalKey`, theo đúng thứ tự khai báo của `PhysicalKey`.

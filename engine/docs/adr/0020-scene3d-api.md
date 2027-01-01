@@ -105,6 +105,7 @@ Hàng cuối của ma trận vật phải là (0, 0, 0, 1). Khác thì bỏ vậ
 
 - Mọi API ở đây thuộc nhóm đồng bộ của ADR 0018 QĐ-13, trừ kết quả GPU của `create_mesh`.
 - `glam` 0.34.4 (MIT OR Apache-2.0) đạt `deny.toml`, không kéo gói nào khác với `default-features = false`. Kiểu của `glam` không xuất hiện ở API công khai.
+- **Ghi chú 2027-01-01:** mã sản phẩm không còn dùng `glam`. Các phép cần dùng nằm ở `graphics/math3d.rs`, trùng từng bit với `glam`; `glam` ở lại làm `dev-dependency` để so trong test và cho ví dụ.
 
 ## 3. API — chữ ký chốt 2026-12-25 (Experimental)
 
@@ -155,7 +156,7 @@ Các struct `#[non_exhaustive]` có `new` và `with_*` như phần còn lại c�
 - Cộng thêm, không phá biên dịch: một biến thể `Primitive`, một biến thể `Error`, hai trường `Diagnostics`, một module.
 - Mọi `match` đầy đủ trên `Primitive` trong crate phải thêm nhánh.
 - `gpu/draw.rs`, `gpu/plan.rs` và `gpu/targets/` phải sửa ở các bước sau.
-- Thêm `glam` vào cây phụ thuộc của mọi ứng dụng, kể cả ứng dụng không dùng 3D: chỉ từ khi pass 3D vào. Trước đó `glam` là `dev-dependency`.
+- Thêm `glam` vào cây phụ thuộc của mọi ứng dụng, kể cả ứng dụng không dùng 3D: chỉ từ khi pass 3D vào. Trước đó `glam` là `dev-dependency`. Từ 2027-01-01 nó lại chỉ là `dev-dependency` (ghi chú ở QĐ-10).
 
 ## 5. Câu hỏi đã quyết (2026-12-23)
 

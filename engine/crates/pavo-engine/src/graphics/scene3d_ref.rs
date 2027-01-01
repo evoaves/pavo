@@ -220,15 +220,15 @@ fn render_variant(
         return image;
     };
     for (i, object) in objects.iter().enumerate() {
-        if !usable_model(&object.model) {
+        if !usable_model(&object.model.to_cols_array_2d()) {
             continue;
         }
         let model = object.model.as_dmat4();
         let mut faces = Faces::new(
             object,
             &model,
-            &view_proj,
-            camera.eye(),
+            &view_proj.into(),
+            camera.eye().into(),
             target,
             variant.shift,
         );
@@ -442,7 +442,7 @@ impl Faces {
         let normal = v[0].normal * (w.x / v[0].clip.w)
             + v[1].normal * (w.y / v[1].clip.w)
             + v[2].normal * (w.z / v[2].clip.w);
-        let to_light = light.to_light.as_dvec3().normalize_or_zero();
+        let to_light = Vec3::from(light.to_light).as_dvec3().normalize_or_zero();
         let facing = normal.normalize_or_zero().dot(to_light).max(0.0);
         (light.ambient + light.diffuse * facing).min(1.0)
     }

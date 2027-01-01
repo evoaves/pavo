@@ -10,9 +10,10 @@ use crate::gpu::scope::with_frame_scopes;
 use crate::gpu::targets::book::TargetUsage;
 use crate::gpu::targets::output_format;
 use crate::graphics::image::DecodedImage;
+use crate::graphics::math3d::tests::{Numbers, assert_same32};
 use crate::graphics::path_ref::Mode;
 use crate::graphics::scene3d::tests::cube;
-use crate::graphics::scene3d::{MeshData, MeshStatus};
+use crate::graphics::scene3d::{Light3d, MeshData, MeshStatus};
 use crate::graphics::scene3d_ref::Picture;
 use crate::graphics::scene3d_ref::tests::{Case, TARGET, cases, textured_cases, with_quad_uvs};
 use crate::graphics::texture::{TextureHandle, linear_to_srgb};
@@ -210,7 +211,7 @@ fn draw_case(rig: &mut Rig, case: &Case, mode: Mode) -> Drawn {
         .zip(pictures)
         .map(|(&(mesh, model, color), texture)| SceneObject {
             mesh: handles[mesh],
-            model,
+            model: model.to_cols_array_2d(),
             color,
             texture,
         })
@@ -253,7 +254,7 @@ fn the_gpu_draws_what_the_cpu_reference_draws() {
 fn draw_flat(rig: &mut Rig, samples: u32, objects: &[SceneObject]) -> Drawn {
     let camera = Camera::look_at(Vec3::Z * 4.0, Vec3::ZERO, Vec3::Y, 0.8, 0.1, 100.0).unwrap();
     let light = Light {
-        to_light: Vec3::Z,
+        to_light: [0.0, 0.0, 1.0],
         diffuse: 0.0,
         ambient: 1.0,
     };
@@ -273,7 +274,7 @@ fn of_two_coincident_objects_the_first_wins_everywhere() {
     let _gpu = crate::gpu::test_gpu();
     let Some(mut rig) = Rig::new() else { return };
     let mesh = rig.mesh(&cube(1.0));
-    let model = Mat4::from_rotation_y(0.5) * Mat4::from_rotation_x(0.3);
+    let model = (Mat4::from_rotation_y(0.5) * Mat4::from_rotation_x(0.3)).to_cols_array_2d();
     let object = |color| SceneObject {
         mesh,
         model,
@@ -302,14 +303,14 @@ fn unusable_objects_are_skipped_and_counted_and_the_rest_is_drawn() {
     rig.meshes.destroy(dead).unwrap();
     let good = SceneObject {
         mesh,
-        model: Mat4::IDENTITY,
+        model: Mat4::IDENTITY.to_cols_array_2d(),
         color: GREEN,
         texture: None,
     };
     let mut projective = Mat4::IDENTITY;
     projective.x_axis.w = 0.1;
-    let with = |model| SceneObject {
-        model,
+    let with = |model: Mat4| SceneObject {
+        model: model.to_cols_array_2d(),
         color: RED,
         ..good
     };
@@ -352,7 +353,7 @@ fn a_picture_seen_from_far_away_is_averaged() {
     let texture = ObjectTexture::new(rig.texture(&checkers(256, 2)));
     let object = SceneObject {
         mesh,
-        model: Mat4::IDENTITY,
+        model: Mat4::IDENTITY.to_cols_array_2d(),
         color: [1.0; 3],
         texture: Some(texture),
     };
@@ -409,7 +410,7 @@ fn a_shrunk_picture_averages_evenly_spaced_samples_around_the_pixel() {
         let mesh = mesh.unwrap().with_uvs(uvs.to_vec()).unwrap();
         let object = SceneObject {
             mesh: rig.mesh(&mesh),
-            model: Mat4::IDENTITY,
+            model: Mat4::IDENTITY.to_cols_array_2d(),
             color: [1.0; 3],
             texture: Some(texture),
         };
@@ -459,7 +460,7 @@ fn objects_whose_picture_cannot_be_drawn_are_skipped_and_counted() {
         .unwrap();
     let object = |mesh, x: f32, texture: Option<TextureHandle>| SceneObject {
         mesh,
-        model: Mat4::from_translation(Vec3::X * x),
+        model: Mat4::from_translation(Vec3::X * x).to_cols_array_2d(),
         color: GREEN,
         texture: texture.map(ObjectTexture::new),
     };
@@ -540,7 +541,7 @@ fn a_scene_whose_records_exceed_the_device_buffer_limit_is_refused_before_the_gp
     // 144 byte mỗi vật: 455 vật là 65.520 byte, 456 vật là 65.664 byte.
     let object = SceneObject {
         mesh: rig.mesh(&cube(1.0)),
-        model: Mat4::IDENTITY,
+        model: Mat4::IDENTITY.to_cols_array_2d(),
         color: GREEN,
         texture: None,
     };
@@ -598,7 +599,7 @@ fn the_largest_mesh_can_be_created_and_drawn() {
     assert_eq!(rig.meshes.bytes(), 144 << 20);
     let object = SceneObject {
         mesh: handle,
-        model: Mat4::IDENTITY,
+        model: Mat4::IDENTITY.to_cols_array_2d(),
         color: RED,
         texture: None,
     };
@@ -606,4 +607,97 @@ fn the_largest_mesh_can_be_created_and_drawn() {
     let covered = drawn.pixels.iter().filter(|p| p[0] == 255).count();
     println!("MEASURED scene3d lưới ở trần: {covered} pixel");
     assert!(covered > 300);
+}
+
+/// Bản ghi viết bằng `glam`: cùng công thức với `record`.
+fn glam_record(
+    view_proj: glam::DMat4,
+    model: Mat4,
+    light: &Light3d,
+    color: [f64; 3],
+) -> Option<[f32; RECORD_FLOATS]> {
+    if !(model.is_finite() && model.row(3) == glam::Vec4::W) {
+        return None;
+    }
+    let model = model.as_dmat4();
+    let clip = (view_proj * model).as_mat4();
+    if !clip.is_finite() {
+        return None;
+    }
+    let linear = glam::DMat3::from_mat4(model);
+    let normals = [
+        linear.y_axis.cross(linear.z_axis),
+        linear.z_axis.cross(linear.x_axis),
+        linear.x_axis.cross(linear.y_axis),
+    ];
+    let largest = normals.map(|c| c.abs().max_element());
+    let largest = largest.into_iter().fold(0.0, f64::max);
+    let scale = if largest > 0.0 { 1.0 / largest } else { 0.0 };
+    let to_light = Vec3::from(light.to_light).as_dvec3().normalize_or_zero();
+
+    let mut out = Vec::from(clip.to_cols_array());
+    for normal in normals {
+        out.extend((normal * scale).as_vec3().extend(0.0).to_array());
+    }
+    out.extend(color.map(|c| c as f32));
+    out.push(light.diffuse);
+    out.extend(to_light.as_vec3().to_array());
+    out.push(light.ambient);
+    Some(out.try_into().unwrap())
+}
+
+/// Thứ GPU nhận được cho mỗi vật trùng từng bit với công thức viết bằng `glam`, và cùng những vật bị bỏ.
+#[test]
+fn records_match_the_same_formula_in_glam_bit_for_bit() {
+    let mut numbers = Numbers::new(7);
+    let (mut kept, mut refused, mut flat) = (0, 0, 0);
+    let mesh = crate::graphics::scene3d::tests::handle(0);
+    for _ in 0..20_000 {
+        let eye = Vec3::from([(); 3].map(|()| numbers.tame() as f32));
+        let Ok(camera) = Camera::look_at(eye, Vec3::ZERO, Vec3::Y, 0.8, 0.1, 100.0) else {
+            continue;
+        };
+        let view_proj = camera
+            .view_proj((1 + numbers.below(3000) as u32, 700))
+            .unwrap();
+        let mut model = numbers.matrix32();
+        if numbers.below(4) > 0 {
+            for (i, column) in model.iter_mut().enumerate() {
+                column[3] = if i == 3 { 1.0 } else { 0.0 };
+            }
+        }
+        if numbers.below(8) == 0 {
+            // Vật bẹp thành đoạn thẳng hay điểm: pháp tuyến nào cũng bằng 0, không được chia cho 0.
+            model[1] = [0.0; 4];
+            model[2] = if numbers.below(2) == 0 {
+                model[0]
+            } else {
+                [0.0; 4]
+            };
+        }
+        let light = Light3d::new([(); 3].map(|()| numbers.tame() as f32), 0.75, 0.25);
+        let color = [0.1, 0.6, 1.0];
+        let object = SceneObject {
+            mesh,
+            model,
+            color,
+            texture: None,
+        };
+        let got = record(&view_proj, &object, &light.light());
+        let model = Mat4::from_cols_array_2d(&model);
+        let want = glam_record(view_proj.into(), model, &light, color);
+        assert_eq!(got.is_some(), want.is_some(), "{model}");
+        match got.zip(want) {
+            Some((got, want)) => {
+                assert_same32(&got, &want);
+                kept += 1;
+                flat += usize::from(got[16..28] == [0.0; 12]);
+            }
+            None => refused += 1,
+        }
+    }
+    assert!(
+        kept > 1000 && refused > 1000 && flat > 500,
+        "{kept}, {refused}, {flat}"
+    );
 }

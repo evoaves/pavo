@@ -1,6 +1,13 @@
-# Pavo Engine `1.7.1` (phát hành 2027-01-01): giới hạn đã biết
+# Pavo Engine `1.7.2` (phát hành 2027-01-01): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.7.2 (2027-01-01)
+
+Không đổi API.
+
+- **Bỏ gói `glam` khỏi sản phẩm**: phép tính véctơ và ma trận của phần 3D nay do engine tự viết (`graphics/math3d.rs`), không `unsafe`. Ảnh vẽ ra và các ca bị từ chối không đổi. `glam` chỉ còn là `dev-dependency`, cho test và ví dụ. **Mức đã kiểm:** test tự động so từng phép tính, camera và dữ liệu gửi GPU với `glam`, trùng từng bit, gồm cả số rất lớn, rất nhỏ, NaN, vô cực và ma trận suy biến; ảnh 3D so với bộ vẽ chuẩn trên bộ vẽ phần mềm. **Tốc độ:** phần CPU của một khung 10.000 vật từ khoảng 2,5 ms thành 3,0 ms, 1.000 vật từ 0,35 ms thành 0,40 ms (bản release, bộ vẽ phần mềm, một máy Linux). Đặt chung một chương trình thì vòng lặp mới không chậm hơn bản dùng `glam`, nên chênh lệch đến từ cách trình biên dịch xếp mã; chưa đo trên GPU thật hay trên Windows.
+- **Sửa trên Android:** Enter, Tab, Backspace, Escape và Delete tới ứng dụng là `NamedKey` như trên hệ khác; trước đó là ký tự điều khiển (`"\n"`, `"\t"`...). **Mức đã kiểm:** test tự động với sự kiện giả; đã thử trên một điện thoại Android 13 với phím gửi bằng `adb`, chưa thử tổ hợp phím và bàn phím thật.
 
 ## 1.7.1 (2027-01-01)
 

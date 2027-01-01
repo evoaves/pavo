@@ -222,7 +222,8 @@ def check_module_cycles(src, today=None, allow=None):
 _PUB_DECL = re.compile(
     r"^[ \t]*pub[ \t]+(?:(?:async|const|unsafe)[ \t]+)*(fn|struct|enum|trait|type|const|static|use)[ \t]+(\w+)", re.M
 )
-# Crate ngoài mà kiểu của nó không được lộ ở API công khai. `glam`: ADR 0020 QĐ-10 (ma trận là `[[f32; 4]; 4]`). `windows_sys`,
+# Crate ngoài mà kiểu của nó không được lộ ở API công khai. `glam`: ADR 0020 QĐ-10 (ma trận là `[[f32; 4]; 4]`);
+# nay chỉ là `dev-dependency`, luật giữ lại để nó không quay về qua API. `windows_sys`,
 # `zbus`: icon khay, ADR 0024 QĐ-3 và QĐ-6. `rfd`: ADR 0026. `accesskit*`: ADR 0021 QĐ-4 (mỗi bản 0.x của nó phá API).
 _EXTERNAL_CRATES = ("wgpu", "winit", "glam", "windows_sys", "zbus", "accesskit", "accesskit_windows", "rfd")
 _EXTERNAL_LABEL = "/".join(_EXTERNAL_CRATES)

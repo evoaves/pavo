@@ -12,8 +12,6 @@
 //! - Mỗi khung chọn lại số mẫu của từng ô, nên ô thiếu chỗ được thử lại ngay. Kết quả đổi so với khung trước thì damage là
 //!   đúng ô đó (`damage/cells.rs`); khung không thành khung thiếu (`Gpu::drop_mark`).
 
-use glam::Mat4;
-
 use crate::damage::{CellId, PixelBox, quad_box};
 use crate::display_list::layer::LayerPrimitive;
 use crate::display_list::{DisplayList, Primitive, ViewportPrimitive};
@@ -73,7 +71,7 @@ fn scene_object(object: &Object3d) -> SceneObject {
     });
     SceneObject {
         mesh: object.mesh,
-        model: Mat4::from_cols_array_2d(&object.transform),
+        model: object.transform,
         color: [r, g, b],
         texture: object.texture,
     }

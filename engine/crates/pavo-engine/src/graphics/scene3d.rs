@@ -1,7 +1,7 @@
 //! Dữ liệu 3D ở CPU (ADR 0020): các kiểu công khai của ô 3D, lưới có kiểm hợp lệ, camera, đèn, vật. **Experimental**.
 //!
 //! Chỉ có dữ liệu và toán: pass GPU ở `gpu/scene3d.rs`, bộ vẽ chuẩn ở CPU và phép chọn vật để đối chiếu chỉ có trong test
-//! (`scene3d_ref`, [`tests`]). Không kiểu `glam` nào nằm trong API công khai (ADR 0020 QĐ-3).
+//! (`scene3d_ref`, [`tests`]). Phép tính ở `math3d.rs`; `glam` chỉ có trong test.
 //!
 //! Quy ước (ADR 0020 QĐ-2): hệ toạ độ thuận tay phải, Y hướng lên, camera nhìn theo −Z của nó. Mặt trước của tam giác
 //! có thứ tự đỉnh ngược chiều kim đồng hồ. Depth **đảo**: mặt gần cho 1, mặt xa cho 0, lớn hơn là gần hơn. Pixel tính
@@ -10,10 +10,9 @@
 use std::fmt;
 use std::sync::Arc;
 
-use glam::{DMat4, DVec3, DVec4, Mat4, Vec3, Vec4};
-
 use crate::error::Error;
 use crate::geometry::{Color, Rect};
+use crate::graphics::math3d::{DMat4, DVec3};
 use crate::graphics::texture::{ImageSampling, TextureHandle};
 use crate::resource::table::RawHandle;
 
@@ -106,8 +105,8 @@ impl fmt::Display for MeshError {
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Aabb {
-    pub(crate) min: Vec3,
-    pub(crate) max: Vec3,
+    pub(crate) min: glam::Vec3,
+    pub(crate) max: glam::Vec3,
 }
 
 /// **Experimental.** A checked triangle mesh, ready to be given to `create_mesh`.
@@ -175,18 +174,15 @@ impl MeshData {
     ) -> Result<Self, MeshError> {
         check_counts(positions.len(), normals.len(), indices.len())?;
         for (vertex, p) in positions.iter().enumerate() {
-            if !in_range(Vec3::from(*p)) {
+            if !in_range(p) {
                 return Err(MeshError::BadPosition { vertex });
             }
         }
         let mut normals = normals;
         for (vertex, n) in normals.iter_mut().enumerate() {
             // `f64`: bình phương của mọi `f32` khác 0 vẫn khác 0 và hữu hạn.
-            let unit = Vec3::from(*n).as_dvec3().try_normalize();
-            *n = unit
-                .ok_or(MeshError::BadNormal { vertex })?
-                .as_vec3()
-                .to_array();
+            let unit = DVec3::from_f32(*n).try_normalize();
+            *n = unit.ok_or(MeshError::BadNormal { vertex })?.to_f32();
         }
         let count = positions.len();
         if let Some(at) = indices.iter().position(|&i| i as usize >= count) {
@@ -272,10 +268,10 @@ impl MeshData {
     #[cfg(test)]
     pub(crate) fn bounds(&self) -> Aabb {
         let start = Aabb {
-            min: Vec3::INFINITY,
-            max: Vec3::NEG_INFINITY,
+            min: glam::Vec3::INFINITY,
+            max: glam::Vec3::NEG_INFINITY,
         };
-        let points = self.positions().iter().map(|&p| Vec3::from(p));
+        let points = self.positions().iter().map(|&p| glam::Vec3::from(p));
         points.fold(start, |b, p| Aabb {
             min: b.min.min(p),
             max: b.max.max(p),
@@ -311,8 +307,8 @@ fn check_counts(positions: usize, normals: usize, indices: usize) -> Result<(), 
 }
 
 /// Mọi toạ độ hữu hạn và không quá [`MAX_COORD`] (NaN cho `false`).
-fn in_range(p: Vec3) -> bool {
-    p.to_array().iter().all(|c| c.abs() <= MAX_COORD)
+fn in_range(p: &[f32; 3]) -> bool {
+    p.iter().all(|c| c.abs() <= MAX_COORD)
 }
 
 /// **Experimental.** Handle of a mesh owned by the renderer that created it.
@@ -367,14 +363,22 @@ pub enum MeshFailure {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Light {
     /// Hướng từ vật tới đèn, không cần dài 1.
-    pub(crate) to_light: Vec3,
+    pub(crate) to_light: [f32; 3],
     pub(crate) diffuse: f64,
     pub(crate) ambient: f64,
 }
 
 /// Ma trận đặt vật dùng được: hữu hạn, hàng cuối (0, 0, 0, 1) (ADR 0020 QĐ-7). Vật có ma trận khác thì bị bỏ.
-pub(crate) fn usable_model(model: &Mat4) -> bool {
-    model.is_finite() && model.row(3) == Vec4::W
+pub(crate) fn usable_model(model: &[[f32; 4]; 4]) -> bool {
+    all_finite(model) && model.map(|column| column[3]) == [0.0, 0.0, 0.0, 1.0]
+}
+
+/// Mọi phần tử hữu hạn. Không dừng sớm: gần như ma trận nào cũng hữu hạn, và không rẽ nhánh thì nhanh hơn.
+#[inline]
+pub(crate) fn all_finite(m: &[[f32; 4]; 4]) -> bool {
+    m.as_flattened()
+        .iter()
+        .fold(true, |ok, v| ok & v.is_finite())
 }
 
 /// Góc mở dọc nhỏ nhất và lớn nhất (radian).
@@ -432,9 +436,9 @@ impl fmt::Display for CameraError {
 /// nó là cỡ của MỌI lệnh vẽ 2D.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Camera {
-    eye: Vec3,
-    target: Vec3,
-    up: Vec3,
+    eye: [f32; 3],
+    target: [f32; 3],
+    up: [f32; 3],
     fov_y: f32,
     near: f32,
     far: f32,
@@ -451,8 +455,8 @@ struct Axes {
 #[cfg(test)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Ray {
-    pub(crate) origin: DVec3,
-    pub(crate) dir: DVec3,
+    pub(crate) origin: glam::DVec3,
+    pub(crate) dir: glam::DVec3,
     pub(crate) t_min: f64,
     pub(crate) t_max: f64,
 }
@@ -461,14 +465,15 @@ impl Camera {
     /// Camera ở `eye` nhìn tới `target`. `fov_y` là góc mở dọc (radian). Lỗi khi tham số không cho một phép
     /// chiếu; [`CameraError`] nêu từng ca.
     pub(crate) fn look_at(
-        eye: Vec3,
-        target: Vec3,
-        up: Vec3,
+        eye: impl Into<[f32; 3]>,
+        target: impl Into<[f32; 3]>,
+        up: impl Into<[f32; 3]>,
         fov_y: f32,
         near: f32,
         far: f32,
     ) -> Result<Self, CameraError> {
-        if !(in_range(eye) && in_range(target)) {
+        let (eye, target, up) = (eye.into(), target.into(), up.into());
+        if !(in_range(&eye) && in_range(&target)) {
             return Err(CameraError::BadPosition);
         }
         if !(FOV_RANGE.0..=FOV_RANGE.1).contains(&fov_y) {
@@ -491,16 +496,17 @@ impl Camera {
 
     /// Hệ trục. Lỗi chỉ xảy ra trong [`Self::look_at`]: camera đã dựng thì cùng phép tính này đã đạt.
     fn axes(&self) -> Result<Axes, CameraError> {
-        let forward = (self.target.as_dvec3() - self.eye())
+        let forward = (DVec3::from_f32(self.target) - self.eye())
             .try_normalize()
             .ok_or(CameraError::NoDirection)?;
         // `try_normalize` cũng từ chối `up` không hữu hạn.
-        let up = self.up.as_dvec3().try_normalize();
+        let up = DVec3::from_f32(self.up).try_normalize();
         let side = forward.cross(up.ok_or(CameraError::BadUp)?);
-        if side.length() < 1.0e-6 {
+        let length = side.length();
+        if length < 1.0e-6 {
             return Err(CameraError::BadUp);
         }
-        let right = side.normalize();
+        let right = side * (1.0 / length);
         Ok(Axes {
             right,
             up: right.cross(forward),
@@ -510,7 +516,7 @@ impl Camera {
 
     /// Vị trí camera.
     pub(crate) fn eye(&self) -> DVec3 {
-        self.eye.as_dvec3()
+        DVec3::from_f32(self.eye)
     }
 
     /// Khoảng cách tới mặt gần và mặt xa.
@@ -528,36 +534,37 @@ impl Camera {
         let axes = self.axes().ok()?;
         let (r, u, f) = (axes.right, axes.up, axes.forward);
         let (eye, (near, far)) = (self.eye(), self.depth_range());
-        let view = DMat4::from_cols(
-            DVec4::new(r.x, u.x, -f.x, 0.0),
-            DVec4::new(r.y, u.y, -f.y, 0.0),
-            DVec4::new(r.z, u.z, -f.z, 0.0),
-            DVec4::new(-r.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
-        );
+        let view = DMat4([
+            [r.x, u.x, -f.x, 0.0],
+            [r.y, u.y, -f.y, 0.0],
+            [r.z, u.z, -f.z, 0.0],
+            [-r.dot(eye), -u.dot(eye), f.dot(eye), 1.0],
+        ]);
         // Ở khoảng cách d = −z: depth = z_clip / d = near × (far − d) / (d × (far − near)).
         let y = 1.0 / self.tan_half_fov();
         let k = near / (far - near);
-        let proj = DMat4::from_cols(
-            DVec4::new(y / aspect, 0.0, 0.0, 0.0),
-            DVec4::new(0.0, y, 0.0, 0.0),
-            DVec4::new(0.0, 0.0, k, -1.0),
-            DVec4::new(0.0, 0.0, k * far, 0.0),
-        );
+        let proj = DMat4([
+            [y / aspect, 0.0, 0.0, 0.0],
+            [0.0, y, 0.0, 0.0],
+            [0.0, 0.0, k, -1.0],
+            [0.0, 0.0, k * far, 0.0],
+        ]);
         Some(proj * view)
     }
 
     /// Pixel và depth của điểm `p`; `None` khi điểm nằm ngoài khoảng `[near, far]`.
     #[cfg(test)]
-    pub(crate) fn project(&self, p: DVec3, size: (u32, u32)) -> Option<DVec3> {
-        let m = self.view_proj(size)?;
-        let d = (p - self.eye()).dot(self.axes().ok()?.forward);
+    pub(crate) fn project(&self, p: glam::DVec3, size: (u32, u32)) -> Option<glam::DVec3> {
+        let m = glam::DMat4::from(self.view_proj(size)?);
+        let forward = glam::DVec3::from(self.axes().ok()?.forward);
+        let d = (p - glam::DVec3::from(self.eye())).dot(forward);
         let (near, far) = self.depth_range();
         if !(near..=far).contains(&d) {
             return None;
         }
         let ndc = m.project_point3(p);
         let (w, h) = (f64::from(size.0), f64::from(size.1));
-        Some(DVec3::new(
+        Some(glam::DVec3::new(
             (ndc.x + 1.0) * 0.5 * w,
             (1.0 - ndc.y) * 0.5 * h,
             ndc.z,
@@ -566,22 +573,23 @@ impl Camera {
 
     /// Điểm trong cảnh của pixel và depth `p`: phép ngược của [`Camera::project`].
     #[cfg(test)]
-    pub(crate) fn unproject(&self, p: DVec3, size: (u32, u32)) -> Option<DVec3> {
+    pub(crate) fn unproject(&self, p: glam::DVec3, size: (u32, u32)) -> Option<glam::DVec3> {
         let along = self.along(p.x, p.y, size)?;
         let (near, far) = self.depth_range();
-        Some(self.eye() + along * (near * far / (p.z * (far - near) + near)))
+        Some(glam::DVec3::from(self.eye()) + along * (near * far / (p.z * (far - near) + near)))
     }
 
     /// Hướng của tia qua pixel `(x, y)`, tiến 1 đơn vị theo hướng nhìn.
     #[cfg(test)]
-    fn along(&self, x: f64, y: f64, size: (u32, u32)) -> Option<DVec3> {
+    fn along(&self, x: f64, y: f64, size: (u32, u32)) -> Option<glam::DVec3> {
         let aspect = aspect(size)?;
         let ndc = [
             x / f64::from(size.0) * 2.0 - 1.0,
             1.0 - y / f64::from(size.1) * 2.0,
         ];
         let (axes, tan) = (self.axes().ok()?, self.tan_half_fov());
-        Some(axes.forward + axes.right * (ndc[0] * tan * aspect) + axes.up * (ndc[1] * tan))
+        let [right, up, forward] = [axes.right, axes.up, axes.forward].map(glam::DVec3::from);
+        Some(forward + right * (ndc[0] * tan * aspect) + up * (ndc[1] * tan))
     }
 
     /// Tia từ camera qua điểm pixel `(x, y)`, giới hạn trong khoảng nhìn thấy.
@@ -592,7 +600,7 @@ impl Camera {
         // `along` tiến 1 đơn vị theo hướng nhìn, nên độ dài của nó đổi khoảng cách tới mặt phẳng thành khoảng cách theo tia.
         let stretch = along.length();
         Some(Ray {
-            origin: self.eye(),
+            origin: self.eye().into(),
             dir: along / stretch,
             t_min: near * stretch,
             t_max: far * stretch,
@@ -614,19 +622,19 @@ pub(crate) struct Hit {
     /// Khoảng cách từ gốc tia, trong không gian cảnh.
     pub(crate) distance: f64,
     /// Điểm chạm, trong không gian cảnh.
-    pub(crate) point: DVec3,
+    pub(crate) point: glam::DVec3,
 }
 
 /// Tích có hướng của hai thành phần x, y. `cross2(a, b)` là số đối đúng từng bit của `cross2(b, a)`.
 #[cfg(test)]
-fn cross2(a: DVec3, b: DVec3) -> f64 {
+fn cross2(a: glam::DVec3, b: glam::DVec3) -> f64 {
     a.x * b.y - a.y * b.x
 }
 
 /// Tam giác gần nhất của `mesh` (đặt bằng `model`) mà `ray` chạm, cả hai mặt. Bằng khoảng cách thì lấy tam giác có số
 /// thứ tự nhỏ. Kín ở cạnh chung: tia đi đúng cạnh hay đỉnh chung của hai tam giác luôn chạm ít nhất một.
 #[cfg(test)]
-pub(crate) fn pick(mesh: &MeshData, model: &Mat4, ray: &Ray) -> Option<Hit> {
+pub(crate) fn pick(mesh: &MeshData, model: &glam::Mat4, ray: &Ray) -> Option<Hit> {
     // Phép thử kín của Woop, Benthin và Wald (2013): đưa đỉnh về hệ trục của tia, nơi tia là trục z. Hàm cạnh của một cạnh
     // chung tính từ cùng hai điểm nên hai tam giác nhận hai số đối nhau đúng từng bit.
     let model = model.as_dmat4();
@@ -635,14 +643,14 @@ pub(crate) fn pick(mesh: &MeshData, model: &Mat4, ray: &Ray) -> Option<Hit> {
     let scale = 1.0 / ray.dir[kz];
     let (sx, sy) = (ray.dir[kx] * scale, ray.dir[ky] * scale);
     let local = |i: u32| {
-        let p = model.transform_point3(Vec3::from(mesh.positions()[i as usize]).as_dvec3());
+        let p = model.transform_point3(glam::Vec3::from(mesh.positions()[i as usize]).as_dvec3());
         let p = p - ray.origin;
-        DVec3::new(p[kx] - sx * p[kz], p[ky] - sy * p[kz], p[kz] * scale)
+        glam::DVec3::new(p[kx] - sx * p[kz], p[ky] - sy * p[kz], p[kz] * scale)
     };
     let mut best: Option<(usize, f64)> = None;
     for (triangle, corners) in mesh.triangles().iter().enumerate() {
         let [a, b, c] = corners.map(local);
-        let edges = DVec3::new(cross2(c, b), cross2(a, c), cross2(b, a));
+        let edges = glam::DVec3::new(cross2(c, b), cross2(a, c), cross2(b, a));
         if edges.min_element() < 0.0 && edges.max_element() > 0.0 {
             continue;
         }
@@ -650,7 +658,7 @@ pub(crate) fn pick(mesh: &MeshData, model: &Mat4, ray: &Ray) -> Option<Hit> {
         if area == 0.0 {
             continue;
         }
-        let distance = edges.dot(DVec3::new(a.z, b.z, c.z)) / area;
+        let distance = edges.dot(glam::DVec3::new(a.z, b.z, c.z)) / area;
         // NaN (ma trận hỏng) không nằm trong khoảng nào.
         if (ray.t_min..=ray.t_max).contains(&distance) && best.is_none_or(|(_, d)| distance < d) {
             best = Some((triangle, distance));
@@ -701,7 +709,7 @@ impl Camera3d {
         near: f32,
         far: f32,
     ) -> Result<Self, Error> {
-        let camera = Camera::look_at(eye.into(), target.into(), up.into(), fov_y, near, far)?;
+        let camera = Camera::look_at(eye, target, up, fov_y, near, far)?;
         Ok(Self(camera))
     }
 
@@ -754,13 +762,9 @@ impl Light3d {
                 0.0
             }
         };
-        let to_light = Vec3::from(self.to_light);
+        let finite = self.to_light.iter().all(|c| c.is_finite());
         Light {
-            to_light: if to_light.is_finite() {
-                to_light
-            } else {
-                Vec3::ZERO
-            },
+            to_light: if finite { self.to_light } else { [0.0; 3] },
             diffuse: strength(self.diffuse),
             ambient: strength(self.ambient),
         }
@@ -867,7 +871,12 @@ impl Object3d {
     pub fn new(mesh: MeshHandle, color: Color) -> Self {
         Self {
             mesh,
-            transform: Mat4::IDENTITY.to_cols_array_2d(),
+            transform: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
             color,
             texture: None,
         }
@@ -889,8 +898,8 @@ impl Object3d {
     }
 
     /// Ma trận đặt vật cho bộ vẽ; `None`: không dùng được, bỏ vật và đếm.
-    pub(crate) fn model(&self) -> Option<Mat4> {
-        Some(Mat4::from_cols_array_2d(&self.transform)).filter(usable_model)
+    pub(crate) fn model(&self) -> Option<[[f32; 4]; 4]> {
+        Some(self.transform).filter(usable_model)
     }
 }
 

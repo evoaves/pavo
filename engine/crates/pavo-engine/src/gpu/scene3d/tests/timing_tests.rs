@@ -70,7 +70,8 @@ fn grid(mesh: MeshHandle, count: usize) -> Vec<SceneObject> {
     let place = |i: usize| Vec3::new(at(i % side), at(i / side % side), at(i / side / side));
     let objects = (0..count).map(|i| SceneObject {
         mesh,
-        model: Mat4::from_translation(place(i)) * Mat4::from_scale(Vec3::splat(step / 4.0)),
+        model: (Mat4::from_translation(place(i)) * Mat4::from_scale(Vec3::splat(step / 4.0)))
+            .to_cols_array_2d(),
         color: RED,
         texture: None,
     });
@@ -88,7 +89,7 @@ fn frame(rig: &mut Rig, size: (u32, u32), objects: &[SceneObject]) -> (u64, Time
         100.0,
     );
     let light = Light {
-        to_light: Vec3::Z,
+        to_light: [0.0, 0.0, 1.0],
         diffuse: 0.8,
         ambient: 0.2,
     };
@@ -205,7 +206,7 @@ fn scene3d_frame_times() {
     let mut scenes: Vec<_> = OBJECTS.iter().map(|&n| grid(small, n)).collect();
     scenes.push(vec![SceneObject {
         mesh: largest,
-        model: Mat4::IDENTITY,
+        model: Mat4::IDENTITY.to_cols_array_2d(),
         color: RED,
         texture: None,
     }]);

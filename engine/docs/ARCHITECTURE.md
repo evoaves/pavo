@@ -235,7 +235,7 @@ Các luật dưới đây là những gì `CONTRIBUTING.md` (mục 3) nêu và `
 - Engine không phụ thuộc crate Pavo nào: `pavo-ui` phụ thuộc engine, không ngược lại.
 - API riêng của hệ điều hành (kể cả raw window handle, phần mở rộng theo nền tảng của winit) chỉ nằm trong module
   `platform`.
-- Kiểu `wgpu`/`winit`/`glam`, và của các crate khay (`windows_sys`, `zbus`), không lộ ở chữ ký `pub` của API công khai.
+- Kiểu `wgpu`/`winit`/`glam`, và của các crate khay (`windows_sys`, `zbus`), không lộ ở chữ ký `pub` của API công khai. `glam` chỉ có trong test và ví dụ; mã sản phẩm dùng `graphics/math3d.rs`.
 - `unsafe` chỉ được có trong `platform/tray/windows/win32.rs` (ADR 0024 QĐ-3), `platform/instance/windows/win32.rs`
   (ADR 0027 QĐ-4) và `platform/open_file/windows/win32.rs` (ADR 0029 QĐ-5). Workspace đặt `unsafe_code = "deny"`, `lib.rs` nâng lên `forbid` cho mọi bản không phải Windows với
   cờ `tray`, `single-instance` hay `open-file`.

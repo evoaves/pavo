@@ -6,7 +6,7 @@ Pavo UI: public API and component library. Applications only need `cargo add pav
 
 ## Số liệu và giới hạn
 
-Số liệu: 31 module cấp cao, 131 tệp nguồn, 28 widget, 11 seam (trait), 583 `#[test]` trong `src/`, 114 tệp test tích hợp (2017 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
+Số liệu: 31 module cấp cao, 131 tệp nguồn, 28 widget, 11 seam (trait), 583 `#[test]` trong `src/`, 115 tệp test tích hợp (2018 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
 
 Giới hạn đã biết của bản đồ (đọc trước khi dựa vào nó):
 
@@ -243,6 +243,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `ime_focus.rs` (theo import; 12 test)
   - `invalidation_counts.rs` (theo import; 1 test)
   - `key_routing_model.rs` (theo import; 2 test)
+  - `list_escape.rs` (theo import; 1 test)
   - `mesh.rs` (theo import; 9 test)
   - `mesh_gpu.rs` (theo import; 1 test)
   - `modal.rs` (theo import; 64 test)
@@ -454,6 +455,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `key_routing_model.rs` (theo import; 2 test)
   - `layout.rs` (theo import; 22 test)
   - `list.rs` (theo import; 53 test)
+  - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
@@ -649,6 +651,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `key_routing_model.rs` (theo import; 2 test)
   - `layout.rs` (theo import; 22 test)
   - `list.rs` (theo import; 53 test)
+  - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
@@ -810,6 +813,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `key_routing_model.rs` (theo import; 2 test)
   - `layout.rs` (theo import; 22 test)
   - `list.rs` (theo import; 53 test)
+  - `list_escape.rs` (theo import; 1 test)
   - `menu.rs` (theo import; 21 test)
   - `modal.rs` (theo import; 64 test)
   - `modal_key_scope.rs` (theo import; 16 test)
@@ -1229,6 +1233,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `key_routing_model.rs` (theo import; 2 test)
   - `layout.rs` (theo import; 22 test)
   - `list.rs` (theo import; 53 test)
+  - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
@@ -1437,6 +1442,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `invalidation_counts.rs` (theo import; 1 test)
   - `key_routing_model.rs` (theo import; 2 test)
   - `list.rs` (theo import; 53 test)
+  - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
@@ -1790,6 +1796,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `image_gpu.rs` (theo import; 11 test)
   - `ime_focus.rs` (theo import; 12 test)
   - `list.rs` (theo import; 53 test)
+  - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
@@ -1984,6 +1991,7 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Test đơn vị trong module (`#[test]`): 49
 - Test tích hợp (`tests/`):
   - `list.rs` (theo tên; 53 test)
+  - `list_escape.rs` (theo tên; 1 test)
   - `list_text_clip.rs` (theo tên; 16 test)
   - `accessibility.rs` (theo import; 20 test)
   - `bench_list_frames.rs` (theo import; 2 test)

@@ -546,7 +546,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Gpu` (`src/gpu/draw/layer.rs:229`): `skip_nested` L231, `add_layer` L243
   - `QuadDraws` (`src/gpu/draw/quads.rs:25`): `bytes` L27
   - `Gpu` (`src/gpu/draw/quads.rs:104`): `add_quads` L106, `prepare_quads` L172, `draw_quads` L207
-  - `Gpu` (`src/gpu/draw/scene3d.rs:135`): `add_scene3d` L138, `release_cells` L213, `settle_scene3d` L330, `count_scene3d` L392, `count_viewport_scene3d` L423, `count_layer_scene3d` L435, `encode_scene3d` L445, `scene3d_used` L491 (test-only), `scene3d_textures_used` L497 (test-only), `targets_created` L503 (test-only)
+  - `Gpu` (`src/gpu/draw/scene3d.rs:133`): `add_scene3d` L136, `release_cells` L211, `settle_scene3d` L328, `count_scene3d` L390, `count_viewport_scene3d` L421, `count_layer_scene3d` L433, `encode_scene3d` L443, `scene3d_used` L489 (test-only), `scene3d_textures_used` L495 (test-only), `targets_created` L501 (test-only)
   - `Gpu` (`src/gpu/draw/share.rs:102`): `share_targets` L105
   - `Insets` (`src/gpu/effect_bounds.rs:65`): `uniform` L70, `plus` L80, `swapped` L90, `grow` L100
   - `EffectStep` (`src/gpu/effect_bounds.rs:153`): `box_shadow_outer` L155, `insets` L164
@@ -611,8 +611,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `LayerRetry` (`src/gpu/retry/frame.rs:68`): `open` L70, `holds` L86, `begin_draw` L92, `want` L100, `note` L106, `take_quality` L117, `submitted` L122, `close` L156, `deadline` L163, `due` L175, `short` L206 (test-only), `rungs` L212 (test-only)
   - `SampleChoice` (`src/gpu/samples.rs:41`): `samples` L44
   - `AttachmentRetry` (`src/gpu/samples.rs:152`): `begin_attempt` L154, `blocks` L159, `waits` L174 (test-only), `is_fresh` L179, `created` L184, `end_attempt` L189
-  - `SceneCell` (`src/gpu/scene3d.rs:102`): `hold` L117, `raise` L133, `least_demand` L158, `check` L169, `acquire_result` L177, `acquire_slots` L188, `plan` L209 (test-only)
-  - `ScenePass` (`src/gpu/scene3d.rs:368`): `new` L370, `has_pipeline` L380 (test-only), `has_textured_pipeline` L387 (test-only), `ensure` L393, `distrust` L416, `encode` L422
+  - `SceneCell` (`src/gpu/scene3d.rs:103`): `hold` L118, `raise` L134, `least_demand` L159, `check` L170, `acquire_result` L178, `acquire_slots` L189, `plan` L210 (test-only)
+  - `ScenePass` (`src/gpu/scene3d.rs:364`): `new` L366, `has_pipeline` L376 (test-only), `has_textured_pipeline` L383 (test-only), `ensure` L389, `distrust` L412, `encode` L418
   - `SceneOutput` (`src/gpu/scene_output.rs:56`): `new` L57, `distrust` L67
   - `Gpu` (`src/gpu/scene_output.rs:121`): `draw_to_surface` L125, `begin_window_scene` L161, `settle_window_scene` L176, `yield_scene` L186, `output_scene` L199
   - `ScopeErrors` (`src/gpu/scope.rs:22`): `then` L24
@@ -672,7 +672,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for Emulated` (`src/gpu/web.rs:86`): `drop`
 - Phụ thuộc: `block_on`, `damage`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: `offscreen`, `platform`
-- Test đơn vị trong module (`#[test]`): 869
+- Test đơn vị trong module (`#[test]`): 870
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
 
 ## graphics
@@ -702,6 +702,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/graphics/image/jpeg/scan.rs`: Giải mã một lượt quét (ITU-T T.81, phụ lục F và G): tuần tự ghi thẳng ra mẫu, hoặc gom hệ số của nhiều lượt.
   - `src/graphics/layer_ref.rs` (test-only): Tham chiếu CPU của lớp (`Primitive::Layer`): ghép nhóm có opacity, lồng, lùi, mặt nạ SDF của hình (chỉ test, không thuộc API, không gọi mã vẽ của engine).
   - `src/graphics/layer_ref/tests.rs` (test-only): (test đơn vị)
+  - `src/graphics/math3d.rs`: Véctơ và ma trận `f64` cho phần 3D (ADR 0020): đúng những phép mà camera, lưới và bản ghi vật cần.
+  - `src/graphics/math3d/tests.rs` (test-only): (test đơn vị)
   - `src/graphics/mod.rs`: (gốc module, mô tả ở trên)
   - `src/graphics/msaa.rs`: Multisample anti-aliasing (MSAA) of the renderer: the public choice [`Msaa`]. It is only data; the attachments are allocated and drawn in `gpu/`.
   - `src/graphics/path.rs`: 2D paths, the CPU-only part: building paths with checks, and tessellation with `lyon_tessellation`. The renderer (`gpu/path.rs`) keeps the meshes across frames and draws the path of `Primitive::Path`.
@@ -731,7 +733,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/graphics/texture/tests.rs` (test-only): (test đơn vị)
 - API (mục `pub` cấp tệp gốc `src/graphics/mod.rs`):
   - mod: `effect` [L3](../crates/pavo-engine/src/graphics/mod.rs#L3), `gradient` [L4](../crates/pavo-engine/src/graphics/mod.rs#L4), `image` [L5](../crates/pavo-engine/src/graphics/mod.rs#L5), `msaa` [L6](../crates/pavo-engine/src/graphics/mod.rs#L6), `path` [L7](../crates/pavo-engine/src/graphics/mod.rs#L7), `quads` [L8](../crates/pavo-engine/src/graphics/mod.rs#L8), `texture` [L12](../crates/pavo-engine/src/graphics/mod.rs#L12)
-  - `pub use`: `Camera3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Light3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshData` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshFailure` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshHandle` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `MeshStatus` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Object3d` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `ObjectTexture` [L17](../crates/pavo-engine/src/graphics/mod.rs#L17), `Scene3dPrimitive` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `SimulatedGpu` [L23](../crates/pavo-engine/src/graphics/mod.rs#L23), `TextureWrap` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18)
+  - `pub use`: `Camera3d` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `Light3d` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `MeshData` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `MeshFailure` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `MeshHandle` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `MeshStatus` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `Object3d` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `ObjectTexture` [L18](../crates/pavo-engine/src/graphics/mod.rs#L18), `Scene3dPrimitive` [L19](../crates/pavo-engine/src/graphics/mod.rs#L19), `SimulatedGpu` [L24](../crates/pavo-engine/src/graphics/mod.rs#L24), `TextureWrap` [L19](../crates/pavo-engine/src/graphics/mod.rs#L19)
 - Phương thức (`impl Type`):
   - `BoxShadow` (`src/graphics/effect.rs:106`): `new` L108, `css` L119, `with_spread` L131
   - `ColorMatrix` (`src/graphics/effect/color_matrix.rs:35`): `new` L47, `saturate` L52, `brightness` L63, `contrast` L72, `grayscale` L82, `then` L89
@@ -750,12 +752,12 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `QuadEdges` (`src/graphics/quads.rs:66`): `with` L82, `without` L88, `contains` L93
   - `Camera2d` (`src/graphics/quads.rs:193`): `new` L195, `with_rotation` L205, `to_screen` L211, `to_map` L222
   - `QuadGroupPrimitive` (`src/graphics/quads.rs:309`): `new` L311, `with_seamless` L346, `with_min_size` L389, `with_outline` L433, `with_outline_dash` L465
-  - `MeshData` (`src/graphics/scene3d.rs:151`): `new` L162, `with_uvs` L227
-  - `Camera3d` (`src/graphics/scene3d.rs:685`): `new` L696
-  - `Light3d` (`src/graphics/scene3d.rs:738`): `new` L740
-  - `ObjectTexture` (`src/graphics/scene3d.rs:817`): `new` L819, `with_sampling` L829, `with_wrap` L836
-  - `Object3d` (`src/graphics/scene3d.rs:865`): `new` L867, `with_texture` L878, `with_transform` L887
-  - `Scene3dPrimitive` (`src/graphics/scene3d.rs:952`): `new` L954, `with_background` L971
+  - `MeshData` (`src/graphics/scene3d.rs:150`): `new` L161, `with_uvs` L223
+  - `Camera3d` (`src/graphics/scene3d.rs:693`): `new` L704
+  - `Light3d` (`src/graphics/scene3d.rs:746`): `new` L748
+  - `ObjectTexture` (`src/graphics/scene3d.rs:821`): `new` L823, `with_sampling` L833, `with_wrap` L840
+  - `Object3d` (`src/graphics/scene3d.rs:869`): `new` L871, `with_texture` L887, `with_transform` L896
+  - `Scene3dPrimitive` (`src/graphics/scene3d.rs:961`): `new` L963, `with_background` L980
   - `SimulatedGpu` (`src/graphics/simulated.rs:46`): `new` L48, `create_texture` L68, `update_texture` L80, `destroy_texture` L95, `max_texture_dimension` L103, `create_mesh` L111, `destroy_mesh` L121, `mesh_status` L132, `draws` L139, `live_meshes` L153, `live_textures` L158, `lose` L163, `restore` L169
 - `impl Trait for Type`:
   - `From<Blur> for Effect` (`src/graphics/effect.rs:223`): `from`
@@ -772,6 +774,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Zero for u8` (`src/graphics/image/jpeg.rs:79`): (không có `fn`)
   - `Zero for Block` (`src/graphics/image/jpeg.rs:83`): (không có `fn`)
   - `From<Fault> for Error` (`src/graphics/image/jpeg/bits.rs:20`): `from`
+  - `Sub for DVec3` (`src/graphics/math3d.rs:83`): `sub`
+  - `Mul<f64> for DVec3` (`src/graphics/math3d.rs:92`): `mul`
+  - `Mul for DMat4` (`src/graphics/math3d.rs:126`): `mul`
   - `PartialEq for Path` (`src/graphics/path/builder.rs:255`): `eq`
   - `GeometryBuilder for Collector` (`src/graphics/path/mesh.rs:99`): `add_triangle`
   - `FillGeometryBuilder for Collector` (`src/graphics/path/mesh.rs:112`): `add_fill_vertex`
@@ -780,17 +785,17 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `From<Error> for Stop` (`src/graphics/path/work.rs:143`): `from`
   - `Default for QuadEdges` (`src/graphics/quads.rs:103`): `default`
   - `std::ops::BitOr for QuadEdges` (`src/graphics/quads.rs:109`): `bitor`
-  - `From<MeshError> for Error` (`src/graphics/scene3d.rs:61`): `from`
-  - `fmt::Display for MeshError` (`src/graphics/scene3d.rs:67`): `fmt`
-  - `From<CameraError> for Error` (`src/graphics/scene3d.rs:398`): `from`
-  - `fmt::Display for CameraError` (`src/graphics/scene3d.rs:404`): `fmt`
+  - `From<MeshError> for Error` (`src/graphics/scene3d.rs:60`): `from`
+  - `fmt::Display for MeshError` (`src/graphics/scene3d.rs:66`): `fmt`
+  - `From<CameraError> for Error` (`src/graphics/scene3d.rs:402`): `from`
+  - `fmt::Display for CameraError` (`src/graphics/scene3d.rs:408`): `fmt`
   - `Default for SimulatedGpu` (`src/graphics/simulated.rs:176`): `default`
   - `fmt::Debug for SimulatedGpu` (`src/graphics/simulated.rs:182`): `fmt`
   - `Default for ByTexture` (`src/graphics/texture.rs:256`): `default`
   - `Drop for AbandonOnUnwind` (`src/graphics/texture.rs:784`): `drop`
 - Phụ thuộc: `error`, `geometry`, `resource`
 - Được dùng bởi: `damage`, `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `runtime`
-- Test đơn vị trong module (`#[test]`): 442
+- Test đơn vị trong module (`#[test]`): 449
 - Test tích hợp (`tests/`):
   - `api_hygiene.rs` (theo import; 18 test)
   - `clip.rs` (theo import; 13 test)
@@ -1130,7 +1135,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `FrameWindow for Window` (`src/platform/window_frame.rs:56`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `set_visible`, `is_visible`, `inner_size`, `show_menu`, `leave_modal`
 - Phụ thuộc: `accessibility`, `block_on`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: (không module nào trong crate)
-- Test đơn vị trong module (`#[test]`): 594
+- Test đơn vị trong module (`#[test]`): 595
 - Test tích hợp (`tests/`):
   - `alpha_pixels.rs` (theo import; 11 test)
   - `api_hygiene.rs` (theo import; 18 test)
@@ -1505,7 +1510,7 @@ Mọi tệp `.wgsl` dưới `src/`. Mô tả: đoạn đầu chú thích `//` đ
   - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:154` `create_rect_pipeline`; `src/gpu/pipeline.rs:221` `PAINT_RECT_WGSL`; `src/gpu/pipeline.rs:278` `PATH_WGSL`; `src/gpu/pipeline.rs:340` `SHADOW_WGSL`; `src/damage/tests.rs:57` `rect_raster_quad_matches_the_shader_expansion` (test-only); `src/gpu/backdrop_pass/tests.rs:161` `backdrop_shape_distance_matches_rect` (test-only); `src/gpu/clip/pipelines/tests.rs:7` `RECT` (test-only); `src/gpu/pipeline.rs:622` `rect_fragment_reads_no_interpolated_varying` (test-only)
 - [`src/gpu/scene3d.wgsl`](../crates/pavo-engine/src/gpu/scene3d.wgsl): Pass 3D (ADR 0020): lưới tam giác đặc, một đèn hướng và ánh sáng nền, màu tuyến tính. Mọi dữ liệu của vật đi trong bản ghi theo instance (`scene3d.rs`, `record`), nên pipeline của vật không ảnh không có bind group.
   - Điểm vào: `vs_scene3d` (vertex, L43), `fs_scene3d` (fragment, L55), `vs_textured` (vertex, L79), `fs_textured` (fragment, L115)
-  - Dùng bởi (`include_str!`): `src/gpu/scene3d.rs:582`
+  - Dùng bởi (`include_str!`): `src/gpu/scene3d.rs:578`
 - [`src/gpu/scene_blit.wgsl`](../crates/pavo-engine/src/gpu/scene_blit.wgsl): Chép 1:1 `R` lên đích của khung khi đích không nhận `copy_texture_to_texture` (`gpu/scene_output.rs`): một tam giác phủ cả đích, pipeline không trộn.
   - Điểm vào: `vs_blit` (vertex, L8), `fs_blit` (fragment, L16)
   - Dùng bởi (`include_str!`): `src/gpu/scene_output.rs:81` `BlitKit::new`

@@ -122,7 +122,7 @@ fn scene_of(r: &mut OffscreenRenderer, case: &Case, rect: Rect) -> Scene3dPrimit
         })
         .collect();
     let light = Light3d::new(
-        case.light.to_light.to_array(),
+        case.light.to_light,
         case.light.diffuse as f32,
         case.light.ambient as f32,
     );

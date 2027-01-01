@@ -1,10 +1,37 @@
 # Release notes
 
+## 1.7.2 (2027-01-01)
+
+One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
+```
+
+### Changed
+
+- **One crate less**: `pavo-engine` has its own vector and matrix arithmetic for 3D scenes, and applications no longer get the crate `glam` from it. Nothing changes in the API or in the pictures: automatic tests compare every operation with `glam` bit by bit. `glam` stays a crate of the tests and the examples of the engine. In a scene with 10,000 objects the work of the processor for one frame went from about 2.5 to 3.0 ms (one Linux machine, software renderer); it was not measured on a real GPU or on Windows.
+
+### Fixed
+
+- **Enter, Tab, Backspace, Escape and Delete on Android** arrive as `NamedKey` values, as on other systems (`pavo-engine`, and with it `pavo-ui` and the SDK). They arrived as characters, such as a new line, so that an application that compares with `NamedKey::Enter` did not see them. Tried on one Android 13 phone with key events sent by `adb`; keys held with Ctrl or Shift and a real keyboard were not tried.
+
+### Known limits
+
+- The new arithmetic for 3D was tested automatically only: it was not tried by hand, and not on a real GPU.
+- The fix for Android was tried on one Android 13 phone with key events sent by `adb`. Keys held with Ctrl or Shift, and a real keyboard, were not tried.
+- The limits of [1.7.1](#171-2027-01-01) and before still apply, except where this version says otherwise.
+
 ## 1.7.1 (2027-01-01)
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -29,7 +56,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -79,7 +106,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -140,7 +167,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -194,7 +221,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -238,7 +265,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 

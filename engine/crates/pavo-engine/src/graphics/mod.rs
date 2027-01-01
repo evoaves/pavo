@@ -11,6 +11,7 @@ pub mod quads;
 #[cfg_attr(not(test), allow(dead_code))]
 pub mod texture;
 
+pub(crate) mod math3d;
 // Ô 3D (ADR 0020). Module để riêng tư: phần thuần CPU của bộ vẽ cũng nằm trong đó.
 pub(crate) mod scene3d;
 pub use scene3d::{

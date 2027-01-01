@@ -80,9 +80,6 @@ png = "0.18.1"
 wgpu = "31.0.1"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland"] }
 lyon_tessellation = "1"
-# Toán 3D (`graphics/scene3d`, ADR 0020). Không kéo gói nào khác, và kiểu của nó không lộ ra API công khai
-# (`tools/check_boundaries.py` kiểm).
-glam = { version = "0.34.4", default-features = false, features = ["std", "f64"] }
 
 [dev-dependencies]
 # Đọc mô hình `.glb` của ví dụ `model_viewer`; engine không đọc tệp mô hình. Tắt `import`: nó kéo `image`, `base64`,
@@ -90,6 +87,8 @@ glam = { version = "0.34.4", default-features = false, features = ["std", "f64"]
 gltf = { version = "1.4.1", default-features = false }
 # Chỉ cho test và ví dụ: mốc so của `src/block_on.rs`, và cho test tích hợp, ví dụ không gọi được hàm nội bộ đó.
 pollster = "1.0.3"
+# Mốc so của phép tính 3D tự viết (`graphics/math3d`), và toán cho test và ví dụ 3D. Không vào sản phẩm.
+glam = { version = "0.34.4", default-features = false, features = ["std", "f64"] }
 
 # Chỉ desktop: `arboard` không có nền wasm32, Android (không biên dịch được)
 # hay iOS; trên ba đích này clipboard là stub `Unavailable`.

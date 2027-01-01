@@ -13,7 +13,7 @@ const GREEN: [f64; 3] = [0.0, 1.0, 0.0];
 const BLUE: [f64; 3] = [0.0, 0.0, 1.0];
 /// Chỉ ánh sáng nền: màu ra đúng bằng màu vật.
 const FLAT: Light = Light {
-    to_light: Vec3::Z,
+    to_light: [0.0, 0.0, 1.0],
     diffuse: 0.0,
     ambient: 1.0,
 };
@@ -229,7 +229,7 @@ fn interlocked_cubes_match_the_ray_oracle() {
 fn object_order_does_not_change_the_image() {
     let (mesh, models) = interlocked();
     let light = Light {
-        to_light: Vec3::new(1.0, 2.0, 3.0),
+        to_light: [1.0, 2.0, 3.0],
         diffuse: 0.7,
         ambient: 0.3,
     };
@@ -297,7 +297,7 @@ fn near_and_far_planes_cut_a_cube_open() {
 /// Màu ở giữa đích của một tường đỏ đặt bằng `model`, đèn theo `to_light`, 0,25 nền và 0,75 đèn.
 fn lit(mesh: &MeshData, model: Mat4, to_light: Vec3) -> f64 {
     let light = Light {
-        to_light,
+        to_light: to_light.to_array(),
         diffuse: 0.75,
         ambient: 0.25,
     };
@@ -358,7 +358,7 @@ fn normals_interpolate_in_perspective() {
         [near, near, far, far].map(|n| n.to_array()),
     );
     let light = Light {
-        to_light: Vec3::Y,
+        to_light: [0.0, 1.0, 0.0],
         diffuse: 1.0,
         ambient: 0.0,
     };
@@ -498,7 +498,7 @@ const SAND: [f64; 3] = [0.6, 0.5, 0.3];
 
 pub(crate) fn cases() -> Vec<Case> {
     let light = |x: f32, y: f32, z: f32| Light {
-        to_light: Vec3::new(x, y, z),
+        to_light: [x, y, z],
         diffuse: 0.8,
         ambient: 0.15,
     };
@@ -604,7 +604,7 @@ pub(crate) fn with_quad_uvs(mesh: &MeshData, low: f32, high: f32) -> MeshData {
 /// Cảnh có ảnh trên vật; một pixel phủ không quá 2 texel mỗi chiều, tính theo bước uv trong khối 2×2 pixel như GPU.
 pub(crate) fn textured_cases() -> Vec<Case> {
     let light = Light {
-        to_light: Vec3::new(0.3, 0.6, 1.0),
+        to_light: [0.3, 0.6, 1.0],
         diffuse: 0.6,
         ambient: 0.4,
     };
@@ -828,7 +828,7 @@ fn comparison_rejects_one_code_past_its_tolerance_and_half_a_pixel_of_motion() {
 fn a_smooth_sphere_is_bright_where_it_faces_the_light() {
     let mesh = sphere();
     let light = Light {
-        to_light: Vec3::Z,
+        to_light: [0.0, 0.0, 1.0],
         diffuse: 1.0,
         ambient: 0.0,
     };

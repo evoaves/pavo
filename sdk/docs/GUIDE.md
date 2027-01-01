@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -363,6 +363,25 @@ for dark in [false, true] {
 - Keep the colours opaque when you rely on these checks: they ignore the opacity of the colour behind.
 - One colour is rarely right for both themes. `#0B6E4F` is too dark for the dark one, as text on a surface and below the
   dark `on_primary`. Take a lighter one there, as above, or change `on_primary` too.
+
+### Leaving a list or a button with Escape
+
+A list, a button and most widgets do not use Escape, and they do not pass it on to `Ui::on_platform_event`. Handle it in
+`Ui::on_key`: every key press goes there first, before the focused widget. Return `Handled` only when you used the key, so
+that Escape still closes a dialog:
+
+```rust,ignore
+fn on_key(&mut self, key: &KeyPress, cx: &mut UiCx<'_>) -> EventFlow {
+    let list = WidgetId::from_keys(["files"]);
+    if key.key == Key::Named(NamedKey::Escape) && cx.focused() == Some(&list) {
+        cx.focus(&WidgetId::from_keys(["terminal"]));
+        return EventFlow::Handled;
+    }
+    EventFlow::Continue
+}
+```
+
+The keys are those of `with_key`, from the root down to the widget.
 
 ### Lines between panes and scrollbars
 
@@ -1262,7 +1281,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1326,7 +1345,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the

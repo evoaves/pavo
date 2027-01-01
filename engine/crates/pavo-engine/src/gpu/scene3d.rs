@@ -19,10 +19,10 @@
 
 use std::time::Duration;
 
-use glam::{DMat3, DMat4, Mat4};
-
+use crate::graphics::math3d::{DMat4, DVec3};
 use crate::graphics::scene3d::{
-    Camera, Light, MeshHandle, ObjectTexture, TextureWrap, UV_BYTES, VERTEX_BYTES, usable_model,
+    Camera, Light, MeshHandle, ObjectTexture, TextureWrap, UV_BYTES, VERTEX_BYTES, all_finite,
+    usable_model,
 };
 use crate::graphics::texture::ImageSampling;
 use crate::resource::{Accounting, BYTES_PER_QUAD, Demand};
@@ -47,7 +47,8 @@ mod tests;
 #[derive(Clone, Copy)]
 pub(super) struct SceneObject {
     pub(super) mesh: MeshHandle,
-    pub(super) model: Mat4,
+    /// Theo cột, như [`Object3d::transform`](crate::graphics::Object3d::transform).
+    pub(super) model: [[f32; 4]; 4],
     pub(super) color: [f64; 3],
     pub(super) texture: Option<ObjectTexture>,
 }
@@ -250,34 +251,29 @@ fn record(view_proj: &DMat4, object: &SceneObject, light: &Light) -> Option<[f32
     if !usable_model(&object.model) {
         return None;
     }
-    let model = object.model.as_dmat4();
-    let clip = (*view_proj * model).as_mat4();
-    if !clip.is_finite() {
+    let model = DMat4::from_f32(&object.model);
+    let clip = (*view_proj * model).to_f32();
+    if !all_finite(&clip) {
         return None;
     }
     // Ma trận phụ hợp, không phải nghịch đảo chuyển vị: đúng cả khi ma trận soi gương hay suy biến (QĐ-2). Shader chuẩn
     // hoá kết quả, nên chia cho phần tử lớn nhất chỉ để giữ nó trong tầm `f32`.
-    let linear = DMat3::from_mat4(model);
-    let normals = DMat3::from_cols(
-        linear.y_axis.cross(linear.z_axis),
-        linear.z_axis.cross(linear.x_axis),
-        linear.x_axis.cross(linear.y_axis),
-    );
-    let columns = [normals.x_axis, normals.y_axis, normals.z_axis];
-    let largest = columns.map(|c| c.abs().max_element()).into_iter();
+    let [x, y, z] = [0, 1, 2].map(|column| model.axis(column));
+    let columns = [y.cross(z), z.cross(x), x.cross(y)];
+    let largest = columns.map(DVec3::max_abs).into_iter();
     let largest = largest.fold(0.0, f64::max);
     let scale = if largest > 0.0 { 1.0 / largest } else { 0.0 };
-    let to_light = light.to_light.as_dvec3().normalize_or_zero();
+    let to_light = DVec3::from_f32(light.to_light).normalize_or_zero();
 
     let mut out = [0.0; RECORD_FLOATS];
-    out[..16].copy_from_slice(&clip.to_cols_array());
+    out[..16].copy_from_slice(clip.as_flattened());
     let (rows, _) = out[16..28].as_chunks_mut::<4>();
     for (to, column) in rows.iter_mut().zip(columns) {
-        to[..3].copy_from_slice(&(column * scale).as_vec3().to_array());
+        to[..3].copy_from_slice(&(column * scale).to_f32());
     }
     out[28..31].copy_from_slice(&object.color.map(|c| c as f32));
     out[31] = light.diffuse as f32;
-    out[32..35].copy_from_slice(&to_light.as_vec3().to_array());
+    out[32..35].copy_from_slice(&to_light.to_f32());
     out[35] = light.ambient as f32;
     Some(out)
 }

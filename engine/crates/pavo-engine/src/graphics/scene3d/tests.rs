@@ -1,6 +1,9 @@
 //! Test của dữ liệu 3D ở CPU: kiểm lưới, phép chiếu, tia chọn vật.
 
+use glam::{DMat4, DVec3, DVec4, Mat4, Vec3};
+
 use super::*;
+use crate::graphics::math3d::tests::{Numbers, assert_same32, assert_same64};
 
 const SIZE: (u32, u32) = (320, 200);
 
@@ -292,7 +295,7 @@ fn pick_finds_the_facing_side_of_a_cube() {
             let v = mesh.triangles()[hit.triangle][0] as usize;
             assert_eq!(Vec3::from(mesh.normals()[v]), dir);
             assert!((hit.point.dot(dir.as_dvec3()) - 1.0).abs() < 1.0e-9);
-            assert!(((hit.point - c.eye()).length() - hit.distance).abs() < 1.0e-9);
+            assert!(((hit.point - DVec3::from(c.eye())).length() - hit.distance).abs() < 1.0e-9);
         }
     }
 }
@@ -331,9 +334,9 @@ fn pick_does_not_leak_through_shared_edges_and_corners() {
         ]);
     }
     for p in targets {
-        let to = p - c.eye();
+        let to = p - DVec3::from(c.eye());
         let ray = Ray {
-            origin: c.eye(),
+            origin: c.eye().into(),
             dir: to.normalize(),
             t_min: 0.0,
             t_max: 100.0,
@@ -392,7 +395,7 @@ fn aimed(
     near: f32,
     far: f32,
 ) -> Result<Camera3d, CameraError> {
-    let camera = Camera::look_at(eye.into(), target.into(), up.into(), fov, near, far);
+    let camera = Camera::look_at(eye, target, up, fov, near, far);
     camera.map(Camera3d::from_camera)
 }
 
@@ -471,7 +474,7 @@ fn camera_errors_say_that_the_camera_is_wrong_and_differ() {
 fn light3d_keeps_usable_strengths() {
     let light = Light3d::new([0.0, 3.0, 0.0], 0.75, 0.25).light();
     let want = Light {
-        to_light: Vec3::Y * 3.0,
+        to_light: [0.0, 3.0, 0.0],
         diffuse: 0.75,
         ambient: 0.25,
     };
@@ -494,7 +497,7 @@ fn light3d_counts_negative_or_non_finite_strengths_as_zero() {
 fn light3d_without_a_finite_direction_has_none() {
     for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY] {
         let light = Light3d::new([1.0, bad, 0.0], 1.0, 0.25).light();
-        assert_eq!(light.to_light, Vec3::ZERO, "{bad}");
+        assert_eq!(light.to_light, [0.0; 3], "{bad}");
         assert_eq!(light.ambient, 0.25);
     }
 }
@@ -514,13 +517,13 @@ const RED: Color = Color::rgb(1.0, 0.0, 0.0);
 fn object3d_starts_at_identity_and_takes_a_column_major_transform() {
     let object = Object3d::new(handle(3), RED);
     assert_eq!((object.mesh, object.color), (handle(3), RED));
-    assert_eq!(object.model(), Some(Mat4::IDENTITY));
+    assert_eq!(object.model(), Some(Mat4::IDENTITY.to_cols_array_2d()));
 
     let mut columns = Mat4::IDENTITY.to_cols_array_2d();
     columns[3] = [1.0, 2.0, 3.0, 1.0];
     let moved = object.with_transform(columns);
     assert_eq!(moved.transform, columns);
-    let model = moved.model().unwrap();
+    let model = Mat4::from_cols_array_2d(&moved.model().unwrap());
     assert_eq!(model.transform_point3(Vec3::ZERO), Vec3::new(1.0, 2.0, 3.0));
 }
 
@@ -549,8 +552,8 @@ fn object3d_accepts_flattening_and_mirroring_matrices() {
         Vec3::ZERO,
         Vec3::new(-1.0, 1.0, 1.0),
     ] {
-        let m = Mat4::from_scale(scale);
-        let object = Object3d::new(handle(0), RED).with_transform(m.to_cols_array_2d());
+        let m = Mat4::from_scale(scale).to_cols_array_2d();
+        let object = Object3d::new(handle(0), RED).with_transform(m);
         assert_eq!(object.model(), Some(m), "{scale}");
     }
 }
@@ -579,4 +582,106 @@ fn scene3d_primitive_is_transparent_until_given_a_background() {
             .objects
             .is_empty()
     );
+}
+
+// ---- so với cùng công thức viết bằng `glam` ----
+
+/// Hệ trục của camera (phải, lên, trước), hoặc lý do từ chối.
+fn glam_axes(eye: Vec3, target: Vec3, up: Vec3) -> Result<(DVec3, DVec3, DVec3), CameraError> {
+    let usable = |p: Vec3| p.to_array().iter().all(|c| c.abs() <= MAX_COORD);
+    if !(usable(eye) && usable(target)) {
+        return Err(CameraError::BadPosition);
+    }
+    let forward = (target.as_dvec3() - eye.as_dvec3())
+        .try_normalize()
+        .ok_or(CameraError::NoDirection)?;
+    let up = up.as_dvec3().try_normalize().ok_or(CameraError::BadUp)?;
+    let side = forward.cross(up);
+    if side.length() < 1.0e-6 {
+        return Err(CameraError::BadUp);
+    }
+    let right = side.normalize();
+    Ok((right, right.cross(forward), forward))
+}
+
+/// Camera nhận, từ chối và chiếu giống hệt công thức viết bằng `glam`, từng bit.
+#[test]
+fn camera_matches_the_same_formula_in_glam_bit_for_bit() {
+    let mut numbers = Numbers::new(5);
+    let mut seen = [0; 4];
+    for _ in 0..20_000 {
+        let (eye, target) = (numbers.array32(), numbers.array32());
+        let mut up: [f32; 3] = numbers.array32();
+        if numbers.below(4) == 0 {
+            // Gần song song hướng nhìn, quanh ngưỡng 1e-6.
+            let nudge = 10.0_f64.powi(-(numbers.below(4) as i32) - 5);
+            up = std::array::from_fn(|i| {
+                let along = f64::from(target[i]) - f64::from(eye[i]);
+                (along + numbers.tame() * nudge) as f32
+            });
+        }
+        let fov = (1.57 + numbers.tame() * 0.15) as f32;
+        let near = (numbers.tame().abs() + 1.0e-3) as f32;
+        let far = near * (2.0 + numbers.tame().abs() as f32 * 50.0);
+        let size = (
+            1 + numbers.below(4000) as u32,
+            1 + numbers.below(4000) as u32,
+        );
+
+        let (eye, target, up) = (Vec3::from(eye), Vec3::from(target), Vec3::from(up));
+        let got = Camera::look_at(eye, target, up, fov, near, far);
+        let axes = glam_axes(eye, target, up);
+        assert_eq!(got.err(), axes.err(), "{eye} {target} {up}");
+        seen[match axes {
+            Ok(_) => 0,
+            Err(CameraError::BadPosition) => 1,
+            Err(CameraError::NoDirection) => 2,
+            Err(_) => 3,
+        }] += 1;
+        let (Ok(camera), Ok((r, u, f))) = (got, axes) else {
+            continue;
+        };
+        let (eye, near, far) = (eye.as_dvec3(), f64::from(near), f64::from(far));
+        let view = DMat4::from_cols(
+            DVec4::new(r.x, u.x, -f.x, 0.0),
+            DVec4::new(r.y, u.y, -f.y, 0.0),
+            DVec4::new(r.z, u.z, -f.z, 0.0),
+            DVec4::new(-r.dot(eye), -u.dot(eye), f.dot(eye), 1.0),
+        );
+        let y = 1.0 / (f64::from(fov) * 0.5).tan();
+        let k = near / (far - near);
+        let proj = DMat4::from_cols(
+            DVec4::new(y / (f64::from(size.0) / f64::from(size.1)), 0.0, 0.0, 0.0),
+            DVec4::new(0.0, y, 0.0, 0.0),
+            DVec4::new(0.0, 0.0, k, -1.0),
+            DVec4::new(0.0, 0.0, k * far, 0.0),
+        );
+        let got = DMat4::from(camera.view_proj(size).unwrap());
+        assert_same64(&got.to_cols_array(), &(proj * view).to_cols_array());
+    }
+    // `NoDirection` cần `eye` trùng `target`: ca đó có ở `camera3d_names_the_parameter_it_refuses`.
+    assert!(
+        seen[0] > 1000 && seen[1] > 1000 && seen[3] > 1000,
+        "{seen:?}"
+    );
+}
+
+/// Pháp tuyến của lưới: cùng số, và từ chối cùng véctơ, như `glam`.
+#[test]
+fn mesh_normals_match_glam_bit_for_bit() {
+    let mut numbers = Numbers::new(6);
+    let mut refused = 0;
+    for _ in 0..20_000 {
+        let normal = numbers.array32();
+        let positions = vec![[0.0; 3]; 3];
+        let got = MeshData::checked(positions, vec![normal; 3], vec![0, 1, 2]);
+        match Vec3::from(normal).as_dvec3().try_normalize() {
+            Some(want) => assert_same32(&got.unwrap().normals()[2], &want.as_vec3().to_array()),
+            None => {
+                assert_eq!(got.unwrap_err(), MeshError::BadNormal { vertex: 0 });
+                refused += 1;
+            }
+        }
+    }
+    assert!((500..19_000).contains(&refused), "{refused}");
 }

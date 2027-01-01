@@ -1429,6 +1429,11 @@
             "tests": 2
           },
           {
+            "file": "tests/list_escape.rs",
+            "match": "import",
+            "tests": 1
+          },
+          {
             "file": "tests/mesh.rs",
             "match": "import",
             "tests": 9
@@ -4116,6 +4121,11 @@
             "tests": 53
           },
           {
+            "file": "tests/list_escape.rs",
+            "match": "import",
+            "tests": 1
+          },
+          {
             "file": "tests/list_text_clip.rs",
             "match": "import",
             "tests": 16
@@ -6163,6 +6173,11 @@
             "tests": 53
           },
           {
+            "file": "tests/list_escape.rs",
+            "match": "import",
+            "tests": 1
+          },
+          {
             "file": "tests/list_text_clip.rs",
             "match": "import",
             "tests": 16
@@ -7436,6 +7451,11 @@
             "file": "tests/list.rs",
             "match": "import",
             "tests": 53
+          },
+          {
+            "file": "tests/list_escape.rs",
+            "match": "import",
+            "tests": 1
           },
           {
             "file": "tests/menu.rs",
@@ -10565,6 +10585,11 @@
             "tests": 53
           },
           {
+            "file": "tests/list_escape.rs",
+            "match": "import",
+            "tests": 1
+          },
+          {
             "file": "tests/list_text_clip.rs",
             "match": "import",
             "tests": 16
@@ -12842,6 +12867,11 @@
             "file": "tests/list.rs",
             "match": "import",
             "tests": 53
+          },
+          {
+            "file": "tests/list_escape.rs",
+            "match": "import",
+            "tests": 1
           },
           {
             "file": "tests/list_text_clip.rs",
@@ -16582,6 +16612,11 @@
             "tests": 53
           },
           {
+            "file": "tests/list_escape.rs",
+            "match": "import",
+            "tests": 1
+          },
+          {
             "file": "tests/list_text_clip.rs",
             "match": "import",
             "tests": 16
@@ -18445,6 +18480,11 @@
             "file": "tests/list.rs",
             "match": "name",
             "tests": 53
+          },
+          {
+            "file": "tests/list_escape.rs",
+            "match": "name",
+            "tests": 1
           },
           {
             "file": "tests/list_text_clip.rs",
