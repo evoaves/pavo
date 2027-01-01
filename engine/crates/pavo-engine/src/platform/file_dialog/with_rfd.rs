@@ -18,7 +18,7 @@ type Answer = Pin<Box<dyn Future<Output = Option<Vec<FileHandle>>> + Send>>;
 
 /// Chuẩn bị hộp thoại gắn với `parent`. Gọi ở luồng vòng lặp: chỉ luồng đó lấy được handle của cửa sổ, và macOS chỉ mở hộp
 /// thoại từ đó (lúc gọi hàm này, không chặn). Các Unix khác mở nó khi [`Wait`] chạy.
-pub(super) fn show(dialog: FileDialog, parent: &Arc<Window>) -> Wait {
+pub(in crate::platform) fn show(dialog: FileDialog, parent: &Arc<Window>) -> Wait {
     let request = request(&dialog).set_parent(&**parent);
     // Tính từ trước lời gọi `pick_*`: trên macOS nó có thể mở và đóng hộp thoại ngay trong lời gọi.
     let asked = Instant::now();
