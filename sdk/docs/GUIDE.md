@@ -1365,7 +1365,7 @@ impl Ui for Export {
   away when the application ends. Nothing is written to the registry.
 - In a test, look at `host().notifications()` and answer with `Harness::send_notification_event(0, NotificationEvent::clicked())`.
   `Harness::refuse_notifications` is a system without them.
-- No real notification was tried yet, on any system.
+- A real notification was seen on one Windows 11 machine only; no Linux desktop was tried.
 
 The example [`notify`](../crates/pavo-sdk/examples/notify.rs) is complete.
 

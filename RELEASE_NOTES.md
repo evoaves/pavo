@@ -4,6 +4,12 @@
 
 Notifications of the system and a list of fonts for a font picker, both new in `pavo-ui` and the SDK. Large paths that do not change are drawn with much less work, and two faults of curves are fixed. An application that compiles with 1.5.0 compiles with this version.
 
+**Tried by hand, on one Windows 11 machine only**, in an application for testing built from the code of this version:
+
+- choosing fonts from the list of the system;
+- sending a notification of the system and seeing it;
+- dragging an element onto two targets.
+
 What was not tried is under [Known limits](#known-limits).
 
 ### Use it
@@ -28,7 +34,7 @@ Every new name is experimental.
 - **Asking whether the focus ring is shown** (`pavo-ui` and the SDK, experimental): `UiCx::focus_visible` is true when Pavo draws its ring around the focused widget, by the rules of `CanvasPaint::focus_visible`, so `on_message` can tell a user of the keyboard from a user of the pointer. It follows the latest press of a button (off) or key that moves the focus or that the focused widget acts on (on).
 - **Dragging without a new view at every move** (`pavo-ui` and the SDK, experimental): `Element::on_drag_filter_map` is `on_drag` with a function that returns `Option<Msg>`. With `None` there is no message, and `view` does not run. In an automatic test, a drag with 11 moves outside every target, 11 over one target and a drop built the view 23 times with `on_drag` and 2 times with the new method. `on_drag` is unchanged.
 - **What asking twice for the clipboard image does** is now in the documentation of `request_clipboard_image`, and tests hold it; the behaviour is unchanged. While the image of an earlier request is still to come, a new request is ignored and gets no answer.
-- **A list of fonts** (experimental; `pavo-engine`, `pavo-ui` and the SDK), for the font setting of an editor or a terminal: `font_families` returns the font families of the system and those that the application loaded, each with its name, whether it says that it is monospaced, and its weights and slants. `find_font` takes a name of the list and returns the font, also in a later run. The list is made only when it is asked for, from what the engine already knows, so an application that does not use it starts as before. On the web it has the loaded fonts only. A variable font is listed with its default weight only, and a font installed while the application runs is not in the list. The SDK example `fonts` shows a picker. Tested automatically on Linux; for Windows and the web it was only compiled, and nothing was tried in a window.
+- **A list of fonts** (experimental; `pavo-engine`, `pavo-ui` and the SDK), for the font setting of an editor or a terminal: `font_families` returns the font families of the system and those that the application loaded, each with its name, whether it says that it is monospaced, and its weights and slants. `find_font` takes a name of the list and returns the font, also in a later run. The list is made only when it is asked for, from what the engine already knows, so an application that does not use it starts as before. On the web it has the loaded fonts only. A variable font is listed with its default weight only, and a font installed while the application runs is not in the list. The SDK example `fonts` shows a picker. Tested automatically on Linux; on Windows a few fonts were chosen by hand; for the web it was only compiled.
 - **Notifications of the system** (experimental), behind the new Cargo feature `notifications` of `pavo-engine`, `pavo-ui` and the SDK, which is off by default. An application sends a title and a text, learns whether the system took them, and gets a message when the user clicks, where the system can do that. In `pavo-ui` and the SDK it is `UiCx::notify`, and the answer comes to `Ui::on_notification`; in `pavo-engine` it is `platform::notification::Notifier`. Markup in the text is shown as it is, and a notification server that hangs does not hold up the window. The feature adds no crate and writes nothing to the registry. It turns on the feature `tray` of the engine too.
 - **`ResourceStats::gpu_path_bytes`** (`pavo-engine`): the GPU bytes of the path meshes that the engine keeps between frames. They are already part of `gpu_bytes_held`.
 
@@ -45,11 +51,11 @@ Every new name is experimental.
 
 - **The older protocol was tested only with a simulated Wayland compositor**, not on a desktop.
 - A Wayland compositor with neither protocol, such as that of GNOME, is still asked through XWayland. If it shows the clipboard to XWayland only while an X11 window has the focus, the answer is `NoImage`. This replaces the limit in 1.5.0 about compositors without `ext-data-control-v1`.
-- **No real notification was tried.** On Linux the automatic tests talk to a simulated notification server; the code for Windows was tested with a simulated Explorer only.
+- **Notifications were tried on one Windows 11 machine only.** On Linux the automatic tests talk to a simulated notification server, and no desktop was tried.
 - On Windows a notification comes from a temporary icon in the system tray, with the name of the executable and a plain icon. It can be clicked for at most a minute, at most four are shown at once, and it goes away with the application.
 - Systems other than Windows and Linux answer `NotificationError::Unsupported`.
-- "Sent" means that the system took the notification. No system tells whether the user saw it.
-- **Nothing that 1.6.0 adds was tried in a real window**, and no part of it on macOS.
+- "Sent" means that the system took the notification. No system tells whether the user saw it; with Do not disturb on, Windows can show nothing.
+- **What 1.6.0 adds was tried by hand only in part**, as listed above, and no part of it on Linux or macOS.
 - The list of fonts has a variable font with its default weight only, and not a font installed while the application runs. If the application loads a font with the same family name as one of the system, `find_font` returns the loaded one, but text may still be drawn with the system font.
 - The limits of [1.5.0](#150-2027-01-01) and before still apply, except where this version says otherwise.
 

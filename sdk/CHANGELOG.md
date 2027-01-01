@@ -19,14 +19,14 @@ An application that compiles with 1.5.0 compiles with this version.
 - **A list of fonts for a font picker**, experimental: `UiCx::font_families` returns the families of the system and the loaded
   ones, each with its name, whether it is monospaced, and its weights and slants. `UiCx::find_font` turns a name of the list
   into a `FontId`. New names: `pavo::theme::FontFamilyInfo` and `pavo::theme::FontFace`. In `pavo::testing` the list has the
-  loaded fonts only. Tested automatically on Linux; not tried in a window. See
+  loaded fonts only. Tested automatically on Linux, and tried by hand on one Windows 11 machine. See
   [the guide](docs/GUIDE.md#let-the-user-pick-a-font) and the example `fonts`.
 - **Notifications of the system**, experimental, behind the new Cargo feature `notifications`, which is off by default: `UiCx::notify`
   sends a `pavo::notifications::Notification` under a key, and `Ui::on_notification` turns what becomes of it, a
   `NotificationEvent`, into a message. `NotificationError` says why nothing was sent. In a test, `FakeHost::notifications` lists
   what was sent, and `Harness::send_notification_event` and `Harness::refuse_notifications` play the system. See
-  [the guide](docs/GUIDE.md#a-notification-of-the-system) and the example `notify`. Windows and Linux only, and not tried with a real
-  notification.
+  [the guide](docs/GUIDE.md#a-notification-of-the-system) and the example `notify`. Windows and Linux only; a notification was seen on one
+  Windows 11 machine, and none on Linux.
 - **Faster large paths and two fixes of curves** in the engine: see the [release notes](../RELEASE_NOTES.md).
 
 ## 1.5.0 (2027-01-01)
