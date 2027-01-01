@@ -561,7 +561,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `RedrawValve` (`src/gpu/path.rs:1101`): `frame` L1104, `wants` L1137
   - `PathState` (`src/gpu/path.rs:1171`): `new` L1173, `buffers_over_quota` L1195, `fit_buffers` L1200, `release_buffers` L1207, `open_buffers` L1213, `attach` L1219, `detach` L1226, `fit_memory` L1234, `replay_mark` L1265, `begin_replay` L1291, `end_replay` L1298, `begin_frame` L1303, `end_frame` L1312, `submitted` L1324, `discarded` L1332
   - `PathMeshes` (`src/gpu/path.rs:1375`): `is_empty` L1377, `vertices` L1382, `vertex_bytes` L1387, `index_bytes` L1392, `push` L1397, `write_vertices` L1431, `write_indices` L1448, `split` L1467, `cpu_bytes` L1529 (test-only)
-  - `PathBuffers` (`src/gpu/path_buffers.rs:81`): `bytes` L83, `kept` L88, `open` L97, `get` L122, `all` L156 (test-only), `clear` L165
+  - `PathBuffers` (`src/gpu/path_buffers.rs:81`): `bytes` L83, `kept` L88, `open` L97, `get` L122, `all` L158 (test-only), `clear` L167
   - `PerSamples` (`src/gpu/pipeline.rs:38`): `ensure` L51, `drop_multisampled` L63, `get` L68
   - `PassGroup` (`src/gpu/plan.rs:153`): `index` L159
   - `NodeKind` (`src/gpu/plan.rs:260`): `target` L262, `group` L271, `targets` L280, `is_2d` L289

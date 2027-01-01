@@ -153,7 +153,8 @@ impl PathBuffers {
 
     /// Mọi buffer đang giữ.
     // Chỉ test của `web` dùng, và chúng không dựng cho wasm32 (`web.rs`).
-    #[cfg(all(test, not(target_arch = "wasm32")))]
+    #[cfg(test)]
+    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn all(&self) -> Vec<wgpu::Buffer> {
         self.entries
             .values()
