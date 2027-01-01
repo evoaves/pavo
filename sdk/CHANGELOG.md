@@ -2,6 +2,33 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.6.0 (2027-01-01)
+
+An application that compiles with 1.5.0 compiles with this version.
+
+- **Pasting images on older wlroots compositors**, experimental: on Wayland, `UiCx::request_clipboard_image` now also works where the
+  compositor has only the protocol `zwlr_data_control_manager_v1`; before, the answer there could be `Err(NoImage)` although the
+  clipboard had a PNG image. Tested with a simulated compositor, not on a Linux desktop. See
+  [the guide](docs/GUIDE.md#files-and-pictures-from-the-clipboard).
+- **`UiCx::focus_visible`**, experimental: true when Pavo draws its focus ring around the focused widget, by the rules of
+  `CanvasPaint::focus_visible`. In `on_message` it tells whether the user works with the keyboard or with the pointer.
+- **`Element::on_drag_filter_map`**, experimental: like `on_drag`, but the function returns `Option<Msg>`. With `None` no
+  message is sent and the view is not built again. See [the guide](docs/GUIDE.md#dragging-an-element). `on_drag` is unchanged.
+- **Documentation of `UiCx::request_clipboard_image`**: a request made while the image of an earlier one is still to come
+  is ignored and gets no answer. The behaviour is unchanged.
+- **A list of fonts for a font picker**, experimental: `UiCx::font_families` returns the families of the system and the loaded
+  ones, each with its name, whether it is monospaced, and its weights and slants. `UiCx::find_font` turns a name of the list
+  into a `FontId`. New names: `pavo::theme::FontFamilyInfo` and `pavo::theme::FontFace`. In `pavo::testing` the list has the
+  loaded fonts only. Tested automatically on Linux; not tried in a window. See
+  [the guide](docs/GUIDE.md#let-the-user-pick-a-font) and the example `fonts`.
+- **Notifications of the system**, experimental, behind the new Cargo feature `notifications`, which is off by default: `UiCx::notify`
+  sends a `pavo::notifications::Notification` under a key, and `Ui::on_notification` turns what becomes of it, a
+  `NotificationEvent`, into a message. `NotificationError` says why nothing was sent. In a test, `FakeHost::notifications` lists
+  what was sent, and `Harness::send_notification_event` and `Harness::refuse_notifications` play the system. See
+  [the guide](docs/GUIDE.md#a-notification-of-the-system) and the example `notify`. Windows and Linux only, and not tried with a real
+  notification.
+- **Faster large paths and two fixes of curves** in the engine: see the [release notes](../RELEASE_NOTES.md).
+
 ## 1.5.0 (2027-01-01)
 
 The tray icon, hiding the window and one running copy were tried in part on one Windows 11 machine; nothing was tried on Linux or

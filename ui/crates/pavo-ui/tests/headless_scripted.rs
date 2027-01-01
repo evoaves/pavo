@@ -8,7 +8,7 @@
 //! không có khẳng định nào về thời gian tường; thời gian chỉ in ở `scripted_run_cost` (`#[ignore]`).
 
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pavo_engine::scheduler::Scheduler;
 use pavo_ui::app::{UiApp, UiCx};
@@ -16,6 +16,7 @@ use pavo_ui::components::Element;
 use pavo_ui::engine::geometry::{Point, Size};
 use pavo_ui::engine::input::{ButtonState, Key, Modifiers, NamedKey};
 use pavo_ui::engine::platform::PlatformEvent;
+use pavo_ui::engine::time::Instant;
 use pavo_ui::engine::{Error, FrameOutcome};
 use pavo_ui::id::WidgetId;
 use pavo_ui::runtime::{EventFlow, Ui};

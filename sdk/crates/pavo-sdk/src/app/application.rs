@@ -16,6 +16,8 @@ use pavo_ui::engine::platform::{
 };
 use pavo_ui::engine::{self, FrameOutcome};
 use pavo_ui::layouts::LayoutError;
+#[cfg(feature = "notifications")]
+use pavo_ui::notifications::NotificationEvent;
 use pavo_ui::runtime::{EventFlow, KeyPress, Ui};
 use pavo_ui::shortcuts::{ChordKey, KeyChord, Shortcuts};
 use pavo_ui::themes::Theme;
@@ -781,6 +783,11 @@ where
     #[cfg(feature = "tray")]
     fn tray(&self) -> Option<TrayIcon<A::Msg>> {
         self.state.tray()
+    }
+
+    #[cfg(feature = "notifications")]
+    fn on_notification(&self, key: &str, event: &NotificationEvent) -> Option<A::Msg> {
+        self.state.on_notification(key, event)
     }
 
     fn on_message(&mut self, msg: A::Msg, cx: &mut UiCx<'_>) {

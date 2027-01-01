@@ -1,6 +1,6 @@
 //! Wayland: compositor giả nói phần giao thức mà mã đọc dùng.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 use std::fs::File;
 use std::io::IoSliceMut;
 use std::mem::MaybeUninit;
@@ -12,9 +12,13 @@ use rustix::net::{RecvAncillaryBuffer, RecvAncillaryMessage, RecvFlags, recvmsg}
 use super::super::wayland;
 use super::*;
 
+const EXT: &str = "ext_data_control_manager_v1";
+const WLR: &str = "zwlr_data_control_manager_v1";
+
 /// Những gì compositor có.
 struct Desk {
-    data_control: bool,
+    /// Các giao thức đọc clipboard, theo thứ tự báo. Hai giao thức đánh số yêu cầu và sự kiện như nhau.
+    data_control: &'static [&'static str],
     /// Các kiểu MIME của clipboard; `None` là clipboard rỗng.
     offer: Option<&'static [&'static str]>,
     /// Không trả lời gì.
@@ -22,9 +26,15 @@ struct Desk {
 }
 
 const PNG: Desk = Desk {
-    data_control: true,
+    data_control: &[EXT],
     offer: Some(&["text/html", "image/png", "image/bmp"]),
     frozen: false,
+};
+
+/// Như [`PNG`], trên compositor wlroots cũ.
+const OLD_PNG: Desk = Desk {
+    data_control: &[WLR],
+    ..PNG
 };
 
 /// `id` mà compositor tự đặt cho offer.
@@ -50,29 +60,31 @@ fn word(bytes: &[u8], index: usize) -> u32 {
 }
 
 /// Chạy compositor tới khi bên đọc đóng kết nối. `source` là ứng dụng đã chép ảnh: nhận kiểu được hỏi và đầu ghi.
+/// Trả về giao thức mà bên đọc đã hỏi clipboard.
 fn serve(
     mut stream: UnixStream,
     desk: Desk,
     source: impl FnOnce(String, File) + Send + 'static,
-) -> JoinHandle<()> {
+) -> JoinHandle<Option<&'static str>> {
     std::thread::spawn(move || {
         let mut source = Some(source);
         let (mut bytes, mut fds) = (Vec::new(), VecDeque::new());
-        let (mut registry, mut manager) = (0, 0);
+        let (mut registry, mut managers) = (0, BTreeMap::new());
+        let mut used = None;
         loop {
             let mut chunk = [0; 4096];
             let mut space = [MaybeUninit::uninit(); rustix::cmsg_space!(ScmRights(4))];
             let mut control = RecvAncillaryBuffer::new(&mut space);
             let mut into = [IoSliceMut::new(&mut chunk)];
             let got = recvmsg(&stream, &mut into, &mut control, RecvFlags::CMSG_CLOEXEC);
-            let Ok(got) = got else { return };
+            let Ok(got) = got else { return used };
             for part in control.drain() {
                 if let RecvAncillaryMessage::ScmRights(sent) = part {
                     fds.extend(sent);
                 }
             }
             if got.bytes == 0 {
-                return;
+                return used;
             }
             bytes.extend(&chunk[..got.bytes]);
             if desk.frozen {
@@ -88,26 +100,26 @@ fn serve(
                     1 if object == 1 => {
                         registry = word(args, 0);
                         for (name, interface) in
-                            [(1u32, "wl_seat"), (2, "ext_data_control_manager_v1")]
+                            (0u32..).zip(["wl_seat"].iter().chain(desk.data_control))
                         {
-                            if name == 1 || desk.data_control {
-                                let mut global = name.to_ne_bytes().to_vec();
-                                global.extend(text(interface));
-                                global.extend(1u32.to_ne_bytes());
-                                out.extend(message(registry, 0, &global));
-                            }
+                            let mut global = name.to_ne_bytes().to_vec();
+                            global.extend(text(interface));
+                            global.extend(1u32.to_ne_bytes());
+                            out.extend(message(registry, 0, &global));
                         }
                     }
                     // `wl_display.sync`
                     0 if object == 1 => out.extend(message(word(args, 0), 0, &[0; 4])),
                     // `wl_registry.bind`: id mới là từ cuối.
                     0 if object == registry => {
-                        if word(args, 0) == 2 {
-                            manager = word(args, args.len() / 4 - 1);
+                        if let Some(index) = word(args, 0).checked_sub(1) {
+                            let id = word(args, args.len() / 4 - 1);
+                            managers.insert(id, desk.data_control[index as usize]);
                         }
                     }
                     // `get_data_device`
-                    1 if object == manager => {
+                    1 if managers.contains_key(&object) => {
+                        used = Some(managers[&object]);
                         let device = word(args, 0);
                         if let Some(kinds) = desk.offer {
                             out.extend(message(device, 0, &OFFER.to_ne_bytes()));
@@ -130,7 +142,7 @@ fn serve(
                     _ => {}
                 }
                 if stream.write_all(&out).is_err() {
-                    return;
+                    return used;
                 }
             }
         }
@@ -153,59 +165,88 @@ fn paste(
 
 #[test]
 fn wayland_png_arrives_whole() {
-    let data = pattern(300_000);
-    let sent = data.clone();
-    let answer = paste(PNG, room(1 << 20), patient(), move |kind, mut file| {
-        assert_eq!(kind, "image/png");
-        file.write_all(&sent).unwrap();
-    });
-    assert!(answer.unwrap() == data);
+    for desk in [PNG, OLD_PNG] {
+        let data = pattern(300_000);
+        let sent = data.clone();
+        let answer = paste(desk, room(1 << 20), patient(), move |kind, mut file| {
+            assert_eq!(kind, "image/png");
+            file.write_all(&sent).unwrap();
+        });
+        assert!(answer.unwrap() == data);
+    }
 }
 
 #[test]
 fn wayland_without_an_image_is_no_image() {
-    for offer in [None, Some(&["text/plain", "image/jpeg"][..])] {
-        let desk = Desk { offer, ..PNG };
-        let answer = paste(desk, room(100), patient(), |_, _| {});
-        assert_eq!(answer, Err(ClipboardError::NoImage));
+    for data_control in [PNG.data_control, OLD_PNG.data_control] {
+        for offer in [None, Some(&["text/plain", "image/jpeg"][..])] {
+            let desk = Desk {
+                data_control,
+                offer,
+                ..PNG
+            };
+            let answer = paste(desk, room(100), patient(), |_, _| {});
+            assert_eq!(answer, Err(ClipboardError::NoImage));
+        }
+    }
+}
+
+#[test]
+fn a_compositor_with_both_protocols_is_asked_through_ext() {
+    for data_control in [&[EXT, WLR], &[WLR, EXT]] {
+        let desk = Desk {
+            data_control,
+            ..PNG
+        };
+        let (client, server) = UnixStream::pair().unwrap();
+        let compositor = serve(server, desk, |_, mut file| file.write_all(&[1]).unwrap());
+        let answer = wayland::read(client, &mut room(100), &mut patient());
+        assert_eq!(answer, Ok(true));
+        assert_eq!(compositor.join().unwrap(), Some(EXT), "{data_control:?}");
     }
 }
 
 #[test]
 fn a_compositor_without_the_protocol_leaves_the_work_to_x11() {
     let desk = Desk {
-        data_control: false,
+        data_control: &[],
         ..PNG
     };
     let (client, server) = UnixStream::pair().unwrap();
     let compositor = serve(server, desk, |_, _| {});
     let answer = wayland::read(client, &mut room(100), &mut patient());
     assert_eq!(answer, Ok(false));
-    compositor.join().unwrap();
+    assert_eq!(compositor.join().unwrap(), None);
 }
 
 #[test]
 fn a_wayland_sender_that_never_stops_is_cut_at_the_limit() {
-    let answer = paste(PNG, room(100_000), patient(), |_, mut file| {
-        while file.write_all(&[7; 4096]).is_ok() {}
-    });
-    assert!(too_large(&answer), "{:?}", answer.map(|data| data.len()));
+    for desk in [PNG, OLD_PNG] {
+        let answer = paste(desk, room(100_000), patient(), |_, mut file| {
+            while file.write_all(&[7; 4096]).is_ok() {}
+        });
+        assert!(too_large(&answer), "{:?}", answer.map(|data| data.len()));
+    }
 }
 
 #[test]
 fn a_silent_wayland_sender_is_given_up() {
-    let (_hold, wait) = std::sync::mpsc::channel::<()>();
-    let answer = paste(PNG, room(100), quick(), move |_, mut file| {
-        file.write_all(&[1; 10]).unwrap();
-        let _ = wait.recv_timeout(Duration::from_secs(15));
-    });
-    assert!(os_error(&answer, "in time"), "{answer:?}");
+    for desk in [PNG, OLD_PNG] {
+        let (_hold, wait) = std::sync::mpsc::channel::<()>();
+        let answer = paste(desk, room(100), quick(), move |_, mut file| {
+            file.write_all(&[1; 10]).unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(15));
+        });
+        assert!(os_error(&answer, "in time"), "{answer:?}");
+    }
 }
 
 #[test]
 fn a_wayland_sender_that_dies_at_once_is_an_error() {
-    let answer = paste(PNG, room(100), patient(), |_, file| drop(file));
-    assert!(os_error(&answer, "sent nothing"), "{answer:?}");
+    for desk in [PNG, OLD_PNG] {
+        let answer = paste(desk, room(100), patient(), |_, file| drop(file));
+        assert!(os_error(&answer, "sent nothing"), "{answer:?}");
+    }
 }
 
 #[test]

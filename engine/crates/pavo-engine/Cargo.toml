@@ -24,6 +24,9 @@ test = true
 # Icon khay hệ thống (ADR 0024). Cần crate riêng của hệ điều hành mà đa số ứng dụng không dùng, nên tắt mặc định.
 [features]
 tray = ["dep:windows-sys"]
+# Thông báo của hệ điều hành (ADR 0028). Kéo theo `tray`: Windows hiện thông báo qua một icon khay, Linux dùng phần D-Bus của khay. Không thêm
+# gói nào.
+notifications = ["tray"]
 # Hộp thoại chọn tệp và thư mục của hệ điều hành (ADR 0026). Tắt mặc định: ứng dụng không dùng thì không kéo `rfd`.
 file-dialog = ["dep:rfd"]
 # Chỉ một bản chạy (ADR 0027). Tắt mặc định vì trên Windows nó cần `unsafe`; không thêm gói nào vào `Cargo.lock`.
@@ -42,6 +45,10 @@ single-instance = [
 [[example]]
 name = "tray"
 required-features = ["tray"]
+
+[[example]]
+name = "notify"
+required-features = ["notifications"]
 
 # Ví dụ kiểm tay (`docs/CHECK-DESKTOP.md`).
 [[example]]
@@ -115,12 +122,14 @@ accesskit_consumer = "0.39.3"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSString"] }
 
-# Ảnh trên clipboard của Linux (ADR 0026 QĐ-5). Cả bốn crate đã có trong khoá: `arboard` kéo `x11rb`, `winit` kéo ba crate kia. Kiểu của
-# chúng không lộ ra API công khai (`tools/check_boundaries.py` kiểm). `staging` là nhóm giao thức có `ext-data-control-v1`.
+# Ảnh trên clipboard của Linux (ADR 0026 QĐ-5). Cả năm crate đã có trong khoá: `arboard` kéo `x11rb`, `winit` kéo bốn crate kia. Kiểu của
+# chúng không lộ ra API công khai (`tools/check_boundaries.py` kiểm). `staging` là nhóm giao thức có `ext-data-control-v1`;
+# `wayland-protocols-wlr` có bản cũ của nó, cho compositor wlroots cũ.
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["event"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-wlr = { version = "0.3.12", features = ["client"] }
 x11rb = { version = "0.13", default-features = false }
 
 # Chỉ cho test khay: đọc những gì `busctl --json` in ra (`tests/tray_support`). Đã có sẵn trong khoá qua `gltf`.

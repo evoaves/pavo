@@ -319,6 +319,8 @@ fn font_and_elevation_names_are_the_upstream_items() {
 
     let _: fn(theme::FontFamily) -> engine::text::FontFamily = |x| x;
     let _: fn(theme::FontId) -> engine::text::FontId = |x| x;
+    let _: fn(theme::FontFamilyInfo) -> engine::text::FontFamilyInfo = |x| x;
+    let _: fn(theme::FontFace) -> engine::text::FontFace = |x| x;
     let _: fn(theme::FontWeight) -> engine::text::FontWeight = |x| x;
     let _: fn(theme::FontStyle) -> engine::text::FontStyle = |x| x;
     let _: fn(theme::TextStyle) -> engine::text::TextStyle = |x| x;
@@ -328,6 +330,9 @@ fn font_and_elevation_names_are_the_upstream_items() {
 
     let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> Result<theme::FontId, app::EngineError> =
         |cx| cx.load_font(Vec::new());
+    let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> Vec<theme::FontFamilyInfo> =
+        |cx| cx.font_families();
+    let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> Option<theme::FontId> = |cx| cx.find_font("");
     let _: prelude::Element<u8> = prelude::label("").font_weight(theme::FontWeight::BOLD);
     let _: prelude::Element<u8> = prelude::label("").font_style(theme::FontStyle::Italic);
     let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>, &theme::TextStyle) -> prelude::Size =
@@ -409,6 +414,20 @@ fn file_dialog_names_are_the_upstream_items() {
 
     let _: fn(app::FileDialog) -> engine::file_dialog::FileDialog = |x| x;
     let _: fn(app::FileDialogError) -> engine::file_dialog::FileDialogError = |x| x;
+}
+
+/// The names behind the feature `notifications`.
+#[cfg(feature = "notifications")]
+#[test]
+fn notification_names_are_the_upstream_items() {
+    use engine::platform::notification as upstream;
+    use pavo::{app, notifications};
+
+    let _: fn(notifications::Notification) -> upstream::Notification = |x| x;
+    let _: fn(notifications::NotificationEvent) -> upstream::NotificationEvent = |x| x;
+    let _: fn(notifications::NotificationError) -> upstream::NotificationError = |x| x;
+    let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>, notifications::Notification) =
+        |cx, notification| cx.notify("key", notification);
 }
 
 /// The names behind the feature `tray`.

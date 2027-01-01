@@ -13,9 +13,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::Emulated;
-use crate::display_list::{DisplayList, RectPrimitive, ViewportPrimitive};
+use crate::display_list::{DisplayList, PathPrimitive, RectPrimitive, ViewportPrimitive};
 use crate::error::Error;
 use crate::geometry::{Color, Point, Rect, Size};
+use crate::graphics::path::{FillRule, PathBuilder};
 use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
 use crate::graphics::texture::{TextureFailure, TextureHandle, TextureStatus};
@@ -257,6 +258,78 @@ fn records_alive_after_frame(gpu: &mut Gpu, mesh: MeshHandle, submit: bool) -> V
     assert_eq!(records.len(), 2, "một buffer mỗi ô");
     assert!(gpu.frame_buffers.is_empty());
     records.iter().map(|b| buffer_lives(gpu, b)).collect()
+}
+
+/// Như [`buffer_lives`], cho buffer đỉnh hay chỉ số không ghi được: wgpu từ chối gửi pass dùng buffer đã `destroy`.
+fn mesh_buffer_lives(device: &wgpu::Device, queue: &wgpu::Queue, buffer: &wgpu::Buffer) -> bool {
+    let target = surface_stand_in(device, (4, 4));
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let submit = || {
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations::default(),
+            })],
+            ..Default::default()
+        });
+        if buffer.usage().contains(wgpu::BufferUsages::INDEX) {
+            pass.set_index_buffer(buffer.slice(..), wgpu::IndexFormat::Uint32);
+        } else {
+            pass.set_vertex_buffer(0, buffer.slice(..));
+        }
+        drop(pass);
+        queue.submit([encoder.finish()]);
+    };
+    with_frame_scopes(device, submit).1.validation.is_none()
+}
+
+/// Buffer lưới path giữ qua khung được trả ngay khi kho thả chúng, và khi cả bộ vẽ bị thả (đóng cửa sổ).
+#[test]
+fn kept_path_meshes_are_freed_with_their_store() {
+    let _gpu = crate::gpu::test_gpu();
+    let Some(mut gpu) = window() else { return };
+    let _web = Emulated::start();
+    let mut path = PathBuilder::new();
+    for k in 0..700 {
+        let angle = k as f32 / 700.0 * std::f32::consts::TAU;
+        let at = Point::new(32.0 + 20.0 * angle.cos(), 24.0 + 20.0 * angle.sin());
+        if k == 0 {
+            path.move_to(at);
+        } else {
+            path.line_to(at);
+        }
+    }
+    path.close();
+    let mut list = DisplayList::new();
+    list.push_path(PathPrimitive::fill(
+        path.finish().expect("path"),
+        FillRule::NonZero,
+        Color::WHITE,
+    ));
+    let mut checks = FrameChecks::default();
+    let (device, queue) = (gpu.core.device.clone(), gpu.core.queue.clone());
+    let alive = |buffers: &[wgpu::Buffer]| -> Vec<bool> {
+        (buffers.iter())
+            .map(|buffer| mesh_buffer_lives(&device, &queue, buffer))
+            .collect()
+    };
+    let mut keep = |gpu: &mut Gpu, attempt: u64| {
+        for k in 0..3 {
+            checked_frame(gpu, &mut checks, attempt + k, &list);
+        }
+        let buffers = gpu.path.buffers.all();
+        assert_eq!(alive(&buffers), [true; 2]);
+        buffers
+    };
+    let buffers = keep(&mut gpu, 1);
+    gpu.path.release_buffers();
+    assert_eq!(alive(&buffers), [false; 2], "kho thả");
+    let buffers = keep(&mut gpu, 4);
+    drop(gpu);
+    assert_eq!(alive(&buffers), [false; 2], "bộ vẽ bị thả");
 }
 
 /// Khung bị bỏ đứng giữa hai khung được gửi: huỷ buffer của nó không làm hỏng khung sau.

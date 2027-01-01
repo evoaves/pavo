@@ -633,6 +633,87 @@ impl Prepared {
         Ok(Some((parts, units)))
     }
 
+    /// Path này với đường cong có chỗ uốn gấp thay bằng các dây cung của nó, để lyon nối tròn ở đó (nét kiểu nối `Round`,
+    /// nửa bề rộng `half`). Trong một đường cong, lyon nối hai dây cung quay dưới 90° bằng miter không giới hạn, thò ra ngoài nét
+    /// `half·(1/cos(θ/2) − 1)`. `None`: không chỗ nào thò quá `limit` pixel. Gọi sau [`Self::check_work`], vốn chặn số bước.
+    pub(super) fn round_turns(&self, half: f32, tolerance: f32, limit: f32) -> Option<Self> {
+        // cos(θ/2) nhỏ nhất còn chấp nhận; quay từ 90° lyon đã dùng kiểu nối thật.
+        let least = half / (half + limit);
+        if self.turns == 0 || least <= std::f32::consts::FRAC_1_SQRT_2 {
+            return None;
+        }
+        let sharp = |points: &[lyon::math::Point]| {
+            points.windows(3).any(|w| {
+                let (a, b) = (w[1] - w[0], w[2] - w[1]);
+                let cos = a.dot(b) / (a.length() * b.length());
+                cos > 0.0 && ((1.0 + cos) / 2.0).sqrt() < least
+            })
+        };
+        // Các đỉnh làm phẳng của `event`, như lyon tự làm; rỗng nếu không phải đường cong.
+        let flatten = |event: PathEvent, points: &mut Vec<lyon::math::Point>| {
+            points.clear();
+            match event {
+                PathEvent::Quadratic { from, ctrl, to } => {
+                    points.push(from);
+                    lyon::geom::QuadraticBezierSegment { from, ctrl, to }
+                        .for_each_flattened(tolerance, &mut |line| points.push(line.to));
+                }
+                PathEvent::Cubic {
+                    from,
+                    ctrl1,
+                    ctrl2,
+                    to,
+                } => {
+                    points.push(from);
+                    lyon::geom::CubicBezierSegment {
+                        from,
+                        ctrl1,
+                        ctrl2,
+                        to,
+                    }
+                    .for_each_flattened(tolerance, &mut |line| points.push(line.to));
+                }
+                _ => {}
+            }
+        };
+        let mut points = Vec::new();
+        // Hầu hết path không có chỗ uốn gấp: dò trước, không chép path.
+        let found = self.path.iter().any(|event| {
+            flatten(event, &mut points);
+            sharp(&points)
+        });
+        if !found {
+            return None;
+        }
+        let mut builder = lyon::path::Path::builder();
+        let mut chords = 0_u64;
+        for event in &self.path {
+            flatten(event, &mut points);
+            if sharp(&points) {
+                chords += points.len() as u64 - 2;
+                for &to in &points[1..] {
+                    builder.line_to(to);
+                }
+            } else {
+                builder.path_event(event);
+            }
+        }
+        Some(Self {
+            path: builder.build(),
+            extent: self.extent,
+            steps: self.steps,
+            subpaths: self.subpaths,
+            drawn: self.drawn.saturating_add(chords),
+            turns: self.turns,
+            pieces: Vec::new(),
+        })
+    }
+
+    /// Số đoạn mà lyon thật sự sinh khi làm phẳng path ở `tolerance` (kể cả đỉnh đầu mỗi đường con).
+    pub(super) fn flattened_steps(&self, tolerance: f32) -> u64 {
+        self.path.iter().flattened(tolerance).count() as u64
+    }
+
     /// Hoạt động quét `A` của path đã làm phẳng ở `tolerance`: Σ qua mọi đỉnh, số cạnh
     /// (cả cạnh đóng ngầm của mọi đường con) có `y_min < y_đỉnh < y_max`. Tính bằng Σ qua cạnh, số đỉnh nằm hẳn
     /// trong khoảng `y` của cạnh: một lần sắp xếp, hai tìm kiếm nhị phân mỗi cạnh. Bão hoà. `Horizontal`: như thế với `x` thay

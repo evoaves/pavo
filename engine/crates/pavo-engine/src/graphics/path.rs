@@ -24,9 +24,13 @@
 //! that it is `Error::Budget`. A filled path with two or more convex polygons is split into parts with disjoint interiors,
 //! filled separately (`Prepared::check_parts`); other filled paths are split only when they exceed one of those two limits,
 //! and then T-junction vertices are inserted into the edge on the other side (`tees`). Only a path that does not fit the
-//! limits in any way is an error. Before filling, vertices of subpaths that differ only because of `f32` rounding are
+//! limits in any way is an error: the last attempt counts the real flattening steps instead of the estimate and then
+//! flattens the curves more coarsely, up to `MAX_COARSER` times the tolerance (`Prepared::fit_steps`). Before filling, vertices of subpaths that differ only because of `f32` rounding are
 //! welded into one (`Path::weld`). Each `Path` has its own identifier (the cache of the renderer uses it as a key) and a
 //! bounding box of control points computed when it is built.
+//!
+//! In a stroke with round joins, lyon joins the flattening steps inside a curve with a miter, which sticks out where the
+//! curve turns sharply. Such a curve is given to lyon as its chords, with real round joins (`Prepared::round_turns`).
 
 mod builder;
 mod dash;

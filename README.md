@@ -2,7 +2,7 @@
 
 A native graphics and application stack in Rust: a GPU engine, a declarative UI framework and an SDK for building applications, in one repository. It is built on [wgpu](https://wgpu.rs), [winit](https://github.com/rust-windowing/winit) and [cosmic-text](https://github.com/pop-os/cosmic-text).
 
-Version 1.5.0 is the latest release: `pavo-ui` and the SDK get an icon in the system tray and one running copy, both behind Cargo features, and images can be pasted on Linux and macOS too, tried in part on one Windows 11 machine. Version 1.4 added title bars that the application draws with less code, text shortened with "…", the size of a text and a choice of the keys that press a row. Parts of it were tried on Windows 11. Version 1.3 added rows and columns that act as one button, buttons with only an icon, and dragging an element. Their basic use with a mouse was tried on one Windows 11 machine. Version 1.2 added file dialogs, pasted files and images, and Mica and Acrylic to both. Version 1.1 added screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
+Version 1.6.0 is the latest release: notifications of the system behind a Cargo feature, a list of fonts for a font picker and faster large paths, not yet tried in a real window. Version 1.5 added an icon in the system tray and one running copy to `pavo-ui` and the SDK, both behind Cargo features, and pasting images on Linux and macOS, tried in part on one Windows 11 machine. Version 1.4 added title bars that the application draws with less code, text shortened with "…", the size of a text and a choice of the keys that press a row. Parts of it were tried on Windows 11. Version 1.3 added rows and columns that act as one button, buttons with only an icon, and dragging an element. Their basic use with a mouse was tried on one Windows 11 machine. Version 1.2 added file dialogs, pasted files and images, and Mica and Acrylic to both. Version 1.1 added screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
 
 ## Layout
 
@@ -34,7 +34,7 @@ Widgets: `button`, `canvas`, `checkbox`, `dock`, `icon_button`, `image`, `label`
 
 **SDK**
 
-A prelude, constructors and layout helpers, and an application facade: window, title, shortcuts, start and close, error reports, several screens, the system theme, copy and paste in text fields. Behind Cargo features and experimental: file dialogs, a tray icon, and one running copy.
+A prelude, constructors and layout helpers, and an application facade: window, title, shortcuts, start and close, error reports, several screens, the system theme, copy and paste in text fields. Behind Cargo features and experimental: file dialogs, a tray icon, one running copy, and (unreleased) notifications of the system.
 
 ## Requirements
 
@@ -63,7 +63,7 @@ Create a project with `cargo new` and add the SDK to its `Cargo.toml`. It brings
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.5.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0" }
 ```
 
 ```rust

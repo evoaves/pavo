@@ -5,7 +5,7 @@
 
 use super::{
     Color, DisplayList, FillRule, LineCap, LineJoin, Path, PathBuilder, PathPrimitive, Point,
-    StrokeStyle,
+    Primitive, StrokeStyle,
 };
 
 /// Cỡ đích (dp) của mọi cảnh path.
@@ -297,4 +297,43 @@ pub(crate) fn burst_list(name: &str, burst: usize) -> Result<DisplayList, String
         other => return Err(format!("kịch bản lạ: {other}")),
     }
     Ok(list)
+}
+
+/// 1.000 đường gấp khúc 200 đoạn: mỗi lưới vừa qua cỡ được ghi thẳng vào buffer GPU, nên phí cố định mỗi lưới lộ rõ.
+pub(crate) fn medium_paths() -> Result<DisplayList, String> {
+    let mut list = DisplayList::new();
+    for k in 0..1_000 {
+        list.push_path(PathPrimitive::stroke(
+            chart_stroke(200, k as u64 + 7, cell(k))?,
+            stroke_style(LineJoin::Miter, LineCap::Butt)?,
+            colour(k),
+        ));
+    }
+    Ok(list)
+}
+
+/// Một vùng tô dưới 1.000 cubic uốn mạnh.
+pub(crate) fn bent_fill() -> Result<DisplayList, String> {
+    let mut list = DisplayList::new();
+    list.push_path(PathPrimitive::fill(
+        bezier_chain(1_000, 7, FULL, true)?,
+        FillRule::NonZero,
+        colour(3),
+    ));
+    Ok(list)
+}
+
+/// `list` với `moved` path đầu dời đi theo số khung `frame` (không khung nào trùng chỗ với khung trước).
+pub(crate) fn shifted(list: &DisplayList, moved: usize, frame: usize) -> DisplayList {
+    let mut out = DisplayList::new();
+    for (k, primitive) in list.iter().enumerate() {
+        match primitive {
+            Primitive::Path(path) if k < moved => {
+                let offset = Point::new((frame + 1) as f32 * 0.25, 0.0);
+                out.push_path(path.clone().with_offset(offset));
+            }
+            other => out.push(other.clone()),
+        }
+    }
+    out
 }

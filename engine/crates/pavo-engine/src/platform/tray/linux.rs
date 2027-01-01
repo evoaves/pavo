@@ -4,6 +4,8 @@
 //! luồng khay. Kết nối D-Bus thuộc [`SystemBackend`]: dựng lại icon là mở kết nối mới.
 
 mod bus;
+#[cfg(feature = "notifications")]
+pub(super) mod notification;
 mod objects;
 #[cfg(test)]
 mod sample;

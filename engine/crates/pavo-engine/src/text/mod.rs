@@ -14,6 +14,7 @@ mod caret;
 mod color;
 mod colr;
 mod fallback;
+mod families;
 mod font;
 mod footprint;
 mod hidden;
@@ -28,6 +29,7 @@ mod zoom;
 use cache::ScanResistantCache;
 pub use caret::{Affinity, CaretPosition};
 use fallback::AppFallback;
+pub use families::{FontFace, FontFamilyInfo};
 use font::{
     ANDROID_DEFAULT_GENERICS, IOS_DEFAULT_GENERICS, LoadedFont, NEXT_OWNER,
     WINDOWS_DEFAULT_GENERICS, system_font_bytes,

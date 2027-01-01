@@ -2,6 +2,7 @@
 
 use lyon_tessellation::Orientation;
 
+use super::builder::Segment;
 use super::mesh::MeshLimits;
 use super::prepare::flatten_steps;
 use super::work::{
@@ -1467,14 +1468,14 @@ fn wave(curves: usize) -> Path {
     b.finish().expect("path")
 }
 
-/// Diện tích có hướng của biên đã làm phẳng ở tolerance 0,05.
-fn outline_area(path: &Path) -> f64 {
+/// Diện tích của biên đã làm phẳng ở `tolerance`.
+fn outline_area(path: &Path, tolerance: f32) -> f64 {
     use lyon_tessellation::path::iterator::PathIterator;
-    let prepared = path.prepare(1.0, 0.05).expect("prepared");
+    let prepared = path.prepare(1.0, tolerance).expect("prepared");
     let cross = |a: lyon_tessellation::math::Point, b: lyon_tessellation::math::Point| {
         f64::from(a.x) * f64::from(b.y) - f64::from(b.x) * f64::from(a.y)
     };
-    let twice: f64 = (prepared.path.iter().flattened(0.05))
+    let twice: f64 = (prepared.path.iter().flattened(tolerance))
         .map(|event| match event {
             lyon_tessellation::path::PathEvent::Line { from, to } => cross(from, to),
             lyon_tessellation::path::PathEvent::End { last, first, .. } => cross(last, first),
@@ -1505,13 +1506,8 @@ fn long_charts_are_filled_within_the_work_cap() {
         );
         let mesh = mesh.unwrap_or_else(|e| panic!("{name}: {e:?}"));
         assert!(meter.path_units() <= U_PATH, "{name}");
-        let want = outline_area(&path);
-        let unsigned: f64 = (mesh.indices.as_chunks::<3>().0.iter())
-            .map(|t| {
-                let [a, b, c] = t.map(|i| mesh.positions[i as usize].map(f64::from));
-                ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
-            })
-            .sum();
+        let want = outline_area(&path, 0.05);
+        let unsigned = unsigned_area(&mesh);
         // Tổng diện tích không dấu bằng diện tích biên: không tam giác nào chồng, không chỗ nào hở.
         assert!(
             (unsigned - want).abs() < want * 1e-4,
@@ -1520,15 +1516,75 @@ fn long_charts_are_filled_within_the_work_cap() {
     }
 }
 
-/// Giới hạn còn lại: 1.000 cubic vượt trần chỉ vì số bước làm phẳng ước lượng, chưa kể hoạt động quét, nên đổi hướng quét
-/// không giúp được.
+/// Vùng tô nhiều cubic uốn mạnh vượt trần ở số bước ước lượng thì được tính theo số đoạn thật, rồi làm phẳng thô hơn (tối đa 4
+/// lần) tới khi vừa; quá nữa mới bị từ chối.
 #[test]
-fn a_thousand_cubics_exceed_the_work_cap_in_any_direction() {
-    let path = wave(1_000);
-    let steps = path.prepare(1.0, 0.05).expect("prepared").steps;
-    assert!((weights::ACTIVITY_COUNT + weights::STEP_FILL) * steps > U_PATH);
-    let error = path.fill_mesh(FillRule::NonZero, 1.0, 0.05);
+fn a_thousand_bent_cubics_are_filled_within_the_work_cap() {
+    // Lệch diện tích trên mỗi đoạn cong của hình cùng loại vốn đã vừa trần: lyon gộp đỉnh sát nhau, và tam giác lật bị bỏ.
+    let small = wave(300);
+    let mesh = small.fill_mesh(FillRule::NonZero, 1.0, 0.05).expect("mesh");
+    let usual = (unsigned_area(&mesh) - outline_area(&small, 0.05)).abs() / 300.0;
+    println!("MEASURED bent 300: lệch {usual:.5} px² mỗi đoạn cong");
+    for (curves, coarser) in [(700, 1.0), (1_000, 2.0), (1_500, 4.0)] {
+        for (name, path) in [
+            ("ngang", wave(curves)),
+            // Cùng hình xoay 90 độ: chỉ quét dọc mới rẻ.
+            ("dọc", turned(&wave(curves))),
+        ] {
+            let steps = path.prepare(1.0, 0.05).expect("prepared").steps;
+            assert!(
+                (weights::ACTIVITY_COUNT + weights::STEP_FILL) * steps > U_PATH,
+                "{curves}: ước lượng đã vừa trần"
+            );
+            let mut meter = WorkMeter::unlimited();
+            meter.begin_path(false);
+            let style = MeshStyle::Fill(FillRule::NonZero);
+            let mesh = path.tessellate(&style, 1.0, 0.05, &mut meter);
+            println!(
+                "MEASURED bent {curves} {name}: {} đơn vị của path, {} của khung",
+                meter.path_units(),
+                meter.used()
+            );
+            let mesh = mesh.unwrap_or_else(|e| panic!("{curves} {name}: {e:?}"));
+            assert!(meter.path_units() <= U_PATH, "{curves} {name}");
+            // Đúng diện tích của biên làm phẳng ở tolerance đó: đủ hình, không thủng, không chồng.
+            let want = outline_area(&path, 0.05 * coarser);
+            let off = (unsigned_area(&mesh) - want) / curves as f64;
+            println!("MEASURED bent {curves} {name}: lệch {off:.5} px² mỗi đoạn cong");
+            assert!(
+                off.abs() < 0.05,
+                "{curves} {name}: {off} px² mỗi đoạn cong, thường {usual}"
+            );
+        }
+    }
+    let error = wave(3_000).fill_mesh(FillRule::NonZero, 1.0, 0.05);
     assert!(matches!(error, Err(Error::Budget(_))), "{error:?}");
+}
+
+/// `path` với `x` và `y` đổi chỗ.
+fn turned(path: &Path) -> Path {
+    let t = |p: Point| pt(p.y, p.x);
+    let mut b = PathBuilder::new();
+    for segment in path.data.segments.iter() {
+        match *segment {
+            Segment::MoveTo(a) => b.move_to(t(a)),
+            Segment::LineTo(a) => b.line_to(t(a)),
+            Segment::QuadTo(c, a) => b.quad_to(t(c), t(a)),
+            Segment::CubicTo(c1, c2, a) => b.cubic_to(t(c1), t(c2), t(a)),
+            Segment::Close => b.close(),
+        };
+    }
+    b.finish().expect("path")
+}
+
+/// Tổng diện tích không dấu của các tam giác.
+fn unsigned_area(mesh: &Mesh) -> f64 {
+    (mesh.indices.as_chunks::<3>().0.iter())
+        .map(|t| {
+            let [a, b, c] = t.map(|i| mesh.positions[i as usize].map(f64::from));
+            ((b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])).abs() / 2.0
+        })
+        .sum()
 }
 
 /// `A` đếm thô (O(V·E)) theo định nghĩa: Σ qua đỉnh, số cạnh có `y_min < y < y_max`.
@@ -1576,6 +1632,49 @@ fn sweep_activity_matches_a_brute_force_count() {
             brute_activity(&turned),
             "ca {case}, quét ngang"
         );
+    }
+}
+
+/// Nét tròn trên đường cong uốn gấp không thò ra ngoài nửa bề rộng: lyon nối các dây cung bên trong một đường cong bằng miter.
+#[test]
+fn round_strokes_do_not_stick_out_where_a_curve_turns_sharply() {
+    use lyon_tessellation::path::iterator::PathIterator;
+    let mut quad = PathBuilder::new();
+    quad.move_to(pt(60.0, 60.0))
+        .quad_to(pt(160.0, 61.0), pt(62.0, 64.0));
+    let mut cubic = PathBuilder::new();
+    cubic
+        .move_to(pt(60.0, 160.0))
+        .cubic_to(pt(200.0, 60.0), pt(60.0, 60.0), pt(196.0, 160.0));
+    for (name, path) in [("bậc 2", quad), ("bậc 3", cubic)] {
+        let path = path.finish().expect("path");
+        for width in [1.0, 4.0, 24.0, 48.0] {
+            let style = StrokeStyle::new(width)
+                .expect("style")
+                .with_join(LineJoin::Round)
+                .with_cap(LineCap::Round);
+            let mesh = path.stroke_mesh(&style, 1.0, 0.05).expect("mesh");
+            let line: Vec<_> = (path.prepare(1.0, 0.01).expect("prepared").path.iter())
+                .flattened(0.01)
+                .filter_map(|event| match event {
+                    lyon_tessellation::path::PathEvent::Line { from, to } => Some((from, to)),
+                    _ => None,
+                })
+                .collect();
+            let out = (mesh.positions.iter())
+                .map(|&[x, y]| {
+                    let p = lyon_tessellation::math::point(x, y);
+                    let near = |&(a, b): &(lyon_tessellation::math::Point, _)| {
+                        let d: lyon_tessellation::math::Vector = b - a;
+                        let t = ((p - a).dot(d) / d.square_length()).clamp(0.0, 1.0);
+                        (p - (a + d * t)).length()
+                    };
+                    line.iter().map(near).fold(f32::INFINITY, f32::min) - width / 2.0
+                })
+                .fold(0.0, f32::max);
+            println!("MEASURED round {name} rộng {width}: thò ra {out:.3} px");
+            assert!(out < 0.35, "{name} rộng {width}: thò ra {out} px");
+        }
     }
 }
 
@@ -1706,6 +1805,106 @@ fn fill_meshes_keep_one_orientation_after_snapping() {
         assert!(
             covering.iter().all(|&s| s == covering[0]),
             "{rule:?} {scale}: {signs:?}"
+        );
+    }
+}
+
+/// Đo giá của lyon trên vùng tô nhiều cubic uốn mạnh, so với mô hình công (bản release): thời gian nhỏ nhất của 20 lần.
+/// `cargo test --release -p pavo-engine --lib --locked measure_bent_fills -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "phép đo, chạy tay"]
+fn measure_bent_fills() {
+    use lyon_tessellation as lyon;
+    use lyon_tessellation::path::iterator::PathIterator;
+    for curves in [300, 1_000, 1_500, 2_000, 3_000] {
+        let path = wave(curves);
+        for tolerance in [0.05, 0.1, 0.2] {
+            let prepared = path.prepare(1.0, tolerance).expect("prepared");
+            let real = prepared.path.iter().flattened(tolerance).count();
+            for sweep in [Orientation::Vertical, Orientation::Horizontal] {
+                // Quét dọc tốn theo số cạnh ở mỗi `y`: hàng giây khi có hàng nghìn đoạn cong.
+                if sweep == Orientation::Vertical && curves > 300 {
+                    continue;
+                }
+                let options = lyon::FillOptions::tolerance(tolerance)
+                    .with_sweep_orientation(sweep)
+                    .with_fill_rule(lyon::path::FillRule::NonZero);
+                let mut least = [u128::MAX; 2];
+                let mut activity = 0;
+                for _ in 0..20 {
+                    let started = std::time::Instant::now();
+                    activity = std::hint::black_box(prepared.sweep_activity(tolerance, sweep));
+                    least[0] = least[0].min(started.elapsed().as_nanos());
+                    let mut out = MeshLimits::DEFAULT.collector();
+                    let started = std::time::Instant::now();
+                    lyon::FillTessellator::new()
+                        .tessellate_path(&prepared.path, &options, &mut out)
+                        .expect("lyon");
+                    least[1] = least[1].min(started.elapsed().as_nanos());
+                }
+                println!(
+                    "MEASURED bent curves={curves} tolerance={tolerance} sweep={sweep:?} estimated={} real={real} \
+                     activity={activity} count_ns={} lyon_ns={}",
+                    prepared.steps, least[0], least[1]
+                );
+            }
+        }
+    }
+}
+
+/// Đo thời gian trên mỗi đơn vị của mô hình công (bản release): mỗi ca chạy 7 lượt, mỗi lượt lấy lần nhanh nhất của 5 lần; in
+/// trung vị, lượt lâu nhất của `ns/u` và tỉ số của chúng.
+/// `cargo test --release -p pavo-engine --lib --locked measure_time_per_unit -- --ignored --nocapture --test-threads=1`
+#[test]
+#[ignore = "phép đo, chạy tay"]
+fn measure_time_per_unit() {
+    let fill = MeshStyle::Fill(FillRule::NonZero);
+    let stroke = |join, cap| {
+        let style = StrokeStyle::new(3.0).expect("stroke");
+        MeshStyle::Stroke(style.with_join(join).with_cap(cap))
+    };
+    let miter = stroke(LineJoin::Miter, LineCap::Butt);
+    let round = stroke(LineJoin::Round, LineCap::Round);
+    let cases = [
+        ("fill circle 5000", circle(5_000, 500.0), &fill),
+        ("fill star 91/45", star(91, 45, 500.0), &fill),
+        ("fill arcs 1000", arc_chain(1_000), &fill),
+        ("fill fan 60", fan(60), &fill),
+        ("fill chart 1000", chart(1_000), &fill),
+        ("fill chart 10000", chart(10_000), &fill),
+        ("fill wave 300", wave(300), &fill),
+        ("fill wave 700", wave(700), &fill),
+        ("fill wave 1000", wave(1_000), &fill),
+        ("stroke miter chart 10000", chart(10_000), &miter),
+        ("stroke round chart 10000", chart(10_000), &round),
+        ("stroke miter wave 1000", wave(1_000), &miter),
+        ("stroke round wave 1000", wave(1_000), &round),
+        ("stroke round curves 1000", many_curves(1_000, 60.0), &round),
+    ];
+    for (name, path, style) in cases {
+        let mut units = 0;
+        let mut rounds = Vec::new();
+        for _ in 0..7 {
+            let mut least = u128::MAX;
+            for _ in 0..5 {
+                let mut meter = WorkMeter::unlimited();
+                meter.begin_path(false);
+                let started = std::time::Instant::now();
+                let mesh = path.tessellate(style, 1.0, 0.05, &mut meter);
+                least = least.min(started.elapsed().as_nanos());
+                if let Err(e) = std::hint::black_box(mesh) {
+                    println!("MEASURED ns/u {name}: bị từ chối, {e:?}");
+                }
+                units = meter.used();
+            }
+            rounds.push(least as f64 / units as f64);
+        }
+        rounds.sort_by(f64::total_cmp);
+        println!(
+            "MEASURED ns/u {name}: units={units} median={:.3} worst={:.3} worst/median={:.3}",
+            rounds[3],
+            rounds[6],
+            rounds[6] / rounds[3]
         );
     }
 }

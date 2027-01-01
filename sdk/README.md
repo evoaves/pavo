@@ -6,7 +6,7 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.5.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.6.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
@@ -14,7 +14,8 @@ system, and copy, cut and paste in text fields). The size limits and the icon of
 were checked in a real window on Windows 11 only, on an earlier development build. The clipboard has been tested without a window only, not with the
 clipboard of an operating system, except that a screenshot was pasted on one Windows 11 machine. The dialogs of the system for files and folders are behind the Cargo feature `file-dialog`
 ([how to use them](docs/GUIDE.md#choosing-files-and-folders)), the icon in the system tray behind `tray`
-([how to use it](docs/GUIDE.md#an-icon-in-the-system-tray)), and one running copy behind `single-instance`
+([how to use it](docs/GUIDE.md#an-icon-in-the-system-tray)), notifications of the system, not released yet, behind `notifications`
+([how to use them](docs/GUIDE.md#a-notification-of-the-system)), and one running copy behind `single-instance`
 ([how to use it](docs/GUIDE.md#one-running-copy)). See [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
@@ -32,7 +33,7 @@ Add the SDK from the repository. It is the only dependency that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.5.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0" }
 ```
 
 The package is called `pavo-sdk`. The library inside it is called `pavo`, so that is the name you write in code:
@@ -95,6 +96,7 @@ In the directory `sdk` of a copy of this repository, for example `cargo run -p p
 | [`counter`](crates/pavo-sdk/examples/counter.rs) | Buttons, and the fluent API |
 | [`form`](crates/pavo-sdk/examples/form.rs) | Text fields, Ctrl+S, a title that shows unsaved changes, and a question before the window closes |
 | [`screens`](crates/pavo-sdk/examples/screens.rs) | Two screens, reached with buttons and shortcuts, and a theme that the user changes |
+| [`fonts`](crates/pavo-sdk/examples/fonts.rs) | A box to pick a font of the system, at first only the monospaced ones, and a preview with Vietnamese text |
 | [`header`](crates/pavo-sdk/examples/header.rs) | A title bar that the application draws |
 | [`window`](crates/pavo-sdk/examples/window.rs) | An icon and a smallest size for the window, and the light or dark mode of the system |
 | [`single`](crates/pavo-sdk/examples/single.rs) | One running copy: a second start gives its files to the open window. Needs `--features single-instance` |
@@ -105,6 +107,7 @@ In the directory `sdk` of a copy of this repository, for example `cargo run -p p
 | [`chat`](crates/pavo-sdk/examples/chat.rs) | Messages of different heights that stay at the newest one, text that can be selected, a context menu and a tooltip |
 | [`workspace`](crates/pavo-sdk/examples/workspace.rs) | Panels in tabs that the user drags, splits and closes, and a layout that is saved and reset |
 | [`tray`](crates/pavo-sdk/examples/tray.rs) | A timer whose window hides in the system tray; run it with `--features tray` |
+| [`notify`](crates/pavo-sdk/examples/notify.rs) | A reminder that comes as a notification of the system; run it with `--features notifications` |
 | [`tree`](crates/pavo-sdk/examples/tree.rs) | A tree of files whose rows act as buttons, with icon buttons inside. A file can be dragged into another folder |
 | [`todo`](crates/pavo-sdk/examples/todo.rs) | The application of [the guide](docs/GUIDE.md): tabs, a list that scrolls, a dialog, a timer, a thread and the clipboard |
 
@@ -454,7 +457,8 @@ fn show_latest(cx: &mut UiCx<'_>) {
   [the guide](docs/GUIDE.md#rows-that-act-as-buttons).
 - `Element::icon_button` is a button that shows only an icon, one of `Icon` or a path of your own; see
   [the guide](docs/GUIDE.md#buttons-with-only-an-icon).
-- `Element::on_drag` lets the user drag an element, and `Element::drop_target` marks where to; see
+- `Element::on_drag` (or `on_drag_filter_map`, which sends a message only when you want one) lets the user drag an
+  element, and `Element::drop_target` marks where to; see
   [the guide](docs/GUIDE.md#dragging-an-element).
 - `Element::tooltip("..")` shows a short text when the pointer rests on an element. Touch users do not see it.
 
@@ -621,6 +625,7 @@ fn view(picked: Option<usize>, open: bool) -> Element<Msg> {
 ### Fonts and raised cards
 
 `cx.load_font(bytes)` loads a font file and returns a `FontId`, and `cx.system_font("Consolas")` finds a font of the system.
+`cx.font_families()` lists all of them [for a font picker](docs/GUIDE.md#let-the-user-pick-a-font).
 The theme names the font, with `pavo::theme::FontFamily`. `Element::elevation` raises a card, and `theme.elevation` says what
 each level looks like:
 
@@ -736,7 +741,8 @@ fn chart(values: [u8; 4]) -> Element<()> {
   character, for a grid of characters.
 - A canvas that can have the focus gets a focus ring from Pavo. To draw your own, turn that one off and ask
   `canvas.focus_visible` (experimental). It is true after the Tab key and false after a click (a focus set with `cx.focus` is visible unless the last input was the pointer, so also at the start), by the rules of all other
-  widgets, and the function runs again when it changes, without a new `paint_key`:
+  widgets, and the function runs again when it changes, without a new `paint_key`. Outside a painter, for example in
+  `on_message`, `cx.focus_visible()` (experimental) answers the same for the widget that has the focus:
 
   ```rust
   use pavo::drawing::{DisplayList, RectPrimitive};

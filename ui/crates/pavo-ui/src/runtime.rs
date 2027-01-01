@@ -33,6 +33,8 @@ use crate::id::{Key, WidgetId};
 use crate::invalidation::{
     FRESH, Invalidation, InvalidationCounts, classify, classify_state, same_child_keys,
 };
+#[cfg(feature = "notifications")]
+use crate::notifications::NotificationEvent;
 use crate::retained::{Arena, NodeId, SegmentRole, widget_hash};
 use crate::runtime::cx::UiCx;
 use crate::themes::Theme;
@@ -507,6 +509,15 @@ pub trait Ui {
     /// differs from the last answer goes to the system. Like [`Ui::view`], a pure function of the state.
     #[cfg(feature = "tray")]
     fn tray(&self) -> Option<TrayIcon<Self::Msg>> {
+        None
+    }
+
+    /// Experimental: What became of the notification that was sent with [`UiCx::notify`](crate::app::UiCx::notify) under `key`: the system
+    /// took it or not, and later perhaps a click. The message goes to [`Ui::on_message`]; `None` (the default) ignores the event. See
+    /// [`notifications`](crate::notifications). Needs the Cargo feature `notifications`.
+    #[cfg(feature = "notifications")]
+    fn on_notification(&self, key: &str, event: &NotificationEvent) -> Option<Self::Msg> {
+        let _ = (key, event);
         None
     }
 

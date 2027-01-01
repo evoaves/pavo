@@ -14,7 +14,7 @@
 //! - `paint`: buffer paint của gradient (mã hoá, dedupe trong lớp, trần stop của khung, lý do lùi).
 //! - `image`: đặt quad ảnh, kẹp vùng nguồn, toạ độ texel, instance; pipeline và sampler của ảnh.
 //! - `path`: phần CPU của bộ vẽ path (cache lưới, tolerance, cull, ngân sách tessellation của khung, ghi đỉnh và
-//!   chỉ số).
+//!   chỉ số). `path_buffers`: buffer GPU của lưới path lớn giữ qua khung (trần, tuổi, nhường chỗ khi thiếu ngân sách).
 //! - `shadow`: bóng giải tích của hình chữ nhật (quy về pixel, điều kiện bỏ, instance của `shadow.wgsl`).
 //! - `effect_bounds`: biên cộng dồn của chuỗi hiệu ứng (`effect_chain_bounds`, ADR 0019 QĐ-12), nguồn duy nhất của
 //!   lề hiệu ứng: quad bóng của hình và lề `Blur`/`DropShadow` của lớp. `blur_plan` (thuần CPU):
@@ -128,6 +128,7 @@ mod paint;
 pub(crate) use paint::ENCODES;
 mod partial;
 mod path;
+mod path_buffers;
 mod pipeline;
 #[cfg(test)]
 mod pipeline_tests;

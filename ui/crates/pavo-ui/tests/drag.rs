@@ -42,6 +42,8 @@ struct Demo {
     view: fn(&Demo) -> El,
     change: Change,
     events: Vec<DragEvent>,
+    /// Khoá của đích mà sự kiện cuối cùng nói tới: chỗ thả app đang hiện.
+    over: Option<String>,
     presses: Vec<&'static str>,
     escapes: usize,
     left: f32,
@@ -52,7 +54,10 @@ impl Ui for Demo {
 
     fn update(&mut self, msg: Msg) {
         match msg {
-            Msg::Drag(event) => self.events.push(event),
+            Msg::Drag(event) => {
+                self.over = seen(&event).2;
+                self.events.push(event);
+            }
             Msg::Press(name) => self.presses.push(name),
             Msg::Resized(sizes) => self.left = sizes[0],
             Msg::Other => {}
@@ -74,6 +79,7 @@ fn start(view: fn(&Demo) -> El) -> Harness<Demo> {
         view,
         change: Change::None,
         events: Vec::new(),
+        over: None,
         presses: Vec::new(),
         escapes: 0,
         left: 200.0,
@@ -668,4 +674,144 @@ fn the_keyboard_and_screen_readers_still_find_the_button() {
     assert_eq!(h.app().presses, ["file", "file"]);
     assert!(h.accessible(AccessRole::Button, "file").is_some());
     assert!(h.app().events.is_empty());
+}
+
+/// Như `page`, nhưng nguồn không gửi thông điệp khi con trỏ đi mà đích vẫn vậy.
+fn quiet(demo: &Demo) -> El {
+    let over = demo.over.clone();
+    let source = line("file").on_drag_filter_map(move |event| match &event {
+        DragEvent::Moved { .. } if seen(&event).2 == over => None,
+        _ => Some(Msg::Drag(event)),
+    });
+    let docs = line("docs").drop_target(true);
+    let mut lines = match demo.change {
+        Change::Remove => vec![docs],
+        _ => vec![source, docs],
+    };
+    if demo.change == Change::Modal {
+        lines.push(Element::modal(Modal::new(Element::label("wait"))));
+    }
+    Element::column(lines).padding(Insets::all(10.0))
+}
+
+/// Một lần kéo: 10 bước ngoài mọi đích, vào "docs", 10 bước trong đó, rồi thả. Trả số lần `view` đã chạy.
+fn views_of_one_drag(view: fn(&Demo) -> El) -> (usize, Vec<&'static str>) {
+    let mut h = start(view);
+    let from = middle(&h, "file");
+    down(&mut h, from);
+    let before = h.view_count();
+    for step in 0..=10 {
+        h.hover(shifted(from, 15.0 + step as f32, 0.0));
+    }
+    let docs = middle(&h, "docs");
+    for step in 0..=10 {
+        h.hover(shifted(docs, step as f32, 0.0));
+    }
+    up(&mut h, docs);
+    (h.view_count() - before, names(&mut h))
+}
+
+#[test]
+fn the_view_is_not_built_again_while_the_place_to_drop_stays() {
+    let (views, events) = views_of_one_drag(page);
+    assert_eq!((views, events.len()), (23, 23), "`on_drag`: mỗi lần rê");
+    let (views, events) = views_of_one_drag(quiet);
+    assert_eq!(events, ["moved", "dropped"]);
+    assert_eq!(
+        views, 2,
+        "`on_drag_filter_map`: chỉ khi đích đổi, và khi thả"
+    );
+}
+
+/// Không `Moved` nào có thông điệp thì lần kéo vẫn kết thúc đúng một lần, bằng mọi đường.
+#[test]
+fn a_drag_that_never_sent_a_message_still_ends() {
+    let cancel: [fn(&mut Harness<Demo>); 4] = [
+        |h| {
+            h.key(NamedKey::Escape);
+        },
+        |h| {
+            h.window_focus(false);
+        },
+        |h| {
+            h.app_mut().change = Change::Remove;
+            h.send(PlatformEvent::RedrawRequested);
+        },
+        |h| {
+            h.app_mut().change = Change::Modal;
+            h.send(PlatformEvent::RedrawRequested);
+        },
+    ];
+    for (case, cancel) in cancel.into_iter().enumerate() {
+        let mut h = start(quiet);
+        let at = lift(&mut h, "file");
+        assert!(h.app().events.is_empty(), "{case}");
+        cancel(&mut h);
+        assert_eq!(names(&mut h), ["cancelled"], "{case}");
+        up(&mut h, at);
+        assert!(
+            h.app().events.is_empty() && h.app().presses.is_empty(),
+            "{case}"
+        );
+    }
+    let mut h = start(quiet);
+    let at = lift(&mut h, "file");
+    up(&mut h, at);
+    assert_eq!(names(&mut h), ["dropped"]);
+}
+
+/// Phương thức gọi sau cùng thắng.
+#[test]
+fn the_last_of_the_two_drag_methods_counts() {
+    fn view(_: &Demo) -> El {
+        Element::column(vec![
+            line("file").on_drag(Msg::Drag).on_drag_filter_map(|_| None),
+            line("other")
+                .on_drag_filter_map(|_| None)
+                .on_drag(Msg::Drag),
+        ])
+    }
+    let mut h = start(view);
+    let at = lift(&mut h, "file");
+    up(&mut h, at);
+    assert!(h.app().events.is_empty());
+    let at = lift(&mut h, "other");
+    up(&mut h, at);
+    assert_eq!(names(&mut h), ["moved", "dropped"]);
+}
+
+/// Những dạng gọi `on_drag` biên dịch được với 1.5.0, kể cả khi kiểu thông điệp chỉ suy ra được từ closure. Chỉ cần
+/// biên dịch.
+#[test]
+#[allow(clippy::redundant_closure)] // closure thừa cũng là một dạng gọi.
+fn the_ways_to_call_on_drag_still_compile() {
+    fn report(event: DragEvent) -> Msg {
+        Msg::Drag(event)
+    }
+    let at = 3_usize;
+    let _ = line("a").on_drag(Msg::Drag);
+    let _ = line("a").on_drag(report);
+    let _ = line("a").on_drag(|event| Msg::Drag(event));
+    let _ = line("a").on_drag(|_| Msg::Other);
+    let _ = line("a").on_drag(move |event| {
+        let _ = at;
+        report(event)
+    });
+    let _ = Element::label("x").on_drag(move |event| (at, event));
+    let _ = Element::label("x").on_drag(|event| match event {
+        DragEvent::Moved { position, .. } => Some(position),
+        _ => None,
+    });
+    let _ = Element::label("x").on_drag(|event| Box::new(event) as Box<dyn std::any::Any>);
+    let _: El = Element::label("x").on_drag(|event| event.into_msg());
+}
+
+trait IntoMsg {
+    fn into_msg(self) -> Msg;
+}
+
+impl IntoMsg for DragEvent {
+    fn into_msg(self) -> Msg {
+        Msg::Drag(self)
+    }
 }

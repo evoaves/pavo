@@ -14,7 +14,8 @@ use std::time::Duration;
 use super::*;
 use crate::damage::PixelBox;
 use crate::display_list::{
-    DisplayList, PathPrimitive, Primitive, RectPrimitive, SegmentKey, SegmentPrimitive,
+    ClipGroup, ClipShape, DisplayList, PathPrimitive, Primitive, RectPrimitive, SegmentKey,
+    SegmentPrimitive,
 };
 use crate::geometry::{Point, Rect};
 use crate::gpu::{
@@ -28,6 +29,7 @@ use crate::graphics::path::{
 };
 use crate::graphics::path_ref::{self, Comparison, Frame, Mode, Raster, Target};
 use crate::headless::{HeadlessConfig, TimeMode};
+use crate::memory::MemoryPressure;
 use crate::runtime::context::Context;
 use crate::runtime::event::{App, PlatformEvent};
 
@@ -511,6 +513,248 @@ fn two_paths_share_one_draw_and_keep_colours() {
     assert_eq!(image.pixel(20, 8), [0, 0, 255, 255]);
     let c = reference(&list, 1.0, Target::new(48, 16)).compare(&pixels(&image));
     assert_exact("hai path", &c);
+}
+
+/// Tám đa giác lớn (lưới ghi thẳng vào buffer GPU) và xen giữa là hình nhỏ, một hình trong clip; hình thứ `moved` dời
+/// `shift` dp.
+fn large_and_small(paths: &[Path], small: &Path, moved: usize, shift: f32) -> DisplayList {
+    let mut list = DisplayList::new();
+    for (k, path) in paths.iter().enumerate() {
+        let offset = if k == moved { shift } else { 0.0 };
+        let fill = PathStyle::Fill(FillRule::NonZero);
+        let color = Color::new(0.1 * k as f32, 0.5, 0.9 - 0.1 * k as f32, 0.4);
+        let large = primitive(path, fill, color).with_offset(pt(offset, 0.0));
+        if k == 5 {
+            let mut inner = DisplayList::new();
+            inner.push_path(large);
+            inner.push_path(primitive(small, fill, faint()));
+            let shape = ClipShape::Rect(Rect::new(pt(8.0, 8.0), Size::new(30.0, 40.0)));
+            list.push_clip(ClipGroup::new(shape, inner).expect("clip"));
+        } else {
+            list.push_path(large);
+        }
+        if k % 3 == 1 {
+            let at = pt(k as f32 * 5.0, 3.0);
+            list.push_path(primitive(small, fill, color).with_offset(at));
+        }
+    }
+    list
+}
+
+const KEPT_SIZE: Size = Size::new(64.0, 64.0);
+
+fn large_paths() -> Vec<Path> {
+    (0..8)
+        .map(|k| regular(500, 24.0 + 2.0 * k as f32, 32.0, 8.0 + k as f32))
+        .collect()
+}
+
+/// Byte đỉnh và chỉ số của lưới tô `path`.
+fn buffer_bytes(path: &Path) -> u64 {
+    let mesh = mesh_of(path, PathStyle::Fill(FillRule::NonZero), 1.0);
+    12 * mesh.positions.len() as u64 + 4 * mesh.indices.len() as u64
+}
+
+/// Vẽ `list` và trả `(ảnh, byte ghi vào buffer, số buffer tạo)`.
+fn draw_counted(r: &mut OffscreenRenderer, list: &DisplayList) -> (Vec<u8>, u64, u64) {
+    let before = MAPPED_BYTES.get();
+    let image = r
+        .render(list, KEPT_SIZE, 1.0, BACKGROUND, None)
+        .expect("render");
+    let stats = r.last_frame_stats();
+    assert_eq!(stats.bytes_uploaded, MAPPED_BYTES.get() - before);
+    (image.rgba, stats.bytes_uploaded, stats.buffers_created)
+}
+
+/// Lưới lớn không đổi chỉ tải tới khung thứ hai; các khung sau chỉ tải hình nhỏ và bản ghi màu, ảnh không đổi.
+#[test]
+fn unchanged_large_meshes_are_not_uploaded_again() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let Some(mut r) = renderer() else { return };
+    let (paths, small) = (large_paths(), rect_path(1.0, 1.0, 6.0, 5.0));
+    let list = large_and_small(&paths, &small, usize::MAX, 0.0);
+    let (first, all, _) = draw_counted(&mut r, &list);
+    let (second, _, _) = draw_counted(&mut r, &list);
+    let (third, bytes, buffers) = draw_counted(&mut r, &list);
+    assert!(first == second && first == third, "ảnh đổi");
+    let large: u64 = paths.iter().map(buffer_bytes).sum();
+    assert_eq!(all - bytes, large, "byte khỏi tải");
+    assert_eq!(buffers, 3, "bản ghi màu, và đỉnh cùng chỉ số của hình nhỏ");
+}
+
+/// Một lưới lớn dời chỗ mỗi khung thì chỉ nó được tải lại, trong buffer chung; ảnh như bộ vẽ mới.
+#[test]
+fn a_moving_mesh_uploads_only_itself() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let (Some(mut r), Some(mut fresh)) = (renderer(), renderer()) else {
+        return;
+    };
+    let (paths, small) = (large_paths(), rect_path(1.0, 1.0, 6.0, 5.0));
+    let still = draw_counted(
+        &mut fresh,
+        &large_and_small(&paths, &small, usize::MAX, 0.0),
+    )
+    .1;
+    for frame in 0..12 {
+        // Hình dời là hình đầu, hình trong clip, rồi hình cuối.
+        let moved = [0, 5, 7][frame / 4];
+        let list = large_and_small(&paths, &small, moved, frame as f32 * 0.75);
+        let (image, bytes, buffers) = draw_counted(&mut r, &list);
+        fresh.gpu.distrust_frame_resources();
+        let (want, all, _) = draw_counted(&mut fresh, &list);
+        assert!(image == want, "khung {frame}: ảnh khác bộ vẽ mới");
+        assert_eq!(all, still, "khung {frame}: bộ vẽ mới tải đủ");
+        if frame % 4 == 3 {
+            let still = paths.iter().enumerate().filter(|(k, _)| *k != moved);
+            let still: u64 = still.map(|(_, path)| buffer_bytes(path)).sum();
+            assert_eq!(all - bytes, still, "khung {frame}");
+            assert_eq!(buffers, 3, "khung {frame}");
+        }
+    }
+}
+
+/// Kho buffer giữ qua khung không vượt ngân sách và được thả: hết chỗ, hình không còn vẽ, bộ nhớ có áp lực. Ảnh không đổi và
+/// không hình nào bị bỏ.
+#[test]
+fn kept_meshes_give_way_and_are_released() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let Some(mut r) = renderer() else { return };
+    let (paths, small) = (large_paths(), rect_path(1.0, 1.0, 6.0, 5.0));
+    let list = large_and_small(&paths, &small, usize::MAX, 0.0);
+    let large: u64 = paths.iter().map(buffer_bytes).sum();
+    let kept = |r: &OffscreenRenderer| r.resource_stats().gpu_path_bytes;
+    let empty = r.resource_stats().gpu_bytes_held;
+    let (want, all, _) = draw_counted(&mut r, &list);
+    assert_eq!(kept(&r), 0, "khung đầu chưa giữ gì");
+    draw_counted(&mut r, &list);
+    assert_eq!(kept(&r), large);
+    assert_eq!(r.resource_stats().gpu_bytes_held, empty + large);
+
+    // Ngân sách vừa khít khung khi kho rỗng: kho phải nhường, mọi hình vẫn vẽ.
+    let frame = 64 * 64 * 4 + 64 * 256 + all;
+    for (spare, holds) in [(0, 0), (large - 1, 0), (large, large)] {
+        r.set_budget(ResourceBudget::new(empty + frame + spare, 1 << 40));
+        for _ in 0..4 {
+            assert!(draw_counted(&mut r, &list).0 == want, "dư {spare}");
+            let stats = r.resource_stats();
+            assert_eq!(stats.diagnostics.paths_dropped, 0, "dư {spare}");
+            assert!(kept(&r) <= spare, "dư {spare}: giữ {}", kept(&r));
+        }
+        if holds > 0 {
+            assert_eq!(kept(&r), holds, "dư {spare}");
+        }
+    }
+
+    // Hình không còn vẽ: thả sau vài khung.
+    let blank = DisplayList::new();
+    for _ in 0..9 {
+        draw_counted(&mut r, &blank);
+    }
+    assert_eq!(kept(&r), 0, "hình không còn vẽ");
+
+    // Áp lực bộ nhớ: thả ngay, và không giữ lại khi áp lực còn. Sổ thấy byte của kho.
+    let reported = |ledger: &MemoryLedger| {
+        let stats = ledger.memory_stats();
+        let cache = stats.cache("pavo.path_buffers", 0)?;
+        Some((cache.held, cache.entries))
+    };
+    let mut ledger = MemoryLedger::new();
+    r.attach_memory(&ledger).expect("attach");
+    for pressure in [MemoryPressure::Low, MemoryPressure::Hidden] {
+        for _ in 0..3 {
+            draw_counted(&mut r, &list);
+        }
+        assert_eq!(kept(&r), large);
+        assert_eq!(reported(&ledger), Some((large, paths.len() as u64)));
+        ledger.set_memory_pressure(pressure);
+        r.fit_memory(Instant::now);
+        assert_eq!(kept(&r), 0, "{pressure:?}");
+        assert_eq!(reported(&ledger), Some((0, 0)), "{pressure:?}");
+        for _ in 0..3 {
+            assert!(draw_counted(&mut r, &list).0 == want);
+        }
+        assert_eq!(kept(&r), 0, "{pressure:?} còn");
+        ledger.set_memory_pressure(MemoryPressure::Normal);
+    }
+
+    // Khung lỗi GPU: không dùng lại buffer nào.
+    for _ in 0..3 {
+        draw_counted(&mut r, &list);
+    }
+    r.gpu.distrust_frame_resources();
+    assert_eq!(kept(&r), 0, "sau khung lỗi");
+}
+
+/// Kho nhường chỗ cho đích của khung (khung không bị từ chối, `R` không bị thả thay nó) và cho tài nguyên của ứng dụng; sổ bộ
+/// nhớ biết ngay.
+#[test]
+fn kept_meshes_give_way_without_a_new_draw() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let Some(mut r) = renderer_with(true) else {
+        return;
+    };
+    let (paths, small) = (large_paths(), rect_path(1.0, 1.0, 6.0, 5.0));
+    let list = large_and_small(&paths, &small, usize::MAX, 0.0);
+    let large: u64 = paths.iter().map(buffer_bytes).sum();
+    let kept = |r: &OffscreenRenderer| r.resource_stats().gpu_path_bytes;
+    let ledger = MemoryLedger::new();
+    r.attach_memory(&ledger).expect("attach");
+    let reported = || {
+        let stats = ledger.memory_stats();
+        stats.cache("pavo.path_buffers", 0).map(|cache| cache.held)
+    };
+    // Vẽ khác đi mỗi khung để khung nào cũng tải: hình nhỏ đầu tiên đổi chỗ.
+    let fill = |r: &mut OffscreenRenderer| {
+        for k in 0..4 {
+            let mut list = list.clone();
+            list.push_path(
+                primitive(&small, PathStyle::Fill(FillRule::NonZero), faint())
+                    .with_offset(pt(k as f32, 40.0)),
+            );
+            draw_counted(r, &list);
+        }
+        assert_eq!(kept(r), large);
+        assert_eq!(reported(), Some(large));
+    };
+
+    fill(&mut r);
+    let mut still = DisplayList::new();
+    still.push_path(primitive(
+        &small,
+        PathStyle::Fill(FillRule::NonZero),
+        faint(),
+    ));
+    let copies = |r: &OffscreenRenderer| {
+        r.last_frame_stats().render_path == Some(crate::profile::RenderPath::RetainedCopyOnly)
+    };
+    let mut paths = Vec::new();
+    for _ in 0..6 {
+        draw_counted(&mut r, &still);
+        paths.push(r.last_frame_stats().render_path);
+    }
+    assert!(copies(&r), "tiền đề: {paths:?}");
+    assert_eq!(kept(&r), large, "còn chỗ thì vẫn giữ");
+    let held = r.resource_stats().gpu_bytes_held;
+    let frame = 64 * 64 * 4 + 64 * 256;
+    r.set_budget(ResourceBudget::new(held + frame - 1, 1 << 40));
+    draw_counted(&mut r, &still);
+    assert!(copies(&r), "R bị thả thay cho kho");
+    assert_eq!(kept(&r), 0, "nhường cho đích của khung");
+    assert_eq!(reported(), Some(0));
+
+    r.set_budget(ResourceBudget::default());
+    fill(&mut r);
+    let held = r.resource_stats().gpu_bytes_held;
+    r.set_budget(ResourceBudget::new(held, 1 << 40));
+    let image = DecodedImage::from_rgba8(4, 4, vec![9; 64]).expect("image");
+    r.create_texture(&image).expect("texture");
+    assert_eq!(kept(&r), 0, "nhường cho texture");
+    assert_eq!(reported(), Some(0), "sổ sau khi nhường");
+
+    r.set_budget(ResourceBudget::default());
+    fill(&mut r);
+    r.gpu.distrust_frame_resources();
+    assert_eq!(reported(), Some(0), "sổ sau khung lỗi");
 }
 
 /// Khung trúng cache ghi lưới lớn thẳng vào buffer GPU, mỗi byte đúng một lần: lớp không giữ bản sao của chúng ở CPU, và số

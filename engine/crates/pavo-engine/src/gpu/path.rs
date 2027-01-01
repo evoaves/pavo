@@ -6,6 +6,7 @@ use std::collections::HashMap;
 use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 use std::sync::Arc;
 
+use super::path_buffers::{MeshBuffers, PathBuffers};
 use crate::error::Error;
 use crate::geometry::{Point, Zoom};
 use crate::graphics::path::{
@@ -17,6 +18,8 @@ use crate::memory::{CacheDesc, CacheKind, CacheLink, MemoryLedger, MemoryPressur
 /// Tên của cache lưới path trong sổ bộ nhớ: `CacheKind::Other`, chỉ ghi nhận, hạn mức nội bộ [`PATH_CACHE_BYTES`] (
 /// C-P6, Q-P9).
 pub(crate) const PATH_CACHE_NAME: &str = "pavo.path_mesh";
+/// Tên kho [`PathBuffers`] trong sổ bộ nhớ.
+const PATH_BUFFERS_NAME: &str = "pavo.path_buffers";
 
 /// Tolerance làm phẳng (pixel vật lý), cùng hằng với golden CPU.
 pub(crate) const TOLERANCE_PX: f32 = 0.05;
@@ -1159,6 +1162,10 @@ pub(crate) struct PathState {
     ledger: Option<MemoryLedger>,
     /// Đăng ký [`PATH_CACHE_NAME`] trong `ledger`, lười: chỉ khi cache có mục, nên list không có path không đổi sổ.
     memory: Option<CacheLink>,
+    /// Đăng ký [`PATH_BUFFERS_NAME`] trong `ledger`, lười như `memory`; chỉ để báo.
+    buffers_memory: Option<CacheLink>,
+    /// Buffer GPU của lưới lớn đứng yên.
+    pub(super) buffers: PathBuffers,
 }
 
 impl PathState {
@@ -1174,18 +1181,51 @@ impl PathState {
             buffer_limit: None,
             ledger: None,
             memory: None,
+            buffers_memory: None,
+            buffers: PathBuffers::default(),
         }
+    }
+
+    /// Bộ nhớ đang có áp lực: kho [`PathBuffers`] không giữ gì.
+    fn under_pressure(&self) -> bool {
+        (self.ledger.as_ref()).is_some_and(|l| l.memory_pressure() != MemoryPressure::Normal)
+    }
+
+    /// Kho buffer có byte phải thả vì áp lực bộ nhớ.
+    pub(super) fn buffers_over_quota(&self) -> bool {
+        self.buffers.bytes() > 0 && self.under_pressure()
+    }
+
+    /// Thả kho buffer nếu bộ nhớ có áp lực. Huỷ tài nguyên GPU: cần khoá GPU, và ngoài khung.
+    pub(super) fn fit_buffers(&mut self) {
+        if self.buffers_over_quota() {
+            self.release_buffers();
+        }
+    }
+
+    /// Thả kho buffer và báo sổ ngay. Điều kiện như [`PathBuffers::clear`].
+    pub(super) fn release_buffers(&mut self) {
+        self.buffers.clear();
+        self.report();
+    }
+
+    /// Mở kho buffer cho khung sắp tải, còn `room` byte ngân sách.
+    pub(super) fn open_buffers(&mut self, room: u64) {
+        let room = if self.under_pressure() { 0 } else { room };
+        self.buffers.open(room);
     }
 
     /// Gắn sổ `ledger` (thay sổ cũ): huỷ đăng ký ở sổ cũ; đăng ký lại lười ở sổ mới.
     pub(crate) fn attach(&mut self, ledger: &MemoryLedger) {
         self.memory = None;
+        self.buffers_memory = None;
         self.ledger = Some(ledger.share());
     }
 
     /// Rời mọi sổ (sau khi `Gpu::attach_memory` lỗi), như trước lần gắn đầu.
     pub(crate) fn detach(&mut self) {
         self.memory = None;
+        self.buffers_memory = None;
         self.ledger = None;
     }
 
@@ -1198,20 +1238,25 @@ impl PathState {
         self.report();
     }
 
-    /// Báo byte và số mục của cache cho sổ; đăng ký ở lần đầu cache có mục.
+    /// Báo byte và số mục của cache lưới và của kho buffer cho sổ; đăng ký ở lần đầu có mục.
     fn report(&mut self) {
-        let (bytes, entries) = (self.cache.bytes(), self.cache.entries() as u64);
-        if self.memory.is_none()
-            && entries > 0
-            && let Some(ledger) = &self.ledger
-        {
-            // Lỗi duy nhất có thể là tên trùng, tức sổ đã có bộ vẽ khác; khi đó `Gpu::attach_memory` đã lỗi ở
-            // `pavo.viewport_pool` và gỡ sổ. Không đăng ký được thì cache vẫn chạy trong hạn mức nội bộ.
-            self.memory =
-                CacheLink::register(ledger, CacheDesc::new(PATH_CACHE_NAME, CacheKind::Other)).ok();
-        }
-        if let Some(link) = &self.memory {
-            link.report(bytes, entries);
+        let cache = (self.cache.bytes(), self.cache.entries() as u64);
+        let buffers = (self.buffers.bytes(), self.buffers.kept());
+        for (name, link, (bytes, entries)) in [
+            (PATH_CACHE_NAME, &mut self.memory, cache),
+            (PATH_BUFFERS_NAME, &mut self.buffers_memory, buffers),
+        ] {
+            if link.is_none()
+                && entries > 0
+                && let Some(ledger) = &self.ledger
+            {
+                // Lỗi duy nhất có thể là tên trùng, tức sổ đã có bộ vẽ khác; khi đó `Gpu::attach_memory` đã lỗi ở
+                // `pavo.viewport_pool` và gỡ sổ. Không đăng ký được thì cache vẫn chạy trong hạn mức nội bộ.
+                *link = CacheLink::register(ledger, CacheDesc::new(name, CacheKind::Other)).ok();
+            }
+            if let Some(link) = link {
+                link.report(bytes, entries);
+            }
         }
     }
 
@@ -1231,6 +1276,9 @@ impl PathState {
                 buffer_limit: _,
             ledger: _,
             memory: _,
+            buffers_memory: _,
+            // Giữ: chỉ đổi lúc tải lên, sau phần dựng.
+            buffers: _,
         } = self;
         PathMark {
             cache: cache.replay_mark(),
@@ -1272,8 +1320,9 @@ impl PathState {
         ));
     }
 
-    /// Khung đã submit: cập nhật van.
+    /// Khung đã submit: cập nhật van, và báo byte của kho buffer (kho đổi lúc tải lên, sau [`Self::end_frame`]).
     pub(crate) fn submitted(&mut self) {
+        self.report();
         if let Some((deferred, keys, scale, physical)) = self.pending.take() {
             self.valve.frame(deferred, keys, scale, physical);
         }
@@ -1412,6 +1461,69 @@ impl PathMeshes {
         }
     }
 
+    /// Rút khỏi lớp các lưới lớn mà `own` trả buffer riêng, và chia chỉ số của lớp thành các đoạn theo buffer chứa chúng. Các
+    /// lưới còn lại đứng liền nhau trong buffer chung, và chỉ số của chúng được trừ phần đỉnh đã rút: không lượt vẽ nào cần
+    /// `base_vertex`, thứ mà GLES 3.1 không có.
+    pub(super) fn split(
+        &mut self,
+        mut own: impl FnMut(&Arc<Mesh>, &MeshPlace) -> Option<MeshBuffers>,
+    ) -> Vec<PathPart> {
+        let mut parts: Vec<PathPart> = Vec::new();
+        let (mut end, mut shared, mut taken) = (0_u32, 0_u32, 0_usize);
+        let mut staged = self.staged_indices.as_mut_slice();
+        self.runs.retain_mut(|run| {
+            let (count, buffers) = match run {
+                Run::Staged { indices, .. } => {
+                    let (now, later) = std::mem::take(&mut staged).split_at_mut(*indices);
+                    staged = later;
+                    if taken > 0 {
+                        for index in now.as_chunks_mut().0 {
+                            *index = (u32::from_le_bytes(*index) - taken as u32).to_le_bytes();
+                        }
+                    }
+                    (*indices / INDEX_BYTES as usize, None)
+                }
+                Run::Direct { mesh, place } => {
+                    let buffers = own(mesh, place);
+                    if buffers.is_some() {
+                        taken += mesh.positions.len();
+                    } else {
+                        place.base -= taken as u32;
+                    }
+                    (mesh.indices.len(), buffers)
+                }
+            };
+            // Tổng chỉ số của lớp vừa `u32`: lượt vẽ đếm chúng bằng `u32`.
+            let count = count as u32;
+            let first = end;
+            end += count;
+            if let Some(buffers) = buffers {
+                parts.push(PathPart {
+                    range: first..end,
+                    source: PartSource::Own(buffers),
+                });
+                return false;
+            }
+            if let Some(PathPart {
+                range,
+                source: PartSource::Shared { .. },
+            }) = parts.last_mut()
+            {
+                range.end = end;
+            } else {
+                parts.push(PathPart {
+                    range: first..end,
+                    source: PartSource::Shared { first: shared },
+                });
+            }
+            shared += count;
+            true
+        });
+        self.vertices -= taken;
+        self.indices = shared as usize;
+        parts
+    }
+
     /// Byte (dung lượng) giữ ở CPU, không tính lưới của cache.
     #[cfg(test)]
     pub(super) fn cpu_bytes(&self) -> u64 {
@@ -1419,6 +1531,37 @@ impl PathMeshes {
             + self.staged_vertices.capacity()
             + self.staged_indices.capacity()) as u64
     }
+}
+
+/// Một đoạn chỉ số liên tiếp của lớp (theo thứ tự vẽ) nằm trọn trong một cặp buffer.
+#[derive(Debug)]
+pub(super) struct PathPart {
+    /// Chỉ số của đoạn, đếm trong cả lớp như [`Batch`](super::batch::Batch).
+    pub(super) range: std::ops::Range<u32>,
+    pub(super) source: PartSource,
+}
+
+/// Cặp buffer chứa một đoạn.
+#[derive(Debug)]
+pub(super) enum PartSource {
+    /// Buffer chung của lớp: đoạn bắt đầu ở chỉ số `first`.
+    Shared { first: u32 },
+    /// Buffer riêng của một lưới.
+    Own(MeshBuffers),
+}
+
+/// Đưa cho `put` byte đỉnh của `mesh` đặt ở `place`.
+pub(super) fn write_mesh_vertices(
+    mesh: &Mesh,
+    place: &MeshPlace,
+    put: &mut dyn FnMut(usize, &[u8]),
+) {
+    Chunks::new(put).convert(&mesh.positions, vertex_bytes(place));
+}
+
+/// Đưa cho `put` byte chỉ số của `mesh`, đếm từ đỉnh đầu của chính nó.
+pub(super) fn write_mesh_indices(mesh: &Mesh, put: &mut dyn FnMut(usize, &[u8])) {
+    Chunks::new(put).convert(&mesh.indices, |index| index.to_le_bytes());
 }
 
 /// Số phần tử của mảng tạm trong [`Chunks`].
@@ -2318,6 +2461,68 @@ mod tests {
         assert_eq!(meshes.index_bytes(), indices.len());
         let staged = meshes.staged_vertices.len() + meshes.staged_indices.len();
         assert_eq!(staged as u64, 4 * (bytes(&small) - RECORD_BYTES));
+    }
+
+    /// Rút lưới lớn ra buffer riêng: chỉ số còn lại đếm từ đầu buffer chung, nên không lượt vẽ nào cần `base_vertex` (GLES 3.1
+    /// không có lệnh vẽ đó, và wgpu không kiểm hộ).
+    #[test]
+    fn meshes_left_after_a_split_index_the_shared_buffer_directly() {
+        let _gpu = crate::gpu::test_gpu();
+        let Some(gpu) = crate::gpu::window_texture_tests::window() else {
+            return;
+        };
+        let mesh = |n: usize| {
+            let path = polygon(n, 50.0, 40.0, 30.0);
+            let mesh = path.fill_mesh(FillRule::NonZero, 1.0, TOLERANCE_PX);
+            CachedMesh::new(mesh.expect("lưới"))
+        };
+        let (small, large, moving) = (mesh(8), mesh(700), mesh(600));
+        let order = [
+            &small, &large, &small, &small, &moving, &large, &large, &small, &moving,
+        ];
+        let place = |k: usize, base: u64| MeshPlace {
+            stretch: 1.0,
+            offset_px: [k as f64, 0.0],
+            target: (100, 80),
+            record: k as u32,
+            base: base as u32,
+        };
+        let mut meshes = PathMeshes::default();
+        // Buffer chung phải như khi các lưới lớn đứng yên chưa từng có trong lớp.
+        let mut rest = PathMeshes::default();
+        for (k, cached) in order.into_iter().enumerate() {
+            meshes.push(cached, place(k, meshes.vertices()));
+            if !std::ptr::eq(cached, &large) {
+                rest.push(cached, place(k, rest.vertices()));
+            }
+        }
+        let kept = large.mesh().positions.len();
+        let buffer = || {
+            gpu.core.device.create_buffer(&wgpu::BufferDescriptor {
+                label: None,
+                size: 4,
+                usage: wgpu::BufferUsages::VERTEX,
+                mapped_at_creation: false,
+            })
+        };
+        let parts = meshes.split(|mesh, _| {
+            (mesh.positions.len() == kept).then(|| MeshBuffers {
+                vertices: buffer(),
+                indices: buffer(),
+            })
+        });
+        let own = |part: &PathPart| matches!(part.source, PartSource::Own(_));
+        let kinds: Vec<bool> = parts.iter().map(own).collect();
+        assert_eq!(kinds, [false, true, false, true, true, false]);
+        let written = |meshes: &PathMeshes| {
+            let (mut vertices, mut indices) = (Vec::new(), Vec::new());
+            meshes.write_vertices(&mut |_, part| vertices.extend_from_slice(part));
+            meshes.write_indices(&mut |_, part| indices.extend_from_slice(part));
+            (vertices, indices)
+        };
+        assert!(written(&meshes) == written(&rest));
+        assert_eq!(meshes.vertex_bytes(), rest.vertex_bytes());
+        assert_eq!(meshes.index_bytes(), rest.index_bytes());
     }
 
     // ------------------------------------------------------------ mục lỗi, mục cỡ

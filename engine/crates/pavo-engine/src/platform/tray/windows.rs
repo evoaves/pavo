@@ -2,6 +2,8 @@
 //!
 //! Cửa sổ ẩn thuộc [`Backend::block_on`], không thuộc [`IconBackend`]: dựng lại icon không đụng tới nó (ADR 0024 QĐ-1).
 
+#[cfg(feature = "notifications")]
+pub(super) mod notification;
 #[allow(unsafe_code)]
 pub(super) mod win32;
 

@@ -2,7 +2,8 @@
 //!
 //! An application loads a font of its own with [`UiCx::load_font`](crate::app::UiCx::load_font), or finds one of the system
 //! with [`UiCx::system_font`](crate::app::UiCx::system_font). It keeps the [`FontId`] in its state, and
-//! [`Ui::theme`](crate::app::Ui::theme) names it: `theme.typography.family = FontFamily::Font(id)`. The message of
+//! [`Ui::theme`](crate::app::Ui::theme) names it: `theme.typography.family = FontFamily::Font(id)`. For a list to pick from, see
+//! [`UiCx::font_families`](crate::app::UiCx::font_families). The message of
 //! [`Application::on_start`](crate::app::Application::on_start) is the place to load it, because it comes before the first
 //! view.
 //!
@@ -53,6 +54,18 @@ pub use pavo_ui::engine::text::FontFamily;
 // An application keeps it in its state, so it has to name the type. Defined by the engine, reached through pavo-ui.
 #[doc(inline)]
 pub use pavo_ui::engine::text::FontId;
+
+/// **Experimental.** A family in the list of [`UiCx::font_families`](crate::app::UiCx::font_families), for a font picker: its
+/// name, whether it is monospaced, and its faces. Give the name to [`UiCx::find_font`](crate::app::UiCx::find_font) to get
+/// the [`FontId`]; save the name, not the id.
+// An application keeps the list in its state, so it has to name the type. Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::text::FontFamilyInfo;
+
+/// **Experimental.** The weight and the slant of one face of a [`FontFamilyInfo`].
+// What `FontFamilyInfo::faces` holds and `FontFamilyInfo::new` takes. Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::text::FontFace;
 
 /// **Experimental.** How bold a text is: `title_weight` and its neighbours in `Theme::typography`,
 /// [`Element::font_weight`](crate::widgets::Element::font_weight) and [`TextRun::weight`](crate::widgets::TextRun::weight)

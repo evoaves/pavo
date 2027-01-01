@@ -25,8 +25,15 @@ file-dialog = ["pavo-ui/file-dialog"]
 # One running copy of the application (`Application::single_instance`). Off by default, because the engine needs `unsafe`
 # code for it on Windows. It adds no crate that is not in `Cargo.lock` already.
 single-instance = ["pavo-ui/single-instance"]
+# Notifications of the system (`UiCx::notify`). Off by default, like in the engine, and the code of the engine for the tray
+# comes with it. It adds no crate that is not in `Cargo.lock` already.
+notifications = ["pavo-ui/notifications"]
 # The icon in the system tray (`Ui::tray`, `UiCx::hide_to_tray`). Off by default, like in the engine.
 tray = ["pavo-ui/tray"]
+
+[[example]]
+name = "notify"
+required-features = ["notifications"]
 
 [[example]]
 name = "single"

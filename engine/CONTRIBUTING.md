@@ -4,7 +4,7 @@ Hướng dẫn cho người đóng góp vào workspace `engine/`. Câu ngắn, l
 
 ## 1. Bối cảnh
 
-- Một workspace, một crate: `crates/pavo-engine` (version `1.5.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
+- Một workspace, một crate: `crates/pavo-engine` (version `1.6.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
 - Engine là nền tảng runtime và đồ họa 2D dùng chung (wgpu, winit, cosmic-text). Không biết widget.
 - Quan hệ một chiều: `pavo-ui` phụ thuộc engine, không ngược lại.
 - `docs/ARCHITECTURE.md` là tổng quan viết tay: các tầng, đường đi một khung, vòng đời tài nguyên, ranh giới, trạng thái tính năng.
@@ -29,7 +29,7 @@ cargo test -p pavo-engine --all-features --locked --doc
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features --locked
 ```
 
-Trên Windows, CI thay `cargo test --workspace` bằng phần không trùng job `engine-gpu`: bỏ test lib và `GPU_TESTS`, giữ test tích hợp khác, ví dụ có test và doctest (danh sách lấy từ `cargo metadata`). Job `engine-gpu` trên Windows chạy phần đó với `PAVO_REQUIRE_GPU=1`; test lib chia ba phần theo `LIB_OFFSCREEN_1` trong `ci.yml`, module mới tự rơi vào phần còn lại.
+Trên Windows, CI thay `cargo test --workspace` bằng phần không trùng job `engine-gpu`: bỏ test lib và `GPU_TESTS`, giữ test tích hợp khác, ví dụ có test và doctest (danh sách lấy từ `cargo metadata`). Job `engine-gpu` trên Windows chạy phần đó với `PAVO_REQUIRE_GPU=1`; test lib chia ba phần theo `LIB_OFFSCREEN_1` trong `ci.yml`, module mới tự rơi vào phần còn lại. Trên Linux (lavapipe) job `engine-gpu` chia test lib cũng theo cách đó, thêm một job cho test tích hợp; `tools/check_ci_shards.py` kiểm hai hệ không thiếu hay trùng phần nào.
 
 Cờ `tray` (icon khay, ADR 0024) tắt mặc định, nên các lệnh trên không biên dịch nó. Sửa phần khay thì chạy thêm:
 
@@ -40,6 +40,16 @@ cargo test -p pavo-engine --locked --features tray --test tray_dbus --test tray_
 ```
 
 `tray_dbus` và `tray_dbus_wire` chỉ chạy trên Linux, cần `dbus-daemon`, `dbus-run-session`, `dbus-send`, `dbus-monitor`, `gdbus` và `busctl` (Debian, Ubuntu: `apt-get install dbus dbus-daemon dbus-bin libglib2.0-bin systemd`); thiếu một cái thì đỏ. Khay tự viết phần D-Bus, nên người chấm phải là các công cụ này, không phải mã của engine. Kiểm tay: `docs/CHECK-TRAY.md`.
+
+Cờ `notifications` (thông báo, ADR 0028) cũng tắt mặc định và bật luôn `tray`. Sửa phần thông báo thì chạy thêm, với cùng `dbus-daemon`:
+
+```sh
+cargo clippy --workspace --all-targets --locked --features pavo-engine/notifications -- -D warnings
+cargo test -p pavo-engine --locked --features notifications --lib -- platform::notification platform::tray
+cargo test -p pavo-engine --locked --features notifications --test notification_dbus
+```
+
+Kiểm tay: `docs/CHECK-NOTIFICATIONS.md`.
 
 Job `engine-boundaries`:
 
@@ -99,6 +109,7 @@ cargo run -p pavo-engine --locked --example runtime_headless -- --software --che
 - `PlatformEvent`, `Primitive`, `NamedKey`, `Key`, `PhysicalKey`, `CursorIcon`, `PinchPhase`, `TextureStatus`, `TextureFailure`, `Msaa` (và `Error`) là `#[non_exhaustive]`: bên ngoài crate `match` phải có nhánh `_`. Biến thể `PlatformEvent::Key`, `Pinch`, `FilesHovered` và `FilesDropped` cũng `#[non_exhaustive]`: dựng bằng `PlatformEvent::key(..)`/`key_with_physical(..)`, `pinch(..)`, `files_hovered(..)` và `files_dropped(..)`, pattern phải có `..`.
 - `OffscreenConfig`, `HeadlessConfig`, `WindowConfig`, `ResourceBudget`, `ResourceStats`, `Diagnostics` là `#[non_exhaustive]`: ngoài crate dựng bằng `new`/`with_*`/`default()`, không dùng struct literal.
 - `TrayConfig`, `TrayEvent` (cả từng biến thể) và `TrayError` (cờ `tray`) cũng `#[non_exhaustive]`: dựng cấu hình bằng `new`/`with_*`.
+- `Notification`, `NotificationEvent` (cả từng biến thể) và `NotificationError` (cờ `notifications`) cũng `#[non_exhaustive]`: dựng thông báo bằng `new`/`with_*`, sự kiện bằng `sent`/`failed`/`clicked`.
 - `Claim`, `Launch` và `InstanceError` (cờ `single-instance`) cũng `#[non_exhaustive]`: dựng `Launch` bằng `new`.
 - `TextureInfo` là `#[non_exhaustive]` và chỉ để đọc (do `texture_info` trả về). `GlyphReport`, `TextStats` cũng vậy (do `TextSystem` trả về); cần dựng ngoài crate thì `default()` rồi gán trường.
 - Ví dụ mở cửa sổ hoặc cần GPU trong rustdoc phải là ` ```no_run `; `cargo test --workspace` chạy doctest ở nơi không có GPU và không có màn hình.

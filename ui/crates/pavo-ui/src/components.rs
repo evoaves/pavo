@@ -12,7 +12,7 @@ use crate::callback::Callback;
 use crate::components::kinds::canvas::Canvas;
 use crate::components::kinds::checkbox::Checkbox;
 use crate::components::kinds::dock::DockParts;
-use crate::components::kinds::drag::DragEvent;
+use crate::components::kinds::drag::{DragEvent, DragReport};
 use crate::components::kinds::icon_button::IconButton;
 use crate::components::kinds::image::Image;
 use crate::components::kinds::list::ListEntry;
@@ -518,7 +518,7 @@ pub struct Element<Msg> {
     press_keys: Option<PressKeys>,
     /// `row`, `column`: `None` là app không nói gì về trạng thái chọn (trình đọc không báo).
     selected: Option<bool>,
-    on_drag: Option<Callback<DragEvent, Msg>>,
+    on_drag: Option<DragReport<Msg>>,
     drop_target: bool,
     window_drag: bool,
 }
@@ -1031,12 +1031,56 @@ impl<Msg> Element<Msg> {
     /// moves, when the user lets go and when the drag is cancelled; the application shows and does the rest. A press that
     /// moves less than 6 dp is still a click. Give the element a key.
     ///
-    /// Text fields, sliders, canvases, lists and scroll areas ignore it. The rules, with an example, are at
+    /// Every message makes the view be built again; [`on_drag_filter_map`](Self::on_drag_filter_map) sends one only when
+    /// the application wants it. Text fields, sliders, canvases, lists and scroll areas ignore it. The rules, with an example, are at
     /// [`widgets::drag`](crate::widgets::drag). **Offer the same change without dragging too**, for the keyboard and for screen
     /// readers.
     #[must_use]
     pub fn on_drag(mut self, f: impl Fn(DragEvent) -> Msg + Send + Sync + 'static) -> Self {
-        self.on_drag = Some(Callback::new(f));
+        self.on_drag = Some(DragReport::Always(Callback::new(f)));
+        self
+    }
+
+    /// Experimental: Like [`on_drag`](Self::on_drag), but `f` can answer an event with `None`: no message, so neither
+    /// [`Ui::on_message`](crate::runtime::Ui::on_message) runs nor is `view` built again for it. Return `None` while
+    /// the place to drop stays the same, and a long drag then costs the application one message for each new place.
+    /// Of this method and `on_drag`, the one called last counts. Everything else, such as which elements can be
+    /// dragged and how a drag ends, is as for `on_drag`: `f` still receives every event, also the last one.
+    ///
+    /// `f` is the one of the view built last, so it can compare with what the application showed then. A message that
+    /// is returned is followed by a new view at the next frame; events that arrive before that frame go to the same
+    /// `f`, which can then send the same message again, so handling it twice must be harmless.
+    ///
+    /// ```
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::id::WidgetId;
+    /// use pavo_ui::widgets::drag::DragEvent;
+    ///
+    /// enum Msg {
+    ///     Over(Option<WidgetId>),
+    ///     Drop,
+    ///     Cancel,
+    /// }
+    ///
+    /// fn file(over: Option<WidgetId>) -> Element<Msg> {
+    ///     Element::row(vec![Element::label("notes.txt")])
+    ///         .with_key("file")
+    ///         .on_drag_filter_map(move |event| match event {
+    ///             DragEvent::Moved { target, .. } => {
+    ///                 let now = target.map(|target| target.id);
+    ///                 (now != over).then(|| Msg::Over(now))
+    ///             }
+    ///             DragEvent::Dropped { .. } => Some(Msg::Drop),
+    ///             _ => Some(Msg::Cancel),
+    ///         })
+    /// }
+    /// ```
+    #[must_use]
+    pub fn on_drag_filter_map(
+        mut self,
+        f: impl Fn(DragEvent) -> Option<Msg> + Send + Sync + 'static,
+    ) -> Self {
+        self.on_drag = Some(DragReport::Filtered(Callback::new(f)));
         self
     }
 
@@ -1090,8 +1134,8 @@ impl<Msg> Element<Msg> {
         self.window_drag && self.takes_press() && self.on_press.is_none()
     }
 
-    /// Bộ nhận của [`Element::on_drag`], nếu có.
-    pub(crate) fn drag_handler(&self) -> Option<&Callback<DragEvent, Msg>> {
+    /// Bộ nhận của [`Element::on_drag`] hay [`Element::on_drag_filter_map`], nếu có.
+    pub(crate) fn drag_handler(&self) -> Option<&DragReport<Msg>> {
         self.on_drag.as_ref()
     }
 

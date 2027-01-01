@@ -23,6 +23,7 @@ Các ADR cũ được viết khi engine và UI còn là hai repo riêng; nay c�
 | 0025 | Vật liệu nền cửa sổ: Mica và Acrylic trên Windows 11 | Chấp nhận, API Experimental (2026-12-28) | [0025-window-material.md](0025-window-material.md) |
 | 0026 | Hộp thoại chọn tệp và dán ảnh từ clipboard | Chấp nhận, API Experimental (2026-12-28) | [0026-file-dialog-clipboard-image.md](0026-file-dialog-clipboard-image.md) |
 | 0027 | Chỉ một bản chạy | Chấp nhận, API Experimental (2026-12-31) | [0027-single-instance.md](0027-single-instance.md) |
+| 0028 | Thông báo của hệ điều hành | Chấp nhận, API Experimental (2027-01-01) | [0028-notifications.md](0028-notifications.md) |
 
 ## Được tham chiếu nhưng chưa có văn bản trong repo này
 

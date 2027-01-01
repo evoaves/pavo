@@ -63,6 +63,8 @@ pub mod constructors;
 pub mod drawing;
 pub mod fluent;
 pub mod layout;
+#[cfg(feature = "notifications")]
+pub mod notifications;
 pub mod prelude;
 pub mod testing;
 pub mod theme;

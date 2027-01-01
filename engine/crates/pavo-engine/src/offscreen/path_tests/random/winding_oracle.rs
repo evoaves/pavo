@@ -264,19 +264,15 @@ struct Mismatch {
     text: String,
 }
 
-/// Mẫu lệch đã biết của Oracle 2 trên nét `Round/Round` của bộ sinh (cùng phát hiện lyon ở `path_ref`, chưa
-/// sửa), theo danh tính từng mẫu ([`MismatchId`]), mỗi danh tính một lần. Đúng đa tập, không nới: một mẫu lệch mới, một
+/// Mẫu lệch đã biết của Oracle 2 trên nét `Round/Round` của bộ sinh (phần chưa sửa của
+/// phát hiện lyon ở `path_ref`), theo danh tính từng mẫu ([`MismatchId`]), mỗi danh tính một lần. Đúng đa tập, không nới: một mẫu lệch mới, một
 /// mẫu đã ghi biến mất, một danh tính lặp, hay một mẫu đổi chỗ trong cùng lớp và cùng chiều đều đỏ
 /// ([`check_known_mismatches`]).
-const KNOWN_ROUND_STROKE_MISMATCHES: [MismatchId; 22] = [
+const KNOWN_ROUND_STROKE_MISMATCHES: [MismatchId; 13] = [
     (0, 419, 0, 1, 112, 17, 0, true),
     (0, 419, 0, 1, 112, 17, 2, true),
     (1, 45, 0, 1, 73, 52, 2, true),
-    (1, 236, 0, 0, 24, 52, 0, true),
-    (1, 236, 0, 1, 21, 46, 1, true),
-    (1, 245, 0, 0, 44, 42, 0, true),
-    (1, 245, 0, 0, 49, 38, 0, true),
-    (1, 245, 0, 1, 86, 61, 1, true),
+    // Ca (3, 4): lyon vẽ đường con khép kín dài 0 thành một chấm tròn (như SVG), oracle không có đoạn nào ở đó.
     (3, 4, 0, 0, 8, 79, 0, true),
     (3, 4, 0, 0, 17, 67, 0, true),
     (3, 4, 0, 1, 14, 66, 2, true),
@@ -286,10 +282,6 @@ const KNOWN_ROUND_STROKE_MISMATCHES: [MismatchId; 22] = [
     (3, 4, 0, 1, 19, 73, 1, true),
     (3, 4, 0, 1, 19, 74, 2, true),
     (3, 4, 0, 1, 22, 75, 0, true),
-    (3, 301, 0, 0, 100, 106, 0, true),
-    (3, 301, 0, 1, 97, 106, 0, true),
-    (3, 301, 0, 1, 98, 129, 0, true),
-    (3, 301, 0, 1, 99, 106, 1, true),
     // Chiều ngược của phát hiện đó: mẫu cách biên −0,1218 px (khoảng an toàn 0,1156 px) mà lưới không phủ.
     (3, 375, 2, 1, 247, 41, 1, false),
 ];

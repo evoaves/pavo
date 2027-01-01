@@ -29,6 +29,10 @@ use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
     NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
 };
+#[cfg(feature = "notifications")]
+use windows_sys::Win32::UI::Shell::{
+    NIF_INFO, NIIF_NONE, NIN_BALLOONHIDE, NIN_BALLOONTIMEOUT, NIN_BALLOONUSERCLICK,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CW_USEDEFAULT, ChangeWindowMessageFilterEx, CreateIcon, CreatePopupMenu,
     CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW,
@@ -39,13 +43,17 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WNDCLASSEXW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
     WS_OVERLAPPED,
 };
+#[cfg(feature = "notifications")]
+use windows_sys::Win32::UI::WindowsAndMessaging::{IDI_APPLICATION, LoadIconW};
 
 use super::super::rules::{Press, WakeFlags, icon_bits};
+#[cfg(feature = "notifications")]
+use crate::platform::notification::Balloon;
 
 /// Thông điệp riêng của cửa sổ ẩn: đánh thức, và chuột trên icon.
 const WM_WAKE: u32 = WM_APP + 1;
 const WM_ICON: u32 = WM_APP + 2;
-/// Mỗi cửa sổ chỉ có một icon.
+/// Mỗi cửa sổ chỉ có một icon, trừ cửa sổ của luồng thông báo: ở đó người gọi đặt số.
 const ICON_ID: u32 = 1;
 /// Cạnh lớn nhất của icon, bằng luật của `WindowConfig::with_icon`.
 const MAX_ICON_EDGE: u32 = 256;
@@ -119,6 +127,9 @@ struct Local {
     taskbar_created: Cell<u32>,
     explorer_started: Cell<bool>,
     presses: RefCell<VecDeque<Press>>,
+    /// Tin về bong bóng, kèm số icon của nó.
+    #[cfg(feature = "notifications")]
+    balloons: RefCell<VecDeque<(u32, Balloon)>>,
 }
 
 thread_local! {
@@ -130,6 +141,8 @@ thread_local! {
             taskbar_created: Cell::new(0),
             explorer_started: Cell::new(false),
             presses: RefCell::new(VecDeque::new()),
+            #[cfg(feature = "notifications")]
+            balloons: RefCell::new(VecDeque::new()),
         }
     };
 }
@@ -155,7 +168,13 @@ impl Local {
     }
 
     /// `Some` là đã xử lý xong; `None` thì để `DefWindowProcW` làm.
-    fn on_message(&self, window: HWND, message: u32, lparam: LPARAM) -> Option<LRESULT> {
+    fn on_message(
+        &self,
+        window: HWND,
+        message: u32,
+        #[cfg_attr(not(feature = "notifications"), allow(unused_variables))] wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<LRESULT> {
         match message {
             #[cfg(test)]
             testing::WM_DESTROY_INSIDE => {
@@ -176,6 +195,14 @@ impl Local {
             // Chỉ để `GetMessageW` trả về: dấu trong `Wake` mới là lời đánh thức.
             WM_WAKE => Some(0),
             WM_ICON => {
+                // Kiểu thông điệp mặc định của khay: `wparam` là số của icon, `lparam` là tin.
+                #[cfg(feature = "notifications")]
+                if let Some(balloon) = balloon(lparam) {
+                    let icon = u32::try_from(wparam).unwrap_or(0);
+                    self.balloons.borrow_mut().push_back((icon, balloon));
+                    self.wake();
+                    return Some(0);
+                }
                 let press = match u32::try_from(lparam) {
                     Ok(WM_LBUTTONUP) => Press::LeftUp,
                     Ok(WM_LBUTTONDBLCLK) => Press::LeftDouble,
@@ -196,6 +223,16 @@ impl Local {
     }
 }
 
+/// Tin của Explorer về bong bóng; `None` là tin khác.
+#[cfg(feature = "notifications")]
+fn balloon(lparam: LPARAM) -> Option<Balloon> {
+    match u32::try_from(lparam) {
+        Ok(NIN_BALLOONUSERCLICK) => Some(Balloon::Clicked),
+        Ok(NIN_BALLOONHIDE | NIN_BALLOONTIMEOUT) => Some(Balloon::Gone),
+        _ => None,
+    }
+}
+
 /// Hàm xử lý của cửa sổ ẩn. Chỉ ghi nhận; hàm của ứng dụng không bao giờ chạy trong đó, và không panic nào ra ngoài (S6).
 ///
 /// # Safety
@@ -210,7 +247,7 @@ unsafe extern "system" fn window_proc(
     // `try_with`: luồng đang kết thúc thì `LOCAL` có thể đã bị thả.
     let handled = catch_unwind(|| {
         LOCAL
-            .try_with(|local| local.on_message(window, message, lparam))
+            .try_with(|local| local.on_message(window, message, wparam, lparam))
             .ok()
             .flatten()
     });
@@ -253,6 +290,8 @@ impl MessageWindow {
             local.taskbar_created.set(taskbar_created);
             local.explorer_started.set(false);
             local.presses.take();
+            #[cfg(feature = "notifications")]
+            local.balloons.take();
             if window.is_null() {
                 local.lose("cannot create the hidden window of the tray");
             }
@@ -397,6 +436,12 @@ pub(in crate::platform::tray) fn next_press() -> Option<Press> {
     LOCAL.with(|local| local.presses.borrow_mut().pop_front())
 }
 
+/// Tin kế tiếp về một bong bóng, kèm số icon của nó.
+#[cfg(feature = "notifications")]
+pub(in crate::platform::tray) fn next_balloon() -> Option<(u32, Balloon)> {
+    LOCAL.with(|local| local.balloons.borrow_mut().pop_front())
+}
+
 /// Explorer có khởi động từ lần hỏi trước không.
 pub(in crate::platform::tray) fn take_explorer_started() -> bool {
     LOCAL.with(|local| local.explorer_started.take())
@@ -495,16 +540,20 @@ pub(in crate::platform::tray) enum Request {
     Modify,
 }
 
+/// `text` trong một trường chữ cỡ cố định: cắt cho vừa, và ô cuối luôn là số 0 (S7).
+fn field<const N: usize>(text: &str) -> [u16; N] {
+    let mut field = [0; N];
+    for (slot, unit) in field[..N - 1].iter_mut().zip(text.encode_utf16()) {
+        *slot = unit;
+    }
+    field
+}
+
 /// Thêm hay sửa icon của luồng này. `false` thường là Explorer chưa chạy: người gọi chờ, không coi là lỗi (S9).
 pub(in crate::platform::tray) fn notify(request: Request, icon: &Icon, tooltip: &str) -> bool {
     let window = LOCAL.with(|local| local.window.get());
     if window.is_null() {
         return false;
-    }
-    let mut tip = [0; 128];
-    // `zip` dừng ở ô 127: ô cuối luôn là số 0 (S7).
-    for (slot, unit) in tip[..127].iter_mut().zip(tooltip.encode_utf16()) {
-        *slot = unit;
     }
     let data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
@@ -513,7 +562,7 @@ pub(in crate::platform::tray) fn notify(request: Request, icon: &Icon, tooltip: 
         uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
         uCallbackMessage: WM_ICON,
         hIcon: icon.0,
-        szTip: tip,
+        szTip: field(tooltip),
         ..NOTIFYICONDATAW::default()
     };
     let request = match request {
@@ -527,18 +576,64 @@ pub(in crate::platform::tray) fn notify(request: Request, icon: &Icon, tooltip: 
 
 /// Gỡ icon của luồng này.
 pub(in crate::platform::tray) fn delete_icon() {
+    // Hỏng thường là không có icon để gỡ. Cũng có thể Explorer đang bận: icon khi đó ở lại tới khi cửa sổ này mất và con trỏ chuột đi qua nó. Cả hai
+    // đều bỏ qua (S9).
+    let _ = delete(ICON_ID);
+}
+
+/// Gỡ icon số `id` của luồng này. `false`: Explorer không gỡ, vì bận hay vì không có icon đó.
+fn delete(id: u32) -> bool {
     let window = LOCAL.with(|local| local.window.get());
     if window.is_null() {
-        return;
+        // Icon không còn cửa sổ thì Explorer tự bỏ.
+        return true;
     }
     let data = NOTIFYICONDATAW {
         cbSize: size_of::<NOTIFYICONDATAW>() as u32,
         hWnd: window,
-        uID: ICON_ID,
+        uID: id,
         ..NOTIFYICONDATAW::default()
     };
-    // SAFETY: như ở `notify`, không có icon hay chữ. Hỏng là không có icon để gỡ: bỏ qua (S9).
-    let _ = unsafe { Shell_NotifyIconW(NIM_DELETE, &raw const data) };
+    // SAFETY: như ở `notify`, không có icon hay chữ. Hỏng thì người gọi quyết (S9).
+    unsafe { Shell_NotifyIconW(NIM_DELETE, &raw const data) != 0 }
+}
+
+/// Thêm icon số `id` mang bong bóng `title`, `body`. `false`: Explorer không nhận.
+#[cfg(feature = "notifications")]
+pub(in crate::platform::tray) fn show_balloon(
+    id: u32,
+    tooltip: &str,
+    title: &str,
+    body: &str,
+) -> bool {
+    let window = LOCAL.with(|local| local.window.get());
+    if window.is_null() {
+        return false;
+    }
+    // SAFETY: module null cùng một số có sẵn của Windows, không phải con trỏ tới bộ nhớ. Icon là của hệ thống, dùng chung: không huỷ. Hỏng thì
+    // trả null, và icon ở khay trống (S9).
+    let icon = unsafe { LoadIconW(null_mut(), IDI_APPLICATION) };
+    let data = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: window,
+        uID: id,
+        uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_INFO,
+        uCallbackMessage: WM_ICON,
+        hIcon: icon,
+        szTip: field(tooltip),
+        szInfo: field(body),
+        szInfoTitle: field(title),
+        dwInfoFlags: NIIF_NONE,
+        ..NOTIFYICONDATAW::default()
+    };
+    // SAFETY: như ở `notify`; icon của hệ thống sống mãi.
+    unsafe { Shell_NotifyIconW(NIM_ADD, &raw const data) != 0 }
+}
+
+/// Gỡ icon của [`show_balloon`]; bong bóng mất theo. `false` như ở [`delete`].
+#[cfg(feature = "notifications")]
+pub(in crate::platform::tray) fn remove_balloon(id: u32) -> bool {
+    delete(id)
 }
 
 /// Góc trên trái của icon, theo pixel vật lý. Không biết thì là chỗ con trỏ chuột.

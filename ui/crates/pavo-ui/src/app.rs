@@ -33,9 +33,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
 use crate::accessibility::{Accessibility, Scene};
-use crate::callback::Callback;
 use crate::components::kinds::canvas::one_cell;
-use crate::components::kinds::drag::DragEvent;
+use crate::components::kinds::drag::DragReport;
 use crate::components::kinds::list::LIST_TAG;
 use crate::components::kinds::split::SplitAxis;
 use crate::components::kinds::virtual_list::VIRTUAL_TAG;
@@ -55,7 +54,7 @@ use crate::engine::platform::{
     self, App, Context, PlatformEvent, SystemTheme, WindowCommand, WindowConfig, WindowMaterial,
 };
 use crate::engine::scheduler::{Proxy, TimerId};
-use crate::engine::text::{FontFamily, FontId, TextStyle};
+use crate::engine::text::{FontFamily, FontFamilyInfo, FontId, TextStyle};
 use crate::engine::{Diagnostics, Error};
 use crate::id::{Key as WidgetKey, WidgetId};
 #[doc(inline)]
@@ -67,9 +66,12 @@ use crate::layouts::{
     CheckedLayoutInput, LayoutError, LayoutInput, LayoutTree, TextMeasure, check_layout_input,
     layout_resolved, region,
 };
+#[cfg(feature = "notifications")]
+use crate::notifications::{Notification, NotificationState};
 #[doc(inline)]
 pub use crate::paint::PaintError;
 use crate::paint::{PaintInput, paint_measured};
+use crate::painter::ring_shows;
 use crate::runtime::{
     EventFlow, KeyPress, OldRows, ReconcileError, ReconcileReport, ResolvedIds, ResolvedTree,
     RowSpan, Ui, UiRuntime, elements,
@@ -197,6 +199,16 @@ impl UiCx<'_> {
         self.tray.status.as_ref()
     }
 
+    /// Experimental: Shows `notification` on the desktop, and returns at once. Needs the Cargo feature `notifications`.
+    ///
+    /// What becomes of it arrives at [`Ui::on_notification`] with `key`: first `Sent` or `Failed`, exactly once, and a click if
+    /// [`Notification::click`] is set and the system can do it. Keys need not be different. When the application ends, the notification
+    /// goes away on Windows, and one that was sent just before may never appear. See [`notifications`](crate::notifications).
+    #[cfg(feature = "notifications")]
+    pub fn notify(&mut self, key: impl Into<String>, notification: Notification) {
+        self.notifications.send(key.into(), notification, self.host);
+    }
+
     /// Experimental: The light or dark mode the user set for the operating system; `None` means the system does not say
     /// (not "light"), in which case the app chooses. On the real engine a value exists from the very first event, so an
     /// app run with [`run`] reads it at the first `Resized` in [`Ui::on_platform_event`] to pick the opening `Theme`
@@ -299,6 +311,25 @@ impl UiCx<'_> {
     /// it requests no frame. See the example at [`UiCx::load_font`].
     pub fn system_font(&mut self, family_name: &str) -> Option<FontId> {
         self.host.system_font(family_name)
+    }
+
+    /// Experimental: The font families that text can use now, sorted by name: those of the operating system and those loaded
+    /// with [`UiCx::load_font`]. On the web there are only the loaded ones. For a font picker:
+    /// [`FontFamilyInfo::monospace`](crate::engine::text::FontFamilyInfo::monospace) tells the fonts for code, and
+    /// [`UiCx::find_font`] turns a name into a font. No call, no cost: the list is made here, from what the engine found when
+    /// the window opened, so a font installed later is not in it. Make it when the picker opens and keep it in the state.
+    ///
+    /// With [`FakeHost`](crate::testing::FakeHost) and [`Harness`](crate::testing::Harness) the list has only the loaded
+    /// fonts, so a test does not depend on the machine.
+    pub fn font_families(&self) -> Vec<FontFamilyInfo> {
+        self.host.font_families()
+    }
+
+    /// Experimental: The font of the family `name`, exactly as [`UiCx::font_families`] lists it, also when the name was saved
+    /// in an earlier run; `None` when the machine no longer has it. It is the regular face of the family or the
+    /// closest one; of two equally close ones, that of a font loaded with [`UiCx::load_font`]. Changes no text by itself, so it requests no frame.
+    pub fn find_font(&mut self, name: &str) -> Option<FontId> {
+        self.host.find_font(name)
     }
 
     /// Experimental: Makes `font` the generic family `family` (`SansSerif`, `Serif` or `Monospace`): all text of that
@@ -505,6 +536,37 @@ impl UiCx<'_> {
         found
     }
 
+    /// Experimental: Whether Pavo draws its focus ring around the widget that has the focus, by the rules of
+    /// [`CanvasPaint::focus_visible`](crate::widgets::canvas::CanvasPaint::focus_visible). In
+    /// [`Ui::on_message`] it tells whether the user works with the keyboard or with the pointer, for example to decide
+    /// whether to move the focus to what has just opened.
+    ///
+    /// It is `false` when nothing has the focus, when the window does not have it, and with a theme that has no ring;
+    /// it is always `true` for a focused widget of a theme with `focus_ring_always`. Otherwise it follows the **latest
+    /// input that concerns the ring**:
+    ///
+    /// - a press of a mouse button or a touch turns it off at once, before any callback of the application;
+    /// - a key that moves the focus, or that the focused widget acts on (Enter or Space on a button, arrows in a list),
+    ///   turns it on before the messages of that key reach `on_message`;
+    /// - other keys, such as typed text, shortcuts of the application and Escape, moving the pointer and the wheel
+    ///   leave it as it is;
+    /// - [`focus`](Self::focus) and the other ways the application moves the focus show the ring unless the latest
+    ///   press of a key or of a button was that of a button. The answer right after the call is already that of the
+    ///   new widget, if it is on the screen.
+    ///
+    /// So in [`Ui::on_key`], which runs before a widget gets the key, it is the state from before that key. As for a
+    /// canvas, it does not follow [`Element::focus_ring`](crate::components::Element::focus_ring), and it is `false`
+    /// for a text field that was clicked, although a text field always draws its ring.
+    #[must_use]
+    pub fn focus_visible(&self) -> bool {
+        self.runtime.focused().is_some()
+            && ring_shows(
+                self.theme,
+                self.window_focused,
+                self.runtime.focus_visible(),
+            )
+    }
+
     /// Experimental: Removes focus (no widget holds focus); keys only reach `Ui::on_key`. A pending focus-driven scroll
     /// request (earlier Tab, `focus*`, no frame yet) is cancelled with focus; an explicit `scroll_into_view` is kept.
     pub fn blur(&mut self) {
@@ -629,7 +691,14 @@ impl UiCx<'_> {
     ///
     /// When it may be asked for is as in [`request_clipboard_files`](Self::request_clipboard_files). **An image arrives
     /// later, after other events**, because the engine decodes it on another thread; a refusal comes right after the
-    /// current event, but on Linux only `NotAllowed` does. Until the answer to an accepted request has arrived, further requests are ignored.
+    /// current event, but on Linux only `NotAllowed` does.
+    ///
+    /// **One image at a time.** While the answer of an earlier request is still to come, a new request is ignored: its
+    /// `limits` are dropped and **it gets no answer**, not even a refusal. `ClipboardImage` does not say which request it
+    /// answers: it is the earlier one. A request holds back the next ones only when its answer comes later: on Windows and
+    /// macOS when there is an image to decode, on Linux always, unless it is refused with `NotAllowed`. Several requests in
+    /// one event are one, with the limits of the last. The rules are those of the engine's
+    /// `Context::request_clipboard_image`.
     ///
     /// `limits` bounds the image: one that is over them gives `Err(Image(Error::Budget(..)))`, and without an image the
     /// answer is `Err(NoImage)`. To show the image, give it to [`create_texture`](Self::create_texture). A texture has a
@@ -1645,7 +1714,7 @@ pub struct UiApp<A: Ui> {
     retired: Vec<InputIndex<A::Msg>>,
     input: InputState,
     /// Bộ nhận của phần tử đang được kéo, để báo huỷ khi nó không còn trong cây (`dispatch::drag::follow`).
-    drag_handler: Option<Callback<DragEvent, A::Msg>>,
+    drag_handler: Option<DragReport<A::Msg>>,
     /// Khung đã vẽ của các thanh tab ở lần vẽ cuối (nguồn duy nhất cho hit-test của thanh tab, `dispatch`).
     frames: TabFrames,
     present: bool,
@@ -1716,6 +1785,9 @@ pub struct UiApp<A: Ui> {
     /// Icon khay của app ([`Ui::tray`]).
     #[cfg(feature = "tray")]
     tray: TrayState<A::Msg>,
+    /// Thông báo app đã gửi ([`UiCx::notify`]).
+    #[cfg(feature = "notifications")]
+    notifications: NotificationState,
     /// Test: dựng lại bằng đường cũ (sao chép runtime) để làm oracle cho đường "kiểm trước rồi áp".
     #[cfg(test)]
     legacy_rebuild: bool,
@@ -1811,6 +1883,8 @@ where
             accessibility: Accessibility::default(),
             #[cfg(feature = "tray")]
             tray: TrayState::new(),
+            #[cfg(feature = "notifications")]
+            notifications: NotificationState::default(),
             #[cfg(test)]
             legacy_rebuild: false,
             #[cfg(test)]
@@ -1894,6 +1968,10 @@ where
         #[cfg(feature = "tray")]
         {
             self.tray = TrayState::new();
+        }
+        #[cfg(feature = "notifications")]
+        {
+            self.notifications = NotificationState::default();
         }
     }
 
@@ -2053,6 +2131,8 @@ where
         if event == PlatformEvent::Woken {
             self.run_tray_events(host);
         }
+        #[cfg(feature = "notifications")]
+        self.run_notification_events(host);
         dispatch::tooltip::observe(&mut self.input, &event);
         let described = matches!(
             event,
@@ -2985,6 +3065,8 @@ where
             viewport: self.size,
             scale_factor: self.scale,
             runtime: &mut self.runtime,
+            theme: &self.theme,
+            window_focused: self.window_focused,
             focus: &self.index.focus,
             pending_focus: &mut self.input.keyboard.pending_focus,
             target: None,
@@ -2992,6 +3074,8 @@ where
             exited: &mut self.exited,
             #[cfg(feature = "tray")]
             tray: &mut self.tray.link,
+            #[cfg(feature = "notifications")]
+            notifications: &mut self.notifications,
         };
         self.app.on_message(message, &mut cx);
         self.note_app_clipboard();
@@ -3011,6 +3095,25 @@ where
                 }
             }
         }
+    }
+
+    /// Những gì đã xảy ra với các thông báo, theo thứ tự. Ở mọi sự kiện: host không có `proxy` thì không ai gửi `Woken`.
+    #[cfg(feature = "notifications")]
+    fn run_notification_events(&mut self, host: &mut dyn UiHost) {
+        for (key, event) in self.notifications.take() {
+            if self.exited {
+                return;
+            }
+            if let Some(message) = self.app.on_notification(&key, &event) {
+                self.run_messages(vec![message], host);
+            }
+        }
+    }
+
+    /// Có tin về thông báo mà chưa sự kiện nào đọc.
+    #[cfg(feature = "notifications")]
+    pub(crate) fn has_notification_events(&self) -> bool {
+        self.notifications.has_events()
     }
 
     /// Đưa icon về đúng mô tả của app, rồi mở lại cửa sổ đang ẩn nếu người dùng không còn thấy icon.
@@ -3065,6 +3168,8 @@ where
             viewport: self.size,
             scale_factor: self.scale,
             runtime: &mut self.runtime,
+            theme: &self.theme,
+            window_focused: self.window_focused,
             focus: &self.index.focus,
             pending_focus: &mut self.input.keyboard.pending_focus,
             target,
@@ -3072,6 +3177,8 @@ where
             exited: &mut self.exited,
             #[cfg(feature = "tray")]
             tray: &mut self.tray.link,
+            #[cfg(feature = "notifications")]
+            notifications: &mut self.notifications,
         };
         let flow = self.app.on_platform_event(event, &mut cx);
         self.note_app_clipboard();
@@ -3106,6 +3213,8 @@ where
             viewport: self.size,
             scale_factor: self.scale,
             runtime: &mut self.runtime,
+            theme: &self.theme,
+            window_focused: self.window_focused,
             focus: &self.index.focus,
             pending_focus: &mut self.input.keyboard.pending_focus,
             target: None,
@@ -3113,6 +3222,8 @@ where
             exited: &mut self.exited,
             #[cfg(feature = "tray")]
             tray: &mut self.tray.link,
+            #[cfg(feature = "notifications")]
+            notifications: &mut self.notifications,
         };
         let flow = self.app.on_key(press, &mut cx);
         self.note_app_clipboard();

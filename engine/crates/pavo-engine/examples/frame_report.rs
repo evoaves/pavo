@@ -54,8 +54,11 @@
 //!   theo số vòng (tính từ `--first-round`). In dòng `PATHG config ...` rồi mỗi (vòng, cảnh) một dòng `PATHG gpu ...`
 //!   có đủ 200 mẫu (`gpu_ns`), cuối là `PATHG done`. `--adapter-only`: chỉ in dòng `config` rồi `PATHG done`.
 //! - `path-large`: mức `Timings`, offscreen, khung trúng cache lưới có nhiều đỉnh: 100 path của kịch bản `B2` (scale 1) và
-//!   `B3` (scale 2) của `frame_report/path_fixtures.rs`, và `small` (10.000 path nhỏ, để thấy phí cố định mỗi path), dựng một lần rồi vẽ lại cùng `Path`. Mỗi vòng, mỗi cảnh `--frames`
-//!   khung; in p50 của `encode_ns`, `upload_ns`, tổng hai số, bộ đếm và dấu của ảnh khung cuối (`PATHM large ...`).
+//!   `B3` (scale 2) của `frame_report/path_fixtures.rs`, `B3` với một path hay mọi path dời chỗ mỗi khung, `medium`
+//!   (1.000 nét 200 đoạn), `small` (10.000 path nhỏ, để thấy phí cố định mỗi path), `H3` và `bent-fill` (vùng tô 1.000
+//!   cubic uốn mạnh; bị từ chối thì in `PATHM refused`), dựng một lần rồi vẽ lại cùng `Path`. Mỗi vòng, mỗi cảnh
+//!   `--frames` khung; in p50 của `encode_ns`, `upload_ns`, tổng hai số, đồng hồ tường của `render`, bộ đếm, byte GPU
+//!   đang giữ và dấu của ảnh khung cuối (`PATHM large ...`).
 //!
 //! `cargo run --release --example frame_report -- [overhead|copy|window|gradient|shadow|viewports|path|path-gpu|path-large] [--rows 60]
 //! [--cols 200] [--frames 60] [--rounds 8] [--first-round 0] [--msaa off|x4|auto] [--adapter-only] [--software]
@@ -77,7 +80,7 @@ use std::time::{Duration, Instant};
 
 use pavo_engine::Error;
 use pavo_engine::display_list::{
-    DisplayList, PathPrimitive, RectPrimitive, TextPrimitive, ViewportPrimitive,
+    DisplayList, PathPrimitive, Primitive, RectPrimitive, TextPrimitive, ViewportPrimitive,
 };
 use pavo_engine::geometry::{Color, Point, Rect, Size};
 use pavo_engine::graphics::effect::BoxShadow;
@@ -1363,30 +1366,57 @@ fn run_path_large(args: &Args) -> Result<(), String> {
     println!("## path-large: adapter {}\n", r.adapter_name());
     let clear = Color::rgb(0.95, 0.95, 0.95);
     let mut scenes = Vec::new();
-    for (name, scale) in [("B2", 1.0), ("B3", 2.0), ("small", 1.0)] {
+    // Số cuối: bao nhiêu path đầu dời chỗ ở mỗi khung.
+    for (name, scale, moved) in [
+        ("B2", 1.0, 0),
+        ("B3", 2.0, 0),
+        ("B3-one-moves", 2.0, 1),
+        ("B3-all-move", 2.0, 100),
+        ("medium", 1.0, 0),
+        ("small", 1.0, 0),
+        ("H3", 1.0, 0),
+        ("bent-fill", 1.0, 0),
+    ] {
         let list = match name {
             "small" => path_fixtures::small_paths()?,
-            _ => path_fixtures::burst_list(name, 1)?,
+            "medium" => path_fixtures::medium_paths()?,
+            "bent-fill" => path_fixtures::bent_fill()?,
+            "H3" => path_fixtures::hit_scenes()?.swap_remove(2).1,
+            _ => path_fixtures::burst_list(&name[..2], 1)?,
         };
+        // Bản cũ từ chối cảnh `bent-fill`: ghi lại rồi bỏ cảnh, để hai bản chạy cùng một lệnh.
+        if let Err(e) = r.render(&list, PATH_TARGET, scale, clear, None) {
+            pathm("refused", &[("scene", name.to_string())]);
+            println!("# {name}: {e}");
+            continue;
+        }
         // Khởi động: khung đầu dựng lưới, các khung sau trúng cache.
         for _ in 0..3 {
             r.render(&list, PATH_TARGET, scale, clear, None)
                 .map_err(|e| e.to_string())?;
         }
-        scenes.push((name, scale, list));
+        scenes.push((name, scale, moved, list));
     }
     for round in 0..args.rounds {
-        for (name, scale, list) in &scenes {
+        for (name, scale, moved, list) in &scenes {
             // Cache chỉ giữ chắc lưới của khung gần nhất: một khung không đo để lưới của cảnh này vào lại cache.
-            r.render(list, PATH_TARGET, *scale, clear, None)
-                .map_err(|e| e.to_string())?;
+            // Khung thứ hai để cảnh vào trạng thái ổn định.
+            for _ in 0..2 {
+                r.render(list, PATH_TARGET, *scale, clear, None)
+                    .map_err(|e| e.to_string())?;
+            }
             let (mut encode, mut upload, mut both) = (Vec::new(), Vec::new(), Vec::new());
+            let mut wall = Vec::new();
             let mut last = FrameStats::default();
             let mut image = 0;
-            for _ in 0..args.frames {
+            for k in 0..args.frames {
+                let shifted = (*moved > 0).then(|| path_fixtures::shifted(list, *moved, k));
+                let list = shifted.as_ref().unwrap_or(list);
+                let started = Instant::now();
                 let frame = r
                     .render(list, PATH_TARGET, *scale, clear, None)
                     .map_err(|e| e.to_string())?;
+                wall.push(elapsed_ns(started));
                 image = fnv(&frame.rgba);
                 last = r.last_frame_stats();
                 encode.extend(last.encode_ns);
@@ -1402,10 +1432,12 @@ fn run_path_large(args: &Args) -> Result<(), String> {
                     ("encode_p50_ns", p50_text(&encode)),
                     ("upload_p50_ns", p50_text(&upload)),
                     ("sum_p50_ns", p50_text(&both)),
+                    ("render_p50_ns", p50_text(&wall)),
                     ("instance_bytes", last.instance_bytes.to_string()),
                     ("bytes_uploaded", last.bytes_uploaded.to_string()),
                     ("buffers", last.buffers_created.to_string()),
                     ("batches", last.batches.to_string()),
+                    ("held", r.resource_stats().gpu_bytes_held.to_string()),
                     ("image", format!("{image:016x}")),
                 ],
             );

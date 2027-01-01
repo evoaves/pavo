@@ -1,4 +1,4 @@
-//! Đường nạp phông của ứng dụng (`UiCx::{load_font, system_font, set_generic}`): `FakeHost` nạp tệp phông thật, host không
+//! Đường nạp, liệt kê và chọn phông của ứng dụng (`UiCx::{load_font, system_font, set_generic, font_families, find_font}`): `FakeHost` nạp tệp phông thật, host không
 //! cài thì báo lỗi, `impl UiHost for Context` chuyển lời gọi tới engine (chạy trên
 //! `headless` thật; thiếu font hệ thống thì đỏ, không bỏ qua).
 
@@ -13,7 +13,7 @@ use pavo_ui::engine::headless::{HeadlessConfig, HeadlessRunner, InputScript, Tim
 use pavo_ui::engine::input::CursorIcon;
 use pavo_ui::engine::platform::{App, Context, PlatformEvent, RedrawMode};
 use pavo_ui::engine::scheduler::{Proxy, TimerId};
-use pavo_ui::engine::text::{FontFamily, FontId, TextStyle};
+use pavo_ui::engine::text::{FontFamily, FontFamilyInfo, FontId, TextStyle};
 use pavo_ui::runtime::{EventFlow, Ui};
 use pavo_ui::testing::FakeHost;
 use pavo_ui::themes::Theme;
@@ -177,26 +177,26 @@ fn a_host_without_fonts_reports_an_error() {
         Err(Error::Font(_))
     ));
     assert_eq!(host.system_font("Arial"), None);
+    assert_eq!(host.font_families(), []);
+    assert_eq!(host.find_font("Arial"), None);
 }
 
 /// Đi qua `impl UiHost for Context`: `UiApp` nhận `Context` của headless làm host.
-struct Real<'a>(&'a mut UiApp<Fonts>);
+struct Real<'a, A: Ui>(&'a mut UiApp<A>);
 
-impl App for Real<'_> {
+impl<A: Ui<Msg: Clone + 'static>> App for Real<'_, A> {
     fn event(&mut self, event: PlatformEvent, ctx: &mut Context<'_>) {
         self.0.handle(event, ctx);
     }
 }
 
-#[test]
-fn the_engine_context_loads_the_font() {
-    let mut ui = UiApp::new(Fonts::new(FONT)).with_draw(false);
+fn run_on_the_engine<A: Ui<Msg: Clone + 'static>>(ui: &mut UiApp<A>) {
     let config = HeadlessConfig::new(VIEWPORT)
         .with_time(TimeMode::Virtual)
         .with_duration(Some(Duration::from_millis(50)));
     match HeadlessRunner::new(config)
         .with_script(InputScript::new())
-        .run(Real(&mut ui), |_| {})
+        .run(Real(ui), |_| {})
     {
         Ok(()) => {}
         Err(Error::Font(reason)) => {
@@ -204,8 +204,76 @@ fn the_engine_context_loads_the_font() {
         }
         Err(e) => panic!("{e}"),
     }
+}
+
+#[test]
+fn the_engine_context_loads_the_font() {
+    let mut ui = UiApp::new(Fonts::new(FONT)).with_draw(false);
+    run_on_the_engine(&mut ui);
     let seen = ui.app();
     assert!(matches!(seen.loaded, Some(Ok(_))), "{:?}", seen.loaded);
     assert_eq!(seen.generic, Some(Ok(())));
     assert_eq!(seen.missing, Some(None));
+}
+
+/// Nạp một phông rồi lấy danh sách, và chọn lại từng họ theo tên.
+#[derive(Default)]
+struct Picker {
+    before: Option<Vec<FontFamilyInfo>>,
+    loaded: Option<FontId>,
+    families: Vec<FontFamilyInfo>,
+    found: Vec<Option<FontId>>,
+    missing: Option<FontId>,
+}
+
+impl Ui for Picker {
+    type Msg = ();
+
+    fn update(&mut self, _msg: ()) {}
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+        if matches!(event, PlatformEvent::Resized { .. }) && self.before.is_none() {
+            self.before = Some(cx.font_families());
+            self.loaded = Some(cx.load_font(FONT.to_vec()).expect("phông hợp lệ"));
+            self.families = cx.font_families();
+            let names = self.families.iter().take(100);
+            self.found = names.map(|family| cx.find_font(&family.name)).collect();
+            self.missing = cx.find_font("No Such Family 7f3a");
+        }
+        EventFlow::Continue
+    }
+
+    fn view(&self) -> Element<()> {
+        Element::label("Chữ")
+    }
+}
+
+#[test]
+fn the_fake_host_lists_the_loaded_fonts_only() {
+    let mut host = FakeHost::new();
+    let mut ui = UiApp::new(Picker::default());
+    ui.handle(resized(), &mut host);
+    let seen = ui.app();
+    assert_eq!(seen.before, Some(Vec::new()));
+    let names: Vec<_> = seen.families.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["Be Vietnam Pro"]);
+    assert!(!seen.families[0].monospace);
+    assert_eq!(seen.families[0].faces.len(), 1);
+    assert_eq!(seen.found, [seen.loaded]);
+    assert_eq!(seen.missing, None);
+}
+
+#[test]
+fn the_engine_context_lists_the_fonts_of_the_system_too() {
+    let mut ui = UiApp::new(Picker::default()).with_draw(false);
+    run_on_the_engine(&mut ui);
+    let seen = ui.app();
+    assert!(!seen.before.as_ref().unwrap().is_empty());
+    let loaded = seen
+        .families
+        .iter()
+        .position(|f| f.name == "Be Vietnam Pro");
+    assert!(loaded.is_some());
+    assert!(seen.found.iter().all(Option::is_some), "{:?}", seen.found);
+    assert_eq!(seen.missing, None);
 }

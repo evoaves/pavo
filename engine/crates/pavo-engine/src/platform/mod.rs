@@ -25,6 +25,8 @@ pub mod instance;
 mod maintenance;
 mod material;
 mod menu;
+#[cfg(feature = "notifications")]
+pub mod notification;
 mod opening;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod page;

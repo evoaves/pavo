@@ -637,7 +637,7 @@ fn text_index_graphemes_and_words() {
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use pavo_engine::headless::DEFAULT_MAX_EVENTS;
 use pavo_engine::scheduler::{MAX_TIMERS, Scheduler};
@@ -649,6 +649,7 @@ use pavo_ui::engine::input::{
 };
 use pavo_ui::engine::platform::{App, Context, PlatformEvent, RedrawMode, WindowConfig};
 use pavo_ui::engine::scheduler::{Proxy, TimerId};
+use pavo_ui::engine::time::Instant;
 use pavo_ui::engine::{FrameOutcome, RetryReason};
 
 type Log = Rc<RefCell<Vec<PlatformEvent>>>;

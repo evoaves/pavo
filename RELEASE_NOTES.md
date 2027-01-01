@@ -1,5 +1,58 @@
 # Release notes
 
+## 1.6.0 (2027-01-01)
+
+Notifications of the system and a list of fonts for a font picker, both new in `pavo-ui` and the SDK. Large paths that do not change are drawn with much less work, and two faults of curves are fixed. An application that compiles with 1.5.0 compiles with this version.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0" }
+```
+
+Notifications, the tray icon and one running copy are behind Cargo features that are off by default. Name the ones that you need:
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0", features = ["notifications", "tray", "single-instance"] }
+```
+
+### Added
+
+Every new name is experimental.
+
+- **Pasting images on older wlroots compositors** (`pavo-engine`, `pavo-ui` and the SDK): on Wayland, `request_clipboard_image` now also uses the protocol `zwlr_data_control_manager_v1`, where the compositor does not have `ext-data-control-v1`. Before, the answer there could be `NoImage` although the clipboard had a PNG image. The limits and waiting times are the same. No new crate in `Cargo.lock`; the engine now names `wayland-protocols-wlr`, which `winit` already brought in.
+- **Asking whether the focus ring is shown** (`pavo-ui` and the SDK, experimental): `UiCx::focus_visible` is true when Pavo draws its ring around the focused widget, by the rules of `CanvasPaint::focus_visible`, so `on_message` can tell a user of the keyboard from a user of the pointer. It follows the latest press of a button (off) or key that moves the focus or that the focused widget acts on (on).
+- **Dragging without a new view at every move** (`pavo-ui` and the SDK, experimental): `Element::on_drag_filter_map` is `on_drag` with a function that returns `Option<Msg>`. With `None` there is no message, and `view` does not run. In an automatic test, a drag with 11 moves outside every target, 11 over one target and a drop built the view 23 times with `on_drag` and 2 times with the new method. `on_drag` is unchanged.
+- **What asking twice for the clipboard image does** is now in the documentation of `request_clipboard_image`, and tests hold it; the behaviour is unchanged. While the image of an earlier request is still to come, a new request is ignored and gets no answer.
+- **A list of fonts** (experimental; `pavo-engine`, `pavo-ui` and the SDK), for the font setting of an editor or a terminal: `font_families` returns the font families of the system and those that the application loaded, each with its name, whether it says that it is monospaced, and its weights and slants. `find_font` takes a name of the list and returns the font, also in a later run. The list is made only when it is asked for, from what the engine already knows, so an application that does not use it starts as before. On the web it has the loaded fonts only. A variable font is listed with its default weight only, and a font installed while the application runs is not in the list. The SDK example `fonts` shows a picker. Tested automatically on Linux; for Windows and the web it was only compiled, and nothing was tried in a window.
+- **Notifications of the system** (experimental), behind the new Cargo feature `notifications` of `pavo-engine`, `pavo-ui` and the SDK, which is off by default. An application sends a title and a text, learns whether the system took them, and gets a message when the user clicks, where the system can do that. In `pavo-ui` and the SDK it is `UiCx::notify`, and the answer comes to `Ui::on_notification`; in `pavo-engine` it is `platform::notification::Notifier`. Markup in the text is shown as it is, and a notification server that hangs does not hold up the window. The feature adds no crate and writes nothing to the registry. It turns on the feature `tray` of the engine too.
+- **`ResourceStats::gpu_path_bytes`** (`pavo-engine`): the GPU bytes of the path meshes that the engine keeps between frames. They are already part of `gpu_bytes_held`.
+
+### Changed
+
+- **Large paths that do not change are uploaded once**, not in every frame. On a Radeon RX 580, drawing one offscreen frame with 100 large paths (87 MB of vertices and indices) went from 49 ms to between 4.6 and 6.5 ms, and to between 5.0 and 5.3 ms when one of them moves. 1,000 strokes of 200 segments went from 6.3 ms to 3.8 ms. The kept meshes use at most 128 MiB, only what the `ResourceBudget` has left, and are released when something else needs the room, when the memory is under pressure, or after 8 drawn frames without use. Nothing is gained for meshes up to 4 KiB, or when all the large paths move in every frame.
+
+### Fixed
+
+- **A filled path with about 1,000 strongly bent curves** was dropped. Now the engine counts the real number of steps of such a path and, if it still does not fit, flattens its curves more coarsely, with an error of up to 0.2 instead of 0.05 physical pixels. 1,500 such curves are filled in the tests; 3,000 are still dropped.
+- **Strokes with round joins stuck out where a curve turns sharply**, by up to 4.46 pixels in a stroke 48 pixels wide. Inside a curve it is now at most a quarter of a pixel. Building the mesh of such a stroke with curves takes 9 to 14 % longer; a mesh from the cache costs the same as before. Small deviations at sharp corners next to short edges remain.
+
+### Known limits
+
+- **The older protocol was tested only with a simulated Wayland compositor**, not on a desktop.
+- A Wayland compositor with neither protocol, such as that of GNOME, is still asked through XWayland. If it shows the clipboard to XWayland only while an X11 window has the focus, the answer is `NoImage`. This replaces the limit in 1.5.0 about compositors without `ext-data-control-v1`.
+- **No real notification was tried.** On Linux the automatic tests talk to a simulated notification server; the code for Windows was tested with a simulated Explorer only.
+- On Windows a notification comes from a temporary icon in the system tray, with the name of the executable and a plain icon. It can be clicked for at most a minute, at most four are shown at once, and it goes away with the application.
+- Systems other than Windows and Linux answer `NotificationError::Unsupported`.
+- "Sent" means that the system took the notification. No system tells whether the user saw it.
+- **Nothing that 1.6.0 adds was tried in a real window**, and no part of it on macOS.
+- The list of fonts has a variable font with its default weight only, and not a font installed while the application runs. If the application loads a font with the same family name as one of the system, `find_font` returns the loaded one, but text may still be drawn with the system font.
+- The limits of [1.5.0](#150-2027-01-01) and before still apply, except where this version says otherwise.
+
 ## 1.5.0 (2027-01-01)
 
 `pavo-ui` and the SDK get an icon in the system tray that the window can hide behind, and one running copy of an application. Images can be pasted on Linux and macOS too. An application that compiles with 1.4.0 compiles with this version.
@@ -12,7 +65,7 @@
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -66,7 +119,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -110,7 +163,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 

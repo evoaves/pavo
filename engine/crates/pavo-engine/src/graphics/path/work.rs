@@ -69,6 +69,13 @@ pub(crate) const MAX_OVERLAP_TESTS: u64 = 4 << 20;
 /// bản release trên máy đo. Vượt thì `Error::Budget`.
 pub(crate) const U_PATH: u64 = 16_000_000;
 
+/// Path tô sắp bị bỏ vì quá nhiều đoạn làm phẳng được nới tolerance tối đa chừng này lần (0,05 px thành 0,2 px).
+pub(super) const MAX_COARSER: u8 = 4;
+
+/// Phần thò ra ngoài nét `Round` chấp nhận được ở một chỗ uốn trong đường cong, pixel vật lý; quá thì đường cong được vẽ bằng
+/// các dây cung với nối tròn thật ([`Prepared::round_turns`]).
+pub(super) const MAX_TURN_OVERSHOOT: f32 = 0.25;
+
 /// Trọng số của mô hình công (D-1). Mọi phép nhân, cộng bão hoà.
 pub(crate) mod weights {
     /// Phí nền của mọi lần tessellate (tô hay nét).
@@ -88,6 +95,8 @@ pub(crate) mod weights {
     /// Mỗi bước làm phẳng khi ĐẾM `A` trong kiểm trước (tô). Đo bằng (`Prepared::sweep_activity`, release, máy đo):
     /// 35–152 ns mỗi bước ước lượng, lớn nhất ở vòng 99.998 đoạn (sắp xếp `n log n`), nên chốt 170.
     pub(crate) const ACTIVITY_COUNT: u64 = 170;
+    /// Mỗi bước làm phẳng ước lượng khi chỉ đếm số đoạn thật ([`super::super::prepare::Prepared::flattened_steps`]).
+    pub(crate) const FLATTEN_COUNT: u64 = 20;
     /// Mỗi cặp xa (tô, phần lyon); cộng thêm `⌊far²/16⌋`.
     pub(crate) const FAR_PAIR: u64 = 1_300;
     /// Mỗi bước thêm của nối/đầu tròn (nét, `steps_thêm`).

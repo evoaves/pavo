@@ -3,7 +3,9 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 #[cfg(feature = "tray")]
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::MutexGuard;
+#[cfg(any(feature = "tray", feature = "notifications"))]
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::app::UiHost;
@@ -16,14 +18,18 @@ use crate::engine::file_dialog::FileDialog;
 use crate::engine::geometry::{Color, Rect, Size};
 use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::input::CursorIcon;
+#[cfg(feature = "notifications")]
+use crate::engine::platform::notification::{Notification, NotificationError, NotificationEvent};
 #[cfg(feature = "tray")]
 use crate::engine::platform::tray::{TrayConfig, TrayError, TrayEvent, TrayMenu};
 use crate::engine::platform::{
     PlatformEvent, RedrawMode, SystemTheme, WindowCommand, WindowMaterial,
 };
 use crate::engine::scheduler::{Proxy, TimerId};
-use crate::engine::text::{FontFamily, FontId, TextStyle, TextSystem};
+use crate::engine::text::{FontFamily, FontFamilyInfo, FontId, TextStyle, TextSystem};
 use crate::engine::time::Instant;
+#[cfg(feature = "notifications")]
+use crate::host::NotifierHandle;
 #[cfg(feature = "tray")]
 use crate::host::TrayHandle;
 use crate::layouts::{FixedAdvanceMeasure, TextMeasure};
@@ -86,7 +92,8 @@ pub enum FiredTimer {
 ///
 /// Fonts ([`UiHost::load_font`], [`UiHost::set_generic`]) go to a real engine `TextSystem` without the fonts of the
 /// machine: a broken file is an error, a good one gives a real `FontId` and changes the text generation. The text
-/// measurer above does not use them, and [`UiHost::system_font`] always finds nothing.
+/// measurer above does not use them, and [`UiHost::system_font`] always finds nothing. [`UiHost::font_families`] and
+/// [`UiHost::find_font`] know the loaded fonts only.
 ///
 /// All `TimerId`s are issued by the same real engine `Scheduler` so they are unique within a `FakeHost`. `proxy()`
 /// is always `None` (the engine does not allow building a `Proxy` from outside).
@@ -122,6 +129,36 @@ pub struct FakeHost {
     window_hidden: bool,
     #[cfg(feature = "tray")]
     tray: FakeTray,
+    #[cfg(feature = "notifications")]
+    notifications: FakeNotifications,
+}
+
+/// Thông báo đã nhận và hàm nhận tin của nó.
+#[cfg(feature = "notifications")]
+type Received = (Notification, Box<dyn FnMut(NotificationEvent) + Send>);
+
+/// Nơi hiện thông báo giả của [`FakeHost`].
+#[cfg(feature = "notifications")]
+#[derive(Default)]
+struct FakeNotifications {
+    received: Arc<Mutex<Vec<Received>>>,
+    refuses: Option<NotificationError>,
+}
+
+#[cfg(feature = "notifications")]
+struct FakeNotifier(Arc<Mutex<Vec<Received>>>);
+
+#[cfg(feature = "notifications")]
+impl NotifierHandle for FakeNotifier {
+    fn send(
+        &self,
+        notification: Notification,
+        on_event: Box<dyn FnMut(NotificationEvent) + Send>,
+    ) -> Result<(), NotificationError> {
+        let mut received = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        received.push((notification, on_event));
+        Ok(())
+    }
 }
 
 /// Khay giả của [`FakeHost`].
@@ -266,6 +303,8 @@ impl FakeHost {
             window_hidden: false,
             #[cfg(feature = "tray")]
             tray: FakeTray::default(),
+            #[cfg(feature = "notifications")]
+            notifications: FakeNotifications::default(),
         }
     }
 
@@ -482,6 +521,35 @@ impl FakeHost {
             self.tray.on_event = None;
             locked(&self.tray.icon).take();
         }
+        true
+    }
+
+    /// Experimental: Every notification that the application sent, the oldest first. Needs the Cargo feature `notifications`.
+    #[cfg(feature = "notifications")]
+    pub fn notifications(&self) -> Vec<Notification> {
+        let received = self.notifications.received.lock();
+        let received = received.unwrap_or_else(PoisonError::into_inner);
+        received.iter().map(|(one, _)| one.clone()).collect()
+    }
+
+    /// Experimental: Makes [`UiHost::open_notifier`] fail with `error`, like a system without notifications
+    /// (`NotificationError::Unsupported`); `None` (the default) lets it work. An application that already sent one keeps what it has.
+    /// Needs the Cargo feature `notifications`.
+    #[cfg(feature = "notifications")]
+    pub fn refuse_notifications(&mut self, error: Option<NotificationError>) {
+        self.notifications.refuses = error;
+    }
+
+    /// Experimental: Says `event` about the notification at `index` of [`FakeHost::notifications`]; `false` if there is none. `UiApp`
+    /// handles it at the next event; [`Harness`](crate::testing::Harness) sends one by itself. Needs the Cargo feature `notifications`.
+    #[cfg(feature = "notifications")]
+    pub fn send_notification_event(&mut self, index: usize, event: NotificationEvent) -> bool {
+        let received = self.notifications.received.lock();
+        let mut received = received.unwrap_or_else(PoisonError::into_inner);
+        let Some((_, on_event)) = received.get_mut(index) else {
+            return false;
+        };
+        on_event(event);
         true
     }
 
@@ -758,6 +826,15 @@ impl UiHost for FakeHost {
         Ok(Box::new(FakeTrayHandle(self.tray.icon.clone())))
     }
 
+    #[cfg(feature = "notifications")]
+    fn open_notifier(&mut self) -> Result<Box<dyn NotifierHandle>, NotificationError> {
+        if let Some(error) = &self.notifications.refuses {
+            return Err(error.clone());
+        }
+        let received = self.notifications.received.clone();
+        Ok(Box::new(FakeNotifier(received)))
+    }
+
     fn system_theme(&self) -> Option<SystemTheme> {
         self.system_theme
     }
@@ -801,6 +878,15 @@ impl UiHost for FakeHost {
         fonts.set_generic(family, font)?;
         self.bump_text_generation();
         Ok(())
+    }
+
+    fn font_families(&self) -> Vec<FontFamilyInfo> {
+        let fonts = self.fonts.as_ref();
+        fonts.map_or_else(Vec::new, TextSystem::font_families)
+    }
+
+    fn find_font(&mut self, name: &str) -> Option<FontId> {
+        self.fonts.as_mut()?.find_font(name)
     }
 
     fn caret_metrics(&mut self) -> Option<&mut dyn CaretMetrics> {

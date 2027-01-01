@@ -11,6 +11,8 @@ use crate::engine::display_list::DisplayList;
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::graphics::image::DecodedImage;
 use crate::engine::input::{ButtonState, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};
+#[cfg(feature = "notifications")]
+use crate::engine::platform::notification::{NotificationError, NotificationEvent};
 #[cfg(feature = "tray")]
 use crate::engine::platform::tray::{TrayError, TrayEvent};
 use crate::engine::platform::{PlatformEvent, WindowMaterial};
@@ -393,6 +395,31 @@ where
         self.drain_redraws();
     }
 
+    /// Experimental: The system says `event` about the notification at `index` of [`FakeHost::notifications`]. Needs the Cargo feature
+    /// `notifications`.
+    ///
+    /// # Panics
+    /// If the application did not send that many.
+    #[cfg(feature = "notifications")]
+    pub fn send_notification_event(&mut self, index: usize, event: NotificationEvent) -> &mut Self {
+        assert!(
+            self.host.send_notification_event(index, event),
+            "the application sent no notification {index}"
+        );
+        if self.app.has_notification_events() {
+            self.dispatch(PlatformEvent::Woken);
+        }
+        self.drain_redraws();
+        self
+    }
+
+    /// Experimental: [`FakeHost::refuse_notifications`]. Needs the Cargo feature `notifications`.
+    #[cfg(feature = "notifications")]
+    pub fn refuse_notifications(&mut self, error: Option<NotificationError>) -> &mut Self {
+        self.host.refuse_notifications(error);
+        self
+    }
+
     /// Experimental: Clicks the icon in the fake tray. Needs the Cargo feature `tray`.
     ///
     /// # Panics
@@ -564,6 +591,10 @@ where
         }
         self.deliver_clipboard_answers();
         self.deliver_tray_events();
+        #[cfg(feature = "notifications")]
+        if self.app.has_notification_events() {
+            self.dispatch(PlatformEvent::Woken);
+        }
     }
 
     /// Như engine: sự kiện của khay đánh thức vòng lặp.

@@ -10,7 +10,7 @@ Where it sits:
 
 ## Status
 
-Version `1.5.0` (tag `v1.5.0`), on pavo-engine `1.5.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.6.0` (tag `v1.6.0`), on pavo-engine `1.6.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 
@@ -38,6 +38,8 @@ pavo-ui = { path = "../pavo/ui/crates/pavo-ui" }
 The Cargo feature `file-dialog`, off by default, adds `UiCx::open_file_dialog`: the dialogs of the system for files and folders. It needs the crate `rfd`. The feature `single-instance`, also off by default, turns on `pavo_ui::engine::platform::instance`.
 
 The Cargo feature `tray`, off by default, adds an icon in the system tray, described by `Ui::tray`, and `UiCx::hide_to_tray`, which hides the window while the desktop shows the icon. The window opens by itself when the icon goes away. See the module `pavo_ui::tray` for what works on which system. Not checked with a real tray.
+
+The Cargo feature `notifications`, off by default, adds `UiCx::notify`, which sends a notification of the system, and `Ui::on_notification`, which hears what became of it. Windows and Linux only; see the module `pavo_ui::notifications`. Not checked with a real notification.
 
 `WindowConfig::with_material` shows Mica or Acrylic of Windows 11 behind the view: the background of the theme is then left out, and surfaces are painted as usual. The background stays when the theme does not have the light or dark mode of the system, because the material follows the system. Not checked in a real window.
 
@@ -141,7 +143,7 @@ The crate is `crates/pavo-ui`. Everything below is in the code at the current co
   - `menu`: `Menu`, a popup with a list of commands (disabled items, separators), driven by the arrow keys, Home, End, Enter and Space, or by typing the first letter of an item; it scrolls when it is taller than the window;
   - context menus: `Element::on_context_menu` on any element, and on the rows of lists and tables, sends a message with the position of a right click, or of the ContextMenu key or Shift+F10; the application opens a `Menu` there;
   - pressable rows: `Element::on_press` makes a whole `row` or `column` act as one button (mouse, Enter, Space, screen reader; `Element::press_keys` chooses the keys and lets the others through to the application), and `Element::selected` gives it the selection background; a button inside keeps its own clicks;
-  - dragging: `Element::on_drag` tells the application where the pointer is while the user drags an element and when the user lets go, and which element marked with `Element::drop_target` is under it; Escape, a lost window focus and a cancelled touch cancel it;
+  - dragging: `Element::on_drag` tells the application where the pointer is while the user drags an element and when the user lets go, and which element marked with `Element::drop_target` is under it; Escape, a lost window focus and a cancelled touch cancel it; `Element::on_drag_filter_map` does the same and lets the application send no message, so `view` is not built again, while the place to drop stays;
   - `icon_button`: `IconButton`, a button that shows only an icon, with a required name for screen readers; the icon is one of `Icon` or a path of the application (`PathIcon`);
   - title bars that the application draws: `Element::window_drag` makes a `row` or `column` move, maximize and show the menu of the window, and `window_buttons` (`WindowButtons`) adds the minimize, maximize and close buttons with names for screen readers; both work under an open `Modal`, and the close button asks the application like the system does; empty on macOS, where the system keeps its buttons;
   - `tooltip`: `Element::tooltip` on any element, a short text shown next to it after the pointer rests on it or Tab focuses it; it takes no focus and blocks no click;

@@ -1,11 +1,57 @@
 //! Điều mà `Element::on_drag` báo cho app: dữ liệu thuần. Đường dẫn công khai là `pavo_ui::widgets::drag::..`; hợp đồng với
 //! app ở đó.
 
+use crate::callback::Callback;
 use crate::engine::geometry::{Point, Rect};
 use crate::id::{Key, Segment, WidgetId};
 
+/// Bộ nhận của một phần tử kéo được: `Element::on_drag` hay `Element::on_drag_filter_map`. Hai biến thể thay vì bọc
+/// closure của `on_drag` vào `Some`, vì lớp bọc đó đòi `Msg: 'static` mà `on_drag` không đòi. `Clone`, `PartialEq` và
+/// `Debug` viết tay để không đòi gì ở `Msg`.
+pub(crate) enum DragReport<Msg> {
+    Always(Callback<DragEvent, Msg>),
+    Filtered(Callback<DragEvent, Option<Msg>>),
+}
+
+impl<Msg> DragReport<Msg> {
+    /// Thông điệp cho `event`, nếu app muốn gửi.
+    pub(crate) fn call(&self, event: DragEvent) -> Option<Msg> {
+        match self {
+            Self::Always(f) => Some(f.call(event)),
+            Self::Filtered(f) => f.call(event),
+        }
+    }
+}
+
+impl<Msg> Clone for DragReport<Msg> {
+    fn clone(&self) -> Self {
+        match self {
+            Self::Always(f) => Self::Always(f.clone()),
+            Self::Filtered(f) => Self::Filtered(f.clone()),
+        }
+    }
+}
+
+impl<Msg> PartialEq for DragReport<Msg> {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Always(a), Self::Always(b)) => a == b,
+            (Self::Filtered(a), Self::Filtered(b)) => a == b,
+            _ => false,
+        }
+    }
+}
+
+impl<Msg> std::fmt::Debug for DragReport<Msg> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DragReport(..)")
+    }
+}
+
 /// Experimental: What happens while the user drags an element that has
-/// [`Element::on_drag`](crate::components::Element::on_drag). Positions are in dp from the top left corner of the window.
+/// [`Element::on_drag`](crate::components::Element::on_drag) or
+/// [`Element::on_drag_filter_map`](crate::components::Element::on_drag_filter_map). Positions are in dp from the top left
+/// corner of the window.
 ///
 /// Every drag ends with exactly one `Dropped` or one `Cancelled`, and nothing comes after it.
 #[derive(Debug, Clone, PartialEq)]

@@ -156,7 +156,7 @@ FILE_GROUPS = {
         ("Kế hoạch khung (`FramePlan`)", ("plan",)),
         ("Pipeline", ("pipeline", "pipeline_tests")),
         ("Gradient và bóng", ("paint", "shadow")),
-        ("Path", ("path",)),
+        ("Path", ("path", "path_buffers")),
         ("Nhóm tứ giác và camera 2D", ("quads",)),
         ("Cảnh 3D", ("meshes", "scene3d")),
         ("Chữ (atlas glyph)", ("text_render", "glyph_images")),

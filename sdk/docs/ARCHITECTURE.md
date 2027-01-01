@@ -120,6 +120,8 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `platform::instance::Launch` | `pavo::app::Launch`, experimental, feature `single-instance` | Argument of the closure of `Application::single_instance`; the message of the application holds it |
 | `platform::instance::InstanceError` | `pavo::app::InstanceError`, experimental, feature `single-instance` | What `Error::SingleInstance` holds; the application tells a copy that hangs from a mistake in the id |
 | `platform::tray::TrayError` | `pavo::tray::TrayError`, experimental, feature `tray` | What `TrayStatus::Failed` and `Error::Tray` hold. The icon, its menu and its status are types of pavo-ui |
+| `platform::notification::Notification` | `pavo::notifications::Notification`, experimental, feature `notifications` | Argument of `UiCx::notify` |
+| `platform::notification::NotificationEvent`, `NotificationError` | `pavo::notifications`, same names, experimental, feature `notifications` | Argument of `Ui::on_notification`, and what its `Failed` holds |
 | `input::CursorIcon` | `pavo::widgets::CursorIcon` | Argument of `Element::cursor_icon` and `Canvas::cursor` |
 | `platform::WindowFrame` | `pavo::app::WindowFrame` | Argument of `Application::frame` and `WindowConfig::with_frame`, for a title bar that the application draws |
 | `platform::WindowCommand` | `pavo::app::WindowCommand` | Argument of `UiCx::window_command`, for the same title bar, to open a minimized window that asks something, and to ask for attention in the task bar |
@@ -141,7 +143,8 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `graphics::texture::PixelRegion` | `pavo::widgets::PixelRegion` | Argument of `ImageSource::region` |
 | `display_list::ImageSampling` | `pavo::widgets::ImageSampling` | Argument of `Image::sampling` |
 | `geometry::Color` | `pavo::theme::Color`, experimental | The fields of `Theme::colors`, which an application sets for a colour of its own |
-| `text::FontId` | `pavo::theme::FontId`, experimental | What `UiCx::load_font` and `UiCx::system_font` return; the application keeps it in its state |
+| `text::FontId` | `pavo::theme::FontId`, experimental | What `UiCx::load_font`, `UiCx::system_font` and `UiCx::find_font` return; the application keeps it in its state |
+| `text::FontFamilyInfo`, `text::FontFace` | `pavo::theme`, same names, experimental | What `UiCx::font_families` returns: the list of a font picker, which the application keeps in its state and filters, and the weights and slants of each family |
 | `text::FontFamily` | `pavo::theme::FontFamily`, experimental | The fields `family` and `mono` of `Theme::typography`, and the argument of `UiCx::set_generic` |
 | `text::FontWeight` | `pavo::theme::FontWeight`, experimental | The weights in `Theme::typography`, which choose the bold file of a loaded family; also the argument of `Element::font_weight` and `TextRun::weight` |
 | `text::FontStyle` | `pavo::theme::FontStyle`, experimental | Argument of `Element::font_style` and `TextStyle::with_style` |

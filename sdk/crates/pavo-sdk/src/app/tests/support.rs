@@ -16,15 +16,19 @@ use pavo_ui::engine::geometry::{Color, Point, Rect, Size};
 use pavo_ui::engine::graphics::image::{DecodeLimits, DecodedImage};
 use pavo_ui::engine::graphics::texture::TextureHandle;
 use pavo_ui::engine::input::{ButtonState, CursorIcon, Key, Modifiers, NamedKey, PointerButton};
+#[cfg(feature = "notifications")]
+use pavo_ui::engine::platform::notification::NotificationError;
 #[cfg(feature = "tray")]
 use pavo_ui::engine::platform::tray::{TrayConfig, TrayError, TrayEvent};
 use pavo_ui::engine::platform::{
     PlatformEvent, RedrawMode, SystemTheme, WindowCommand, WindowConfig, WindowMaterial,
 };
 use pavo_ui::engine::scheduler::{Proxy, TimerId};
-use pavo_ui::engine::text::{FontFamily, FontId, TextStyle};
+use pavo_ui::engine::text::{FontFamily, FontFamilyInfo, FontId, TextStyle};
 use pavo_ui::engine::{self, Diagnostics};
 use pavo_ui::id::WidgetId;
+#[cfg(feature = "notifications")]
+use pavo_ui::notifications::NotifierHandle;
 use pavo_ui::runtime::{EventFlow, KeyPress, Ui};
 use pavo_ui::testing::{FakeHost, dump_display_list};
 #[cfg(feature = "tray")]
@@ -97,6 +101,11 @@ impl UiHost for Host {
         on_event: Box<dyn FnMut(TrayEvent) + Send>,
     ) -> Result<Box<dyn TrayHandle>, TrayError> {
         self.inner.open_tray(config, on_event)
+    }
+
+    #[cfg(feature = "notifications")]
+    fn open_notifier(&mut self) -> Result<Box<dyn NotifierHandle>, NotificationError> {
+        self.inner.open_notifier()
     }
 
     fn measure_text(&mut self, text: &str, style: &TextStyle) -> Size {
@@ -194,6 +203,14 @@ impl UiHost for Host {
 
     fn system_font(&mut self, family_name: &str) -> Option<FontId> {
         self.inner.system_font(family_name)
+    }
+
+    fn font_families(&self) -> Vec<FontFamilyInfo> {
+        self.inner.font_families()
+    }
+
+    fn find_font(&mut self, name: &str) -> Option<FontId> {
+        self.inner.find_font(name)
     }
 
     fn set_generic(&mut self, family: FontFamily, font: FontId) -> Result<(), engine::Error> {

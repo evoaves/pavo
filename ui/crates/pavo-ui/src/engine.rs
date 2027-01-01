@@ -117,6 +117,15 @@ pub mod platform {
         pub use pavo_engine::platform::instance::{Claim, Instance, InstanceError, Launch, claim};
     }
 
+    /// Notifications of the system, as the engine knows them. An application sends them with `UiCx::notify` instead; this is for a host.
+    /// Needs the Cargo feature `notifications`.
+    #[cfg(feature = "notifications")]
+    pub mod notification {
+        pub use pavo_engine::platform::notification::{
+            BODY_LIMIT, Notification, NotificationError, NotificationEvent, Notifier, TITLE_LIMIT,
+        };
+    }
+
     /// The icon in the system tray, as the engine knows it. An application describes it with `pavo_ui::tray` instead; this is for a
     /// host. Needs the Cargo feature `tray`.
     #[cfg(feature = "tray")]
@@ -139,8 +148,8 @@ pub mod scheduler {
 /// Fonts and text styles.
 pub mod text {
     pub use pavo_engine::text::{
-        FontConfig, FontFamily, FontId, FontStyle, FontWeight, MAX_FONT_DP, Span, TextAlign,
-        TextContrast, TextLayoutError, TextStyle, TextSystem,
+        FontConfig, FontFace, FontFamily, FontFamilyInfo, FontId, FontStyle, FontWeight,
+        MAX_FONT_DP, Span, TextAlign, TextContrast, TextLayoutError, TextStyle, TextSystem,
     };
 }
 

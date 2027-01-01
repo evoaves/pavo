@@ -1255,6 +1255,8 @@ impl OffscreenRenderer {
             )));
         };
         let budget = self.gpu.acct.budget;
+        // Buffer lưới path giữ qua khung đi trước mọi thứ khác: chúng chỉ dùng phần ngân sách còn thừa.
+        self.gpu.yield_path_buffers(gpu_bytes);
         let mut held = self.gpu.stats().gpu_bytes_held;
         if gpu_bytes.saturating_add(held) > budget.max_gpu_bytes {
             // Thang đuổi của ADR 0015 QĐ-4: pool rảnh, rồi `R`, rồi bảo trì, rồi từ chối.

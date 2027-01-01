@@ -86,9 +86,10 @@ use super::paint::{
 };
 use super::partial::{self, PartialDraw, Quads};
 use super::path::{
-    Drawn, FrameRoom, INDEX_BYTES, MeshPlace, PathCache, PathMeshes, PathRequest, RECORD_BYTES,
-    VERTEX_BYTES, frame_bytes,
+    Drawn, FrameRoom, INDEX_BYTES, MeshPlace, PartSource, PathCache, PathMeshes, PathPart,
+    PathRequest, RECORD_BYTES, VERTEX_BYTES, frame_bytes, write_mesh_indices, write_mesh_vertices,
 };
+use super::path_buffers::MeshBuffers;
 use super::plan::{
     DeclareError, FramePlan, LayerIndex, Load, MAX_TRANSIENTS, NodeKind, PassGroup, PassWork,
     PlanEnv, PlanError, PlanPath, PlanStep, Segment, Store, TargetId, TargetRef, TreeNode,
@@ -705,6 +706,35 @@ struct DrawTarget {
     resolve: Option<wgpu::TextureView>,
 }
 
+/// Vẽ các chỉ số `range` của lớp từ những buffer chứa chúng (`parts` phủ mọi chỉ số, theo thứ tự). Pipeline và bind group
+/// đã đặt.
+fn draw_paths(
+    pass: &mut wgpu::RenderPass<'_>,
+    parts: &[PathPart],
+    shared: Option<&MeshBuffers>,
+    range: std::ops::Range<u32>,
+) {
+    let first = parts.partition_point(|part| part.range.end <= range.start);
+    for part in &parts[first..] {
+        if part.range.start >= range.end {
+            break;
+        }
+        let (buffers, start) = match &part.source {
+            PartSource::Own(buffers) => (Some(buffers), 0),
+            PartSource::Shared { first } => (shared, *first),
+        };
+        let Some(buffers) = buffers else {
+            debug_assert!(false, "đoạn chung mà lớp không có buffer chung");
+            continue;
+        };
+        let at = |index: u32| start + (index - part.range.start);
+        let drawn = at(range.start.max(part.range.start))..at(range.end.min(part.range.end));
+        pass.set_vertex_buffer(0, buffers.vertices.slice(..));
+        pass.set_index_buffer(buffers.indices.slice(..), wgpu::IndexFormat::Uint32);
+        pass.draw_indexed(drawn, 0, 0..1);
+    }
+}
+
 /// Mọi pass của khung xin nhiều mẫu, kể cả pass không path (`X4`): khi đó không cần biết lớp nào có path, nên không đặt
 /// hay chép cờ từng lớp (`Gpu::msaa_layers`).
 fn every_pass_requests(msaa: Msaa) -> bool {
@@ -793,7 +823,8 @@ struct UploadedLayer {
     paint_group: Option<wgpu::BindGroup>,
     shadow_buffer: Option<InstanceBuffers>,
     image_buffer: Option<InstanceBuffers>,
-    path_buffers: Option<(wgpu::Buffer, wgpu::Buffer)>,
+    path_buffers: Option<MeshBuffers>,
+    path_parts: Vec<PathPart>,
     clip_group: Option<wgpu::BindGroup>,
     /// Hai `Vec` trả về `BuildSpare` sau đoạn cuối.
     rect_bytes: Vec<u8>,
@@ -1084,6 +1115,12 @@ impl Gpu {
         } else {
             Decision::direct(DirectReason::Disabled)
         };
+        // Khung không vẽ gì không tải gì: kho buffer path không già đi, chỉ nhường chỗ nếu đang vượt ngân sách.
+        if decision.path == RenderPath::RetainedCopyOnly {
+            self.yield_path_buffers(0);
+        } else {
+            self.open_path_buffers(deferred.saturating_add(built.used()));
+        }
         self.work.damage_fraction = frame_damage.fraction();
         // Đường P: lượt vẽ theo vùng hỏng, và viewport nào còn được ghép (viewport khác không vẽ lại, QĐ-10).
         let partial = (decision.path == RenderPath::RetainedPartial)
@@ -2041,7 +2078,7 @@ impl Gpu {
             glyph_bytes,
             color_bytes,
             blit_bytes,
-            paths,
+            mut paths,
             image_bytes,
             quads,
             clips,
@@ -2153,28 +2190,36 @@ impl Gpu {
                 },
             )
         };
-        // Lớp không có path: không buffer. Một buffer đỉnh và một buffer chỉ số cho cả lớp: phép nhận
-        // chỗ của path đã giữ mỗi buffer `<= max_buffer_size` (`Gpu::add_path`).
+        // Lớp không có path: không buffer. Lưới lớn đứng yên dùng buffer riêng của kho; phần còn lại vào một buffer đỉnh và một
+        // buffer chỉ số cho cả lớp: phép nhận chỗ của path đã giữ mỗi buffer `<= max_buffer_size` (`Gpu::add_path`).
+        let path_parts = if paths.is_empty() {
+            Vec::new()
+        } else {
+            self.timed(
+                |work| &mut work.upload_ns,
+                |gpu| gpu.split_paths(&mut paths),
+            )
+        };
         let path_buffers = if paths.is_empty() {
             None
         } else {
             self.timed(
                 |work| &mut work.upload_ns,
                 |gpu| {
-                    Some((
-                        gpu.path_buffer(
+                    Some(MeshBuffers {
+                        vertices: gpu.path_buffer(
                             "path vertices",
                             paths.vertex_bytes(),
                             wgpu::BufferUsages::VERTEX,
                             |put| paths.write_vertices(put),
                         ),
-                        gpu.path_buffer(
+                        indices: gpu.path_buffer(
                             "path indices",
                             paths.index_bytes(),
                             wgpu::BufferUsages::INDEX,
                             |put| paths.write_indices(put),
                         ),
-                    ))
+                    })
                 },
             )
         };
@@ -2200,10 +2245,54 @@ impl Gpu {
             shadow_buffer,
             image_buffer,
             path_buffers,
+            path_parts,
             clip_group,
             rect_bytes,
             glyph_bytes,
         }
+    }
+
+    /// Chia lưới path của lớp giữa kho buffer giữ qua khung và buffer chung của lớp ([`PathMeshes::split`]); đếm byte khỏi
+    /// tải.
+    fn split_paths(&mut self, paths: &mut PathMeshes) -> Vec<PathPart> {
+        let mut store = std::mem::take(&mut self.path.buffers);
+        let mut kept = 0;
+        let parts = paths.split(|mesh, place| {
+            let vertex_bytes = mesh.positions.len() * VERTEX_BYTES as usize;
+            let index_bytes = mesh.indices.len() * INDEX_BYTES as usize;
+            let make = || MeshBuffers {
+                vertices: self.path_buffer(
+                    "kept path vertices",
+                    vertex_bytes,
+                    wgpu::BufferUsages::VERTEX,
+                    |put| write_mesh_vertices(mesh, place, put),
+                ),
+                indices: self.path_buffer(
+                    "kept path indices",
+                    index_bytes,
+                    wgpu::BufferUsages::INDEX,
+                    |put| write_mesh_indices(mesh, put),
+                ),
+            };
+            let (buffers, ready) = store.get(mesh, place, make)?;
+            if ready {
+                kept += (vertex_bytes + index_bytes) as u64;
+            }
+            Some(buffers)
+        });
+        self.path.buffers = store;
+        self.work.bytes_kept += kept;
+        parts
+    }
+
+    /// Mở kho buffer path cho khung sắp tải `frame` byte: kho chỉ được giữ phần ngân sách mà khung và mọi thứ đang giữ không
+    /// cần. Lưới lấy từ kho được tính hai lần ở đây (trong `frame` và trong kho), tức là tính dư.
+    fn open_path_buffers(&mut self, frame: u64) {
+        let used = (self.acct.reserved_gpu)
+            .saturating_add(self.gpu_bytes_held())
+            .saturating_add(frame);
+        let room = self.acct.budget.max_gpu_bytes.saturating_sub(used);
+        self.path.open_buffers(room);
     }
 
     /// Phần vẽ của [`Gpu::encode_pass`]: một render pass với các lượt vẽ `[first, end)` của lớp đã tải (`end` vượt số lượt: tới
@@ -2232,6 +2321,7 @@ impl Gpu {
             shadow_buffer,
             image_buffer,
             path_buffers,
+            path_parts,
             clip_group,
             ..
         } = layer;
@@ -2344,16 +2434,12 @@ impl Gpu {
                         }
                     }
                     (BatchKind::Path, _, _) => {
-                        if let (Some((vertices, indices)), Some(group), Some(pipeline)) = (
-                            path_buffers,
-                            paint_group,
-                            choose(self.paint.path_pipeline(samples)),
-                        ) {
+                        if let (Some(group), Some(pipeline)) =
+                            (paint_group, choose(self.paint.path_pipeline(samples)))
+                        {
                             pass.set_pipeline(pipeline);
                             pass.set_bind_group(0, group, &[]);
-                            pass.set_vertex_buffer(0, vertices.slice(..));
-                            pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                            pass.draw_indexed(range, 0, 0..1);
+                            draw_paths(&mut pass, path_parts, path_buffers.as_ref(), range);
                         }
                     }
                     (BatchKind::Image { source }, _, _) => {

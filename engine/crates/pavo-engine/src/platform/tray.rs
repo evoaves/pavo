@@ -86,10 +86,16 @@ use std::sync::Arc;
 
 #[cfg(target_os = "linux")]
 use self::linux::SystemBackend;
+#[cfg(all(feature = "notifications", target_os = "linux"))]
+pub(super) use self::linux::notification::Link as NotificationLink;
+#[cfg(all(feature = "notifications", not(any(windows, target_os = "linux"))))]
+pub(super) use self::unsupported::NotificationLink;
 #[cfg(not(any(windows, target_os = "linux")))]
 use self::unsupported::SystemBackend;
 #[cfg(windows)]
 use self::windows::SystemBackend;
+#[cfg(all(feature = "notifications", windows))]
+pub(super) use self::windows::notification::Link as NotificationLink;
 use self::worker::{Backend, Desired, Shared, Sink};
 use crate::graphics::image::DecodedImage;
 use crate::runtime::event::{app_id_problem, icon_problem};

@@ -405,7 +405,7 @@ use std::time::Duration;
 
 use crate::callback::Callback;
 use crate::components::kinds::dock::DockParts;
-use crate::components::kinds::drag::DragEvent;
+use crate::components::kinds::drag::DragReport;
 use crate::components::kinds::radio::{RadioKey, RadioSpec};
 use crate::components::kinds::slider::Slider;
 use crate::components::kinds::split::{SplitAxis, SplitSpec};
@@ -663,7 +663,7 @@ pub(crate) struct InputNode<Msg> {
     /// Đăng ký menu ngữ cảnh ([`context_menu`]).
     on_context_menu: Option<Callback<Point, Msg>>,
     /// Kéo được ([`drag`]); `None` cả khi app đặt nó trên loại không kéo được.
-    on_drag: Option<Callback<DragEvent, Msg>>,
+    on_drag: Option<DragReport<Msg>>,
     /// Đích thả ([`drag`]).
     drop_target: bool,
     /// Chữ của chú thích ([`tooltip`]).

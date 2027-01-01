@@ -25,7 +25,8 @@ use crate::runtime::scheduler::{Proxy, TimerId, TimerKind, Timers};
 use crate::runtime::title::sanitize_title;
 use crate::runtime::window::{SystemTheme, WindowCommand, WindowMaterial};
 use crate::text::{
-    FontConfig, FontFamily, FontId, Span, TextLayout, TextLayoutError, TextStyle, TextSystem,
+    FontConfig, FontFamily, FontFamilyInfo, FontId, Span, TextLayout, TextLayoutError, TextStyle,
+    TextSystem,
 };
 use crate::time::Instant;
 
@@ -960,8 +961,15 @@ impl Context<'_> {
     ///
     /// **An image arrives later**, after other events, because it is decoded on another thread. A refusal (`NotAllowed`,
     /// `NoImage`, `Unavailable`, too many bytes) comes right after the current event, after the text and the files if those were
-    /// asked for too; on Linux only `NotAllowed` does, and every other answer arrives later. Until the answer to an accepted
-    /// request has arrived, further requests are ignored, so a held Ctrl+V does not pile up copies.
+    /// asked for too; on Linux only `NotAllowed` does, and every other answer arrives later.
+    ///
+    /// **One image at a time**, so a held Ctrl+V does not pile up copies. A request is accepted when its answer is going to
+    /// arrive later: on Windows and macOS once the data has been copied, on Linux every request that is not refused with
+    /// `NotAllowed`, also one that will find no image. Until that answer has arrived, a new request is ignored: nothing is
+    /// read, its `limits` are dropped and **no event answers it**, not even `NotAllowed`. `ClipboardImage` does not say which
+    /// request it answers: it is the accepted one, read with its limits. So do not count on one answer for each call.
+    /// Several requests in one event are one request, with the limits of the last. A refusal that comes right away does not
+    /// hold back the next request; so neither does anything on the web, Android, iOS or headless.
     ///
     /// On Windows the engine reads the registered format `PNG` first, then `CF_DIBV5`, which Windows makes from any other bitmap. A bitmap
     /// must have 16, 24 or 32 bits per pixel without compression. If its alpha is zero everywhere, it is taken as opaque.
@@ -1150,6 +1158,36 @@ impl Context<'_> {
         self.text.system_font(family_name)
     }
 
+    /// Experimental: the font families that text can use now, sorted by name: those of the operating system and those loaded
+    /// with [`Context::load_font`]. For a font picker. On the web there are only the loaded ones. It reads what was found
+    /// when the loop started, so it opens no file and does not see a font installed later. Details:
+    /// `TextSystem::font_families`.
+    ///
+    /// ```
+    /// use pavo_engine::platform::Context;
+    /// use pavo_engine::text::{FontFamily, TextStyle};
+    ///
+    /// fn code_style(ctx: &mut Context, saved: &str) -> TextStyle {
+    ///     let font = ctx.find_font(saved);
+    ///     TextStyle::new(14.0).with_family(font.map_or(FontFamily::Monospace, FontFamily::Font))
+    /// }
+    ///
+    /// fn monospace_names(ctx: &Context) -> Vec<String> {
+    ///     let families = ctx.font_families().into_iter();
+    ///     families.filter(|f| f.monospace).map(|f| f.name).collect()
+    /// }
+    /// ```
+    pub fn font_families(&self) -> Vec<FontFamilyInfo> {
+        self.text.font_families()
+    }
+
+    /// Experimental: the font of the family `name`, as [`Context::font_families`] lists it: its regular face or the
+    /// closest one, and of two equally close ones that of a font loaded by the application. `None` if there is no such family, or if `MAX_FONTS` is reached and the
+    /// font has no id yet. Changes no text by itself. Details: `TextSystem::find_font`.
+    pub fn find_font(&mut self, name: &str) -> Option<FontId> {
+        self.text.find_font(name)
+    }
+
     /// `Some(true)` if the font `id` declares itself monospace; `None` if `id` is unknown. Details:
     /// `TextSystem::is_monospace`.
     pub fn is_monospace(&self, id: FontId) -> Option<bool> {
@@ -1184,8 +1222,8 @@ impl Context<'_> {
     /// It increases when: [`Context::load_font`] succeeds, [`Context::set_generic`] succeeds,
     /// [`Context::set_font_config`] succeeds (even when the new configuration equals the old one: an extra increase is
     /// safe, a missed one is not). A failed call changes no state, so there is no increase. It does NOT increase when:
-    /// text is measured or drawn, `scale_factor` changes (it has its own key in `Resized`), [`Context::system_font`] or
-    /// [`Context::font_by_name`] is called (they do not change text layout results), and when the layout cache is
+    /// text is measured or drawn, `scale_factor` changes (it has its own key in `Resized`), [`Context::system_font`],
+    /// [`Context::find_font`] or [`Context::font_by_name`] is called (they do not change text layout results), and when the layout cache is
     /// evicted because of the memory budget (laying out again gives the same result). The value may increase although
     /// the actual text result did not change; never the other way round.
     ///

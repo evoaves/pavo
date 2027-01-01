@@ -8,6 +8,8 @@ mod examples;
 mod failures;
 #[cfg(all(feature = "tray", feature = "single-instance"))]
 mod hidden;
+#[cfg(feature = "notifications")]
+mod notifications;
 mod process;
 mod shortcuts;
 #[cfg(feature = "single-instance")]
@@ -25,6 +27,10 @@ mod form_example;
 #[allow(dead_code)]
 #[path = "../../examples/header.rs"]
 mod header_example;
+#[cfg(feature = "notifications")]
+#[allow(dead_code)]
+#[path = "../../examples/notify.rs"]
+mod notify_example;
 #[allow(dead_code)]
 #[path = "../../examples/screens.rs"]
 mod screens_example;

@@ -1068,6 +1068,36 @@ fn an_image_becomes_a_job_and_a_refusal_an_event() {
     );
 }
 
+/// Điều tài liệu của `request_clipboard_image` nói về lần xin lặp: chưa có câu trả lời thì lời xin mới bị bỏ hẳn, kể cả
+/// câu từ chối; nhiều lời xin trong một sự kiện là một, với giới hạn của lời cuối.
+#[test]
+fn a_repeated_image_request_is_dropped_or_merged() {
+    let mut text = TextSystem::deterministic();
+    let (mut timers, mut memory) = (Timers::default(), MemoryLedger::new());
+    let proxy = Proxy::new(NoWaker);
+    let mut ctx = Context::new(&mut text, &mut memory, &mut timers, &proxy, Instant::now());
+    ctx.image_pending = true;
+    ctx.request_clipboard_image(DecodeLimits::new(400, 9));
+    assert_eq!(ctx.commands.clipboard_image, None, "ảnh trước chưa tới");
+    ctx.image_pending = false;
+    ctx.request_clipboard_image(DecodeLimits::new(400, 9));
+    ctx.request_clipboard_image(DecodeLimits::new(800, 7));
+    assert_eq!(
+        ctx.commands.clipboard_image,
+        Some(DecodeLimits::new(800, 7))
+    );
+}
+
+/// Trên Linux mọi lần đọc được phép đều là một việc nền, cả khi rốt cuộc không có ảnh: nên lời xin nào cũng chặn lời
+/// sau tới khi có câu trả lời. Lấy việc, không chạy nó, nên không chạm clipboard.
+#[cfg(target_os = "linux")]
+#[test]
+fn on_linux_an_allowed_image_read_is_always_a_job() {
+    let job =
+        crate::platform::clipboard::ArboardBackend::default().get_image(DecodeLimits::default());
+    assert!(job.is_ok());
+}
+
 #[test]
 fn clipboard_reply_alone_is_not_followed_by_frame_without_one() {
     // Không phải `RedrawRequested` thì không có `Frame`; chỉ có phản hồi.

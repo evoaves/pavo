@@ -218,16 +218,16 @@ pub struct ResourceStats {
     pub viewport_textures_created: u64,
     /// The total number of instance buffers, paint buffers (gradient data or path colour records: one buffer per frame
     /// for each layer that has a gradient or a path) and path vertex and index buffers (two buffers per frame for each
-    /// layer that has a path) created since the start. Each 3D cell with objects adds one buffer per frame; the buffers
+    /// layer that has a path, and two once for each large mesh that is kept, see `gpu_path_bytes`) created since the start. Each 3D cell with objects adds one buffer per frame; the buffers
     /// of 3D meshes do NOT count.
     pub buffers_created: u64,
     /// What was dropped because of limits.
     pub diagnostics: Diagnostics,
     /// The GPU bytes that the renderer holds, by its own estimate (the mask atlas + the 4 MiB RGBA colour atlas,
     /// created lazily at the first colour glyph + viewport textures + multisampled attachments with
-    /// `Msaa::X4`/`Msaa::Auto` + the retained render target `R` if held + the textures, quad groups and 3D meshes of
-    /// the application, also those that are destroyed but not finished on the GPU). It includes `texture_bytes` and
-    /// `pending_release_bytes`; quad groups and 3D meshes have no number of their own yet.
+    /// `Msaa::X4`/`Msaa::Auto` + the retained render target `R` if held + the kept meshes of large paths + the textures,
+    /// quad groups and 3D meshes of the application, also those that are destroyed but not finished on the GPU). It
+    /// includes `texture_bytes`, `gpu_path_bytes` and `pending_release_bytes`; quad groups and 3D meshes have no number of their own yet.
     pub gpu_bytes_held: u64,
     /// **Experimental.** The number of textures of the application that are not destroyed, including `Pending` and
     /// `Failed` ones.
@@ -248,6 +248,11 @@ pub struct ResourceStats {
     /// target `R`. It includes `scene_target_bytes` and is already included in `gpu_bytes_held`. Targets that no frame
     /// uses are released after a while, so the number goes down again.
     pub gpu_layer_bytes: u64,
+    /// **Experimental.** The GPU bytes of the meshes of large paths that the engine keeps between frames, so that a path
+    /// that did not change is not uploaded again. Already included in `gpu_bytes_held`. The engine gives them up before
+    /// they make anything else miss its room in the budget, when the memory is under pressure, and when the paths are
+    /// not drawn for a few frames.
+    pub gpu_path_bytes: u64,
     /// The total number of times `R` was allocated (a new texture) since the start.
     pub scene_targets_created: u64,
     /// The total number of full draws into `R` (the path `RenderPath::RetainedFull`, which "seeds" `R` again) since the
@@ -277,6 +282,7 @@ impl ResourceStats {
             pending_release_bytes: _,
             scene_target_bytes: _,
             gpu_layer_bytes: _,
+            gpu_path_bytes: _,
             scene_targets_created,
             scene_seeds,
             scene_copies,
@@ -780,6 +786,7 @@ mod tests {
             gpu_bytes_held: 16 * k,
             scene_target_bytes: 17 * k,
             gpu_layer_bytes: 29 * k,
+            gpu_path_bytes: 30 * k,
             scene_targets_created: 18 * k,
             scene_seeds: 19 * k,
             scene_copies: 20 * k,
@@ -800,6 +807,7 @@ mod tests {
                 pending_release_bytes: now.pending_release_bytes,
                 scene_target_bytes: now.scene_target_bytes,
                 gpu_layer_bytes: now.gpu_layer_bytes,
+                gpu_path_bytes: now.gpu_path_bytes,
                 ..stats(101)
             }
         );

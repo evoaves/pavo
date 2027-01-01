@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.5.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -451,6 +451,49 @@ fn main() -> Result<(), pavo::Error> {
 
 Not checked on a real window.
 
+### Let the user pick a font
+
+`cx.font_families()` lists the fonts of the system and those that the application loaded, and `cx.find_font(name)` turns a
+name of that list into the `FontId` for the theme. A code editor or a terminal shows the monospaced ones:
+
+```rust
+use pavo::app::UiCx;
+use pavo::prelude::*;
+use pavo::theme::{FontFamily, FontId};
+
+/// The names for the list.
+fn code_fonts(cx: &UiCx<'_>) -> Vec<String> {
+    let families = cx.font_families().into_iter();
+    families.filter(|family| family.monospace).map(|family| family.name).collect()
+}
+
+/// The font that the user picked, also when `name` comes from a file of settings. `None`: it is not installed any more.
+fn pick(cx: &mut UiCx<'_>, name: &str) -> Option<FontId> {
+    cx.find_font(name)
+}
+
+fn theme(code: Option<FontId>) -> Theme {
+    let mut theme = Theme::light();
+    if let Some(font) = code {
+        theme.typography.mono = FontFamily::Font(font);
+    }
+    theme
+}
+```
+
+- Save the name, not the `FontId`: the id is valid only until the application ends.
+- `monospace` is what the font says about itself. A font can leave it out, and an emoji font can say it, so give the user a
+  way to see all fonts.
+- `faces` are the weights and slants that have a file of their own. A variable font shows only its default weight there, but
+  it can be drawn in the others, so do not take `faces` as the limit of what works.
+- The list is made when you call it, from what was found when the window opened. A font installed later is there after the
+  next start.
+- On the web there are no fonts of the system, so the list has only those that the application loaded. The same holds in
+  [a test](#test-your-application).
+
+These names are experimental. The example [`fonts`](../crates/pavo-sdk/examples/fonts.rs) shows a box with the list and a
+preview. Not checked on a real window.
+
 ### Rows that act as buttons
 
 `on_press` makes a whole `row` or `column` act as one button. Use it for a row with two lines of text, a row of a file tree or
@@ -643,6 +686,36 @@ impl Ui for Files {
 - `position` is in the window. To show something next to the pointer, put it into the last child of a `stack`, moved by its
   padding. Do not use a popup: opening one cancels the drag.
 - `DropTarget` has the id, the key and the rectangle of the element. It stays right while the wheel scrolls.
+- Each message builds the view again, and with `on_drag` there is one for every move of the pointer.
+  `on_drag_filter_map` takes a function that returns an `Option`: return `None` while the place to drop stays the same.
+  The function still gets every event, also the last one. Here `over` is what the view shows now:
+
+  ```rust
+  use pavo::prelude::*;
+  use pavo::widgets::DragEvent;
+
+  #[derive(Clone)]
+  enum Msg {
+      Over(Option<String>),
+      Move(Option<String>),
+  }
+
+  fn file(over: Option<String>) -> Element<Msg> {
+      row([label("notes.txt")]).with_key("file").on_drag_filter_map(move |event| {
+          let key = |target: Option<pavo::widgets::DropTarget>| {
+              target.and_then(|target| Some(target.key()?.as_str().to_owned()))
+          };
+          match event {
+              DragEvent::Moved { target, .. } => {
+                  let now = key(target);
+                  (now != over).then(|| Msg::Over(now))
+              }
+              DragEvent::Dropped { target, .. } => Some(Msg::Move(key(target))),
+              _ => Some(Msg::Over(None)),
+          }
+      })
+  }
+  ```
 - **Offer the same change without dragging**, for the keyboard and for screen readers. The example `tree` has a context menu
   for it.
 
@@ -1036,9 +1109,15 @@ assert_eq!(ui.app().status, "1 files");
 - **A picture arrives later**, after other events, because it is decoded on another thread. It works on Windows,
   Linux and macOS; on Linux and macOS it must be a PNG, which screenshots and browsers normally offer.
 - On Linux the window never waits for the other application. If that sends nothing for 10 seconds, or closes in the middle, the
-  answer is an error. In a Wayland session a compositor without the protocol `ext-data-control-v1`, such as that of GNOME, is
-  asked through XWayland. Nothing has to be turned on, and the feature of `arboard` above does not matter for pictures.
+  answer is an error. In a Wayland session a compositor with neither the protocol `ext-data-control-v1` nor the older
+  `zwlr_data_control_manager_v1`, such as that of GNOME, is asked through XWayland. Nothing has to be turned on, and
+  the feature of `arboard` above does not matter for pictures.
 - A request that you make while you handle an answer is dropped. Ask for everything at once, as above.
+- **Only one picture is on its way at a time.** While the answer to `request_clipboard_image` has not arrived, asking
+  again does nothing: the new request gets no answer, not even an error, and its limits are not used. The one answer that
+  comes does not say which request it is for; it is for the earlier one. On Windows and macOS this holds only while a
+  picture is decoded; an error such as "no picture" comes at once. On Linux every allowed request takes this way, also one
+  that finds no picture.
 - The clipboard does not say whether the files were copied or cut, so never delete the originals. A path may no longer exist.
 - Pasting a screenshot was tried on one Windows 11 machine, not on a Linux desktop or a Mac. Pasting files was not tried with a real clipboard.
 
@@ -1078,7 +1157,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.5.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1129,7 +1208,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.5.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the
@@ -1211,6 +1290,84 @@ fn application(icon: DecodedImage) -> Application<Backup> {
   `host().window_hidden()`.
 - On one Windows 11 machine the icon appeared, and the window hid to the tray and came back. The tooltip and the choices of the
   menu were not tried there, and nothing was tried on a Linux desktop.
+
+### A notification of the system
+
+A long task is done and the user is in another application. This is experimental and behind a Cargo feature that is off by default.
+It is not in a release yet:
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", features = ["notifications"] }
+```
+
+`UiCx::notify` sends the notification under a key that you choose. What becomes of it comes to `Ui::on_notification`, which turns it
+into a message:
+
+```rust
+# #[cfg(feature = "notifications")]
+# mod notify {
+use pavo::app::{UiCx, WindowCommand};
+use pavo::notifications::{Notification, NotificationEvent};
+use pavo::prelude::*;
+
+struct Export {
+    status: String,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Finished(String),
+    Open,
+    NotShown(String),
+}
+
+impl Ui for Export {
+    type Msg = Msg;
+
+    fn update(&mut self, _: Msg) {} // handled in `on_message`
+
+    fn on_message(&mut self, msg: Msg, cx: &mut UiCx<'_>) {
+        match msg {
+            Msg::Finished(file) => {
+                let done = Notification::new("Export finished", file).with_app_name("Export");
+                cx.notify("export", done.with_click(true));
+            }
+            Msg::Open => cx.window_command(WindowCommand::Raise),
+            Msg::NotShown(why) => self.status = why,
+        }
+    }
+
+    fn on_notification(&self, _key: &str, event: &NotificationEvent) -> Option<Msg> {
+        match event {
+            NotificationEvent::Clicked { .. } => Some(Msg::Open),
+            NotificationEvent::Failed { error, .. } => Some(Msg::NotShown(error.to_string())),
+            _ => None,
+        }
+    }
+
+    fn view(&self) -> Element<Msg> {
+        label(self.status.clone())
+    }
+}
+# }
+```
+
+- **Every `notify` is answered once**, with `Sent` or `Failed`. "Sent" means that the system took it. No system tells whether the user
+  saw it, so show the result in the window too.
+- **What works where:** Windows, and Linux if the desktop has a notification server. Elsewhere the answer is `Failed` with
+  `NotificationError::Unsupported`.
+- **A click may never come.** The user can dismiss the notification, some Linux desktops report no clicks (`Sent { click: false, .. }`),
+  and on Windows it can be clicked for at most a minute. On Wayland the click does not bring the window to the front.
+- The text is plain: `<b>` in a file name is shown as it is. A title longer than 63 UTF-16 units and a body longer than 255 are cut.
+- The window never waits for the system. A notification server that hangs gives `NotificationError::TimedOut` after a few seconds.
+- On Windows the notification has the name of the executable and a plain icon, comes with a temporary icon in the system tray, and goes
+  away when the application ends. Nothing is written to the registry.
+- In a test, look at `host().notifications()` and answer with `Harness::send_notification_event(0, NotificationEvent::clicked())`.
+  `Harness::refuse_notifications` is a system without them.
+- No real notification was tried yet, on any system.
+
+The example [`notify`](../crates/pavo-sdk/examples/notify.rs) is complete.
 
 ## Test your application
 

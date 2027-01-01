@@ -28,10 +28,12 @@ use super::unpremultiply::{FinalPass, PostMultipliedOutput, software_device};
 use super::window_texture_tests::image;
 use super::{Fault, FaultPoint, arm_fault};
 use crate::display_list::{
-    DisplayList, ImagePrimitive, RectPrimitive, SegmentKey, SegmentPrimitive, ViewportPrimitive,
+    DisplayList, ImagePrimitive, PathPrimitive, RectPrimitive, SegmentKey, SegmentPrimitive,
+    ViewportPrimitive,
 };
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::graphics::msaa::Msaa;
+use crate::graphics::path::{FillRule, PathBuilder};
 use crate::graphics::quads::{Camera2d, Quad, QuadGroupHandle, QuadGroupPrimitive};
 use crate::graphics::scene3d::MeshHandle;
 use crate::graphics::scene3d::tests::cube;
@@ -419,6 +421,48 @@ fn shot(list: &DisplayList) -> Shot<'_> {
         scale: 1.0,
         clear: Color::rgb(0.2, 0.3, 0.4),
     }
+}
+
+/// Cửa sổ chỉ chép `R` không tải gì, nhưng buffer lưới path còn giữ vẫn nhường chỗ khi ngân sách không chứa nổi chúng.
+#[test]
+fn a_copied_frame_gives_up_kept_path_meshes_over_budget() {
+    let _gpu = test_gpu();
+    let Some(gpu) = software_device() else { return };
+    let mut side = Side::new(&gpu, true, Kind::Copy, FORMATS[0]);
+    let mut path = PathBuilder::new();
+    path.move_to(Point::new(50.0, 24.0));
+    for k in 1..700 {
+        let angle = k as f32 / 700.0 * std::f32::consts::TAU;
+        path.line_to(Point::new(
+            30.0 + 20.0 * angle.cos(),
+            24.0 + 20.0 * angle.sin(),
+        ));
+    }
+    path.close();
+    let path = path.finish().expect("path");
+    for k in 0..4 {
+        let mut list = mark(k as f32);
+        list.push_path(PathPrimitive::fill(
+            path.clone(),
+            FillRule::NonZero,
+            Color::WHITE,
+        ));
+        side.frame(Turn::Draw, shot(&list), None);
+    }
+    let kept = side.gpu.path.buffers.bytes();
+    let still = mark(0.0);
+    let mut last = None;
+    for _ in 0..6 {
+        last = side.frame(Turn::Draw, shot(&still), None).work.render_path;
+    }
+    assert_eq!(last, Some(RetainedCopyOnly), "tiền đề");
+    assert_eq!(side.gpu.path.buffers.bytes(), kept, "còn chỗ thì vẫn giữ");
+    let spare = 4096;
+    assert!(kept > spare);
+    side.gpu.acct.budget = ResourceBudget::new(side.gpu.gpu_bytes_held() + spare, u64::MAX);
+    let shown = side.frame(Turn::Draw, shot(&still), None);
+    assert_eq!(shown.work.render_path, Some(RetainedCopyOnly), "tiền đề");
+    assert_eq!(side.gpu.path.buffers.bytes(), 0);
 }
 
 /// Số khung theo đường, và theo cách đưa `R` lên đích.

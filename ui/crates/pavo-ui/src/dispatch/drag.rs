@@ -12,8 +12,7 @@
 //! | `Over` (đã huỷ, nút còn giữ) | không bấm | không đổi | bỏ |
 
 use super::{Behavior, Env, InputIndex, InputNode, InputState};
-use crate::callback::Callback;
-use crate::components::kinds::drag::{DragEvent, DropTarget};
+use crate::components::kinds::drag::{DragEvent, DragReport, DropTarget};
 use crate::engine::geometry::Point;
 use crate::engine::input::CursorIcon;
 use crate::id::WidgetId;
@@ -152,7 +151,7 @@ pub(super) fn cursor<Msg>(index: &InputIndex<Msg>, input: &InputState) -> Option
 /// Cuối mỗi sự kiện: thông điệp của lần kéo. `callback` là bộ nhận của nguồn ở lần gọi trước, để báo huỷ khi nguồn không còn trong cây.
 pub(crate) fn follow<Msg>(
     env: &mut Env<'_, Msg>,
-    callback: &mut Option<Callback<DragEvent, Msg>>,
+    callback: &mut Option<DragReport<Msg>>,
 ) -> Vec<Msg> {
     let index = env.index;
     let gone = env.input.drag.as_ref();
@@ -173,7 +172,7 @@ pub(crate) fn follow<Msg>(
             },
             None => DragEvent::Cancelled,
         };
-        messages.extend(now.or(last).map(|report| report.call(event)));
+        messages.extend(now.or(last).and_then(|report| report.call(event)));
     }
     let Some(drag) = &mut env.input.drag else {
         return messages;
@@ -190,7 +189,7 @@ pub(crate) fn follow<Msg>(
         if drag.told.as_ref() != Some(&now) {
             drag.told = Some(now.clone());
             let (position, target) = now;
-            messages.push(report.call(DragEvent::Moved { position, target }));
+            messages.extend(report.call(DragEvent::Moved { position, target }));
         }
         *callback = Some(report);
     }

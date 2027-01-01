@@ -3,8 +3,9 @@
 
 use std::time::Duration;
 
-use pavo::app::{ButtonState, NamedKey, PlatformEvent, PointerButton, ScrollDelta, WidgetId};
+use pavo::app::{ButtonState, NamedKey, PlatformEvent, PointerButton, ScrollDelta, UiCx, WidgetId};
 use pavo::prelude::*;
+use pavo::theme::{FontFamily, FontFamilyInfo};
 use pavo::widgets::{
     DockAction, SortOrder, SplitAxis, dock_panel_key, dock_tabs_key, splitter_key,
 };
@@ -23,6 +24,9 @@ mod counter;
 #[allow(dead_code)]
 #[path = "../examples/files.rs"]
 mod files;
+#[allow(dead_code)]
+#[path = "../examples/fonts.rs"]
+mod fonts;
 #[allow(dead_code)]
 #[path = "../examples/form.rs"]
 mod form;
@@ -960,4 +964,72 @@ fn a_row_of_the_tree_is_a_button_with_a_button_inside() {
     assert!(painted(&mut ui).contains("guide.md"));
     ui.click(&find(&ui, "title"));
     assert!(!painted(&mut ui).contains("docs"));
+}
+
+/// The fonts example with a font of its own and two families that are only names, because a harness has no fonts of the
+/// system.
+struct WithFonts(fonts::Fonts);
+
+/// A monospaced font for tests.
+const MONO: &[u8] =
+    include_bytes!("../../../../engine/crates/pavo-engine/tests/fonts/PavoTestMono.ttf");
+
+impl Ui for WithFonts {
+    type Msg = fonts::Msg;
+
+    fn update(&mut self, msg: fonts::Msg) {
+        self.0.update(msg);
+    }
+
+    fn on_message(&mut self, msg: fonts::Msg, cx: &mut UiCx<'_>) {
+        if matches!(msg, fonts::Msg::Load) {
+            cx.load_font(MONO.to_vec()).expect("a valid font");
+        }
+        let load = matches!(msg, fonts::Msg::Load);
+        self.0.on_message(msg, cx);
+        if load {
+            let other = FontFamilyInfo::new("Proportional", false, Vec::new());
+            self.0.families.push(other);
+        }
+    }
+
+    fn view(&self) -> Element<fonts::Msg> {
+        self.0.view()
+    }
+
+    fn theme(&self) -> Theme {
+        self.0.theme()
+    }
+}
+
+#[test]
+fn a_monospaced_font_is_picked_and_drawn_in_the_preview() {
+    let app = WithFonts(fonts::Fonts::default());
+    let mut ui = Harness::new(app, Size::new(420.0, 320.0));
+    ui.post([fonts::Msg::Load]);
+    assert!(painted(&mut ui).contains("family=Monospace "));
+
+    let button = find(&ui, "font");
+    ui.click(&button);
+    let list = painted(&mut ui);
+    assert!(list.contains("\"PavoTestMono\""), "not in:\n{list}");
+    assert!(!list.contains("Proportional"), "in:\n{list}");
+
+    let item = find(&ui, "PavoTestMono");
+    ui.click(&item);
+    assert!(!ui.app().0.open);
+    let (name, font) = ui.app().0.chosen.clone().expect("a font was chosen");
+    assert_eq!(name, "PavoTestMono");
+    let picture = painted(&mut ui);
+    let preview = picture.lines().find(|line| line.contains("Tiếng Việt"));
+    let family = format!("family={:?} ", FontFamily::Font(font));
+    assert!(
+        preview.is_some_and(|line| line.contains(&family)),
+        "{picture}"
+    );
+    assert!(picture.contains("Weights: 400"), "{picture}");
+
+    let all = find(&ui, "all");
+    ui.click(&all).click(&button);
+    assert!(painted(&mut ui).contains("\"Proportional\""));
 }

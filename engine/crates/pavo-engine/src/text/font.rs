@@ -251,6 +251,15 @@ pub(super) struct LoadedFont {
     pub(super) aliases: Vec<String>,
 }
 
+/// Khoá để lấy face thường nhất của một họ (nhỏ nhất thắng): thẳng, độ giãn thường, weight gần 400.
+pub(super) fn plainness(face: &fontdb::FaceInfo) -> (bool, bool, u16) {
+    (
+        face.style != fontdb::Style::Normal,
+        face.stretch != fontdb::Stretch::Normal,
+        face.weight.0.abs_diff(400),
+    )
+}
+
 /// Face `id` có glyph cho mọi ký tự của `text`.
 fn has_glyphs(db: &fontdb::Database, id: fontdb::ID, text: &str) -> bool {
     db.with_face_data(id, |data, index| {
@@ -372,6 +381,12 @@ impl TextSystem {
             return None;
         }
         let face = self.system_face(family_name)?;
+        self.id_of_face(face, family_name)
+    }
+
+    /// `FontId` của `face`, cấp mới nếu chưa có; `None` nếu phải cấp mới mà đã đủ [`MAX_FONTS`]. `family_name` là một
+    /// tên họ của face đó.
+    pub(super) fn id_of_face(&mut self, face: fontdb::ID, family_name: &str) -> Option<FontId> {
         if let Some(index) = self.loaded.iter().position(|f| f.id == face) {
             // Một face có thể mang nhiều tên họ: nhớ cả tên vừa tra để `font_by_name` khớp.
             let font = &mut self.loaded[index];
@@ -400,13 +415,7 @@ impl TextSystem {
             .faces()
             .filter(|face| !self.app_faces.contains(&face.id))
             .filter(|face| face.families.iter().any(|(name, _)| name == family_name))
-            .min_by_key(|face| {
-                (
-                    face.style != fontdb::Style::Normal,
-                    face.stretch != fontdb::Stretch::Normal,
-                    face.weight.0.abs_diff(400),
-                )
-            })
+            .min_by_key(|face| plainness(face))
             .map(|face| face.id)
     }
 

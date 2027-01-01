@@ -395,7 +395,7 @@ impl Alarm {
     }
 
     /// Không mở được luồng thì chưa có hẹn: lần chạy sau của luồng khay đặt lại.
-    fn set(&mut self, at: Instant, waker: Waker) {
+    pub(super) fn set(&mut self, at: Instant, waker: Waker) {
         let (stop, stopped) = mpsc::channel();
         let run = move || {
             loop {

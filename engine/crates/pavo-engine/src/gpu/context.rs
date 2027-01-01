@@ -652,6 +652,7 @@ impl Gpu {
             .saturating_add(scenes.objects_skipped);
         work.bytes_uploaded = work
             .instance_bytes
+            .saturating_sub(work.bytes_kept)
             .saturating_add(self.text.uploaded_bytes().saturating_sub(self.atlas_mark));
         self.work = FrameWork::default();
         work
@@ -708,6 +709,7 @@ impl Gpu {
         self.targets.fit_to_quota(&FramePins::EMPTY, now);
         let (retained, pool) = self.scene_pool();
         retained.fit_to_quota(pool);
+        self.path.fit_buffers();
         self.fit_cpu_memory();
     }
 
@@ -788,9 +790,10 @@ impl Gpu {
         self.text.images.fit_memory();
     }
 
-    /// `true` nếu [`Gpu::fit_memory`] sẽ bỏ texture của pool hoặc `R` (phần giữ vượt hạn mức hiện tại).
+    /// `true` nếu [`Gpu::fit_memory`] sẽ bỏ texture của pool hoặc `R` (phần giữ vượt hạn mức hiện tại), hay buffer lưới path
+    /// (bộ nhớ có áp lực).
     pub(crate) fn memory_over_quota(&self) -> bool {
-        self.targets.over_quota() || self.retained.over_quota()
+        self.targets.over_quota() || self.retained.over_quota() || self.path.buffers_over_quota()
     }
 
     /// Mốc sớm nhất một texture rảnh của pool có thể hết tuổi (`T_IDLE`); trước mốc đó (hoặc `None`)
@@ -904,6 +907,7 @@ impl Gpu {
     /// `finish_scene` xử lý.
     pub(crate) fn distrust_frame_resources(&mut self) {
         self.release_idle_viewports();
+        self.path.release_buffers();
         self.partial.distrust();
         self.scene_output.distrust();
         self.quads.distrust();
@@ -1481,7 +1485,8 @@ impl Gpu {
                 texts_skipped: self.text.texts_skipped(),
                 ..self.acct.diagnostics
             },
-            gpu_bytes_held: self.gpu_bytes_held(),
+            gpu_bytes_held: (self.gpu_bytes_held()).saturating_add(self.path.buffers.bytes()),
+            gpu_path_bytes: self.path.buffers.bytes(),
             textures: self.textures.len() as u64,
             texture_bytes: self.textures.live_bytes(),
             pending_release_bytes: self.textures.pending_release(),

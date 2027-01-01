@@ -202,6 +202,7 @@ After a change of the public API of pavo-ui:
 | 1.3.0 | 1.3.0 | 1.3.0 | 1.101.0 |
 | 1.4.0 | 1.4.0 | 1.4.0 | 1.101.0 |
 | 1.5.0 | 1.5.0 | 1.5.0 | 1.101.0 |
+| 1.6.0 | 1.6.0 | 1.6.0 | 1.101.0 |
 
 The Rust column is the minimum supported version, `rust-version` in `Cargo.toml`. It is the toolchain of
 `rust-toolchain.toml`, the only one that is tested, and `tests/policy.rs` checks that the two are the same. Cargo refuses

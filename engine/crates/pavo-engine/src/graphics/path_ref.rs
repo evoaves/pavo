@@ -3411,29 +3411,19 @@ mod tests {
 
     /// Mẫu lệch đã biết của Oracle 2 trên nét `Round/Round`: `(ca, số mẫu lệch)` của [`run_oracle`]`(true)`.
     /// Mọi mẫu lệch là lưới phủ mẫu cách đường tâm hơn `w/2 + khoảng an toàn`.
-    const KNOWN_ROUND_STROKE_MISMATCHES: [(usize, usize); 10] = [
-        (94, 2),
-        (123, 3),
-        (279, 1),
-        (509, 1),
-        (639, 1),
-        (668, 1),
-        (698, 1),
-        (773, 1),
-        (778, 3),
-        (904, 7),
-    ];
+    const KNOWN_ROUND_STROKE_MISMATCHES: [(usize, usize); 3] = [(279, 1), (509, 1), (773, 1)];
 
     /// Oracle 2 của 6.4 trên mọi ca, gồm nét `Round/Round` (trong ⇔ khoảng cách tới đường tâm làm phẳng ở `τ_o` ≤ w/2):
     /// tô và nét kiểu khác không lệch mẫu nào, nét `Round/Round` lệch **đúng** các mẫu của [`KNOWN_ROUND_STROKE_MISMATCHES`].
     ///
     /// Chẩn đoán: lệch không do giả định khoảng an toàn của oracle mà do cách lyon
-    /// 1.0.23 dựng nét, vượt dung sai tài liệu của nó (`StrokeOptions::tolerance`: khoảng cách lớn nhất tới path):
-    /// - mỗi bước làm phẳng đường cong quay dưới 90° nối bằng miter không giới hạn (`stroke.rs`, nhánh nhanh
-    ///   `fixed_width_step_impl`): đỉnh ngoài cách đường tâm `w/2 / cos(θ/2)`, `θ` là góc quay giữa hai dây cung; phủ thừa
-    ///   `w/2 × (1/cos(θ/2) − 1)`, không giảm theo tolerance gần chỗ cong gắt (tới 4,46 px ở tolerance 0,05);
-    /// - đỉnh phía trong (giao hai cạnh lệch) ở chỗ nối thật: đỉnh cách đường tâm đúng w/2, nhưng tam giác nối chúng phủ
-    ///   mẫu ngoài nét, không phụ thuộc tolerance.
+    /// 1.0.23 dựng nét, vượt dung sai tài liệu của nó (`StrokeOptions::tolerance`: khoảng cách lớn nhất tới path): đỉnh phía
+    /// trong (giao hai cạnh lệch) ở chỗ nối thật cách đường tâm đúng w/2, nhưng tam giác nối chúng phủ mẫu ngoài nét, không phụ
+    /// thuộc tolerance.
+    ///
+    /// Lyon còn nối các bước làm phẳng của đường cong quay dưới 90° bằng miter không giới hạn (`stroke.rs`, nhánh nhanh
+    /// `fixed_width_step_impl`), phủ thừa `w/2 × (1/cos(θ/2) − 1)`. Bước trước lyon của engine (`Prepared::round_turns`) thay
+    /// đường cong như vậy bằng các dây cung có nối tròn, nên không còn mẫu lệch nào do nó.
     ///
     /// Cung tròn của nối và đầu nét có đỉnh đúng trên vòng bán kính w/2 (đa giác nội tiếp), nên không phủ thừa.
     ///

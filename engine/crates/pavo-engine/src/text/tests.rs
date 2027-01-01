@@ -3,7 +3,7 @@ use super::*;
 use crate::geometry::Color;
 
 /// Không có font hệ thống (vd. runner Linux trống) thì bỏ qua test, có ghi rõ.
-fn system() -> Option<TextSystem> {
+pub(super) fn system() -> Option<TextSystem> {
     match TextSystem::new() {
         Ok(system) => Some(system),
         Err(e) => {
@@ -831,16 +831,17 @@ mod color_glyphs {
 }
 
 /// Font hệ thống theo tên, `is_monospace`, và tự gán generic chỉ khi không có font hệ thống.
-mod system_fonts {
+pub(super) mod system_fonts {
     use super::*;
 
-    const BEVIETNAM: &[u8] = include_bytes!("../../tests/fonts/BeVietnamPro-Regular.ttf");
-    const MONO: &[u8] = include_bytes!("../../tests/fonts/PavoTestMono.ttf");
-    const BEVIETNAM_FAMILY: &str = "Be Vietnam Pro";
+    pub(in crate::text) const BEVIETNAM: &[u8] =
+        include_bytes!("../../tests/fonts/BeVietnamPro-Regular.ttf");
+    pub(in crate::text) const MONO: &[u8] = include_bytes!("../../tests/fonts/PavoTestMono.ttf");
+    pub(in crate::text) const BEVIETNAM_FAMILY: &str = "Be Vietnam Pro";
 
     /// Hệ thống "giả có font hệ thống": font nằm trong db nhưng KHÔNG qua `load_font` (không tính
     /// byte, không có `FontId`), và cờ `has_system_fonts` bật, y như `TextSystem::new()`.
-    fn fake_system(fonts: &[&[u8]]) -> TextSystem {
+    pub(in crate::text) fn fake_system(fonts: &[&[u8]]) -> TextSystem {
         let mut system = TextSystem::deterministic();
         for font in fonts {
             system.fonts.db_mut().load_font_data(font.to_vec());
@@ -1108,7 +1109,7 @@ mod system_fonts {
     }
 
     /// Bản sao của `font` với `usWeightClass` (bảng OS/2) đặt thành `weight`: cùng họ, khác weight.
-    fn with_weight(font: &[u8], weight: u16) -> Vec<u8> {
+    pub(in crate::text) fn with_weight(font: &[u8], weight: u16) -> Vec<u8> {
         let mut data = font.to_vec();
         let tables = u16::from_be_bytes([data[4], data[5]]) as usize;
         let os2 = (0..tables)

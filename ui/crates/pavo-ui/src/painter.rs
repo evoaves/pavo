@@ -197,6 +197,12 @@ pub(crate) fn visible(node: &LayoutNode) -> bool {
     has_area(node.rect) && node.clip.is_none_or(|clip| overlaps(node.rect, clip))
 }
 
+/// Phần của quy tắc vòng focus không thuộc về widget nào, cho [`PaintEnv::shows_focus`] và `UiCx::focus_visible`.
+/// `wanted`: focus đến từ bàn phím, hay widget luôn vẽ vòng.
+pub(crate) fn ring_shows(theme: &Theme, window_focused: bool, wanted: bool) -> bool {
+    window_focused && (wanted || theme.controls.focus_ring_always) && focus_ring_width(theme) > 0.0
+}
+
 /// Độ dày vòng focus (`controls.focus_ring_width`): 0 là không vẽ vòng; âm hay không hữu hạn thì 2 dp.
 pub(crate) fn focus_ring_width(theme: &Theme) -> f32 {
     match theme.controls.focus_ring_width {
@@ -317,11 +323,13 @@ impl PaintEnv<'_> {
     /// vòng của `paint` lẫn `CanvasPaint::focus_visible`. Chỉ widget đang focus, không vô hiệu, trong cửa sổ đang focus, khi
     /// theme không tắt vòng (độ dày 0), và khi focus đến từ bàn phím, theme bảo luôn vẽ, hay `always` (ô nhập văn bản).
     pub(crate) fn shows_focus(&self, ctx: &NodeCtx<'_>, always: bool) -> bool {
-        self.window_focused
-            && self.focused == Some(&ctx.node.id)
+        self.focused == Some(&ctx.node.id)
             && !ctx.style.disabled
-            && (always || self.focus_visible || self.theme.controls.focus_ring_always)
-            && focus_ring_width(self.theme) > 0.0
+            && ring_shows(
+                self.theme,
+                self.window_focused,
+                always || self.focus_visible,
+            )
     }
 }
 

@@ -1,6 +1,17 @@
-# Pavo Engine `1.5.0` (phát hành 2027-01-01): giới hạn đã biết
+# Pavo Engine `1.6.0` (phát hành 2027-01-01): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.6.0 (2027-01-01)
+
+API chỉ thêm.
+
+- **Dán ảnh trên compositor wlroots cũ** (Experimental): trên Wayland, `Context::request_clipboard_image` nay dùng cả `zwlr_data_control_manager_v1` khi compositor không có `ext-data-control-v1`; có cả hai thì dùng `ext-data-control-v1`. Trước đây có thể trả `NoImage` dù clipboard có PNG. Trần byte và hạn chờ không đổi. Khai trực tiếp `wayland-protocols-wlr`, đã có trong `Cargo.lock` qua `winit`; không thêm gói nào. **Còn lại:** compositor không có giao thức nào trong hai (GNOME) vẫn đi qua XWayland, và có thể trả `NoImage` khi không cửa sổ X11 nào có focus. **Mức đã kiểm:** test tự động với compositor giả; chưa thử trên desktop Linux thật.
+- Thêm `font_families` và `find_font` ở `TextSystem` và `Context`, cùng `text::FontFamilyInfo` và `text::FontFace` (Experimental): danh sách họ font của hệ điều hành và font app nạp, mỗi họ có tên, có tự khai đơn cách không, các độ đậm và kiểu nghiêng; `find_font` nhận đúng tên đó và cấp `FontId`. Danh sách dựng khi gọi, từ thông tin đã có, không mở tệp. **Còn lại:** font biến thiên chỉ hiện độ đậm mặc định; font cài sau khi mở app không có trong danh sách; đơn cách là lời khai của font, không phải số đo. **Mức đã kiểm:** test tự động trên Linux; Windows và web mới được biên dịch.
+- Thêm `platform::notification` sau cờ `notifications`, tắt mặc định (Experimental): `Notifier::send` gửi một thông báo của hệ thống; ứng dụng nhận `Sent` hoặc `Failed`, và `Clicked` khi người dùng bấm, nếu hệ làm được. Windows dùng bong bóng của một icon khay tạm, Linux dùng `org.freedesktop.Notifications`; hệ khác trả `Unsupported`. Không thêm gói nào, không ghi registry; cờ này bật luôn `tray`. Giới hạn: [`SDK.md`](SDK.md). **Mức đã kiểm:** test tự động với máy chủ thông báo giả trên `dbus-daemon` thật và với Explorer giả. Chưa thử với thông báo thật nào ([`CHECK-NOTIFICATIONS.md`](CHECK-NOTIFICATIONS.md)).
+- **Lưới path lớn không đổi chỉ tải lên GPU một lần**, không phải mỗi khung. Buffer được giữ tối đa 128 MiB, chỉ bằng phần ngân sách còn thừa, và nhường chỗ trước khi có hình nào bị bỏ. Đo trên Radeon RX 580 (RADV), vẽ offscreen, trung vị cả khung: 100 path lớn (87 MB đỉnh và chỉ số) từ 49 ms còn 4,6–6,5 ms; một path trong số đó dời mỗi khung: 5,0–5,3 ms; 1.000 nét 200 đoạn: 6,3 ms còn 3,8 ms. Không lợi gì với lưới tới 4 KiB hay khi mọi path lớn cùng dời mỗi khung. Thêm `ResourceStats::gpu_path_bytes` (Experimental) và mục `pavo.path_buffers` trong sổ cái bộ nhớ.
+- Sửa lỗi: vùng tô khoảng 1.000 đoạn cong bậc ba uốn mạnh bị bỏ. Nay path sắp bị bỏ được tính lại theo số đoạn làm phẳng thật, rồi làm phẳng thô hơn, tối đa 0,2 px thay cho 0,05 px. **Mức đã kiểm:** test tự động với 700, 1.000 và 1.500 đoạn, theo hai hướng; 3.000 đoạn vẫn bị bỏ.
+- Sửa lỗi: nét nối `Round` thò ra ngoài ở chỗ đường cong uốn gấp, tới 4,46 px với nét rộng 48 px. Nay phần thừa bên trong đường cong không quá 0,25 px. Dựng lưới nét `Round` có đường cong tốn thêm 9–14 %; vẽ lại từ cache thì không đổi. Lệch nhỏ ở chỗ nối gắt có cạnh ngắn vẫn còn (`SDK.md`, mục giới hạn).
 
 ## 1.5.0 (2027-01-01)
 
@@ -175,9 +186,9 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 - Cửa sổ vẽ lại toàn bộ ở mỗi khung, kể cả khi chỉ một phần nhỏ đổi.
 - **Nội dung ngoài vùng nhìn:** chữ chắc chắn ở xa không được dàn, và glyph ẩn không chiếm chỗ trong atlas (glyph màu vẫn phải rasterize một lần để biết cỡ). Chữ ở ngoài nhưng gần mép vẫn được dàn, và mỗi lệnh vẫn tốn thời gian CPU. Danh sách dài thì chỉ nên thêm các hàng nhìn thấy.
 - Cạnh path có răng cưa ở mặc định `Msaa::Off`. Muốn mịn thì bật `Msaa::Auto`.
-- Path quá phức tạp bị bỏ cả hình, vd. một path có hàng nghìn cạnh cắt nhau. `Diagnostics::paths_dropped` đếm các path này. Biểu đồ tô 10.000 điểm bị bỏ ở 1.1.1, tô được từ bản sau. Vùng tô có khoảng 1.000 đoạn cong bậc ba uốn mạnh vẫn bị bỏ.
+- Path quá phức tạp bị bỏ cả hình, vd. một path có hàng nghìn cạnh cắt nhau. `Diagnostics::paths_dropped` đếm các path này. Biểu đồ tô 10.000 điểm bị bỏ ở 1.1.1, tô được từ bản sau. Vùng tô 1.000 và 1.500 đoạn cong bậc ba uốn mạnh tô được từ bản chưa phát hành; 3.000 đoạn vẫn bị bỏ.
 - **Path gộp:** tường 5.000 viên gạch đã gần trần công của một path. Path bị từ chối có thể tốn tới bốn lần trần đó ở khung đầu tiên vẽ nó.
-- Path tô bán trong suốt hiếm khi có chấm đậm. Nét kiểu `Round` có thể rộng hơn thiết kế vài pixel khi nét rất dày.
+- Path tô bán trong suốt hiếm khi có chấm đậm. Nét kiểu `Round` có thể rộng hơn thiết kế khoảng 1 pixel ở góc gắt khi nét rất dày.
 - **Nhóm tứ giác:** mỗi cạnh có viền trên cả chiều dài hoặc không có. Cạnh chỉ chung một phần thì tách hình ở chỗ đó.
 - **3D nhiều vật:** chỉ các vật đứng liền nhau và chung lưới mới gộp thành một lệnh vẽ; các vật xen kẽ nhiều lưới thì không. Thời gian khung sau khi gộp chưa đo.
 - Clip chữ nhật có cạnh cứng. Clip bo góc lồng nhiều nhất 4 lớp, và có thể lộ màu bên dưới ở mép, dày khoảng 1 pixel; chưa thử trên cửa sổ thật.
@@ -201,7 +212,7 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 ## Hiệu năng
 
 - Phần lớn ngân sách mới đo trên bộ vẽ phần mềm. Chưa đo có hệ thống trên GPU thật, và chưa đo độ trễ từ nhập đến hiển thị.
-- Khung có path rất lớn mất hơn 100 ms mỗi khung trên máy đo, kể cả khi path không đổi.
+- Khung có path rất lớn mất hơn 100 ms mỗi khung trên máy đo. Từ 1.6.0, path không đổi không phải tải lại; khung mà mọi path lớn cùng dời vẫn tốn như trước (49 ms cho 87 MB lưới trên Radeon RX 580).
 - Tạo nhiều GPU device cùng lúc từng treo hoặc sập, chưa rõ nguyên nhân. Engine khoá việc tạo và vẽ của `OffscreenRenderer`, nên nhiều bộ vẽ offscreen không chạy song song. Khoá này không bảo vệ việc vẽ khung của cửa sổ: chạy `OffscreenRenderer` ở luồng khác cùng lúc với cửa sổ là chưa kiểm.
 
 ## Đóng gói

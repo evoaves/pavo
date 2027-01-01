@@ -12,7 +12,10 @@ use crate::engine::geometry::{Rect, Size};
 use crate::host::UiHost;
 use crate::id::WidgetId;
 use crate::keyboard::{FocusIndex, PendingFocus};
+#[cfg(feature = "notifications")]
+use crate::notifications::NotificationState;
 use crate::runtime::UiRuntime;
+use crate::themes::Theme;
 #[cfg(feature = "tray")]
 use crate::tray::TrayLink;
 
@@ -29,6 +32,9 @@ pub struct UiCx<'a> {
     pub(crate) viewport: Size,
     pub(crate) scale_factor: f32,
     pub(crate) runtime: &'a mut UiRuntime,
+    /// Theme của khung đang hiện và focus của cửa sổ, cho `UiCx::focus_visible`.
+    pub(crate) theme: &'a Theme,
+    pub(crate) window_focused: bool,
     pub(crate) focus: &'a FocusIndex,
     /// Yêu cầu focus đang chờ: chủ là máy trạng thái bàn phím (`crate::keyboard`), `UiCx` chỉ mượn.
     pub(crate) pending_focus: &'a mut PendingFocus,
@@ -41,6 +47,9 @@ pub struct UiCx<'a> {
     /// Trạng thái icon khay và cờ cửa sổ đang ẩn. Chủ là `UiApp`.
     #[cfg(feature = "tray")]
     pub(crate) tray: &'a mut TrayLink,
+    /// Chủ là `UiApp`.
+    #[cfg(feature = "notifications")]
+    pub(crate) notifications: &'a mut NotificationState,
 }
 
 impl fmt::Debug for UiCx<'_> {

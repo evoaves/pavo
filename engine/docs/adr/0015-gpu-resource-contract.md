@@ -132,7 +132,13 @@ Hai nhóm vòng đời quyết định ngân sách:
 | `Atlas` | Atlas glyph R8, atlas màu | Cố định | Trần cứng; `MemoryLedger` loại `Atlas` chỉ ghi nhận (ADR 0017 QĐ-12) | Như nay |
 | Buffer vẽ của khung (không có `ResourceKind`; đếm bằng `Demand::instance`) | Buffer instance; buffer đỉnh, chỉ số và bản ghi của path (chưa có mã) | Trong khung | Khung | Bỏ primitive và đếm `Diagnostics`; offscreen `Error::Budget` (như nay) |
 | Cache lưới path (bộ nhớ CPU, không có `ResourceKind`, chưa có mã) | Lưới tam giác đã tessellate | Qua khung, LRU | Không thuộc hai nhóm trên: không vào `GpuLayer`, ở V1 không tính vào `max_cpu_bytes`. Hạn mức nội bộ của cache; `MemoryLedger` loại `CacheKind::Other` chỉ ghi nhận. Hàng riêng `CacheKind::PathMesh` là hướng sau | Thu hồi LRU, tessellate lại khi cần |
-| Lưới path thường trú trên GPU (chưa có mã) | Buffer đỉnh và chỉ số của lưới path được giữ lại; khác cache CPU ở hàng trên | Qua khung, LRU | Không thuộc hai nhóm trên: không nhập vào cache lưới CPU, không vào `GpuLayer`. Trần cứng tính `held + reserved + pending_release` đúng một lần; trần nội bộ ban đầu 8 MiB; `MemoryLedger` loại `CacheKind::Other` chỉ để báo | Thả mục rảnh của kho trước `R` và trước khi bỏ primitive (QĐ-4); không đủ chỗ để giữ lưới thì vẽ bằng đường streamed (hàng "Buffer vẽ của khung"); không đợi GPU trên đường cửa sổ |
+| Lưới path thường trú trên GPU (có mã, xem ghi chú dưới bảng) | Buffer đỉnh và chỉ số của lưới path được giữ lại; khác cache CPU ở hàng trên | Qua khung, LRU | Không thuộc hai nhóm trên: không nhập vào cache lưới CPU, không vào `GpuLayer`. Trần cứng tính `held + reserved + pending_release` đúng một lần; trần nội bộ ban đầu 8 MiB; `MemoryLedger` loại `CacheKind::Other` chỉ để báo | Thả mục rảnh của kho trước `R` và trước khi bỏ primitive (QĐ-4); không đủ chỗ để giữ lưới thì vẽ bằng đường streamed (hàng "Buffer vẽ của khung"); không đợi GPU trên đường cửa sổ |
+
+**Ghi chú triển khai của "Lưới path thường trú trên GPU"** (`gpu/path_buffers.rs`), chỗ mã khác bảng và các gạch cùng tên ở QĐ-4, QĐ-5:
+- Trần nội bộ là 128 MiB, không phải 8 MiB: cảnh cần nó nhất (100 path lớn) giữ 83 MiB lưới, nên 8 MiB không giúp gì. Kho chỉ nhận phần ngân sách mà khung và mọi thứ đang giữ không cần, tính lại mỗi khung, nên trần lớn không lấy chỗ của thứ khác.
+- Chỉ giữ lưới trên 4 KiB, từ khung thứ hai liền nhau thấy nó ở cùng chỗ; thả sau 8 khung có vẽ mà không dùng (khung chỉ chép `R` không tính). Kho vượt phần được nhận thì thả cả kho, không theo LRU.
+- Áp lực `Low` cũng thả hết: ngoài khung không có mục nào ghim.
+- Byte của buffer đã thả rời sổ ngay, không qua phần chờ trả, như buffer vẽ của khung trước.
 
 - Nhóm là thuộc tính của loại và trạng thái (đang dùng trong khung hay đang được giữ), cố định trong mã, không do người gọi chọn.
 - Mục rảnh của pool thuộc nhóm Giữ lại bất kể loại target: một texture blur được giữ để dùng lại ở khung sau chiếm VRAM y như một texture viewport được giữ.

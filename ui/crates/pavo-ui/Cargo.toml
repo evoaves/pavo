@@ -16,6 +16,8 @@ file-dialog = ["pavo-engine/file-dialog"]
 single-instance = ["pavo-engine/single-instance"]
 # Icon ở khay hệ thống (`Ui::tray`, `UiCx::hide_to_tray`). Tắt mặc định như ở engine.
 tray = ["pavo-engine/tray"]
+# Thông báo của hệ điều hành (`UiCx::notify`). Tắt mặc định như ở engine.
+notifications = ["pavo-engine/notifications"]
 
 [dependencies]
 pavo-engine = { workspace = true }

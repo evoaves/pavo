@@ -26,6 +26,8 @@ mod invalidation_model;
 mod keyboard;
 mod layout_types;
 pub mod layouts;
+#[cfg(feature = "notifications")]
+pub mod notifications;
 #[doc(hidden)]
 pub mod paint;
 mod painter;

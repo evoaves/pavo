@@ -274,10 +274,12 @@ pub struct FrameStats {
     /// paint buffer).
     pub instance_bytes: u64,
     /// The bytes uploaded to the GPU: instance data (including the paint buffer and the vertices and indices of paths)
-    /// plus the texel bytes written to the glyph atlas.
+    /// plus the texel bytes written to the glyph atlas. The mesh of a large path that the GPU still has from an earlier
+    /// frame (`ResourceStats::gpu_path_bytes`) is not uploaded again: it counts in `instance_bytes` and not here.
     pub bytes_uploaded: u64,
     /// The number of INSTANCE buffers, paint buffers (gradient data or path colour records, one buffer per layer that
-    /// has a gradient or a path) and path vertex and index buffers (two per layer that has a path) that the GPU created
+    /// has a gradient or a path) and path vertex and index buffers (two per layer that has a path, fewer when the GPU
+    /// still has the meshes, and two for each large mesh that starts to be kept) that the GPU created
     /// in the attempt (the same counter as `ResourceStats::buffers_created`, as the difference over the attempt).
     /// Without the offscreen readback buffer and the buffers of the profiler itself.
     pub buffers_created: u64,
@@ -424,6 +426,9 @@ pub(crate) struct FrameWork {
     /// `wait_idle`): việc đó nằm ngoài lệnh vẽ của khung (RA-17).
     pub(crate) submits: u32,
     pub(crate) instance_bytes: u64,
+    /// Phần của `instance_bytes` nằm sẵn trong buffer giữ từ khung trước (lưới path), không tải lên. Không ra
+    /// `FrameStats`.
+    pub(crate) bytes_kept: u64,
     pub(crate) bytes_uploaded: u64,
     pub(crate) buffers_created: u64,
     pub(crate) effects_skipped: u64,
@@ -499,6 +504,7 @@ impl FrameWork {
             batches,
             passes,
             instance_bytes,
+            bytes_kept,
             effects_skipped,
             effects_degraded,
             full_redraw,
@@ -536,6 +542,7 @@ impl FrameWork {
         *batches = mark.batches;
         *passes = mark.passes;
         *instance_bytes = mark.instance_bytes;
+        *bytes_kept = mark.bytes_kept;
         *effects_skipped = mark.effects_skipped;
         *effects_degraded = mark.effects_degraded;
         *full_redraw = mark.full_redraw;

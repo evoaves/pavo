@@ -65,6 +65,7 @@ impl Gpu {
     /// sách mỗi lời gọi chờ nhiều nhất một lần. Không bù đủ thì không chờ, và kho từ chối như thường. Lỗi: hết hạn chờ, hoặc mất
     /// device trong lúc chờ.
     pub(super) fn reclaim_for(&mut self, own: Store, bytes: u64) -> Result<(), Error> {
+        self.yield_path_buffers(bytes);
         let fits = |gpu: &Self, freed: u64| {
             let held = gpu.gpu_bytes_held().saturating_sub(freed);
             held.saturating_add(bytes) <= gpu.acct.budget.max_gpu_bytes
@@ -81,9 +82,20 @@ impl Gpu {
         self.wait_for_stores()
     }
 
+    /// Buffer lưới path giữ qua khung nhường chỗ cho `bytes` byte mới. Ngoài khung, hoặc trước khi khung ghi lượt vẽ path nào.
+    pub(crate) fn yield_path_buffers(&mut self, bytes: u64) {
+        let held = (self.gpu_bytes_held())
+            .saturating_add(self.path.buffers.bytes())
+            .saturating_add(bytes);
+        if self.path.buffers.bytes() > 0 && self.acct.gpu_over_budget(held) {
+            self.path.release_buffers();
+        }
+    }
+
     /// [`reclaim_for`](Self::reclaim_for) trước khi tạo texture từ `image`; thiếu chỗ thì `R` đi trước. Chỗ GPU không giúp được
     /// ảnh (cỡ sai, thiếu CPU tạm) thì không làm gì.
     pub(super) fn reclaim_for_texture(&mut self, image: &DecodedImage) -> Result<(), Error> {
+        self.yield_path_buffers(image_bytes(image));
         let max_cpu = self.acct.budget.max_cpu_bytes;
         if !self.pending_elsewhere(Store::Textures)
             || !self.textures.helped_by_gpu_room(image, max_cpu)

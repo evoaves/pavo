@@ -326,7 +326,8 @@ pub enum TrayError { InvalidConfig(String), Unsupported, Unavailable(String), Cl
 
 - ~~Ẩn cửa sổ xuống khay trong cùng tiến trình.~~ Đã có, xem QĐ-9.
 - **macOS:** khay phải nằm ở luồng chính, trái với QĐ-7. `Tray::new` trả `Unsupported`, như web, Android và iOS.
-- Thông báo nổi, menu con, icon trong menu, icon theo nền sáng/tối, icon nhấp nháy.
+- ~~Thông báo nổi.~~ Đã có, sau cờ riêng: [ADR 0028](0028-notifications.md). Nó thêm vài hàm vào `win32.rs`, theo cùng S1–S9.
+- Menu con, icon trong menu, icon theo nền sáng/tối, icon nhấp nháy.
 
 ### QĐ-9 — Ẩn cửa sổ xuống khay, và biết chắc icon có đang hiện (thêm 2026-12-31)
 

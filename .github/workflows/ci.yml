@@ -67,10 +67,11 @@ jobs:
       - run: rustup update stable --no-self-update && rustup show
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # Các cờ tắt mặc định (`tray`, `file-dialog`, `single-instance`): mã, ví dụ và test chỉ có khi bật.
+      # Các cờ tắt mặc định (`tray`, `notifications`, `file-dialog`, `single-instance`): mã, ví dụ và test chỉ có khi bật.
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # Mỗi cờ còn phải biên dịch được khi bật một mình.
       - run: cargo clippy -p pavo-engine --all-targets --features tray --locked -- -D warnings
+      - run: cargo clippy -p pavo-engine --all-targets --features notifications --locked -- -D warnings
       - run: cargo clippy -p pavo-engine --all-targets --features file-dialog --locked -- -D warnings
       - run: cargo clippy -p pavo-engine --all-targets --features single-instance --locked -- -D warnings
       - run: cargo check --workspace --locked
@@ -124,7 +125,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: |
-          cargo test -p pavo-engine --all-features --locked --lib -- file_dialog one_dialog platform::background platform::tray platform::instance
+          cargo test -p pavo-engine --all-features --locked --lib -- file_dialog one_dialog platform::background platform::tray platform::notification platform::instance
           # Hai tiến trình thật, trên cả hai hệ điều hành.
           cargo test -p pavo-engine --features single-instance --locked --test single_instance
           cargo test -p pavo-engine --all-features --locked --doc
@@ -141,6 +142,8 @@ jobs:
             break
           done
           cargo test -p pavo-engine --features tray --locked --test tray_dbus --test tray_dbus_wire
+          # Một máy chủ thông báo giả trên cùng loại bus.
+          cargo test -p pavo-engine --features notifications --locked --test notification_dbus
 
   # ADR 0018: engine phải BIÊN DỊCH sạch cho web. Chỉ kiểm biên dịch,
   # không chạy gì trên trình duyệt (chưa có smoke test trình duyệt). RUSTFLAGS -D warnings: cảnh báo
@@ -204,7 +207,9 @@ jobs:
 
   # Cổng GPU thật trên cả hai hệ điều hành: cùng danh sách test, cùng PAVO_REQUIRE_GPU=1,
   # cùng kiểm "không xanh giả". Linux chạy trên lavapipe (Vulkan phần mềm); Windows chạy trên WARP (D3D12 phần mềm,
-  # "Microsoft Basic Render Driver"). Tên job Linux giữ nguyên để không đổi tên kiểm tra bắt buộc.
+  # "Microsoft Basic Render Driver"). Job Linux chạy test tích hợp giữ tên cũ.
+  # Cả hai hệ điều hành chia test lib thành các phần chạy song song. `tools/check_ci_shards.py` (job engine-boundaries) kiểm mỗi hệ
+  # điều hành có đúng một job chạy test tích hợp và mỗi phần test lib có đúng một job: bỏ sót một dòng ma trận thì đỏ.
   engine-gpu:
     name: engine / ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
@@ -213,13 +218,35 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Linux chia bốn phần chạy song song (mỗi phần một máy riêng) như Windows: test tích hợp, và test lib chia ba.
           - os: ubuntu-latest
             name: gpu offscreen tests (ubuntu, lavapipe)
             label: lavapipe
             sw_adapter: llvmpipe
-            timeout: 40
+            timeout: 35
             integration: true
-            lib_part: all
+            lib_part: none
+          - os: ubuntu-latest
+            name: gpu lib tests (ubuntu, lavapipe, offscreen-1)
+            label: lavapipe
+            sw_adapter: llvmpipe
+            timeout: 35
+            integration: false
+            lib_part: offscreen-1
+          - os: ubuntu-latest
+            name: gpu lib tests (ubuntu, lavapipe, offscreen-2)
+            label: lavapipe
+            sw_adapter: llvmpipe
+            timeout: 35
+            integration: false
+            lib_part: offscreen-2
+          - os: ubuntu-latest
+            name: gpu lib tests (ubuntu, lavapipe, rest)
+            label: lavapipe
+            sw_adapter: llvmpipe
+            timeout: 35
+            integration: false
+            lib_part: rest
           # Windows chia bốn phần chạy song song (mỗi phần một máy riêng, không tranh GPU): test tích hợp, và test lib chia ba.
           - os: windows-latest
             name: gpu offscreen tests (windows, WARP)
@@ -252,7 +279,7 @@ jobs:
     env:
       # Test GPU bỏ qua -> FAIL thay vì xanh giả (xem tests/offscreen.rs).
       PAVO_REQUIRE_GPU: "1"
-      # Phần 1 của test lib GPU trên Windows (bộ lọc chuỗi con của libtest). Mỗi mục phải chứa `offscreen::`: phần
+      # Phần 1 của test lib GPU (bộ lọc chuỗi con của libtest). Mỗi mục phải chứa `offscreen::`: phần
       # `offscreen-2` là phần còn lại của `offscreen::`, phần `rest` là mọi thứ khác, nên module mới tự rơi vào một phần.
       LIB_OFFSCREEN_1: offscreen::layer offscreen::path_ offscreen::msaa_budget
       LIB_PART: ${{ matrix.lib_part }}
@@ -313,7 +340,7 @@ jobs:
         run: |
           part_args() {
             case "$1" in
-              all) args=() ;;
+              all) args=() ;; # toàn bộ, để so với hợp các phần
               offscreen-1) args=($LIB_OFFSCREEN_1) ;;
               offscreen-2) args=(offscreen::); for f in $LIB_OFFSCREEN_1; do args+=(--skip "$f"); done ;;
               rest) args=(--skip offscreen::) ;;
@@ -452,6 +479,15 @@ jobs:
           cargo test -p pavo-ui --features tray --locked --test tray
           cargo test -p pavo-ui --features tray --locked --doc
           cargo doc -p pavo-ui --no-deps --features tray --locked
+      - name: Feature notifications
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo clippy -p pavo-ui --all-targets --features notifications --locked -- -D warnings
+          cargo test -p pavo-ui --features notifications --locked --test notifications
+          cargo test -p pavo-ui --features notifications --locked --doc
+          cargo doc -p pavo-ui --no-deps --features notifications --locked
 
   ui-gpu:
     name: ui / gpu offscreen tests (ubuntu, lavapipe)
@@ -587,6 +623,15 @@ jobs:
           cargo test -p pavo-sdk --features tray --locked --lib --test prelude
           cargo test -p pavo-sdk --features tray --locked --doc
           cargo doc -p pavo-sdk --no-deps --features tray --locked
+      - name: Feature notifications
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo clippy -p pavo-sdk --all-targets --features notifications --locked -- -D warnings
+          cargo test -p pavo-sdk --features notifications --locked --lib --test prelude
+          cargo test -p pavo-sdk --features notifications --locked --doc
+          cargo doc -p pavo-sdk --no-deps --features notifications --locked
 
   # The check job lets the tests that draw or need fonts skip themselves and pass. This one runs the whole suite on
   # lavapipe, the software Vulkan adapter of Mesa, with fonts installed, and fails when one of those tests is skipped.

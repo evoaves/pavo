@@ -1,5 +1,5 @@
-//! Ảnh trên clipboard của Linux (ADR 0026 QĐ-5): Wayland qua `ext-data-control-v1`, nơi khác qua X11 (hay XWayland). Chỉ nhận
-//! `image/png`. Dữ liệu do ứng dụng khác gửi và nó có thể gửi chậm, gửi mãi, hay chết giữa chừng, nên mọi lần chờ đều có hạn
+//! Ảnh trên clipboard của Linux (ADR 0026 QĐ-5): Wayland qua `ext-data-control-v1` hay bản cũ `wlr-data-control`, nơi khác qua
+//! X11 (hay XWayland). Chỉ nhận `image/png`. Dữ liệu do ứng dụng khác gửi và nó có thể gửi chậm, gửi mãi, hay chết giữa chừng, nên mọi lần chờ đều có hạn
 //! ([`Clock`]) và số byte có trần ([`Incoming`]). Cả việc đọc lẫn giải mã chạy ở luồng nền, không ở vòng lặp sự kiện.
 
 mod wayland;

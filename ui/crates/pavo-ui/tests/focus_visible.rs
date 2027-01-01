@@ -50,6 +50,10 @@ struct Demo {
     forwarded: usize,
     open: Option<Overlay>,
     picked: Vec<usize>,
+    /// `UiCx::focus_visible` mà mỗi `on_message` thấy, sau khi nó đã đổi focus (nếu có).
+    asked: Vec<bool>,
+    /// `UiCx::focus_visible` ở mỗi `on_key`: trước và sau khi nó xử lý phím.
+    asked_on_key: Vec<(bool, bool)>,
 }
 
 impl Demo {
@@ -60,6 +64,8 @@ impl Demo {
             forwarded: 0,
             open: None,
             picked: Vec::new(),
+            asked: Vec::new(),
+            asked_on_key: Vec::new(),
         }
     }
 }
@@ -83,18 +89,22 @@ impl Ui for Demo {
         if let Msg::Focus(key) = msg {
             cx.focus(&at(key));
         }
+        self.asked.push(cx.focus_visible());
         self.update(msg);
     }
 
     fn on_key(&mut self, key: &KeyPress, cx: &mut UiCx<'_>) -> EventFlow {
-        match &key.key {
+        let before = cx.focus_visible();
+        let flow = match &key.key {
             InputKey::Character(c) if key.modifiers.ctrl && c == "j" => {
                 cx.focus(&at("b"));
                 EventFlow::Handled
             }
             InputKey::Character(c) if key.modifiers.ctrl && c == "s" => EventFlow::Handled,
             _ => EventFlow::Continue,
-        }
+        };
+        self.asked_on_key.push((before, cx.focus_visible()));
+        flow
     }
 
     fn on_platform_event(&mut self, event: &PlatformEvent, _cx: &mut UiCx<'_>) -> EventFlow {
@@ -696,4 +706,87 @@ fn turning_the_ring_of_a_parent_off_leaves_its_children_alone() {
         seen.push(rings.len());
     }
     assert_eq!(seen, [0, 1], "panel rồi nút bên trong");
+}
+
+// ---------------------------------------------------------------------------------------------
+// `UiCx::focus_visible`
+// ---------------------------------------------------------------------------------------------
+
+/// Câu trả lời của `on_message` cuối cùng.
+fn asked(h: &mut Harness<Demo>) -> bool {
+    let all = std::mem::take(&mut h.app_mut().asked);
+    *all.last().expect("có `on_message`")
+}
+
+#[test]
+fn on_message_sees_whether_the_button_was_clicked_or_pressed_with_a_key() {
+    let mut h = start();
+    h.click(&at("a"));
+    assert!(!asked(&mut h), "nhấp");
+    // Cùng nút, đang focus nhờ chuột: phím mà nút dùng thì hiện vòng trước khi thông điệp tới.
+    h.key(NamedKey::Enter);
+    assert!(asked(&mut h), "Enter sau khi nhấp");
+    h.click(&at("a"));
+    assert!(!asked(&mut h), "nhấp lại");
+    h.press("Tab").key(NamedKey::Space);
+    assert!(asked(&mut h), "Tab rồi Space");
+}
+
+#[test]
+fn it_is_false_when_nothing_has_the_focus() {
+    let mut h = start();
+    h.post([Msg::Nothing]);
+    assert!(!asked(&mut h));
+}
+
+#[test]
+fn it_is_already_right_for_a_focus_the_application_just_set() {
+    let mut h = start();
+    h.post([Msg::Focus("b")]);
+    assert!(asked(&mut h), "chưa có input nào");
+    let mut h = start();
+    h.click(&at("jump"));
+    assert!(!asked(&mut h), "nhấp");
+}
+
+#[test]
+fn on_key_sees_the_ring_as_it_was_before_the_key() {
+    let mut h = start();
+    h.click(&at("a")).press("Ctrl+J");
+    assert_eq!(h.app().asked_on_key, [(false, true)], "phím tắt đặt focus");
+    let mut h = start();
+    h.click(&at("a")).press("Tab");
+    assert_eq!(
+        h.app().asked_on_key,
+        [(false, false)],
+        "Tab chưa được xử lý"
+    );
+}
+
+#[test]
+fn it_follows_the_theme_and_the_window_like_the_painter_of_a_canvas() {
+    let mut h = started_with(|theme| theme.controls.focus_ring_always = true);
+    h.click(&at("a"));
+    assert!(asked(&mut h), "theme luôn vẽ");
+    let mut h = started_with(|theme| theme.controls.focus_ring_width = 0.0);
+    h.press("Tab").key(NamedKey::Enter);
+    assert!(!asked(&mut h), "theme tắt vòng");
+    let mut h = start();
+    h.press("Tab").window_focus(false).post([Msg::Nothing]);
+    assert!(!asked(&mut h), "cửa sổ không có focus");
+    h.window_focus(true).post([Msg::Nothing]);
+    assert!(asked(&mut h), "cửa sổ lại có focus");
+}
+
+/// Hai chỗ khác với điều vẽ ra, như `CanvasPaint::focus_visible`: ô nhập luôn có vòng, và `Element::focus_ring`.
+#[test]
+fn it_does_not_follow_the_ring_of_a_text_field_or_of_an_element_without_one() {
+    let mut h = start();
+    h.click(&at("field")).post([Msg::Nothing]);
+    assert!(shows(&h) && !asked(&mut h));
+    let mut app = Demo::new();
+    app.bare = true;
+    let mut h = Harness::new(app, VIEWPORT);
+    h.press("Tab").key(NamedKey::Enter);
+    assert!(!shows(&h) && asked(&mut h));
 }

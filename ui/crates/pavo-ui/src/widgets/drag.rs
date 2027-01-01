@@ -34,6 +34,10 @@
 //! }
 //! ```
 //!
+//! Each message makes the view be built again. An application that shows only over which target the pointer is uses
+//! [`Element::on_drag_filter_map`](crate::components::Element::on_drag_filter_map) and returns `None` while the target
+//! stays the same. It is the same property as `on_drag`, and what follows holds for both.
+//!
 //! # When it starts and ends
 //!
 //! - It starts when the pointer moves more than 6 dp with the primary button down. Before that it is a click, and

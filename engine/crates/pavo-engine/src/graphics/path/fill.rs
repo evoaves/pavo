@@ -12,8 +12,9 @@ use super::prepare::{Bounds, Piece, Prepared};
 use super::split::{Parts, Tees};
 use super::style::{FillRule, LineCap, LineJoin, MeshStyle, StrokeStyle};
 use super::work::{
-    MAX_PIXEL_COORD, Stop, WorkMeter, fill_front_units, stroke_extra_steps, stroke_front_units,
-    stroke_lyon_units,
+    MAX_COARSER, MAX_PIXEL_COORD, MAX_TOLERANCE, MAX_TURN_OVERSHOOT, Stop, WorkMeter,
+    fill_front_units, fill_lyon_units, stroke_extra_steps, stroke_front_units, stroke_lyon_units,
+    weights,
 };
 #[cfg(test)]
 use super::work::{PairCount, WorkSplit};
@@ -232,6 +233,10 @@ impl Path {
                         Err(Stop::Deferred) => return Err(Stop::Deferred),
                         Err(Stop::Failed(_)) => {}
                     }
+                    meter.path = spent;
+                    if let Some((options, units)) = prepared.fit_steps(&options, far, meter)? {
+                        return Ok((Plan::Fill { prepared, options }, units));
+                    }
                 }
                 // Vẫn vượt trần: báo lý do của cả path.
                 Err(Stop::Failed(Error::Budget(refused)))
@@ -260,10 +265,23 @@ impl Path {
                     prepared.check_work(tolerance, 0)?;
                     prepared = prepared.dashed(&dash, tolerance, meter)?;
                 }
-                let extra = stroke_extra_steps(&prepared, style, width, tolerance);
-                prepared.check_work(tolerance, extra)?;
-                let units = stroke_lyon_units(prepared.steps, extra);
-                Ok((Plan::Stroke { prepared, options }, units))
+                let units = |prepared: &Prepared| {
+                    let extra = stroke_extra_steps(prepared, style, width, tolerance);
+                    prepared.check_work(tolerance, extra)?;
+                    Ok::<_, Error>(stroke_lyon_units(prepared.steps, extra))
+                };
+                let plain = units(&prepared)?;
+                if style.join == LineJoin::Round
+                    && let Some(rounded) =
+                        prepared.round_turns(width / 2.0, tolerance, MAX_TURN_OVERSHOOT)
+                    && let Ok(units) = units(&rounded)
+                    // Nối tròn thêm mà vượt trần thì giữ lưới như cũ, không bỏ path.
+                    && meter.check_path(units).is_ok()
+                {
+                    let prepared = rounded;
+                    return Ok((Plan::Stroke { prepared, options }, units));
+                }
+                Ok((Plan::Stroke { prepared, options }, plain))
             }
         }
     }
@@ -415,6 +433,58 @@ fn snapped_outline<'a>(
 }
 
 impl Prepared {
+    /// Lần cuối trước khi bỏ một path tô chỉ vì quá nhiều đoạn làm phẳng: tính công theo số đoạn thật (số ước lượng cao hơn,
+    /// [`flatten_steps`](super::prepare::flatten_steps)), rồi nới tolerance ít nhất tới khi vừa, tối đa [`MAX_COARSER`] lần. Hình lệch
+    /// thêm vài phần mười pixel thay vì mất hẳn. `None`: không vừa.
+    fn fit_steps(
+        &self,
+        options: &lyon::FillOptions,
+        far: u64,
+        meter: &mut WorkMeter,
+    ) -> Result<Option<(lyon::FillOptions, u64)>, Stop> {
+        // Toàn cạnh thẳng: số ước lượng đã là số thật, và tolerance không đổi gì.
+        if self.turns == 0 {
+            return Ok(None);
+        }
+        let spent = meter.path;
+        // Phép đếm số đoạn chỉ là việc của khung: kết quả không phụ thuộc nó.
+        meter.charge_frame(self.steps.saturating_mul(weights::FLATTEN_COUNT))?;
+        let real = self.flattened_steps(options.tolerance);
+        let each = weights::ACTIVITY_COUNT + weights::STEP_FILL;
+        for coarser in [1_u8, 2, MAX_COARSER] {
+            // Số đoạn của một đường cong tỉ lệ nghịch với căn bậc hai của tolerance.
+            let expected = (real as f64 / f64::from(coarser).sqrt()) as u64;
+            let tolerance = options.tolerance * f32::from(coarser);
+            if meter.check_path(expected.saturating_mul(each)).is_err() || tolerance > MAX_TOLERANCE
+            {
+                continue;
+            }
+            for sweep in [Orientation::Horizontal, Orientation::Vertical] {
+                meter.path = spent;
+                let steps = self.flattened_steps(tolerance);
+                let checked = meter
+                    .charge(steps.saturating_mul(weights::ACTIVITY_COUNT))
+                    .and_then(|()| {
+                        let activity = self.sweep_activity(tolerance, sweep);
+                        let units = fill_lyon_units(steps, activity, far);
+                        meter.check_path(units).map(|()| units)
+                    });
+                match checked {
+                    Ok(units) => {
+                        let options = options
+                            .with_tolerance(tolerance)
+                            .with_sweep_orientation(sweep);
+                        return Ok(Some((options, units)));
+                    }
+                    Err(Stop::Deferred) => return Err(Stop::Deferred),
+                    Err(Stop::Failed(_)) => {}
+                }
+            }
+        }
+        meter.path = spent;
+        Ok(None)
+    }
+
     /// Lưới tô, đã lọc tam giác lật và tô lại biên khi cần ([`refill_outline`]); công lyon của lượt đầu đã tiêu.
     pub(super) fn fill(
         &self,

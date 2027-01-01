@@ -1,6 +1,7 @@
 # ADR 0026: Hộp thoại chọn tệp và dán ảnh từ clipboard
 
-- **Trạng thái:** Chấp nhận, API Experimental (2026-12-28). Bổ sung QĐ-5 và QĐ-6, ảnh trên Linux và macOS (2026-12-31).
+- **Trạng thái:** Chấp nhận, API Experimental (2026-12-28). Bổ sung QĐ-5 và QĐ-6, ảnh trên Linux và macOS (2026-12-31). QĐ-5 thêm
+  giao thức `wlr-data-control` (2027-01-01).
 - **Phạm vi:** `Context::open_file_dialog`, `Context::request_clipboard_image` và các kiểu, sự kiện đi kèm.
 
 ## 1. Bối cảnh
@@ -60,13 +61,14 @@ PlatformEvent::ClipboardImage(Result<DecodedImage, ClipboardError>)
 
 ### QĐ-5. Ảnh trên Linux: X11 và `ext-data-control-v1`, đọc ở luồng nền
 
-- **Không crate mới.** `x11rb`, `wayland-client`, `wayland-protocols` và `rustix` đã có trong khoá qua `arboard` và `winit`; nay khai trực tiếp.
-  Không có `unsafe`. API không đổi.
+- **Không crate mới.** `x11rb`, `wayland-client`, `wayland-protocols`, `wayland-protocols-wlr` và `rustix` đã có trong khoá qua `arboard` và `winit`;
+  nay khai trực tiếp. Không có `unsafe`. API không đổi.
 - **Không dùng `arboard`** để lấy ảnh: xem QĐ-3. Nó cũng gom hết dữ liệu trước khi ai kiểm được cỡ.
 - **Wayland dùng `ext-data-control-v1`** trên một kết nối riêng. `wl_data_device` thường chỉ báo clipboard cho kết nối đang có focus, tức kết nối
-  của `winit`; lấy lại nó từ con trỏ thô cần `unsafe` (ADR 0024 QĐ-3 đòi ADR riêng). Bản cũ hơn của giao thức (`wlr-data-control`) cần
-  `wayland-protocols-wlr`, không có trong khoá.
-- **Compositor không có giao thức thì đi qua X11** (XWayland), như văn bản và tệp. Compositor có giao thức mà nói không có ảnh thì tin, không hỏi X11.
+  của `winit`; lấy lại nó từ con trỏ thô cần `unsafe` (ADR 0024 QĐ-3 đòi ADR riêng).
+- **Compositor wlroots cũ chỉ có bản trước của giao thức**, `zwlr_data_control_manager_v1`: engine dùng nó khi không có `ext-data-control-v1`.
+  Hai giao thức chỉ khác tên ở phần engine dùng, nên trần byte và hạn chờ là một. Engine xin bản 1; bản 2 chỉ thêm primary selection.
+- **Compositor không có cả hai giao thức thì đi qua X11** (XWayland), như văn bản và tệp. Compositor có giao thức mà nói không có ảnh thì tin, không hỏi X11.
 - **Chỉ nhận `image/png`.** Ứng dụng Linux đưa ảnh ra gần như luôn có kiểu này, và engine không phải thêm bộ đọc cho dữ liệu lạ.
 - **Mọi thứ chạy trong `ImageJob`**, ở luồng nền: vòng lặp không chờ ứng dụng khác. Đổi lại, `NoImage` và `Unavailable` cũng tới sau.
 - **Dữ liệu không tin cậy:** trần byte như trên Windows, kiểm trước mỗi lần chép và trước khi cấp phát. X11 cho biết cỡ của property; INCR chỉ cho
@@ -95,6 +97,6 @@ PlatformEvent::ClipboardImage(Result<DecodedImage, ClipboardError>)
 
 ## 4. Chưa làm
 
-- Trên Linux và macOS: ảnh kiểu khác PNG. Trên Linux: compositor chỉ có `wlr-data-control`. Chưa dán thử trên desktop Linux thật hay máy Mac.
+- Trên Linux và macOS: ảnh kiểu khác PNG. Chưa dán thử trên desktop Linux thật hay máy Mac.
 - Ghi ảnh lên clipboard. Chọn nhiều thư mục. Thêm phần mở rộng còn thiếu khi lưu tệp.
 - Hộp thoại chưa thử trên Linux và macOS. Các bước kiểm tay: [`CHECK-DESKTOP.md`](../CHECK-DESKTOP.md).

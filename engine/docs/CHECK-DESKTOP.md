@@ -51,7 +51,8 @@ Copy as described, click the example window, press `V`.
 
 Red and blue swapped, or a picture upside down, points at `platform/dib.rs`.
 
-On Linux, do these on X11, on Wayland with KDE Plasma or Sway, and on Wayland with GNOME. None of them has been done yet.
+On Linux, do these on X11, on Wayland with KDE Plasma or Sway, on Wayland with an older wlroots compositor
+that has only `zwlr_data_control_manager_v1` (`wayland-info` lists the protocols), and on Wayland with GNOME. None of them has been done yet.
 
 | # | Copy | Expect |
 |---|---|---|

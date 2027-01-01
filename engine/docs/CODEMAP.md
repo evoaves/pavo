@@ -297,7 +297,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `pipeline`, `batch`, `instance`, `target`, `clip`: pipeline dùng chung, gộp lượt vẽ, mã hoá instance, kích thước đích, vùng clip (scissor). Clip bo góc: `clip::rounded` là số học, luật bỏ hình thừa và bản ghi; `clip::pipelines` là biến thể có clip của mọi pipeline (`clip.wgsl`).
   - `paint`: buffer paint của gradient (mã hoá, dedupe trong lớp, trần stop của khung, lý do lùi).
   - `image`: đặt quad ảnh, kẹp vùng nguồn, toạ độ texel, instance; pipeline và sampler của ảnh.
-  - `path`: phần CPU của bộ vẽ path (cache lưới, tolerance, cull, ngân sách tessellation của khung, ghi đỉnh và chỉ số).
+  - `path`: phần CPU của bộ vẽ path (cache lưới, tolerance, cull, ngân sách tessellation của khung, ghi đỉnh và chỉ số). `path_buffers`: buffer GPU của lưới path lớn giữ qua khung (trần, tuổi, nhường chỗ khi thiếu ngân sách).
   - `shadow`: bóng giải tích của hình chữ nhật (quy về pixel, điều kiện bỏ, instance của `shadow.wgsl`).
   - `effect_bounds`: biên cộng dồn của chuỗi hiệu ứng (`effect_chain_bounds`, ADR 0019 QĐ-12), nguồn duy nhất của lề hiệu ứng: quad bóng của hình và lề `Blur`/`DropShadow` của lớp. `blur_plan` (thuần CPU): σ px, bậc hạ mẫu, nhân Gaussian, tầm theo bậc và `reach`. `effect_plan` (thuần CPU): chuỗi hiệu dụng, target `T` và thang hạ của một lớp có hiệu ứng; `effect_passes`: target trung gian và danh sách pass của nó trong kế hoạch khung. `effect_draw`: ô uniform, pipeline và encode các pass đó (`effect.wgsl`). `draw::layer` gọi chúng cho lớp không hình; lớp có hình chờ mặt nạ của lớp.
   - `backdrop_plan` (thuần CPU): hạng của lớp có `Backdrop` và hàm đọc gốc; vùng thu, byte, bảng quyết định và thang hạ (chỉ test, chưa nối vào bộ vẽ). `backdrop_pass` (chỉ test, chưa nối vào bộ vẽ): uniform và pipeline của lệnh ghép tầng nền. `compose` (chỉ test, chưa nối vào bộ vẽ): đuôi `ColorMatrix`/`Noise`, lệnh ghép lớp không `Backdrop` và pass riêng của hai bộ lọc đó (`compose.wgsl`, `effect.wgsl`, hàm chung ở `filter.wgsl`).
@@ -378,6 +378,7 @@ Không thiếu `//!` trong các tệp được kiểm.
     - `src/gpu/shadow/tests.rs` (test-only): (test đơn vị)
   - Path:
     - `src/gpu/path.rs`: Bộ vẽ path, phần CPU: khoá cache, cache lưới qua khung có ghim tập đang dùng, tolerance hiệu lực, cull, ngân sách công tessellation của khung (hoãn path), van redraw tự xin cho path hoãn, ghi đỉnh NDC/chỉ số đã cộng gốc, và liên kết của cache với sổ bộ nhớ (mức áp lực, byte ghi nhận).
+    - `src/gpu/path_buffers.rs`: Buffer GPU riêng của lưới path lớn, giữ qua khung: lưới vẽ lại đúng chỗ cũ thì không ghi và không tải lại.
   - Nhóm tứ giác và camera 2D:
     - `src/gpu/quads.rs`: Kho nhóm tứ giác của ứng dụng (ADR 0023): hai buffer mỗi nhóm (hình học, màu) sống qua khung, byte qua sổ `ResourceLedger` của chính kho, cùng vòng đời với kho lưới 3D (`meshes`). Khác kho lưới: nhóm sửa được từng đoạn, và lỗi GPU lúc tạo hay ghi là lỗi của chính lời gọi. Trên web lời gọi không đợi được câu trả lời: nhóm là `QuadGroupStatus::Pending` tới khi trình duyệt trả lời scope của từng thao tác, và một thao tác bị từ chối làm hỏng nhóm ([`QuadState::settle_answers`]; mới kiểm bằng giả lập, chưa chạy trên trình duyệt).
     - `src/gpu/quads/margin_tests.rs`: Phần nới của tứ giác ở 1 mẫu (`margin_reaches` của `quads.wgsl`): bản hẹp cho ảnh giống từng byte với bản rộng dùng ở 4 mẫu, và vẽ ít fragment hơn. Cả pipeline có cạnh riêng. Cùng bộ dựng cảnh: alpha của hình đục đúng bằng 1.
@@ -498,9 +499,9 @@ Không thiếu `//!` trong các tệp được kiểm.
     - `src/gpu/window_recovery_tests.rs` (test-only): Thay bộ vẽ của cửa sổ sau khi mất GPU: bộ vẽ mới vẽ đúng ảnh cũ, nhận phần chép sang, và không gì còn giữ device cũ.
     - `src/gpu/window_texture_tests.rs` (test-only): Kho texture trên đường cửa sổ, không cần cửa sổ: bộ vẽ dựng bằng `window_gpu` như `Renderer::new`, khung chạy các hàm mà `Renderer::render` gọi, lên texture đại diện cho bề mặt. Việc `render` gọi `Gpu::open_texture_attempt` đúng chỗ kiểm bằng quét nguồn.
 - API (mục `pub` cấp tệp gốc `src/gpu/mod.rs`):
-  - fn: `non_test_lines` [L266](../crates/pavo-engine/src/gpu/mod.rs#L266) (test-only), `window_loop_lines` [L281](../crates/pavo-engine/src/gpu/mod.rs#L281) (test-only)
-  - mod: `damage_tests` [L93](../crates/pavo-engine/src/gpu/mod.rs#L93) (test-only), `frame_fault` [L107](../crates/pavo-engine/src/gpu/mod.rs#L107) (test-only), `growth_tests` [L111](../crates/pavo-engine/src/gpu/mod.rs#L111), `msaa_probe_tests` [L125](../crates/pavo-engine/src/gpu/mod.rs#L125) (test-only), `pool_harness` [L136](../crates/pavo-engine/src/gpu/mod.rs#L136) (test-only), `submit_index_tests` [L159](../crates/pavo-engine/src/gpu/mod.rs#L159)
-  - `pub use`: `AdmitItem` [L180](../crates/pavo-engine/src/gpu/mod.rs#L180), `Card` [L255](../crates/pavo-engine/src/gpu/mod.rs#L255), `CreateError` [L255](../crates/pavo-engine/src/gpu/mod.rs#L255), `ENCODES` [L128](../crates/pavo-engine/src/gpu/mod.rs#L128) (test-only), `FRAME_TESSELLATION_UNITS` [L213](../crates/pavo-engine/src/gpu/mod.rs#L213), `Fault` [L194](../crates/pavo-engine/src/gpu/mod.rs#L194) (test-only), `FaultPoint` [L194](../crates/pavo-engine/src/gpu/mod.rs#L194) (test-only), `FramePlan` [L219](../crates/pavo-engine/src/gpu/mod.rs#L219) (test-only), `Gpu` [L186](../crates/pavo-engine/src/gpu/mod.rs#L186), `LateFrame` [L200](../crates/pavo-engine/src/gpu/mod.rs#L200), `LayerCheck` [L189](../crates/pavo-engine/src/gpu/mod.rs#L189) (test-only), `LayerDenial` [L189](../crates/pavo-engine/src/gpu/mod.rs#L189) (test-only), `LayerRow` [L202](../crates/pavo-engine/src/gpu/mod.rs#L202) (test-only), `MAPPED_BYTES` [L86](../crates/pavo-engine/src/gpu/mod.rs#L86) (test-only), `MAX_CHAIN_RESTARTS` [L216](../crates/pavo-engine/src/gpu/mod.rs#L216) (test-only), `MAX_FRAME_RETRIES` [L226](../crates/pavo-engine/src/gpu/mod.rs#L226) (test-only), `MAX_PENDING_UPLOAD_BYTES` [L221](../crates/pavo-engine/src/gpu/mod.rs#L221) (test-only), `MSAA_SAMPLES` [L258](../crates/pavo-engine/src/gpu/mod.rs#L258) (test-only), `MUTATION` [L236](../crates/pavo-engine/src/gpu/mod.rs#L236) (test-only), `MeshPlace` [L216](../crates/pavo-engine/src/gpu/mod.rs#L216) (test-only), `Mutation` [L236](../crates/pavo-engine/src/gpu/mod.rs#L236) (test-only), `OPAQUE_SURFACES` [L246](../crates/pavo-engine/src/gpu/mod.rs#L246) (test-only), `Observed` [L261](../crates/pavo-engine/src/gpu/mod.rs#L261), `PARTIAL_MUTATION` [L212](../crates/pavo-engine/src/gpu/mod.rs#L212) (test-only), `PATH_CPU_BYTES` [L86](../crates/pavo-engine/src/gpu/mod.rs#L86) (test-only), `PaintFallback` [L210](../crates/pavo-engine/src/gpu/mod.rs#L210) (test-only), `PartialMutation` [L212](../crates/pavo-engine/src/gpu/mod.rs#L212) (test-only), `PassWork` [L219](../crates/pavo-engine/src/gpu/mod.rs#L219) (test-only), `PathCaps` [L236](../crates/pavo-engine/src/gpu/mod.rs#L236) (test-only), `PathCounters` [L216](../crates/pavo-engine/src/gpu/mod.rs#L216) (test-only), `PlanFault` [L189](../crates/pavo-engine/src/gpu/mod.rs#L189) (test-only), `REFUSE_DROP` [L228](../crates/pavo-engine/src/gpu/mod.rs#L228), `RETRY_AFTER_FRAMES` [L236](../crates/pavo-engine/src/gpu/mod.rs#L236) (test-only), `ROOT_RECT_ALLOCS` [L86](../crates/pavo-engine/src/gpu/mod.rs#L86) (test-only), `RedrawValve` [L216](../crates/pavo-engine/src/gpu/mod.rs#L216) (test-only), `Released` [L232](../crates/pavo-engine/src/gpu/mod.rs#L232), `Renderer` [L255](../crates/pavo-engine/src/gpu/mod.rs#L255), `SCENE_TARGET_NAME` [L240](../crates/pavo-engine/src/gpu/mod.rs#L240) (test-only), `STUCK_DRIVER` [L230](../crates/pavo-engine/src/gpu/mod.rs#L230), `SceneCounters` [L189](../crates/pavo-engine/src/gpu/mod.rs#L189) (test-only), `TargetDesc` [L258](../crates/pavo-engine/src/gpu/mod.rs#L258) (test-only), `TargetFormat` [L258](../crates/pavo-engine/src/gpu/mod.rs#L258) (test-only), `TargetRef` [L219](../crates/pavo-engine/src/gpu/mod.rs#L219) (test-only), `TargetUsage` [L258](../crates/pavo-engine/src/gpu/mod.rs#L258) (test-only), `abandon_release` [L232](../crates/pavo-engine/src/gpu/mod.rs#L232), `adapter_errors` [L253](../crates/pavo-engine/src/gpu/mod.rs#L253) (test-only), `admit_log` [L182](../crates/pavo-engine/src/gpu/mod.rs#L182) (test-only), `admit_probe` [L184](../crates/pavo-engine/src/gpu/mod.rs#L184) (test-only), `append_mesh` [L216](../crates/pavo-engine/src/gpu/mod.rs#L216) (test-only), `arm_fault` [L194](../crates/pavo-engine/src/gpu/mod.rs#L194) (test-only), `check_card` [L255](../crates/pavo-engine/src/gpu/mod.rs#L255), `checked_target_size` [L256](../crates/pavo-engine/src/gpu/mod.rs#L256), `drawn_outcome` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195), `effect_hooks` [L192](../crates/pavo-engine/src/gpu/mod.rs#L192) (test-only), `effective_tolerance` [L216](../crates/pavo-engine/src/gpu/mod.rs#L216) (test-only), `layer_hooks` [L189](../crates/pavo-engine/src/gpu/mod.rs#L189) (test-only), `lock_gpu` [L203](../crates/pavo-engine/src/gpu/mod.rs#L203), `lock_gpu_unless_stuck` [L232](../crates/pavo-engine/src/gpu/mod.rs#L232), `log_material` [L247](../crates/pavo-engine/src/gpu/mod.rs#L247), `measure_errors` [L253](../crates/pavo-engine/src/gpu/mod.rs#L253) (test-only), `measure_exact_blend` [L253](../crates/pavo-engine/src/gpu/mod.rs#L253) (test-only), `memory_hints` [L185](../crates/pavo-engine/src/gpu/mod.rs#L185), `off_the_tie` [L253](../crates/pavo-engine/src/gpu/mod.rs#L253) (test-only), `offscreen_result` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195), `panel` [L223](../crates/pavo-engine/src/gpu/mod.rs#L223) (test-only), `panic_text` [L232](../crates/pavo-engine/src/gpu/mod.rs#L232), `plain_layer` [L223](../crates/pavo-engine/src/gpu/mod.rs#L223) (test-only), `presented_attempt_outcome` [L198](../crates/pavo-engine/src/gpu/mod.rs#L198) (test-only), `recovery_after` [L226](../crates/pavo-engine/src/gpu/mod.rs#L226) (test-only), `recv_behind_the_gpu_lock` [L207](../crates/pavo-engine/src/gpu/mod.rs#L207) (test-only), `require_msaa` [L259](../crates/pavo-engine/src/gpu/mod.rs#L259), `retained_mutated` [L236](../crates/pavo-engine/src/gpu/mod.rs#L236) (test-only), `safe_to_drop` [L232](../crates/pavo-engine/src/gpu/mod.rs#L232), `scene_drop_log` [L240](../crates/pavo-engine/src/gpu/mod.rs#L240) (test-only), `scene_readers` [L243](../crates/pavo-engine/src/gpu/mod.rs#L243), `scene_select_log` [L240](../crates/pavo-engine/src/gpu/mod.rs#L240) (test-only), `set_destroy_hook` [L207](../crates/pavo-engine/src/gpu/mod.rs#L207) (test-only), `set_lock_hook` [L207](../crates/pavo-engine/src/gpu/mod.rs#L207) (test-only), `set_reserve_first` [L241](../crates/pavo-engine/src/gpu/mod.rs#L241) (test-only), `set_test_blit_tint` [L189](../crates/pavo-engine/src/gpu/mod.rs#L189) (test-only), `shadow_model` [L250](../crates/pavo-engine/src/gpu/mod.rs#L250) (test-only), `share_hooks` [L189](../crates/pavo-engine/src/gpu/mod.rs#L189) (test-only), `surface_attempt_outcome` [L198](../crates/pavo-engine/src/gpu/mod.rs#L198) (test-only), `surface_failure_outcome` [L198](../crates/pavo-engine/src/gpu/mod.rs#L198) (test-only), `test_gpu` [L207](../crates/pavo-engine/src/gpu/mod.rs#L207) (test-only), `test_watchdog` [L207](../crates/pavo-engine/src/gpu/mod.rs#L207) (test-only), `wgpu_instance` [L185](../crates/pavo-engine/src/gpu/mod.rs#L185)
+  - fn: `non_test_lines` [L267](../crates/pavo-engine/src/gpu/mod.rs#L267) (test-only), `window_loop_lines` [L282](../crates/pavo-engine/src/gpu/mod.rs#L282) (test-only)
+  - mod: `damage_tests` [L93](../crates/pavo-engine/src/gpu/mod.rs#L93) (test-only), `frame_fault` [L107](../crates/pavo-engine/src/gpu/mod.rs#L107) (test-only), `growth_tests` [L111](../crates/pavo-engine/src/gpu/mod.rs#L111), `msaa_probe_tests` [L125](../crates/pavo-engine/src/gpu/mod.rs#L125) (test-only), `pool_harness` [L137](../crates/pavo-engine/src/gpu/mod.rs#L137) (test-only), `submit_index_tests` [L160](../crates/pavo-engine/src/gpu/mod.rs#L160)
+  - `pub use`: `AdmitItem` [L181](../crates/pavo-engine/src/gpu/mod.rs#L181), `Card` [L256](../crates/pavo-engine/src/gpu/mod.rs#L256), `CreateError` [L256](../crates/pavo-engine/src/gpu/mod.rs#L256), `ENCODES` [L128](../crates/pavo-engine/src/gpu/mod.rs#L128) (test-only), `FRAME_TESSELLATION_UNITS` [L214](../crates/pavo-engine/src/gpu/mod.rs#L214), `Fault` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195) (test-only), `FaultPoint` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195) (test-only), `FramePlan` [L220](../crates/pavo-engine/src/gpu/mod.rs#L220) (test-only), `Gpu` [L187](../crates/pavo-engine/src/gpu/mod.rs#L187), `LateFrame` [L201](../crates/pavo-engine/src/gpu/mod.rs#L201), `LayerCheck` [L190](../crates/pavo-engine/src/gpu/mod.rs#L190) (test-only), `LayerDenial` [L190](../crates/pavo-engine/src/gpu/mod.rs#L190) (test-only), `LayerRow` [L203](../crates/pavo-engine/src/gpu/mod.rs#L203) (test-only), `MAPPED_BYTES` [L86](../crates/pavo-engine/src/gpu/mod.rs#L86) (test-only), `MAX_CHAIN_RESTARTS` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `MAX_FRAME_RETRIES` [L227](../crates/pavo-engine/src/gpu/mod.rs#L227) (test-only), `MAX_PENDING_UPLOAD_BYTES` [L222](../crates/pavo-engine/src/gpu/mod.rs#L222) (test-only), `MSAA_SAMPLES` [L259](../crates/pavo-engine/src/gpu/mod.rs#L259) (test-only), `MUTATION` [L237](../crates/pavo-engine/src/gpu/mod.rs#L237) (test-only), `MeshPlace` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `Mutation` [L237](../crates/pavo-engine/src/gpu/mod.rs#L237) (test-only), `OPAQUE_SURFACES` [L247](../crates/pavo-engine/src/gpu/mod.rs#L247) (test-only), `Observed` [L262](../crates/pavo-engine/src/gpu/mod.rs#L262), `PARTIAL_MUTATION` [L213](../crates/pavo-engine/src/gpu/mod.rs#L213) (test-only), `PATH_CPU_BYTES` [L86](../crates/pavo-engine/src/gpu/mod.rs#L86) (test-only), `PaintFallback` [L211](../crates/pavo-engine/src/gpu/mod.rs#L211) (test-only), `PartialMutation` [L213](../crates/pavo-engine/src/gpu/mod.rs#L213) (test-only), `PassWork` [L220](../crates/pavo-engine/src/gpu/mod.rs#L220) (test-only), `PathCaps` [L237](../crates/pavo-engine/src/gpu/mod.rs#L237) (test-only), `PathCounters` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `PlanFault` [L190](../crates/pavo-engine/src/gpu/mod.rs#L190) (test-only), `REFUSE_DROP` [L229](../crates/pavo-engine/src/gpu/mod.rs#L229), `RETRY_AFTER_FRAMES` [L237](../crates/pavo-engine/src/gpu/mod.rs#L237) (test-only), `ROOT_RECT_ALLOCS` [L86](../crates/pavo-engine/src/gpu/mod.rs#L86) (test-only), `RedrawValve` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `Released` [L233](../crates/pavo-engine/src/gpu/mod.rs#L233), `Renderer` [L256](../crates/pavo-engine/src/gpu/mod.rs#L256), `SCENE_TARGET_NAME` [L241](../crates/pavo-engine/src/gpu/mod.rs#L241) (test-only), `STUCK_DRIVER` [L231](../crates/pavo-engine/src/gpu/mod.rs#L231), `SceneCounters` [L190](../crates/pavo-engine/src/gpu/mod.rs#L190) (test-only), `TargetDesc` [L259](../crates/pavo-engine/src/gpu/mod.rs#L259) (test-only), `TargetFormat` [L259](../crates/pavo-engine/src/gpu/mod.rs#L259) (test-only), `TargetRef` [L220](../crates/pavo-engine/src/gpu/mod.rs#L220) (test-only), `TargetUsage` [L259](../crates/pavo-engine/src/gpu/mod.rs#L259) (test-only), `abandon_release` [L233](../crates/pavo-engine/src/gpu/mod.rs#L233), `adapter_errors` [L254](../crates/pavo-engine/src/gpu/mod.rs#L254) (test-only), `admit_log` [L183](../crates/pavo-engine/src/gpu/mod.rs#L183) (test-only), `admit_probe` [L185](../crates/pavo-engine/src/gpu/mod.rs#L185) (test-only), `append_mesh` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `arm_fault` [L195](../crates/pavo-engine/src/gpu/mod.rs#L195) (test-only), `check_card` [L256](../crates/pavo-engine/src/gpu/mod.rs#L256), `checked_target_size` [L257](../crates/pavo-engine/src/gpu/mod.rs#L257), `drawn_outcome` [L196](../crates/pavo-engine/src/gpu/mod.rs#L196), `effect_hooks` [L193](../crates/pavo-engine/src/gpu/mod.rs#L193) (test-only), `effective_tolerance` [L217](../crates/pavo-engine/src/gpu/mod.rs#L217) (test-only), `layer_hooks` [L190](../crates/pavo-engine/src/gpu/mod.rs#L190) (test-only), `lock_gpu` [L204](../crates/pavo-engine/src/gpu/mod.rs#L204), `lock_gpu_unless_stuck` [L233](../crates/pavo-engine/src/gpu/mod.rs#L233), `log_material` [L248](../crates/pavo-engine/src/gpu/mod.rs#L248), `measure_errors` [L254](../crates/pavo-engine/src/gpu/mod.rs#L254) (test-only), `measure_exact_blend` [L254](../crates/pavo-engine/src/gpu/mod.rs#L254) (test-only), `memory_hints` [L186](../crates/pavo-engine/src/gpu/mod.rs#L186), `off_the_tie` [L254](../crates/pavo-engine/src/gpu/mod.rs#L254) (test-only), `offscreen_result` [L196](../crates/pavo-engine/src/gpu/mod.rs#L196), `panel` [L224](../crates/pavo-engine/src/gpu/mod.rs#L224) (test-only), `panic_text` [L233](../crates/pavo-engine/src/gpu/mod.rs#L233), `plain_layer` [L224](../crates/pavo-engine/src/gpu/mod.rs#L224) (test-only), `presented_attempt_outcome` [L199](../crates/pavo-engine/src/gpu/mod.rs#L199) (test-only), `recovery_after` [L227](../crates/pavo-engine/src/gpu/mod.rs#L227) (test-only), `recv_behind_the_gpu_lock` [L208](../crates/pavo-engine/src/gpu/mod.rs#L208) (test-only), `require_msaa` [L260](../crates/pavo-engine/src/gpu/mod.rs#L260), `retained_mutated` [L237](../crates/pavo-engine/src/gpu/mod.rs#L237) (test-only), `safe_to_drop` [L233](../crates/pavo-engine/src/gpu/mod.rs#L233), `scene_drop_log` [L241](../crates/pavo-engine/src/gpu/mod.rs#L241) (test-only), `scene_readers` [L244](../crates/pavo-engine/src/gpu/mod.rs#L244), `scene_select_log` [L241](../crates/pavo-engine/src/gpu/mod.rs#L241) (test-only), `set_destroy_hook` [L208](../crates/pavo-engine/src/gpu/mod.rs#L208) (test-only), `set_lock_hook` [L208](../crates/pavo-engine/src/gpu/mod.rs#L208) (test-only), `set_reserve_first` [L242](../crates/pavo-engine/src/gpu/mod.rs#L242) (test-only), `set_test_blit_tint` [L190](../crates/pavo-engine/src/gpu/mod.rs#L190) (test-only), `shadow_model` [L251](../crates/pavo-engine/src/gpu/mod.rs#L251) (test-only), `share_hooks` [L190](../crates/pavo-engine/src/gpu/mod.rs#L190) (test-only), `surface_attempt_outcome` [L199](../crates/pavo-engine/src/gpu/mod.rs#L199) (test-only), `surface_failure_outcome` [L199](../crates/pavo-engine/src/gpu/mod.rs#L199) (test-only), `test_gpu` [L208](../crates/pavo-engine/src/gpu/mod.rs#L208) (test-only), `test_watchdog` [L208](../crates/pavo-engine/src/gpu/mod.rs#L208) (test-only), `wgpu_instance` [L186](../crates/pavo-engine/src/gpu/mod.rs#L186)
 - Phương thức (`impl Type`):
   - `Admit` (`src/gpu/admit.rs:111`): `new` L113, `absent` L119, `reclaim` L144, `room` L177, `admit` L184
   - `ReadRule` (`src/gpu/backdrop_plan.rs:29`) (test-only): `relative_to` L31, `texel` L45
@@ -515,10 +516,10 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `ClipPx` (`src/gpu/clip/rounded.rs:47`): `outer_box` L57, `in_domain` L76
   - `ClipSet` (`src/gpu/clip/rounded.rs:115`): `shapes` L117, `key` L122, `enter_rounded` L149, `enter_rect` L160
   - `ClipRecords` (`src/gpu/clip/rounded.rs:197`): `at` L199, `push` L208, `needs_record` L222, `get` L227, `bytes` L232, `parts` L238
-  - `Gpu` (`src/gpu/context.rs:225`): `new` L228, `with_health` L244, `create_benchmark_timer` L350, `begin_attempt` L356, `times` L383, `legacy_timer` L389, `next_timed_pass` L396, `pass_timestamps` L409, `begin_plan` L421, `advance` L431, `open_frame` L444, `hold_frame` L459, `timer_mark` L465, `encode_in_frame` L471, `submit_frame` L488, `discard_frame` L525, `note_transient_peak` L570, `collect_legacy_timer` L576, `timed` L585, `end_attempt` L600, `attach_memory` L668, `scene_pool` L692, `fit_memory` L706, `maintenance_deadline` L716, `open_layer_retry` L732, `close_layer_retry` L738, `retry_deadline` L744, `retry_due` L750, `maintain_idle` L757, `targets_gpu_idle` L764, `drain_target_progress` L769, `set_gpu_done_hook` L775, `fit_cpu_memory` L786, `memory_over_quota` L792, `idle_deadline` L798, `admit` L804, `release_due_scene` L817, `scene_events` L826, `check_device` L837, `budget_key` L845, `holds_scene` L852, `scene_hold` L857, `finish_scene` L865, `finish_attachments` L877, `drop_frame_timer` L885, `distrust_late_frame` L892, `distrust_frame_resources` L905, `release_idle_attachments` L938, `release_next_idle` L943, `attachments_wait` L949 (test-only), `release_idle_viewports` L955, `gpu_bytes_held` L963, `held_without_scene` L971, `held_outside_pool` L977, `create_texture` L1020, `update_texture` L1028, `create_texture_blocking` L1042, `update_texture_blocking` L1054, `destroy_texture` L1066, `reclaim_textures` L1072, `texture_info` L1081, `open_texture_attempt` L1090, `take_texture_damage` L1102, `settle_textures` L1114, `next_texture_report` L1119, `frame_timer_pairs` L1125 (test-only), `has_scene_texture` L1131 (test-only), `pool_held_and_quota` L1138 (test-only), `pool_slots_scanned` L1145 (test-only), `pool_ledger_held` L1151 (test-only), `pool_bytes` L1157 (test-only), `set_msaa` L1170, `set_samples` L1177 (test-only), `ensure_scene_pipelines` L1182, `ensure_thin_rect_pipeline` L1193, `set_transient_attachments` L1202 (test-only), `msaa_targets` L1208 (test-only), `release_scene_while_pinned` L1221 (test-only), `plan_retired` L1238 (test-only), `damage_reused` L1244 (test-only), `fill_glyph_atlas` L1250 (test-only), `drop_mark` L1267, `set_path_frame_budget` L1282, `wants_path_frame` L1287, `paint_fallbacks` L1294 (test-only), `shadow_pipeline_created` L1300 (test-only), `shadow_budget_fallbacks` L1308 (test-only), `path_counters` L1314 (test-only), `path_frame_keys` L1320 (test-only), `path_valve` L1326 (test-only), `set_path_buffer_limit` L1333 (test-only), `set_paint_byte_cap` L1339 (test-only), `spare_rect_capacity` L1345 (test-only), `stale_glyphs` L1351 (test-only), `atlas_use` L1357 (test-only), `path_room_drops` L1363 (test-only), `four_sample_pipelines` L1370 (test-only), `layer_flags_capacity` L1388 (test-only), `path_pipeline_created` L1394 (test-only), `paint_pipeline_created` L1402 (test-only), `pipelines_made_in_frames` L1411 (test-only), `restore_diagnostics` L1440, `handover` L1455, `take_over` L1463, `stats` L1468
+  - `Gpu` (`src/gpu/context.rs:225`): `new` L228, `with_health` L244, `create_benchmark_timer` L350, `begin_attempt` L356, `times` L383, `legacy_timer` L389, `next_timed_pass` L396, `pass_timestamps` L409, `begin_plan` L421, `advance` L431, `open_frame` L444, `hold_frame` L459, `timer_mark` L465, `encode_in_frame` L471, `submit_frame` L488, `discard_frame` L525, `note_transient_peak` L570, `collect_legacy_timer` L576, `timed` L585, `end_attempt` L600, `attach_memory` L669, `scene_pool` L693, `fit_memory` L707, `maintenance_deadline` L718, `open_layer_retry` L734, `close_layer_retry` L740, `retry_deadline` L746, `retry_due` L752, `maintain_idle` L759, `targets_gpu_idle` L766, `drain_target_progress` L771, `set_gpu_done_hook` L777, `fit_cpu_memory` L788, `memory_over_quota` L795, `idle_deadline` L801, `admit` L807, `release_due_scene` L820, `scene_events` L829, `check_device` L840, `budget_key` L848, `holds_scene` L855, `scene_hold` L860, `finish_scene` L868, `finish_attachments` L880, `drop_frame_timer` L888, `distrust_late_frame` L895, `distrust_frame_resources` L908, `release_idle_attachments` L942, `release_next_idle` L947, `attachments_wait` L953 (test-only), `release_idle_viewports` L959, `gpu_bytes_held` L967, `held_without_scene` L975, `held_outside_pool` L981, `create_texture` L1024, `update_texture` L1032, `create_texture_blocking` L1046, `update_texture_blocking` L1058, `destroy_texture` L1070, `reclaim_textures` L1076, `texture_info` L1085, `open_texture_attempt` L1094, `take_texture_damage` L1106, `settle_textures` L1118, `next_texture_report` L1123, `frame_timer_pairs` L1129 (test-only), `has_scene_texture` L1135 (test-only), `pool_held_and_quota` L1142 (test-only), `pool_slots_scanned` L1149 (test-only), `pool_ledger_held` L1155 (test-only), `pool_bytes` L1161 (test-only), `set_msaa` L1174, `set_samples` L1181 (test-only), `ensure_scene_pipelines` L1186, `ensure_thin_rect_pipeline` L1197, `set_transient_attachments` L1206 (test-only), `msaa_targets` L1212 (test-only), `release_scene_while_pinned` L1225 (test-only), `plan_retired` L1242 (test-only), `damage_reused` L1248 (test-only), `fill_glyph_atlas` L1254 (test-only), `drop_mark` L1271, `set_path_frame_budget` L1286, `wants_path_frame` L1291, `paint_fallbacks` L1298 (test-only), `shadow_pipeline_created` L1304 (test-only), `shadow_budget_fallbacks` L1312 (test-only), `path_counters` L1318 (test-only), `path_frame_keys` L1324 (test-only), `path_valve` L1330 (test-only), `set_path_buffer_limit` L1337 (test-only), `set_paint_byte_cap` L1343 (test-only), `spare_rect_capacity` L1349 (test-only), `stale_glyphs` L1355 (test-only), `atlas_use` L1361 (test-only), `path_room_drops` L1367 (test-only), `four_sample_pipelines` L1374 (test-only), `layer_flags_capacity` L1392 (test-only), `path_pipeline_created` L1398 (test-only), `paint_pipeline_created` L1406 (test-only), `pipelines_made_in_frames` L1415 (test-only), `restore_diagnostics` L1444, `handover` L1459, `take_over` L1467, `stats` L1472
   - `Gpu` (`src/gpu/context/replay.rs:73`): `replay_mark` L76, `begin_replay` L187, `end_replay` L219, `refund_frame_stops` L237
-  - `Gpu` (`src/gpu/draw.rs:529`) (test-only): `path_room_base` L532, `probe_path_room` L542, `probe_add_path` L574
-  - `Gpu` (`src/gpu/draw.rs:895`): `draw` L902, `release_idle_over_budget` L916, `draw_with_scene` L924, `draw_frame` L966
+  - `Gpu` (`src/gpu/draw.rs:530`) (test-only): `path_room_base` L533, `probe_path_room` L543, `probe_add_path` L575
+  - `Gpu` (`src/gpu/draw.rs:926`): `draw` L933, `release_idle_over_budget` L947, `draw_with_scene` L955, `draw_frame` L997
   - `LayerCounters` (`src/gpu/draw/layer.rs:146`): `begin_draw` L148, `begin_replay` L155, `denied` L183 (test-only)
   - `Gpu` (`src/gpu/draw/layer.rs:229`): `skip_nested` L231, `add_layer` L243
   - `QuadDraws` (`src/gpu/draw/quads.rs:25`): `bytes` L27
@@ -553,13 +554,14 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `PaintState` (`src/gpu/paint.rs:436`): `new` L437, `supported` L455, `storage` L462, `byte_cap` L467, `set_byte_cap` L477 (test-only), `begin_frame` L482, `record_fallback` L487, `fallbacks` L492, `replay_mark` L498, `begin_replay` L521, `refund_stops` L532, `distrust` L537, `ensure_pipeline` L545, `ensure_path_pipeline` L556, `pipeline` L567, `path_pipeline` L572, `layout` L577
   - `ClearState` (`src/gpu/partial.rs:249`): `new` L250, `distrust` L259, `begin` L270, `draw` L296
   - `Cost` (`src/gpu/partial.rs:409`) (test-only): `of` L410
-  - `PathKey` (`src/gpu/path.rs:92`): `new` L95
-  - `PathRequest` (`src/gpu/path.rs:154`): `new` L157 (test-only), `zoomed` L171, `offset_pixels` L191, `conservative_box` L239
-  - `CachedMesh` (`src/gpu/path.rs:299`): `mesh` L301, `bounds` L309
-  - `PathCache` (`src/gpu/path.rs:530`): `new` L532, `with_cap` L537, `begin_frame` L558, `screen` L577, `draw` L607 (test-only), `draw_screened` L620, `end_frame` L861, `set_pressure` L922, `bytes` L944, `entries` L949, `frame_keys` L955, `counters` L960, `replay_mark` L970
-  - `RedrawValve` (`src/gpu/path.rs:1098`): `frame` L1101, `wants` L1134
-  - `PathState` (`src/gpu/path.rs:1164`): `new` L1166, `attach` L1181, `detach` L1187, `fit_memory` L1194, `replay_mark` L1220, `begin_replay` L1243, `end_replay` L1250, `begin_frame` L1255, `end_frame` L1264, `submitted` L1276, `discarded` L1283
-  - `PathMeshes` (`src/gpu/path.rs:1326`): `is_empty` L1328, `vertices` L1333, `vertex_bytes` L1338, `index_bytes` L1343, `push` L1348, `write_vertices` L1382, `write_indices` L1399, `cpu_bytes` L1417 (test-only)
+  - `PathKey` (`src/gpu/path.rs:95`): `new` L98
+  - `PathRequest` (`src/gpu/path.rs:157`): `new` L160 (test-only), `zoomed` L174, `offset_pixels` L194, `conservative_box` L242
+  - `CachedMesh` (`src/gpu/path.rs:302`): `mesh` L304, `bounds` L312
+  - `PathCache` (`src/gpu/path.rs:533`): `new` L535, `with_cap` L540, `begin_frame` L561, `screen` L580, `draw` L610 (test-only), `draw_screened` L623, `end_frame` L864, `set_pressure` L925, `bytes` L947, `entries` L952, `frame_keys` L958, `counters` L963, `replay_mark` L973
+  - `RedrawValve` (`src/gpu/path.rs:1101`): `frame` L1104, `wants` L1137
+  - `PathState` (`src/gpu/path.rs:1171`): `new` L1173, `buffers_over_quota` L1195, `fit_buffers` L1200, `release_buffers` L1207, `open_buffers` L1213, `attach` L1219, `detach` L1226, `fit_memory` L1234, `replay_mark` L1265, `begin_replay` L1291, `end_replay` L1298, `begin_frame` L1303, `end_frame` L1312, `submitted` L1324, `discarded` L1332
+  - `PathMeshes` (`src/gpu/path.rs:1375`): `is_empty` L1377, `vertices` L1382, `vertex_bytes` L1387, `index_bytes` L1392, `push` L1397, `write_vertices` L1431, `write_indices` L1448, `split` L1467, `cpu_bytes` L1529 (test-only)
+  - `PathBuffers` (`src/gpu/path_buffers.rs:81`): `bytes` L83, `kept` L88, `open` L97, `get` L122, `all` L156 (test-only), `clear` L165
   - `PerSamples` (`src/gpu/pipeline.rs:38`): `ensure` L51, `drop_multisampled` L63, `get` L68
   - `PassGroup` (`src/gpu/plan.rs:153`): `index` L159
   - `NodeKind` (`src/gpu/plan.rs:260`): `target` L262, `group` L271, `targets` L280, `is_2d` L289
@@ -571,7 +573,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `QuadGroup` (`src/gpu/quads.rs:53`): `origin` L66, `has_edges` L71, `buffers` L77, `draw` L82
   - `QuadState` (`src/gpu/quads.rs:276`): `new` L278, `set_waker` L299, `bytes` L341, `pending_release` L346, `drawable` L644, `note_submit` L653, `submit_release` L658, `poll_progress` L665, `drain_progress` L671, `gpu_idle` L676, `ensure_pipelines` L682, `distrust` L703, `pipeline` L710, `edge_pipeline` L715, `layout` L720
   - `Gpu` (`src/gpu/quads.rs:870`): `create_quads` L872, `update_quads` L897, `set_quad_colors` L909, `set_quad_edges` L922, `destroy_quads` L948, `settle_quads` L955, `answer_out_of_memory` L963 (test-only), `quad_group_status` L972, `quad_bytes_uploaded` L981 (test-only), `quad_pipeline_created` L987 (test-only), `quad_edge_pipeline_created` L993 (test-only)
-  - `Gpu` (`src/gpu/reclaim.rs:24`): `pending_in_stores` L35, `wait_for_stores` L48, `pending_elsewhere` L57, `reclaim_for` L67, `reclaim_for_texture` L86
+  - `Gpu` (`src/gpu/reclaim.rs:24`): `pending_in_stores` L35, `wait_for_stores` L48, `pending_elsewhere` L57, `reclaim_for` L67, `yield_path_buffers` L86, `reclaim_for_texture` L97
   - `FrameFailures` (`src/gpu/recovery.rs:84`): `before` L86, `note` L94, `exhausted` L102
   - `SuboptimalSurface` (`src/gpu/recovery.rs:115`): `after_present` L117
   - `Running` (`src/gpu/release.rs:101`): `start` L102
@@ -619,9 +621,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Emulated` (`src/gpu/web.rs:69`): `start` L70, `answer` L76
 - `impl Trait for Type`:
   - `Wake for HookWaker` (`src/gpu/context.rs:49`): `wake`
-  - `FrameRoom for LayerRoom` (`src/gpu/draw.rs:489`): `fits`, `admit`
-  - `SceneStore for SceneRoom` (`src/gpu/draw.rs:857`): `pool`
-  - `SceneBudget for SceneRoom` (`src/gpu/draw.rs:863`): `hard_fits`, `reserve`, `release`, `drop_texture`, `evict_idle`
+  - `FrameRoom for LayerRoom` (`src/gpu/draw.rs:490`): `fits`, `admit`
+  - `SceneStore for SceneRoom` (`src/gpu/draw.rs:888`): `pool`
+  - `SceneBudget for SceneRoom` (`src/gpu/draw.rs:894`): `hard_fits`, `reserve`, `release`, `drop_texture`, `evict_idle`
   - `Default for FrameChecks` (`src/gpu/frame_check.rs:46`): `default`
   - `Drop for Turn` (`src/gpu/lock.rs:79`): `drop`
   - `Drop for GpuLock` (`src/gpu/lock.rs:101`) (test-only): `drop`
@@ -629,6 +631,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for GpuMesh` (`src/gpu/meshes.rs:88`): `drop`
   - `std::ops::Add for Cost` (`src/gpu/partial.rs:389`) (test-only): `add`
   - `std::iter::Sum for Cost` (`src/gpu/partial.rs:402`) (test-only): `sum`
+  - `Drop for Entry` (`src/gpu/path_buffers.rs:62`): `drop`
   - `Default for PerSamples` (`src/gpu/pipeline.rs:29`): `default`
   - `Drop for QuadGroup` (`src/gpu/quads.rs:155`): `drop`
   - `Drop for Running` (`src/gpu/release.rs:108`): `drop`
@@ -647,7 +650,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for Emulated` (`src/gpu/web.rs:86`): `drop`
 - Phụ thuộc: `damage`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: `offscreen`, `platform`
-- Test đơn vị trong module (`#[test]`): 862
+- Test đơn vị trong module (`#[test]`): 865
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
 
 ## graphics
@@ -741,7 +744,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `FillGeometryBuilder for Collector` (`src/graphics/path/mesh.rs:112`): `add_fill_vertex`
   - `StrokeGeometryBuilder for Collector` (`src/graphics/path/mesh.rs:121`): `add_stroke_vertex`
   - `Default for Bounds` (`src/graphics/path/prepare.rs:384`): `default`
-  - `From<Error> for Stop` (`src/graphics/path/work.rs:134`): `from`
+  - `From<Error> for Stop` (`src/graphics/path/work.rs:143`): `from`
   - `Default for QuadEdges` (`src/graphics/quads.rs:103`): `default`
   - `std::ops::BitOr for QuadEdges` (`src/graphics/quads.rs:109`): `bitor`
   - `From<MeshError> for Error` (`src/graphics/scene3d.rs:54`): `from`
@@ -752,7 +755,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for AbandonOnUnwind` (`src/graphics/texture.rs:757`): `drop`
 - Phụ thuộc: `error`, `geometry`, `resource`
 - Được dùng bởi: `damage`, `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `runtime`
-- Test đơn vị trong module (`#[test]`): 424
+- Test đơn vị trong module (`#[test]`): 427
 - Test tích hợp (`tests/`):
   - `api_hygiene.rs` (theo import; 18 test)
   - `clip.rs` (theo import; 13 test)
@@ -903,7 +906,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for Serialized` (`src/offscreen.rs:113`): `drop`
 - Phụ thuộc: `display_list`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: `headless`
-- Test đơn vị trong module (`#[test]`): 594
+- Test đơn vị trong module (`#[test]`): 598
 - Test tích hợp (`tests/`):
   - `offscreen.rs` (theo tên; 30 test)
   - `alpha_pixels.rs` (theo import; 11 test)
@@ -938,11 +941,11 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/background.rs`: Việc chạy ở luồng khác mà kết quả là một sự kiện cho ứng dụng: giải mã ảnh dán, hộp thoại chọn tệp. Kết quả chờ ở đây tới khi vòng lặp được `Proxy` đánh thức và lấy ra.
   - `src/platform/clipboard.rs`: Clipboard văn bản, danh sách tệp (qua `arboard`) và ảnh (ADR 0026: Windows qua `clipboard-win`, macOS qua `NSPasteboard`, Linux ở `clipboard_linux`) của hệ điều hành (ADR 0016 QĐ-9, phương án A). Chỉ đường cửa sổ dùng; quy tắc (cử chỉ, focus, giới hạn byte, chuẩn hoá kết quả) nằm ở `runtime::clipboard`, ở đây chỉ gọi OS và đổi lỗi.
   - `src/platform/clipboard_image.rs`: Chọn và chép ảnh trên clipboard của Windows ("PNG" trước, rồi `CF_DIBV5`) và macOS (chỉ PNG). Phần gọi hệ điều hành nằm sau [`Formats`], nên thứ tự, giới hạn và lỗi được test trên mọi nền.
-  - `src/platform/clipboard_linux.rs`: Ảnh trên clipboard của Linux (ADR 0026 QĐ-5): Wayland qua `ext-data-control-v1`, nơi khác qua X11 (hay XWayland). Chỉ nhận `image/png`. Dữ liệu do ứng dụng khác gửi và nó có thể gửi chậm, gửi mãi, hay chết giữa chừng, nên mọi lần chờ đều có hạn ([`Clock`]) và số byte có trần ([`Incoming`]). Cả việc đọc lẫn giải mã chạy ở luồng nền, không ở vòng lặp sự kiện.
+  - `src/platform/clipboard_linux.rs`: Ảnh trên clipboard của Linux (ADR 0026 QĐ-5): Wayland qua `ext-data-control-v1` hay bản cũ `wlr-data-control`, nơi khác qua X11 (hay XWayland). Chỉ nhận `image/png`. Dữ liệu do ứng dụng khác gửi và nó có thể gửi chậm, gửi mãi, hay chết giữa chừng, nên mọi lần chờ đều có hạn ([`Clock`]) và số byte có trần ([`Incoming`]). Cả việc đọc lẫn giải mã chạy ở luồng nền, không ở vòng lặp sự kiện.
   - `src/platform/clipboard_linux/tests.rs` (test-only): (test đơn vị)
   - `src/platform/clipboard_linux/tests/compositor.rs` (test-only): Wayland: compositor giả nói phần giao thức mà mã đọc dùng.
   - `src/platform/clipboard_linux/tests/x_server.rs` (test-only): X11: X server giả, kiêm ứng dụng đang giữ clipboard.
-  - `src/platform/clipboard_linux/wayland.rs`: Đọc qua `ext-data-control-v1`, giao thức cho phép đọc clipboard bằng một kết nối riêng, không cần cửa sổ.
+  - `src/platform/clipboard_linux/wayland.rs`: Đọc qua `ext-data-control-v1`, hay bản cũ của nó là `wlr-data-control-unstable-v1`: giao thức cho phép đọc clipboard bằng một kết nối riêng, không cần cửa sổ.
   - `src/platform/clipboard_linux/x11.rs`: Đọc selection `CLIPBOARD` của X11 (ICCCM mục 2), kể cả khi dữ liệu tới từng đợt (INCR). Dùng kết nối và cửa sổ riêng, bỏ đi khi xong.
   - `src/platform/dib.rs`: Bộ đọc nhỏ cho `CF_DIBV5`, định dạng ảnh mà Windows luôn dựng được từ mọi ảnh bitmap trên clipboard. Thuần Rust, chỉ nhận byte, nên test chạy trên mọi hệ điều hành. Dữ liệu do tiến trình khác ghi: mọi số trong header được kiểm trước khi cấp phát, và dữ liệu hỏng là `Error::Image`, không panic.
   - `src/platform/dispatch.rs`: Đưa sự kiện cho ứng dụng: thứ tự phát, lệnh clipboard, lúc hiện cửa sổ và phần cửa sổ ở cuối một lượt phát. Tách khỏi winit để test chạy đúng mã mà cửa sổ dùng.
@@ -966,6 +969,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/material.rs`: Vật liệu nền cửa sổ (ADR 0025): hệ điều hành có vẽ được không, thuộc tính cửa sổ, và màu nền khi không có vật liệu.
   - `src/platform/menu.rs`: Mở menu hệ thống NGOÀI handler sự kiện của winit.
   - `src/platform/mod.rs`: (gốc module, mô tả ở trên)
+  - `src/platform/notification.rs`: **Experimental.** Notifications of the system: a title and a text that appear on the desktop, also while the application has no window in front. Needs the Cargo feature `notifications`, which turns on `tray` too.
+  - `src/platform/notification/rules.rs`: Luật thuần của thông báo: chữ nào được đưa cho hệ điều hành, và icon tạm nào còn ở khay Windows.
+  - `src/platform/notification/tests.rs` (test-only): (test đơn vị)
   - `src/platform/opening.rs`: Việc bất đồng bộ do vòng lặp winit hỏi vòng (ADR 0018 QĐ-3): trên web, bộ vẽ được tạo mà không chặn luồng và không cần bộ chạy tác vụ riêng. Future gọi `Waker` khi có tiến triển; `Waker` gửi một sự kiện vào vòng lặp, và vòng lặp hỏi lại.
   - `src/platform/page.rs`: Quyết định của `web.rs` về `<canvas>` của trang, tách ra để test được trên native (`web.rs` chỉ biên dịch cho `wasm32`).
   - `src/platform/pinch.rs`: Chụm hai ngón (`WindowConfig::with_pinch`): theo dõi mọi ngón đang chạm và đổi cặp ngón đầu thành `PlatformEvent::Pinch`.
@@ -985,6 +991,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/tray.rs`: **Experimental.** An icon in the system tray, with a tooltip and a small menu. Needs the `tray` feature.
   - `src/platform/tray/linux.rs`: Khay trên Linux: giao thức StatusNotifierItem và menu `com.canonical.dbusmenu` trên phần D-Bus của chính engine (ADR 0024 QĐ-2).
   - `src/platform/tray/linux/bus.rs`: Kết nối tới bus của phiên: tìm địa chỉ, xác thực, gửi thông điệp (ADR 0024 QĐ-2).
+  - `src/platform/tray/linux/notification.rs`: Thông báo trên Linux: `org.freedesktop.Notifications` trên phần D-Bus của khay (ADR 0028 QĐ-3).
   - `src/platform/tray/linux/objects.rs`: Các đối tượng mà desktop gọi tới: icon, menu, và ba giao diện chuẩn của D-Bus (ADR 0024 QĐ-2).
   - `src/platform/tray/linux/sample.rs` (test-only): Thông điệp D-Bus dựng từng byte cho test, đúng và hỏng, cả hai thứ tự byte.
   - `src/platform/tray/linux/tests.rs` (test-only): (test đơn vị)
@@ -994,6 +1001,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/tray/tests/windows.rs` (test-only): Khay với cửa sổ ẩn, menu và ảnh thật của Windows. Explorer thì giả, trừ hai test ghi rõ: không test nào chứng minh icon hiện ra, việc đó cần người xem (`docs/CHECK-TRAY.md`).
   - `src/platform/tray/unsupported.rs`: Hệ điều hành chưa có khay: `Tray::new` trả `Unsupported` trước khi tới đây. Có mặt để phần còn lại vẫn biên dịch.
   - `src/platform/tray/windows.rs`: Khay trên Windows: đổi trạng thái mong muốn thành lời gọi Win32, và cú bấm thành sự kiện. `unsafe` nằm hết ở `win32.rs`.
+  - `src/platform/tray/windows/notification.rs`: Thông báo trên Windows: mỗi thông báo là bong bóng của một icon tạm ở khay, trên một luồng có cửa sổ ẩn như của khay (ADR 0028 QĐ-2).
   - `src/platform/tray/windows/win32.rs`: Mọi lời gọi Win32 của khay, bọc thành hàm an toàn. Tệp duy nhất của engine được có `unsafe` (ADR 0024 QĐ-3).
   - `src/platform/tray/worker.rs`: Luồng của khay: giữ trạng thái mong muốn, xếp hàng sự kiện, gọi phần nối của hệ điều hành và hàm của ứng dụng.
   - `src/platform/web.rs`: Cửa sổ trên trình duyệt (ADR 0018, chỉ `wasm32`): gắn vào một `<canvas>` có sẵn trong trang, chạy vòng lặp của trình duyệt, báo trạng thái ra trang, và dừng theo lời của trang. Kiểu của `web-sys` lấy qua `wgpu` (cùng bản mà `wgpu` và `winit` dùng).
@@ -1004,16 +1012,19 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/window_options.rs`: Thuộc tính cửa sổ lúc mở, lấy từ `WindowConfig`: tiêu đề, cỡ, cỡ nhỏ nhất, đổi cỡ được hay không, biểu tượng, mã ứng dụng, kiểu khung. Chỉ dựng giá trị, không chạm cửa sổ thật.
   - `src/platform/window_redraw_tests.rs` (test-only): Cửa sổ thật chỉ vẽ lại vùng đổi (cờ nội bộ `WindowConfig::damage_rendering`): đường mà từng khung đi, vùng đổi báo khi trình, và phép đo thời gian so với vẽ đủ khung. Ảnh so từng byte với khung vẽ đủ nằm ở `gpu/window_scene_tests.rs`: bề mặt thật không đọc ảnh về được.
 - API (mục `pub` cấp tệp gốc `src/platform/mod.rs`):
-  - fn: `run` [L127](../crates/pavo-engine/src/platform/mod.rs#L127)
-  - mod: `android` [L6](../crates/pavo-engine/src/platform/mod.rs#L6), `instance` [L24](../crates/pavo-engine/src/platform/mod.rs#L24), `tray` [L40](../crates/pavo-engine/src/platform/mod.rs#L40)
-  - `pub use`: `App` [L69](../crates/pavo-engine/src/platform/mod.rs#L69), `Context` [L68](../crates/pavo-engine/src/platform/mod.rs#L68), `PlatformEvent` [L69](../crates/pavo-engine/src/platform/mod.rs#L69), `RedrawMode` [L69](../crates/pavo-engine/src/platform/mod.rs#L69), `SystemTheme` [L70](../crates/pavo-engine/src/platform/mod.rs#L70), `WindowCommand` [L70](../crates/pavo-engine/src/platform/mod.rs#L70), `WindowConfig` [L69](../crates/pavo-engine/src/platform/mod.rs#L69), `WindowFrame` [L70](../crates/pavo-engine/src/platform/mod.rs#L70), `WindowMaterial` [L70](../crates/pavo-engine/src/platform/mod.rs#L70), `run_on_canvas` [L67](../crates/pavo-engine/src/platform/mod.rs#L67), `stop_on_canvas` [L67](../crates/pavo-engine/src/platform/mod.rs#L67)
+  - fn: `run` [L129](../crates/pavo-engine/src/platform/mod.rs#L129)
+  - mod: `android` [L6](../crates/pavo-engine/src/platform/mod.rs#L6), `instance` [L24](../crates/pavo-engine/src/platform/mod.rs#L24), `notification` [L29](../crates/pavo-engine/src/platform/mod.rs#L29), `tray` [L42](../crates/pavo-engine/src/platform/mod.rs#L42)
+  - `pub use`: `App` [L71](../crates/pavo-engine/src/platform/mod.rs#L71), `Context` [L70](../crates/pavo-engine/src/platform/mod.rs#L70), `PlatformEvent` [L71](../crates/pavo-engine/src/platform/mod.rs#L71), `RedrawMode` [L71](../crates/pavo-engine/src/platform/mod.rs#L71), `SystemTheme` [L72](../crates/pavo-engine/src/platform/mod.rs#L72), `WindowCommand` [L72](../crates/pavo-engine/src/platform/mod.rs#L72), `WindowConfig` [L71](../crates/pavo-engine/src/platform/mod.rs#L71), `WindowFrame` [L72](../crates/pavo-engine/src/platform/mod.rs#L72), `WindowMaterial` [L72](../crates/pavo-engine/src/platform/mod.rs#L72), `run_on_canvas` [L69](../crates/pavo-engine/src/platform/mod.rs#L69), `stop_on_canvas` [L69](../crates/pavo-engine/src/platform/mod.rs#L69)
 - Phương thức (`impl Type`):
   - `Launch` (`src/platform/instance.rs:84`): `new` L86, `of_this_process` L97, `arguments` L105, `directory` L111
   - `Instance` (`src/platform/instance.rs:168`): `attach` L172, `take` L177
-  - `TrayConfig` (`src/platform/tray.rs:114`): `new` L116, `with_tooltip` L128, `with_menu` L135, `with_icon_events` L143, `validate` L153
-  - `TrayMenu` (`src/platform/tray.rs:195`): `new` L197, `item` L203, `check_item` L214, `disabled_item` L230, `separator` L239
-  - `TrayEvent` (`src/platform/tray.rs:328`): `activated` L330, `menu_item` L337, `icon_changed` L345, `stopped` L350
-  - `Tray` (`src/platform/tray.rs:392`): `new` L404, `set_tooltip` L435, `set_icon` L448, `set_menu` L461
+  - `Notification` (`src/platform/notification.rs:89`): `new` L91, `with_app_name` L102, `with_click` L109
+  - `NotificationEvent` (`src/platform/notification.rs:144`): `sent` L146, `failed` L151, `clicked` L156
+  - `Notifier` (`src/platform/notification.rs:223`): `new` L229, `send` L244
+  - `TrayConfig` (`src/platform/tray.rs:120`): `new` L122, `with_tooltip` L134, `with_menu` L141, `with_icon_events` L149, `validate` L159
+  - `TrayMenu` (`src/platform/tray.rs:201`): `new` L203, `item` L209, `check_item` L220, `disabled_item` L236, `separator` L245
+  - `TrayEvent` (`src/platform/tray.rs:334`): `activated` L336, `menu_item` L343, `icon_changed` L351, `stopped` L356
+  - `Tray` (`src/platform/tray.rs:398`): `new` L410, `set_tooltip` L441, `set_icon` L454, `set_menu` L467
 - `impl Trait for Type`:
   - `ActivationHandler for Activation` (`src/platform/accessibility/windows.rs:14`): `request_initial_tree`
   - `ActionHandler for Actions` (`src/platform/accessibility/windows.rs:24`): `do_action`
@@ -1021,12 +1032,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for Answer` (`src/platform/background.rs:101`): `drop`
   - `ClipboardBackend for UnavailableClipboard` (`src/platform/clipboard.rs:29`): `get_text`, `set_text`, `get_files`, `get_image`
   - `ClipboardBackend for ArboardBackend` (`src/platform/clipboard.rs:68`): `get_text`, `set_text`, `get_files`, `get_image`, `get_image`, `get_image`, `get_image`
-  - `Dispatch<WlRegistry, ()> for Desk` (`src/platform/clipboard_linux/wayland.rs:129`): `event`
-  - `Dispatch<WlCallback, ()> for Desk` (`src/platform/clipboard_linux/wayland.rs:152`): `event`
-  - `Dispatch<ExtDataControlDeviceV1, ()> for Desk` (`src/platform/clipboard_linux/wayland.rs:165`): `event`
-  - `Dispatch<ExtDataControlOfferV1, AtomicBool> for Desk` (`src/platform/clipboard_linux/wayland.rs:187`): `event`
-  - `Dispatch<ExtDataControlManagerV1, ()> for Desk` (`src/platform/clipboard_linux/wayland.rs:204`): `event`
-  - `Dispatch<WlSeat, ()> for Desk` (`src/platform/clipboard_linux/wayland.rs:216`): `event`
+  - `Dispatch<WlRegistry, ()> for Desk` (`src/platform/clipboard_linux/wayland.rs:155`): `event`
+  - `Dispatch<WlCallback, ()> for Desk` (`src/platform/clipboard_linux/wayland.rs:181`): `event`
+  - `Dispatch<WlSeat, ()> for Desk` (`src/platform/clipboard_linux/wayland.rs:267`): `event`
   - `ApplicationHandler for Runner` (`src/platform/events.rs:57`): `resumed`, `suspended`, `user_event`, `new_events`, `about_to_wait`, `exiting`, `window_event`
   - `WindowRenderer for Renderer` (`src/platform/gpu_slot.rs:55`): `broken`, `take_loss_report`, `next_late_frame`, `take_awaited_frame`, `handover`, `take_over`, `close`, `closes_explicitly`, `release_surface`, `restore_surface`, `set_budget`, `stats`, `card`, `resources`, `texture_turns`
   - `GpuHost for WindowHost` (`src/platform/host.rs:52`): `slot`, `now`, `exiting`, `create`, `dispatch`, `request_frame`, `frame_failed`
@@ -1041,32 +1049,40 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Clone for MenuQueue` (`src/platform/menu.rs:33`): `clone`
   - `Default for MenuQueue` (`src/platform/menu.rs:41`): `default`
   - `FrameWindow for MenuWindow` (`src/platform/menu.rs:136`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `set_visible`, `is_visible`, `inner_size`, `show_menu`, `leave_modal`
-  - `Waker for WinitWaker` (`src/platform/mod.rs:169`): `wake`
-  - `std::task::Wake for WinitWaker` (`src/platform/mod.rs:179`): `wake`
+  - `Waker for WinitWaker` (`src/platform/mod.rs:171`): `wake`
+  - `std::task::Wake for WinitWaker` (`src/platform/mod.rs:181`): `wake`
+  - `fmt::Display for NotificationError` (`src/platform/notification.rs:181`): `fmt`
+  - `std::error::Error for NotificationError` (`src/platform/notification.rs:194`): (không có `fn`)
+  - `fmt::Debug for Notifier` (`src/platform/notification.rs:217`): `fmt`
+  - `Drop for Balloons` (`src/platform/notification/rules.rs:251`): `drop`
   - `Drop for Gfx` (`src/platform/runner.rs:85`): `drop`
-  - `fmt::Display for TrayError` (`src/platform/tray.rs:370`): `fmt`
-  - `std::error::Error for TrayError` (`src/platform/tray.rs:381`): (không có `fn`)
-  - `Drop for Tray` (`src/platform/tray.rs:470`): `drop`
-  - `Drop for Service` (`src/platform/tray/linux.rs:429`): `drop`
-  - `Backend for SystemBackend` (`src/platform/tray/linux.rs:514`): `block_on`, `apply`, `poll_broken`, `loss_limit`
-  - `Drop for SystemBackend` (`src/platform/tray/linux.rs:540`): `drop`
+  - `fmt::Display for TrayError` (`src/platform/tray.rs:376`): `fmt`
+  - `std::error::Error for TrayError` (`src/platform/tray.rs:387`): (không có `fn`)
+  - `Drop for Tray` (`src/platform/tray.rs:476`): `drop`
+  - `Drop for Service` (`src/platform/tray/linux.rs:431`): `drop`
+  - `Backend for SystemBackend` (`src/platform/tray/linux.rs:516`): `block_on`, `apply`, `poll_broken`, `loss_limit`
+  - `Drop for SystemBackend` (`src/platform/tray/linux.rs:542`): `drop`
+  - `Drop for Link` (`src/platform/tray/linux/notification.rs:78`): `drop`
+  - `Drop for Bus` (`src/platform/tray/linux/notification.rs:98`): `drop`
   - `From<Invalid> for Failure` (`src/platform/tray/linux/objects.rs:60`): `from`
   - `Drop for Presence` (`src/platform/tray/rules.rs:201`): `drop`
   - `Default for ClickQueue` (`src/platform/tray/rules.rs:304`): `default`
-  - `Backend for SystemBackend` (`src/platform/tray/unsupported.rs:14`): `block_on`, `apply`
-  - `Shell for Explorer` (`src/platform/tray/windows.rs:27`): `add`, `modify`, `delete`
-  - `Backend for IconBackend` (`src/platform/tray/windows.rs:89`): `block_on`, `apply`, `poll_broken`, `show_menu`
-  - `std::task::Wake for Wake` (`src/platform/tray/windows/win32.rs:84`): `wake`, `wake_by_ref`
-  - `Drop for MessageWindow` (`src/platform/tray/windows/win32.rs:309`): `drop`
-  - `Drop for Icon` (`src/platform/tray/windows/win32.rs:438`): `drop`
-  - `Drop for Menu` (`src/platform/tray/windows/win32.rs:483`): `drop`
+  - `Backend for SystemBackend` (`src/platform/tray/unsupported.rs:16`): `block_on`, `apply`
+  - `Shell for Explorer` (`src/platform/tray/windows.rs:29`): `add`, `modify`, `delete`
+  - `Backend for IconBackend` (`src/platform/tray/windows.rs:91`): `block_on`, `apply`, `poll_broken`, `show_menu`
+  - `BalloonShell for Explorer` (`src/platform/tray/windows/notification.rs:21`): `show`, `remove`
+  - `Drop for Link` (`src/platform/tray/windows/notification.rs:89`): `drop`
+  - `std::task::Wake for Wake` (`src/platform/tray/windows/win32.rs:92`): `wake`, `wake_by_ref`
+  - `Drop for MessageWindow` (`src/platform/tray/windows/win32.rs:348`): `drop`
+  - `Drop for Icon` (`src/platform/tray/windows/win32.rs:483`): `drop`
+  - `Drop for Menu` (`src/platform/tray/windows/win32.rs:528`): `drop`
   - `Drop for Finish` (`src/platform/tray/worker.rs:419`): `drop`
   - `Drop for Ended` (`src/platform/web.rs:148`): `drop`
   - `Drop for WheelPosition` (`src/platform/web.rs:212`): `drop`
   - `FrameWindow for Window` (`src/platform/window_frame.rs:56`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `set_visible`, `is_visible`, `inner_size`, `show_menu`, `leave_modal`
 - Phụ thuộc: `accessibility`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: (không module nào trong crate)
-- Test đơn vị trong module (`#[test]`): 550
+- Test đơn vị trong module (`#[test]`): 571
 - Test tích hợp (`tests/`):
   - `alpha_pixels.rs` (theo import; 11 test)
   - `api_hygiene.rs` (theo import; 18 test)
@@ -1074,6 +1090,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `headless_clipboard.rs` (theo import; 7 test)
   - `headless_script.rs` (theo import; 21 test)
   - `image.rs` (theo import; 8 test)
+  - `notification_dbus.rs` (theo import; 14 test)
   - `single_instance.rs` (theo import; 5 test)
   - `texture_context.rs` (theo import; 5 test)
   - `tray_dbus.rs` (theo import; 14 test)
@@ -1087,14 +1104,14 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Trách nhiệm: The frame profiler (ADR 0017, decisions 14, 14.1 and 15): the measurements of ONE frame attempt ([`FrameStats`]), the measuring level ([`ProfileLevel`]) and a p50/p95/p99 table built from a series of `FrameStats` ([`FrameReport`]).
 - Tệp: `src/profile.rs`
 - API (mục `pub` cấp tệp gốc `src/profile.rs`):
-  - struct: `FrameReport` [L838](../crates/pavo-engine/src/profile.rs#L838), `FrameStats` [L246](../crates/pavo-engine/src/profile.rs#L246), `GpuSample` [L227](../crates/pavo-engine/src/profile.rs#L227), `Percentiles` [L771](../crates/pavo-engine/src/profile.rs#L771)
+  - struct: `FrameReport` [L845](../crates/pavo-engine/src/profile.rs#L845), `FrameStats` [L246](../crates/pavo-engine/src/profile.rs#L246), `GpuSample` [L227](../crates/pavo-engine/src/profile.rs#L227), `Percentiles` [L778](../crates/pavo-engine/src/profile.rs#L778)
   - enum: `DirectReason` [L177](../crates/pavo-engine/src/profile.rs#L177), `FrameAttemptOutcome` [L74](../crates/pavo-engine/src/profile.rs#L74), `ProfileLevel` [L36](../crates/pavo-engine/src/profile.rs#L36), `RenderPath` [L162](../crates/pavo-engine/src/profile.rs#L162), `SceneTargetState` [L211](../crates/pavo-engine/src/profile.rs#L211)
 - Phương thức (`impl Type`):
   - `FrameAttemptOutcome` (`src/profile.rs:103`): `presented` L126, `as_str` L134
-  - `Percentiles` (`src/profile.rs:784`): `of` L794
-  - `FrameReport` (`src/profile.rs:882`): `from_stats` L884
+  - `Percentiles` (`src/profile.rs:791`): `of` L801
+  - `FrameReport` (`src/profile.rs:889`): `from_stats` L891
 - `impl Trait for Type`:
-  - `fmt::Display for FrameReport` (`src/profile.rs:963`): `fmt`
+  - `fmt::Display for FrameReport` (`src/profile.rs:970`): `fmt`
 - Phụ thuộc: `damage`, `text`, `time`
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `runtime`
 - Test đơn vị trong module (`#[test]`): 13
@@ -1116,9 +1133,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/resource/table.rs`: Bảng tay cầm có thế hệ dùng chung cho tài nguyên của một bộ vẽ (ADR 0015 QĐ-2).
   - `src/resource/table/tests.rs` (test-only): (test đơn vị)
 - API (mục `pub` cấp tệp gốc `src/resource/mod.rs`):
-  - struct: `Accounting` [L446](../crates/pavo-engine/src/resource/mod.rs#L446), `AccountingMark` [L466](../crates/pavo-engine/src/resource/mod.rs#L466), `Demand` [L502](../crates/pavo-engine/src/resource/mod.rs#L502), `Diagnostics` [L116](../crates/pavo-engine/src/resource/mod.rs#L116), `GpuHealth` [L378](../crates/pavo-engine/src/resource/mod.rs#L378), `Handover` [L340](../crates/pavo-engine/src/resource/mod.rs#L340), `ResourceBudget` [L58](../crates/pavo-engine/src/resource/mod.rs#L58), `ResourceStats` [L212](../crates/pavo-engine/src/resource/mod.rs#L212)
-  - enum: `Admission` [L521](../crates/pavo-engine/src/resource/mod.rs#L521)
-  - fn: `admission_calls` [L656](../crates/pavo-engine/src/resource/mod.rs#L656) (test-only), `surface_bytes_estimate` [L349](../crates/pavo-engine/src/resource/mod.rs#L349)
+  - struct: `Accounting` [L452](../crates/pavo-engine/src/resource/mod.rs#L452), `AccountingMark` [L472](../crates/pavo-engine/src/resource/mod.rs#L472), `Demand` [L508](../crates/pavo-engine/src/resource/mod.rs#L508), `Diagnostics` [L116](../crates/pavo-engine/src/resource/mod.rs#L116), `GpuHealth` [L384](../crates/pavo-engine/src/resource/mod.rs#L384), `Handover` [L346](../crates/pavo-engine/src/resource/mod.rs#L346), `ResourceBudget` [L58](../crates/pavo-engine/src/resource/mod.rs#L58), `ResourceStats` [L212](../crates/pavo-engine/src/resource/mod.rs#L212)
+  - enum: `Admission` [L527](../crates/pavo-engine/src/resource/mod.rs#L527)
+  - fn: `admission_calls` [L662](../crates/pavo-engine/src/resource/mod.rs#L662) (test-only), `surface_bytes_estimate` [L355](../crates/pavo-engine/src/resource/mod.rs#L355)
   - const: `BYTES_PER_QUAD` [L19](../crates/pavo-engine/src/resource/mod.rs#L19), `FLOATS_PER_QUAD` [L17](../crates/pavo-engine/src/resource/mod.rs#L17)
   - mod: `ledger` [L11](../crates/pavo-engine/src/resource/mod.rs#L11), `table` [L13](../crates/pavo-engine/src/resource/mod.rs#L13)
 - Re-export ở lib.rs: `Diagnostics`, `ResourceBudget`, `ResourceStats`
@@ -1134,11 +1151,11 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `ResourceGrant` (`src/resource/ledger.rs:1386`): `gpu_bytes` L1402, `cpu_scratch_bytes` L1407, `soft_quota_bytes` L1412, `release_scratch` L1417, `object_created` L1429, `abort_before_object` L1437
   - `HeldGrant` (`src/resource/ledger.rs:1468`): `gpu_bytes` L1470, `cpu_scratch_bytes` L1475, `soft_quota_bytes` L1480, `release_scratch` L1485, `commit` L1492, `begin_release` L1499
   - `ResourceBudget` (`src/resource/mod.rs:65`): `new` L75, `with_max_gpu_bytes` L84, `with_max_cpu_bytes` L91
-  - `ResourceStats` (`src/resource/mod.rs:263`): `continuing` L266
-  - `GpuHealth` (`src/resource/mod.rs:384`): `record_lost` L392, `on_lost` L407, `is_lost` L418, `lost_message` L423, `record_uncaptured` L431, `uncaptured_count` L438
-  - `Accounting` (`src/resource/mod.rs:470`): `replay_mark` L473, `begin_replay` L494
-  - `Demand` (`src/resource/mod.rs:509`): `instance` L511
-  - `Accounting` (`src/resource/mod.rs:534`): `admission` L544, `checked_admission` L565, `gpu_short` L586, `fits` L593, `headroom` L617, `headroom_split` L625, `gpu_over_budget` L637, `clear_reservations` L642
+  - `ResourceStats` (`src/resource/mod.rs:268`): `continuing` L271
+  - `GpuHealth` (`src/resource/mod.rs:390`): `record_lost` L398, `on_lost` L413, `is_lost` L424, `lost_message` L429, `record_uncaptured` L437, `uncaptured_count` L444
+  - `Accounting` (`src/resource/mod.rs:476`): `replay_mark` L479, `begin_replay` L500
+  - `Demand` (`src/resource/mod.rs:515`): `instance` L517
+  - `Accounting` (`src/resource/mod.rs:540`): `admission` L550, `checked_admission` L571, `gpu_short` L592, `fits` L599, `headroom` L623, `headroom_split` L631, `gpu_over_budget` L643, `clear_reservations` L648
   - `ResourceTable` (`src/resource/table.rs:115`): `new` L117, `set_max_occupied` L132 (test-only), `context` L137, `len` L142, `is_empty` L147, `slot_count` L152, `last_revision` L157, `reserve_revision` L171, `set_last_revision` L182 (test-only), `is_full` L188, `reserve_slot` L194, `reserve_guarded` L220, `insert_reserved` L245, `cancel_reservation` L265, `retire_reserved` L281, `insert` L300, `get` L332, `get_mut` L337, `revision` L342, `bump_revision` L348, `remove` L360, `iter` L379
   - `ReservedSlot` (`src/resource/table.rs:405`): `insert` L407
 - `impl Trait for Type`:
@@ -1195,8 +1212,8 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Phương thức (`impl Type`):
   - `HeldTree` (`src/runtime/accessibility.rs:16`): `replace` L18, `tree` L35
   - `EventOrigin` (`src/runtime/clipboard.rs:197`): `of` L199
-  - `Context` (`src/runtime/context.rs:74`): `new` L76, `service` L107, `into_commands` L117
-  - `Context` (`src/runtime/context.rs:126`): `request_redraw` L128, `proxy` L134, `request_redraw_after` L140, `request_redraw_at` L145, `set_timer_after` L150, `set_timer_at` L155, `cancel_timer` L161, `set_redraw_mode` L166, `safe_area_insets` L182, `system_theme` L196, `window_material` L210, `has_window` L216, `can_hide_window` L224, `accessibility_active` L236, `set_accessibility_tree` L284, `resource_stats` L295, `set_budget` L302, `create_texture` L343, `update_texture` L372, `destroy_texture` L402, `create_quads` L426, `update_quads` L438, `set_quad_colors` L449, `set_quad_edges` L467, `destroy_quads` L478, `quad_group_status` L506, `texture_info` L523, `texture_status` L541, `create_mesh` L588, `destroy_mesh` L601, `mesh_status` L612, `max_texture_dimension` L629, `create_texture_blocking` L653, `update_texture_blocking` L690, `frame_stats` L707, `frame_attempt_id` L715, `set_profile_level` L721, `exit` L726, `draw` L734, `clear` L739, `set_cursor` L744, `set_title` L762, `window_command` L773, `set_ime_cursor_area` L786, `set_ime_allowed` L818, `set_clipboard_text` L838, `request_clipboard_text` L905, `request_clipboard_files` L949, `request_clipboard_image` L1009, `open_file_dialog` L1059, `measure_text` L1069, `layout_text` L1088, `load_font` L1107, `font_by_name` L1114, `system_font` L1149, `is_monospace` L1155, `set_generic` L1161, `set_font_config` L1167, `text_generation` L1198, `register_cache` L1298, `unregister_cache` L1304, `set_cache_weight` L1310, `try_reserve` L1315, `release` L1320, `report_cache` L1325, `cache_quota` L1330, `memory_profile` L1335, `set_memory_profile` L1343, `memory_pressure` L1348, `memory_stats` L1353
+  - `Context` (`src/runtime/context.rs:75`): `new` L77, `service` L108, `into_commands` L118
+  - `Context` (`src/runtime/context.rs:127`): `request_redraw` L129, `proxy` L135, `request_redraw_after` L141, `request_redraw_at` L146, `set_timer_after` L151, `set_timer_at` L156, `cancel_timer` L162, `set_redraw_mode` L167, `safe_area_insets` L183, `system_theme` L197, `window_material` L211, `has_window` L217, `can_hide_window` L225, `accessibility_active` L237, `set_accessibility_tree` L285, `resource_stats` L296, `set_budget` L303, `create_texture` L344, `update_texture` L373, `destroy_texture` L403, `create_quads` L427, `update_quads` L439, `set_quad_colors` L450, `set_quad_edges` L468, `destroy_quads` L479, `quad_group_status` L507, `texture_info` L524, `texture_status` L542, `create_mesh` L589, `destroy_mesh` L602, `mesh_status` L613, `max_texture_dimension` L630, `create_texture_blocking` L654, `update_texture_blocking` L691, `frame_stats` L708, `frame_attempt_id` L716, `set_profile_level` L722, `exit` L727, `draw` L735, `clear` L740, `set_cursor` L745, `set_title` L763, `window_command` L774, `set_ime_cursor_area` L787, `set_ime_allowed` L819, `set_clipboard_text` L839, `request_clipboard_text` L906, `request_clipboard_files` L950, `request_clipboard_image` L1017, `open_file_dialog` L1067, `measure_text` L1077, `layout_text` L1096, `load_font` L1115, `font_by_name` L1122, `system_font` L1157, `font_families` L1180, `find_font` L1187, `is_monospace` L1193, `set_generic` L1199, `set_font_config` L1205, `text_generation` L1236, `register_cache` L1336, `unregister_cache` L1342, `set_cache_weight` L1348, `try_reserve` L1353, `release` L1358, `report_cache` L1363, `cache_quota` L1368, `memory_profile` L1373, `set_memory_profile` L1381, `memory_pressure` L1386, `memory_stats` L1391
   - `WindowConfig` (`src/runtime/event.rs:127`): `new` L140, `with_title` L158, `with_size` L168, `with_msaa` L189, `with_frame` L205, `with_min_size` L230, `with_resizable` L254, `with_icon` L282, `with_pinch` L305, `with_app_id` L330, `with_material` L382, `check` L388
   - `PlatformEvent` (`src/runtime/event.rs:1114`): `key` L1158, `key_with_physical` L1192, `resized` L1221, `safe_area_changed` L1235, `system_theme_changed` L1248, `pointer_moved` L1264, `pointer_button` L1282, `scroll` L1307, `ime_preedit` L1322, `texture_status` L1339, `pinch` L1357, `files_hovered` L1374, `files_dropped` L1387, `accessibility_action` L1401, `with_text` L1427
   - `FileDialog` (`src/runtime/file_dialog.rs:45`): `open_file` L57, `open_files` L62, `open_folder` L67, `save_file` L73, `with_title` L78, `with_directory` L84, `with_file_name` L90, `with_filter` L98
@@ -1253,6 +1270,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/text/colr/walk.rs`: Đi thử cây paint COLR v1 để đếm số bước mà `skrifa` 0.40 sẽ đi, TRƯỚC khi giao cây cho nó.
   - `src/text/colr_tests.rs` (test-only): Test glyph COLR v1 không có bản ghi v0 (cấu trúc của bản COLRv1 của Noto Color Emoji), vẽ bằng `colr.rs`. Font thử: `tests/fonts/synth_color_fonts.py`, mỗi ký tự một tính năng của cây paint.
   - `src/text/fallback.rs`: Danh sách font dự phòng của app và bảng tên họ font dùng chung.
+  - `src/text/families.rs`: Danh sách họ font mà hệ thống chữ đang thấy, và chọn lại một họ theo tên trong danh sách đó.
+  - `src/text/families/tests.rs` (test-only): (test đơn vị)
   - `src/text/font.rs`: Nạp font, họ generic, cấu hình font và ngân sách byte font.
   - `src/text/footprint.rs`: Kế toán bộ nhớ THẬT của một bố cục chữ (ADR 0017 QĐ-13): cộng dung lượng các vùng nhớ bố cục giữ, đọc từ chính dữ liệu (dung lượng `Vec` của dòng, glyph đã shape, glyph đã dàn, điểm dừng caret, độ dài chuỗi), cộng phần đầu `Arc` và một phụ phí cố định mỗi khối cấp phát.
   - `src/text/generation_tests.rs` (test-only): Test thế hệ chữ (`TextSystem::generation`): tăng đơn điệu, tăng đúng ở các điểm đổi font, không tăng khi chỉ đo/vẽ/đổi scale/đuổi cache, và đột biến (bỏ một điểm tăng) làm test đỏ.
@@ -1283,16 +1302,19 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/text/weight_tests.rs` (test-only): Đậm/nghiêng và họ font của span: chọn face theo `TextStyle` và span, face thiếu, font dự phòng, bộ nhớ đệm.
   - `src/text/zoom.rs`: Đặt glyph của đoạn chữ có mức phóng (`geometry::Zoom`): bố cục ở cỡ gốc, ảnh glyph ở cỡ của `detail`, vị trí và cỡ trên màn theo `factor`.
 - API (mục `pub` cấp tệp gốc `src/text/mod.rs`):
-  - struct: `TextSystem` [L56](../crates/pavo-engine/src/text/mod.rs#L56)
-  - `pub use`: `Affinity` [L29](../crates/pavo-engine/src/text/mod.rs#L29), `CaretPosition` [L29](../crates/pavo-engine/src/text/mod.rs#L29), `DEFAULT_MAX_FONT_BYTES` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontConfig` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontFamily` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontId` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontMode` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `FontStyle` [L47](../crates/pavo-engine/src/text/mod.rs#L47), `FontWeight` [L47](../crates/pavo-engine/src/text/mod.rs#L47), `GlyphReport` [L46](../crates/pavo-engine/src/text/mod.rs#L46), `MAX_FONTS` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `MAX_FONT_DP` [L47](../crates/pavo-engine/src/text/mod.rs#L47), `Span` [L43](../crates/pavo-engine/src/text/mod.rs#L43), `TextAlign` [L47](../crates/pavo-engine/src/text/mod.rs#L47), `TextContrast` [L36](../crates/pavo-engine/src/text/mod.rs#L36), `TextLayout` [L43](../crates/pavo-engine/src/text/mod.rs#L43), `TextLayoutError` [L43](../crates/pavo-engine/src/text/mod.rs#L43), `TextStats` [L46](../crates/pavo-engine/src/text/mod.rs#L46), `TextStyle` [L47](../crates/pavo-engine/src/text/mod.rs#L47)
+  - struct: `TextSystem` [L58](../crates/pavo-engine/src/text/mod.rs#L58)
+  - `pub use`: `Affinity` [L30](../crates/pavo-engine/src/text/mod.rs#L30), `CaretPosition` [L30](../crates/pavo-engine/src/text/mod.rs#L30), `DEFAULT_MAX_FONT_BYTES` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontConfig` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontFace` [L32](../crates/pavo-engine/src/text/mod.rs#L32), `FontFamily` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontFamilyInfo` [L32](../crates/pavo-engine/src/text/mod.rs#L32), `FontId` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontMode` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontStyle` [L49](../crates/pavo-engine/src/text/mod.rs#L49), `FontWeight` [L49](../crates/pavo-engine/src/text/mod.rs#L49), `GlyphReport` [L48](../crates/pavo-engine/src/text/mod.rs#L48), `MAX_FONTS` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `MAX_FONT_DP` [L49](../crates/pavo-engine/src/text/mod.rs#L49), `Span` [L45](../crates/pavo-engine/src/text/mod.rs#L45), `TextAlign` [L49](../crates/pavo-engine/src/text/mod.rs#L49), `TextContrast` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `TextLayout` [L45](../crates/pavo-engine/src/text/mod.rs#L45), `TextLayoutError` [L45](../crates/pavo-engine/src/text/mod.rs#L45), `TextStats` [L48](../crates/pavo-engine/src/text/mod.rs#L48), `TextStyle` [L49](../crates/pavo-engine/src/text/mod.rs#L49)
 - Phương thức (`impl Type`):
   - `TextLayout` (`src/text/caret.rs:232`): `caret_rect` L319, `hit_test` L354, `selection_rects` L415
+  - `FontFamilyInfo` (`src/text/families.rs:30`): `new` L32
+  - `FontFace` (`src/text/families.rs:53`): `new` L55
+  - `TextSystem` (`src/text/families.rs:60`): `font_families` L71, `find_font` L107
   - `FontConfig` (`src/text/font.rs:133`): `with_fallback` L136, `with_mode` L143, `with_contrast` L150
-  - `TextSystem` (`src/text/font.rs:287`): `load_font` L300, `system_font` L370, `is_monospace` L454, `font_by_name` L466, `set_generic` L500, `set_font_config` L536, `font_config` L570, `set_font_byte_budget` L576, `font_byte_budget` L588
+  - `TextSystem` (`src/text/font.rs:296`): `load_font` L309, `system_font` L379, `is_monospace` L463, `font_by_name` L475, `set_generic` L509, `set_font_config` L545, `font_config` L579, `set_font_byte_budget` L585, `font_byte_budget` L597
   - `Span` (`src/text/layout.rs:52`): `new` L54, `with_size` L67, `with_color` L74, `with_weight` L81, `with_style` L88, `with_family` L111
   - `TextLayout` (`src/text/layout.rs:197`): `glyph_report` L199, `size` L206, `line_count` L211, `line_baselines` L231
   - `TextSystem` (`src/text/layout.rs:392`): `measure` L400, `layout_text` L598
-  - `TextSystem` (`src/text/mod.rs:98`): `new` L133, `deterministic` L163, `with_font_data` L179
+  - `TextSystem` (`src/text/mod.rs:100`): `new` L135, `deterministic` L165, `with_font_data` L181
   - `TextSystem` (`src/text/report.rs:83`): `stats` L85, `validate` L96
   - `TextStyle` (`src/text/style.rs:50`): `new` L52, `with_max_width` L65, `with_family` L72, `with_weight` L79, `with_style` L86, `with_align` L93, `wrapped` L102, `family` L110
   - `FontWeight` (`src/text/style.rs:133`): `new` L159, `value` L170
@@ -1309,7 +1331,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `PathBuilder for Outline` (`src/text/svg.rs:182`): `current_point`, `move_to`, `line_to`, `quad_to`, `curve_to`, `close`
 - Phụ thuộc: `error`, `geometry`, `memory`, `text_index`
 - Được dùng bởi: `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
-- Test đơn vị trong module (`#[test]`): 249
+- Test đơn vị trong module (`#[test]`): 262
 - Test tích hợp (`tests/`):
   - `text_align.rs` (theo tên; 10 test)
   - `text_bidi.rs` (theo tên; 15 test)

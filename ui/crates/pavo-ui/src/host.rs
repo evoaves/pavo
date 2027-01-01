@@ -15,11 +15,15 @@ use crate::engine::geometry::{Color, Rect, Size};
 use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::graphics::texture::TextureHandle;
 use crate::engine::input::CursorIcon;
+#[cfg(feature = "notifications")]
+use crate::engine::platform::notification::{
+    Notification, NotificationError, NotificationEvent, Notifier,
+};
 #[cfg(feature = "tray")]
 use crate::engine::platform::tray::{Tray, TrayConfig, TrayError, TrayEvent, TrayMenu};
 use crate::engine::platform::{Context, RedrawMode, SystemTheme, WindowCommand, WindowMaterial};
 use crate::engine::scheduler::{Proxy, TimerId};
-use crate::engine::text::{FontFamily, FontId, TextStyle, TextSystem};
+use crate::engine::text::{FontFamily, FontFamilyInfo, FontId, TextStyle, TextSystem};
 use crate::engine::{Diagnostics, Error};
 
 /// Experimental: Measures text size (dp). Layout depends only on this trait so it can be tested without fonts: the
@@ -144,7 +148,8 @@ pub trait UiHost {
     fn request_clipboard_files(&mut self) {}
     /// Experimental: Asks for the image on the clipboard, like the engine's `Context::request_clipboard_image`: the
     /// answer is `PlatformEvent::ClipboardImage`, and an image can arrive after other events. A request made while
-    /// handling an answer of the clipboard is dropped. Does nothing by default (no answer).
+    /// handling an answer of the clipboard is dropped, and so, with the engine, is one made while the image of an earlier
+    /// request is still to come: neither gets an answer. Does nothing by default (no answer).
     fn request_clipboard_image(&mut self, limits: DecodeLimits) {
         let _ = limits;
     }
@@ -193,6 +198,16 @@ pub trait UiHost {
         let _ = (config, on_event);
         Err(TrayError::Unsupported)
     }
+    /// Experimental: What sends notifications, like the engine's `Notifier::new`. [`UiApp`](crate::app::UiApp) asks at the first
+    /// notification and keeps the answer. Default: `Err(NotificationError::Unsupported)`. A host that wraps another one must forward this
+    /// method. Needs the Cargo feature `notifications`.
+    ///
+    /// # Errors
+    /// Those of `Notifier::new`; `NotificationError::Unsupported` also without a window (headless).
+    #[cfg(feature = "notifications")]
+    fn open_notifier(&mut self) -> Result<Box<dyn NotifierHandle>, NotificationError> {
+        Err(NotificationError::Unsupported)
+    }
     /// Experimental: The operating system's light or dark mode, like the engine's `Context::system_theme`; `None` means
     /// unknown. Default `None`.
     fn system_theme(&self) -> Option<SystemTheme> {
@@ -220,6 +235,17 @@ pub trait UiHost {
     /// `Context::system_font`). Default `None`.
     fn system_font(&mut self, family_name: &str) -> Option<FontId> {
         let _ = family_name;
+        None
+    }
+    /// Experimental: The font families that text can use now (the engine's `Context::font_families`). Default: none. A host
+    /// that wraps another one must forward this method and [`UiHost::find_font`].
+    fn font_families(&self) -> Vec<FontFamilyInfo> {
+        Vec::new()
+    }
+    /// Experimental: The font of the family `name` of [`UiHost::font_families`] (the engine's `Context::find_font`). Default
+    /// `None`.
+    fn find_font(&mut self, name: &str) -> Option<FontId> {
+        let _ = name;
         None
     }
     /// Experimental: Makes `font` the generic family `family` (the engine's `Context::set_generic`);
@@ -313,6 +339,34 @@ impl TrayHandle for Tray {
     }
 }
 
+/// Experimental: Sends notifications, from [`UiHost::open_notifier`].
+///
+/// `Send` and `Sync`, so that the feature `notifications` does not take them from [`UiApp`](crate::app::UiApp).
+#[cfg(feature = "notifications")]
+pub trait NotifierHandle: Send + Sync {
+    /// Hands over a notification without waiting for the system. `on_event` can run on another thread; `UiApp` reads what it received at
+    /// the next event: a host without a [`proxy`](UiHost::proxy) sends one itself, for example `PlatformEvent::Woken`.
+    ///
+    /// # Errors
+    /// Those of the engine's `Notifier::send`. Then `on_event` is never called.
+    fn send(
+        &self,
+        notification: Notification,
+        on_event: Box<dyn FnMut(NotificationEvent) + Send>,
+    ) -> Result<(), NotificationError>;
+}
+
+#[cfg(feature = "notifications")]
+impl NotifierHandle for Notifier {
+    fn send(
+        &self,
+        notification: Notification,
+        on_event: Box<dyn FnMut(NotificationEvent) + Send>,
+    ) -> Result<(), NotificationError> {
+        Notifier::send(self, notification, on_event)
+    }
+}
+
 /// Lỗi của các hàm texture mặc định của [`UiHost`].
 fn no_textures() -> Error {
     Error::Device("this UI host has no GPU renderer".into())
@@ -403,6 +457,14 @@ impl UiHost for Context<'_> {
         }
         Ok(Box::new(Tray::new(config, on_event)?))
     }
+    #[cfg(feature = "notifications")]
+    fn open_notifier(&mut self) -> Result<Box<dyn NotifierHandle>, NotificationError> {
+        // Chạy headless không hiện gì trên màn hình của người dùng.
+        if !Context::has_window(self) {
+            return Err(NotificationError::Unsupported);
+        }
+        Ok(Box::new(Notifier::new()?))
+    }
     fn system_theme(&self) -> Option<SystemTheme> {
         Context::system_theme(self)
     }
@@ -417,6 +479,12 @@ impl UiHost for Context<'_> {
     }
     fn system_font(&mut self, family_name: &str) -> Option<FontId> {
         Context::system_font(self, family_name)
+    }
+    fn font_families(&self) -> Vec<FontFamilyInfo> {
+        Context::font_families(self)
+    }
+    fn find_font(&mut self, name: &str) -> Option<FontId> {
+        Context::find_font(self, name)
     }
     fn set_generic(&mut self, family: FontFamily, font: FontId) -> Result<(), Error> {
         Context::set_generic(self, family, font)
