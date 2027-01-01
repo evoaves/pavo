@@ -18,14 +18,14 @@ What was not tried is under [Known limits](#known-limits).
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.4.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.5.0" }
 ```
 
 The tray icon and one running copy are behind Cargo features that are off by default. Name the ones that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.4.0", features = ["tray", "single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.5.0", features = ["tray", "single-instance"] }
 ```
 
 ### Added
