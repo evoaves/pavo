@@ -11,6 +11,8 @@ use crate::engine::display_list::DisplayList;
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::graphics::image::DecodedImage;
 use crate::engine::input::{ButtonState, Key, Modifiers, NamedKey, PointerButton, ScrollDelta};
+#[cfg(feature = "tray")]
+use crate::engine::platform::tray::{TrayError, TrayEvent};
 use crate::engine::platform::{PlatformEvent, WindowMaterial};
 use crate::engine::time::Instant;
 use crate::id::WidgetId;
@@ -391,6 +393,46 @@ where
         self.drain_redraws();
     }
 
+    /// Experimental: Clicks the icon in the fake tray. Needs the Cargo feature `tray`.
+    ///
+    /// # Panics
+    /// If there is no icon ([`FakeHost::tray`]); the same goes for the next three functions.
+    #[cfg(feature = "tray")]
+    pub fn activate_tray(&mut self) -> &mut Self {
+        self.send_tray_event(TrayEvent::activated())
+    }
+
+    /// Experimental: Chooses the item `key` in the menu of the icon. An unknown key does nothing, like a click that arrives
+    /// after the item is gone. Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub fn choose_tray(&mut self, key: &str) -> &mut Self {
+        self.send_tray_event(TrayEvent::menu_item(key))
+    }
+
+    /// Experimental: The desktop shows the icon, or no longer does. A test says this itself: a new icon is
+    /// [`TrayStatus::Waiting`](crate::tray::TrayStatus::Waiting). Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub fn set_tray_shown(&mut self, shown: bool) -> &mut Self {
+        self.send_tray_event(TrayEvent::icon_changed(shown))
+    }
+
+    /// Experimental: The tray stops for good, with `error`. Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub fn stop_tray(&mut self, error: TrayError) -> &mut Self {
+        self.send_tray_event(TrayEvent::stopped(error))
+    }
+
+    #[cfg(feature = "tray")]
+    fn send_tray_event(&mut self, event: TrayEvent) -> &mut Self {
+        assert!(
+            self.host.send_tray_event(event),
+            "there is no icon in the tray"
+        );
+        self.deliver_tray_events();
+        self.drain_redraws();
+        self
+    }
+
     /// Experimental: Forces one frame (as when the operating system asks for a repaint) and returns the list just
     /// presented. Use after modifying the app with [`Harness::app_mut`]. This frame is also counted in
     /// [`Harness::redraw_count`].
@@ -521,6 +563,15 @@ where
             self.presented = Some(list);
         }
         self.deliver_clipboard_answers();
+        self.deliver_tray_events();
+    }
+
+    /// Như engine: sự kiện của khay đánh thức vòng lặp.
+    fn deliver_tray_events(&mut self) {
+        #[cfg(feature = "tray")]
+        if self.host.take_tray_wake() {
+            self.dispatch(PlatformEvent::Woken);
+        }
     }
 
     /// Như engine: câu trả lời clipboard tới ngay sau sự kiện đã xin, trước khung kế. Xin trong lúc xử lý chính câu trả
@@ -543,7 +594,8 @@ where
     /// Phát `RedrawRequested` chừng nào host còn yêu cầu vẽ (gộp thành một mỗi vòng).
     fn drain_redraws(&mut self) {
         for _ in 0..MAX_CASCADE {
-            if self.host.exited() || !self.host.take_redraw_request() {
+            // Cửa sổ ẩn không có khung; yêu cầu vẽ chờ tới khi nó hiện lại.
+            if self.host.exited() || self.host.window_hidden() || !self.host.take_redraw_request() {
                 return;
             }
             self.dispatch(PlatformEvent::RedrawRequested);

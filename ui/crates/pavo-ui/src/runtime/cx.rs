@@ -13,6 +13,8 @@ use crate::host::UiHost;
 use crate::id::WidgetId;
 use crate::keyboard::{FocusIndex, PendingFocus};
 use crate::runtime::UiRuntime;
+#[cfg(feature = "tray")]
+use crate::tray::TrayLink;
 
 /// Experimental: The context [`Ui`](crate::runtime::Ui) receives in `on_message`, `on_key` and `on_platform_event`:
 /// timers, waking from background threads, exit, IME area, focus, clipboard. Only `UiApp` can build it (private
@@ -36,6 +38,9 @@ pub struct UiCx<'a> {
     pub(crate) clipboard_asked: &'a mut bool,
     /// App đã gọi `UiCx::exit`: `UiApp` không chờ câu trả lời clipboard nào nữa. Chủ là `UiApp`.
     pub(crate) exited: &'a mut bool,
+    /// Trạng thái icon khay và cờ cửa sổ đang ẩn. Chủ là `UiApp`.
+    #[cfg(feature = "tray")]
+    pub(crate) tray: &'a mut TrayLink,
 }
 
 impl fmt::Debug for UiCx<'_> {

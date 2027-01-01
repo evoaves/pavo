@@ -25,7 +25,7 @@ use crate::app::{Application, Error};
 
 /// For a test whose machine lacks something it needs: fails when `PAVO_REQUIRE_GPU` is set, and else says why the test
 /// is skipped.
-fn skip(missing: &str, reason: &str) {
+pub(super) fn skip(missing: &str, reason: &str) {
     let required = std::env::var_os("PAVO_REQUIRE_GPU").is_some();
     assert!(!required, "PAVO_REQUIRE_GPU is set, but: {reason}");
     println!("SKIPPED: {missing} ({reason})");

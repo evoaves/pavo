@@ -34,7 +34,7 @@ Write down the operating system, its version, the desktop (Linux) and the result
 
 A dialog that never appears must give "the file dialog could not be opened" at once, not "cancelled".
 
-## 2. Pasting an image (Windows only)
+## 2. Pasting an image (Windows, Linux and macOS)
 
 Copy as described, click the example window, press `V`.
 
@@ -51,9 +51,21 @@ Copy as described, click the example window, press `V`.
 
 Red and blue swapped, or a picture upside down, points at `platform/dib.rs`.
 
-On Linux and macOS `V` must answer "system clipboard is unavailable": reading images is not written yet.
+On Linux, do these on X11, on Wayland with KDE Plasma or Sway, and on Wayland with GNOME. None of them has been done yet.
 
-There is also a test that writes small images to the real clipboard and reads them back. **It replaces what is on your clipboard**, so
+| # | Copy | Expect |
+|---|---|---|
+| L1 | A part of the screen with the screenshot tool of the desktop | As P1 |
+| L2 | An image in Firefox and one in a browser based on Chromium | As P3 |
+| L3 | A large selection in GIMP, 6000 x 4000 or more | The picture appears after a moment. The counter never stops |
+| L4 | Some text, then a file in the file manager | "clipboard has no image" |
+| L5 | A picture in GIMP, then `kill -STOP` its process and press `V` | After about 10 seconds "did not answer in time". The counter never stops. `kill -CONT` afterwards |
+| L6 | A picture in GIMP, then close GIMP and press `V` | The picture if the desktop has a clipboard manager, otherwise "clipboard has no image". No waiting |
+
+On macOS, do L1 (Cmd+Ctrl+Shift+4), L2 and L4. None has been done yet. Only PNG is read, so an application that offers only TIFF
+gives "clipboard has no image".
+
+On Windows there is also a test that writes small images to the real clipboard and reads them back. **It replaces what is on your clipboard**, so
 it only runs when asked:
 
 ```sh

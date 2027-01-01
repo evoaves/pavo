@@ -45,9 +45,14 @@
 //! Send the event into a channel, call [`Proxy::wake`](crate::scheduler::Proxy::wake), and read the channel on
 //! [`PlatformEvent::Woken`](super::PlatformEvent::Woken).
 //!
-//! A process can open its window only once: [`run`](super::run) returns when the application exits and cannot be called again, and
-//! there is no command to hide the window yet. To keep an icon after the window closes, let a background process hold the icon and
-//! start the user interface as another process.
+//! To keep running without a window on the screen, send [`WindowCommand::Hide`](super::WindowCommand::Hide) and, when the user clicks
+//! the icon, [`WindowCommand::Raise`](super::WindowCommand::Raise). **Hide the window only while the icon is there**, or the user has
+//! no way back: ask for [`TrayEvent::IconChanged`] with [`TrayConfig::with_icon_events`], and raise the window when the icon goes away
+//! or the tray stops. `pavo-ui` does all of this. Where the window cannot be hidden
+//! ([`Context::can_hide_window`](super::Context::can_hide_window), Wayland for one), minimize it.
+//!
+//! A process can open its window only once: [`run`](super::run) returns when the application exits and cannot be called again. To
+//! keep an icon after that, let a background process hold the icon and start the user interface as another process.
 //!
 //! # Notes
 //!
@@ -62,7 +67,7 @@
 //!   nothing about DPI. The callback of [`Tray::new`] runs in that mode too. The rest of the process is not changed.
 //! - On Windows the icon waits when Explorer is not running, and comes back by itself when Explorer does. If Explorer is too busy to
 //!   take the icon or a change to it, the engine tries again by itself after 1, 2, 4... seconds, at most 30 seconds apart, until it
-//!   succeeds. No event tells the application.
+//!   succeeds. Only [`TrayEvent::IconChanged`] tells the application.
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -102,6 +107,8 @@ pub struct TrayConfig {
     pub tooltip: String,
     /// The menu of the icon. Empty by default.
     pub menu: TrayMenu,
+    /// Send [`TrayEvent::IconChanged`] instead of [`TrayEvent::AvailabilityChanged`]. `false` by default.
+    pub icon_events: bool,
 }
 
 impl TrayConfig {
@@ -112,6 +119,7 @@ impl TrayConfig {
             icon,
             tooltip: String::new(),
             menu: TrayMenu::new(),
+            icon_events: false,
         }
     }
 
@@ -129,7 +137,20 @@ impl TrayConfig {
         self
     }
 
-    fn check(&self) -> Result<(), TrayError> {
+    /// Asks for [`TrayEvent::IconChanged`], on every system, instead of [`TrayEvent::AvailabilityChanged`]: for an application that
+    /// has to know for certain that the icon is there, for example before it hides its window.
+    #[must_use]
+    pub fn with_icon_events(mut self, on: bool) -> Self {
+        self.icon_events = on;
+        self
+    }
+
+    /// Checks the id, the icon and the menu by the rules of [`Tray::new`], without showing anything.
+    ///
+    /// # Errors
+    ///
+    /// [`TrayError::InvalidConfig`] if one of them breaks a rule.
+    pub fn validate(&self) -> Result<(), TrayError> {
         if let Some(problem) = app_id_problem(&self.id) {
             return Err(TrayError::InvalidConfig(problem));
         }
@@ -280,6 +301,17 @@ pub enum TrayEvent {
         /// `true` if the desktop shows the icon.
         available: bool,
     },
+    /// Whether the desktop shows the icon right now. Only sent with [`TrayConfig::with_icon_events`], on every system: once as soon as
+    /// it is known, then when it changes. Until the first one the icon may be missing.
+    ///
+    /// `false` means that the user cannot find the icon: the desktop has no tray (Linux), the tray went away, the D-Bus connection was
+    /// lost and is being made again, or Explorer has refused the icon for about three seconds (Windows). It comes back by itself when
+    /// it can, with `true`. When Explorer ends and nothing changes the icon in the meantime, no event comes.
+    #[non_exhaustive]
+    IconChanged {
+        /// `true` if the desktop shows the icon.
+        shown: bool,
+    },
     /// The tray has stopped by itself: the system refused an update and then a new icon, the hidden window of the tray was destroyed
     /// (Windows), or the D-Bus connection was lost (Linux). This is the last event; the `set_*` methods return [`TrayError::Closed`]
     /// from here on. To try again, drop this tray and create a new one.
@@ -290,6 +322,34 @@ pub enum TrayEvent {
         /// Why there could be no new icon.
         error: TrayError,
     },
+}
+
+/// The variants cannot be built outside this crate. These functions build them for a test, or for a stand-in of the tray.
+impl TrayEvent {
+    /// Builds an [`Activated`](Self::Activated) without a token.
+    pub fn activated() -> Self {
+        Self::Activated {
+            activation_token: None,
+        }
+    }
+
+    /// Builds a [`MenuItem`](Self::MenuItem) without a token.
+    pub fn menu_item(id: impl Into<String>) -> Self {
+        Self::MenuItem {
+            id: id.into(),
+            activation_token: None,
+        }
+    }
+
+    /// Builds an [`IconChanged`](Self::IconChanged).
+    pub fn icon_changed(shown: bool) -> Self {
+        Self::IconChanged { shown }
+    }
+
+    /// Builds a [`Stopped`](Self::Stopped).
+    pub fn stopped(error: TrayError) -> Self {
+        Self::Stopped { error }
+    }
 }
 
 /// **Experimental.** Why a tray call failed.
@@ -346,7 +406,7 @@ impl Tray {
         on_event: impl FnMut(TrayEvent) + Send + 'static,
     ) -> Result<Self, TrayError> {
         if cfg!(not(any(windows, target_os = "linux"))) {
-            config.check()?;
+            config.validate()?;
             return Err(TrayError::Unsupported);
         }
         Self::with_backend(config, on_event, SystemBackend::create)
@@ -357,14 +417,14 @@ impl Tray {
         on_event: impl FnMut(TrayEvent) + Send + 'static,
         create: impl Fn(&Desired, Sink) -> Result<B, TrayError> + Send + 'static,
     ) -> Result<Self, TrayError> {
-        config.check()?;
+        config.validate()?;
         let desired = Desired {
             id: config.id,
             icon: config.icon,
             tooltip: rules::without_nul(config.tooltip),
             menu: config.menu,
         };
-        worker::spawn(desired, on_event, create).map(|shared| Self { shared })
+        worker::spawn(desired, config.icon_events, on_event, create).map(|shared| Self { shared })
     }
 
     /// Changes the tooltip. Plain text; Windows shows at most 127 UTF-16 units of it.

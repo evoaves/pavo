@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+#[cfg(feature = "tray")]
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use crate::app::UiHost;
@@ -14,10 +16,16 @@ use crate::engine::file_dialog::FileDialog;
 use crate::engine::geometry::{Color, Rect, Size};
 use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::input::CursorIcon;
-use crate::engine::platform::{PlatformEvent, RedrawMode, SystemTheme, WindowMaterial};
+#[cfg(feature = "tray")]
+use crate::engine::platform::tray::{TrayConfig, TrayError, TrayEvent, TrayMenu};
+use crate::engine::platform::{
+    PlatformEvent, RedrawMode, SystemTheme, WindowCommand, WindowMaterial,
+};
 use crate::engine::scheduler::{Proxy, TimerId};
 use crate::engine::text::{FontFamily, FontId, TextStyle, TextSystem};
 use crate::engine::time::Instant;
+#[cfg(feature = "tray")]
+use crate::host::TrayHandle;
 use crate::layouts::{FixedAdvanceMeasure, TextMeasure};
 use crate::widgets::text_input::CaretMetrics;
 use pavo_engine::scheduler::Scheduler;
@@ -110,6 +118,67 @@ pub struct FakeHost {
     /// Hộp chọn tệp đang mở.
     #[cfg(feature = "file-dialog")]
     file_dialog: Option<FileDialog>,
+    can_hide_window: bool,
+    window_hidden: bool,
+    #[cfg(feature = "tray")]
+    tray: FakeTray,
+}
+
+/// Khay giả của [`FakeHost`].
+#[cfg(feature = "tray")]
+#[derive(Default)]
+struct FakeTray {
+    /// Icon đang có; tay cầm của `UiApp` sửa và xoá nó.
+    icon: Arc<Mutex<Option<TrayConfig>>>,
+    on_event: Option<Box<dyn FnMut(TrayEvent) + Send>>,
+    refuses: Option<TrayError>,
+    opened: usize,
+    /// Có sự kiện vừa gửi mà `UiApp` chưa nhận `Woken`.
+    woken: bool,
+}
+
+/// Tay cầm của icon giả, theo luật của `Tray` trong engine.
+#[cfg(feature = "tray")]
+struct FakeTrayHandle(Arc<Mutex<Option<TrayConfig>>>);
+
+#[cfg(feature = "tray")]
+fn locked(icon: &Mutex<Option<TrayConfig>>) -> MutexGuard<'_, Option<TrayConfig>> {
+    icon.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(feature = "tray")]
+impl FakeTrayHandle {
+    fn change(&self, change: impl FnOnce(&mut TrayConfig)) -> Result<(), TrayError> {
+        let mut icon = locked(&self.0);
+        let shown = icon.as_mut().ok_or(TrayError::Closed)?;
+        let mut next = shown.clone();
+        change(&mut next);
+        next.validate()?;
+        *shown = next;
+        Ok(())
+    }
+}
+
+#[cfg(feature = "tray")]
+impl TrayHandle for FakeTrayHandle {
+    fn set_tooltip(&self, text: String) -> Result<(), TrayError> {
+        self.change(|icon| icon.tooltip = text)
+    }
+
+    fn set_icon(&self, image: DecodedImage) -> Result<(), TrayError> {
+        self.change(|icon| icon.icon = image)
+    }
+
+    fn set_menu(&self, menu: TrayMenu) -> Result<(), TrayError> {
+        self.change(|icon| icon.menu = menu)
+    }
+}
+
+#[cfg(feature = "tray")]
+impl Drop for FakeTrayHandle {
+    fn drop(&mut self) {
+        locked(&self.0).take();
+    }
 }
 
 /// Trình đọc màn hình giả của [`FakeHost`].
@@ -193,6 +262,10 @@ impl FakeHost {
             accessibility: FakeAccessibility::default(),
             #[cfg(feature = "file-dialog")]
             file_dialog: None,
+            can_hide_window: true,
+            window_hidden: false,
+            #[cfg(feature = "tray")]
+            tray: FakeTray::default(),
         }
     }
 
@@ -358,6 +431,64 @@ impl FakeHost {
     #[cfg(feature = "file-dialog")]
     pub fn file_dialog(&self) -> Option<&FileDialog> {
         self.file_dialog.as_ref().filter(|_| !self.exited)
+    }
+
+    /// Experimental: Sets the value of [`UiHost::can_hide_window`] (default `true`); `false` is a desktop with Wayland.
+    pub fn set_can_hide_window(&mut self, can_hide: bool) {
+        self.can_hide_window = can_hide;
+    }
+
+    /// Experimental: Whether the window is hidden: `WindowCommand::Hide` came after the last `WindowCommand::Raise`.
+    /// [`Harness`](crate::testing::Harness) gives a hidden window no frames, like the engine, and one frame when it opens.
+    pub fn window_hidden(&self) -> bool {
+        self.window_hidden
+    }
+
+    /// Experimental: The icon in the fake tray, as the application described it last; `None` without an icon. The fake tray
+    /// checks the id, the icon and the menu like the engine does. Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub fn tray(&self) -> Option<TrayConfig> {
+        locked(&self.tray.icon).clone()
+    }
+
+    /// Experimental: How many icons were opened so far. Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub fn trays_opened(&self) -> usize {
+        self.tray.opened
+    }
+
+    /// Experimental: Makes [`UiHost::open_tray`] fail with `error`, like a system without a tray (`TrayError::Unsupported`);
+    /// `None` (the default) lets it work. Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub fn refuse_tray(&mut self, error: Option<TrayError>) {
+        self.tray.refuses = error;
+    }
+
+    /// Experimental: Sends `event` from the fake tray; `false` if there is no icon. `UiApp` handles it at the next
+    /// `PlatformEvent::Woken`, which [`Harness`](crate::testing::Harness) sends by itself. `TrayEvent::Stopped` is the last event of
+    /// an icon, like in the engine. Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub fn send_tray_event(&mut self, event: TrayEvent) -> bool {
+        let stops = matches!(event, TrayEvent::Stopped { .. });
+        if locked(&self.tray.icon).is_none() {
+            return false;
+        }
+        let Some(on_event) = &mut self.tray.on_event else {
+            return false;
+        };
+        on_event(event);
+        self.tray.woken = true;
+        if stops {
+            self.tray.on_event = None;
+            locked(&self.tray.icon).take();
+        }
+        true
+    }
+
+    /// Khay vừa gửi sự kiện: engine giao `Woken`. Lấy thì xoá.
+    #[cfg(feature = "tray")]
+    pub(crate) fn take_tray_wake(&mut self) -> bool {
+        std::mem::take(&mut self.tray.woken)
     }
 
     /// Experimental: The number of pending timers.
@@ -593,6 +724,38 @@ impl UiHost for FakeHost {
 
     fn exit(&mut self) {
         self.exited = true;
+    }
+
+    fn window_command(&mut self, command: WindowCommand) {
+        match command {
+            WindowCommand::Hide if self.can_hide_window => self.window_hidden = true,
+            WindowCommand::Raise if self.window_hidden => {
+                self.window_hidden = false;
+                self.redraw_requested = true;
+            }
+            _ => {}
+        }
+    }
+
+    fn can_hide_window(&self) -> bool {
+        self.can_hide_window
+    }
+
+    #[cfg(feature = "tray")]
+    fn open_tray(
+        &mut self,
+        config: TrayConfig,
+        on_event: Box<dyn FnMut(TrayEvent) + Send>,
+    ) -> Result<Box<dyn TrayHandle>, TrayError> {
+        config.validate()?;
+        if let Some(error) = &self.tray.refuses {
+            return Err(error.clone());
+        }
+        self.tray.opened += 1;
+        // Ô mới cho mỗi icon: tay cầm của icon trước không xoá nhầm icon này.
+        self.tray.icon = Arc::new(Mutex::new(Some(config)));
+        self.tray.on_event = Some(on_event);
+        Ok(Box::new(FakeTrayHandle(self.tray.icon.clone())))
     }
 
     fn system_theme(&self) -> Option<SystemTheme> {

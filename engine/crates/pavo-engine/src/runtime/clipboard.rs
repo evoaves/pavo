@@ -147,7 +147,7 @@ pub(crate) trait ClipboardBackend {
     fn get_files(&mut self) -> Result<Vec<PathBuf>, ClipboardError> {
         Err(ClipboardError::NoFiles)
     }
-    /// Chép ảnh, chưa giải mã. Mặc định cho clipboard chỉ có văn bản.
+    /// Chép ảnh, chưa giải mã; trên Linux việc trả về chép luôn, ở luồng của nó. Mặc định cho clipboard chỉ có văn bản.
     fn get_image(&mut self, _limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
         Err(ClipboardError::NoImage)
     }

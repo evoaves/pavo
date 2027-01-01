@@ -12,6 +12,10 @@ workspace = true
 [features]
 # Hộp chọn tệp của hệ điều hành (`UiCx::open_file_dialog`). Tắt mặc định vì engine kéo thêm crate `rfd`.
 file-dialog = ["pavo-engine/file-dialog"]
+# Chỉ một bản chạy (`pavo_ui::engine::platform::instance`). Tắt mặc định, như ở engine.
+single-instance = ["pavo-engine/single-instance"]
+# Icon ở khay hệ thống (`Ui::tray`, `UiCx::hide_to_tray`). Tắt mặc định như ở engine.
+tray = ["pavo-engine/tray"]
 
 [dependencies]
 pavo-engine = { workspace = true }

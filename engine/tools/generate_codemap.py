@@ -151,7 +151,7 @@ UNGROUPED = "Chưa xếp nhóm"
 FILE_GROUPS = {
     "gpu": (
         ("Ngữ cảnh thiết bị, khoá vòng đời, error scope", ("context", "backend", "lock", "scope")),
-        ("Bề mặt cửa sổ và kết quả khung", ("surface", "see_through", "service", "recovery", "release", "frame", "unpremultiply")),
+        ("Bề mặt cửa sổ và kết quả khung", ("surface", "see_through", "service", "recovery", "release", "frame", "frame_check", "unpremultiply")),
         ("Dựng một khung: instance, lượt vẽ, clip, kích thước đích", ("draw", "batch", "instance", "image", "clip", "target")),
         ("Kế hoạch khung (`FramePlan`)", ("plan",)),
         ("Pipeline", ("pipeline", "pipeline_tests")),

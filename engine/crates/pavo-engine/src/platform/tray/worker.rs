@@ -79,6 +79,10 @@ struct State {
     changes: Changes,
     signals: VecDeque<Signal>,
     available: bool,
+    /// Ứng dụng xin `IconChanged` thay cho `AvailabilityChanged` ([`TrayConfig::icon_events`](super::TrayConfig::icon_events)).
+    icon_events: bool,
+    /// Tin `IconChanged` cuối; `None` là chưa biết.
+    icon: Option<bool>,
     closing: bool,
     finished: bool,
     thread: Option<ThreadId>,
@@ -105,6 +109,8 @@ impl Shared {
                 changes: Changes::default(),
                 signals: VecDeque::new(),
                 available: true,
+                icon_events: false,
+                icon: None,
                 closing: false,
                 finished: false,
                 thread: None,
@@ -219,20 +225,33 @@ impl Sink {
 
     /// Desktop có hiện được icon không. Chỉ báo ứng dụng khi đổi; lúc đầu coi là có.
     pub(super) fn available(&self, available: bool) {
+        self.icon(available);
         let mut state = self.0.lock();
-        if state.available != available {
+        if !state.icon_events && state.available != available {
             state.available = available;
-            if state.signals.len() >= MAX_SIGNALS {
-                // Chỉ tin cuối là còn đúng.
-                let stale = |signal: &Signal| {
-                    matches!(signal, Signal::Event(TrayEvent::AvailabilityChanged { .. }))
-                };
-                state.signals.retain(|signal| !stale(signal));
-            }
-            let event = TrayEvent::AvailabilityChanged { available };
-            state.signals.push_back(Signal::Event(event));
-            Shared::wake(state);
+            Self::replace(state, TrayEvent::AvailabilityChanged { available });
         }
+    }
+
+    /// Người dùng có đang thấy icon không. Chỉ báo ứng dụng nào xin, khi biết lần đầu và khi đổi.
+    pub(super) fn icon(&self, shown: bool) {
+        let mut state = self.0.lock();
+        if state.icon_events && state.icon != Some(shown) {
+            state.icon = Some(shown);
+            Self::replace(state, TrayEvent::IconChanged { shown });
+        }
+    }
+
+    /// Gửi một tin về icon, kể cả khi hàng đã đầy: khi đó bỏ các tin cũ cùng loại, vì chỉ tin cuối là còn đúng.
+    fn replace(mut state: MutexGuard<'_, State>, event: TrayEvent) {
+        if state.signals.len() >= MAX_SIGNALS {
+            let kind = std::mem::discriminant(&event);
+            state.signals.retain(
+                |signal| !matches!(signal, Signal::Event(old) if std::mem::discriminant(old) == kind),
+            );
+        }
+        state.signals.push_back(Signal::Event(event));
+        Shared::wake(state);
     }
 
     fn push(&self, signal: Signal) {
@@ -300,6 +319,9 @@ pub(super) async fn drive<B: Backend>(
             let give_up = lost && backend.loss_limit().is_some_and(too_soon);
             // Gỡ icon cũ trước khi dựng cái mới.
             drop(backend);
+            if lost {
+                shared.sink().icon(false);
+            }
             let rebuilt = if give_up {
                 Err(TrayError::Unavailable(
                     "the connection was lost again right after it was restored".into(),
@@ -408,10 +430,12 @@ impl Drop for Finish {
 /// Mở luồng của khay và chờ icon được dựng. `create` chạy trên luồng đó.
 pub(super) fn spawn<B: Backend + 'static>(
     desired: Desired,
+    icon_events: bool,
     mut on_event: impl FnMut(TrayEvent) + Send + 'static,
     create: impl Fn(&Desired, Sink) -> Result<B, TrayError> + Send + 'static,
 ) -> Result<Arc<Shared>, TrayError> {
     let shared = Shared::new(desired);
+    shared.lock().icon_events = icon_events;
     let (report, started) = sync_channel(1);
     let own = shared.clone();
     let run = move || {

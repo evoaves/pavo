@@ -10,7 +10,7 @@ Where it sits:
 
 ## Status
 
-Version `1.4.0` (tag `v1.4.0`), on pavo-engine `1.4.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.5.0` (tag `v1.4.0`), on pavo-engine `1.5.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 
@@ -35,7 +35,9 @@ From a copy of the repository beside your project:
 pavo-ui = { path = "../pavo/ui/crates/pavo-ui" }
 ```
 
-The Cargo feature `file-dialog`, off by default, adds `UiCx::open_file_dialog`: the dialogs of the system for files and folders. It needs the crate `rfd`.
+The Cargo feature `file-dialog`, off by default, adds `UiCx::open_file_dialog`: the dialogs of the system for files and folders. It needs the crate `rfd`. The feature `single-instance`, also off by default, turns on `pavo_ui::engine::platform::instance`.
+
+The Cargo feature `tray`, off by default, adds an icon in the system tray, described by `Ui::tray`, and `UiCx::hide_to_tray`, which hides the window while the desktop shows the icon. The window opens by itself when the icon goes away. See the module `pavo_ui::tray` for what works on which system. Not checked with a real tray.
 
 `WindowConfig::with_material` shows Mica or Acrylic of Windows 11 behind the view: the background of the theme is then left out, and surfaces are painted as usual. The background stays when the theme does not have the light or dark mode of the system, because the material follows the system. Not checked in a real window.
 

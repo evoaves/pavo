@@ -22,6 +22,19 @@ workspace = true
 # The dialogs of the system for files and folders (`UiCx::open_file_dialog`). Off by default, because the engine needs the
 # crate `rfd` for them.
 file-dialog = ["pavo-ui/file-dialog"]
+# One running copy of the application (`Application::single_instance`). Off by default, because the engine needs `unsafe`
+# code for it on Windows. It adds no crate that is not in `Cargo.lock` already.
+single-instance = ["pavo-ui/single-instance"]
+# The icon in the system tray (`Ui::tray`, `UiCx::hide_to_tray`). Off by default, like in the engine.
+tray = ["pavo-ui/tray"]
+
+[[example]]
+name = "single"
+required-features = ["single-instance"]
+
+[[example]]
+name = "tray"
+required-features = ["tray"]
 
 [dependencies]
 pavo-ui = { workspace = true }

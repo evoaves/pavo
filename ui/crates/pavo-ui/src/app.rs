@@ -76,6 +76,8 @@ use crate::runtime::{
 };
 use crate::shortcuts::KeyChord;
 use crate::themes::{Theme, ThemeMode};
+#[cfg(feature = "tray")]
+use crate::tray::{TrayAction, TrayError, TrayState, TrayStatus};
 use crate::widget_state::canvas::{ClickStep, Life, NoTimers};
 use crate::widget_state::scroll::ScrollIntent;
 use crate::widget_state::virtual_list::VirtualCalls;
@@ -140,11 +142,59 @@ impl UiCx<'_> {
         *self.exited = true;
     }
 
+    /// Whether [`exit`](Self::exit) was called. For a facade: what it takes from a queue now reaches nobody.
+    #[doc(hidden)]
+    pub fn is_exiting(&self) -> bool {
+        *self.exited
+    }
+
     /// Experimental: Sends a window command (drag, minimize, maximize, open menu) for an app that draws its own title
     /// bar (`WindowConfig::with_frame(WindowFrame::Custom)`). Applied after the current event; the last call within an
     /// event wins. `Drag` only has effect while the left button is held. Full example: `examples/custom_header.rs`.
+    ///
+    /// `WindowCommand::Hide` follows the rules of `hide_to_tray` and does nothing without the Cargo feature `tray`, so no
+    /// window gets lost. While the window is hidden only `Raise` does something.
     pub fn window_command(&mut self, command: WindowCommand) {
+        if command == WindowCommand::Hide {
+            #[cfg(feature = "tray")]
+            self.hide_to_tray();
+            return;
+        }
+        #[cfg(feature = "tray")]
+        if command == WindowCommand::Raise {
+            self.tray.hidden = false;
+        } else if self.tray.hidden {
+            // Lệnh cuối của sự kiện thắng ở host: để nó qua thì cửa sổ không ẩn.
+            return;
+        }
         self.host.window_command(command);
+    }
+
+    /// Experimental: Hides the window; the application goes on, and its icon in the system tray brings the window back
+    /// ([`Ui::tray`]). Needs the Cargo feature `tray`.
+    ///
+    /// `true`: the window hides after this event, like with [`window_command`](Self::window_command). `false`: nothing
+    /// happens, because the desktop does not show the icon ([`tray_status`](Self::tray_status)) or cannot hide a window
+    /// (Wayland). Then the application chooses, for example to minimize the window or to [`exit`](Self::exit).
+    ///
+    /// The window opens again with `WindowCommand::Raise`, with a click on the icon unless
+    /// [`TrayIcon::on_activate`](crate::tray::TrayIcon::on_activate) is set, and **by itself** when the icon goes away. The
+    /// table of the systems is at [`tray`](crate::tray).
+    #[cfg(feature = "tray")]
+    pub fn hide_to_tray(&mut self) -> bool {
+        let can_hide = self.tray.is_shown() && self.host.can_hide_window();
+        if can_hide {
+            self.tray.hidden = true;
+            self.host.window_command(WindowCommand::Hide);
+        }
+        can_hide
+    }
+
+    /// Experimental: Whether the user can see the icon of [`Ui::tray`]; `None` without an icon. Needs the Cargo feature
+    /// `tray`. [`TrayIcon::on_status`](crate::tray::TrayIcon::on_status) tells when it changes.
+    #[cfg(feature = "tray")]
+    pub fn tray_status(&self) -> Option<&TrayStatus> {
+        self.tray.status.as_ref()
     }
 
     /// Experimental: The light or dark mode the user set for the operating system; `None` means the system does not say
@@ -574,12 +624,12 @@ impl UiCx<'_> {
     }
 
     /// Experimental: Asks for the image on the clipboard, for example a screenshot ([`UiHost::request_clipboard_image`]).
-    /// The answer arrives at [`Ui::on_platform_event`] as `PlatformEvent::ClipboardImage`. **Windows only for now:** the
-    /// other systems answer `Err(Unavailable)`.
+    /// The answer arrives at [`Ui::on_platform_event`] as `PlatformEvent::ClipboardImage`. It works on Windows,
+    /// Linux and macOS; the web, Android and iOS answer `Err(Unavailable)`.
     ///
     /// When it may be asked for is as in [`request_clipboard_files`](Self::request_clipboard_files). **An image arrives
     /// later, after other events**, because the engine decodes it on another thread; a refusal comes right after the
-    /// current event. Until the answer to an accepted request has arrived, further requests are ignored.
+    /// current event, but on Linux only `NotAllowed` does. Until the answer to an accepted request has arrived, further requests are ignored.
     ///
     /// `limits` bounds the image: one that is over them gives `Err(Image(Error::Budget(..)))`, and without an image the
     /// answer is `Err(NoImage)`. To show the image, give it to [`create_texture`](Self::create_texture). A texture has a
@@ -1010,6 +1060,10 @@ impl PaintedEnv {
 /// đổi focus thì UI dừng settle (`UiError::SettleLimit` nếu còn việc). Việc không do `on_message` sinh ra (`Resized` của
 /// nhiều canvas, nhiều thông báo mất trạng thái) không tốn tầng: chúng hữu hạn.
 const MAX_SETTLE_DEPTH: usize = 8;
+
+/// Số lần hỏi lại [`Ui::tray`] trong một sự kiện.
+#[cfg(feature = "tray")]
+const MAX_TRAY_ROUNDS: usize = 4;
 
 /// Bản đo chữ bọc một `&mut dyn UiHost` (không upcast được `dyn UiHost` sang `dyn TextMeasure`).
 struct HostMeasure<'a>(&'a mut dyn UiHost);
@@ -1659,6 +1713,9 @@ pub struct UiApp<A: Ui> {
     layout_stale: bool,
     /// Cây đã gửi cho trình đọc màn hình.
     accessibility: Accessibility,
+    /// Icon khay của app ([`Ui::tray`]).
+    #[cfg(feature = "tray")]
+    tray: TrayState<A::Msg>,
     /// Test: dựng lại bằng đường cũ (sao chép runtime) để làm oracle cho đường "kiểm trước rồi áp".
     #[cfg(test)]
     legacy_rebuild: bool,
@@ -1752,6 +1809,8 @@ where
             laid_out: None,
             layout_stale: false,
             accessibility: Accessibility::default(),
+            #[cfg(feature = "tray")]
+            tray: TrayState::new(),
             #[cfg(test)]
             legacy_rebuild: false,
             #[cfg(test)]
@@ -1776,6 +1835,14 @@ where
     pub fn with_focus_escape(mut self, chord: Option<KeyChord>) -> Self {
         self.input.focus_escape = chord;
         self
+    }
+
+    /// Experimental: What is wrong with the icon of [`Ui::tray`]: why there is none
+    /// ([`TrayStatus::Failed`]), or why its last icon or menu was refused while the one before stays. `None` when all is
+    /// well, also while the desktop has no tray ([`TrayStatus::Missing`]). Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub fn tray_error(&self) -> Option<&TrayError> {
+        self.tray.error()
     }
 
     /// Experimental: The inner application.
@@ -1823,6 +1890,11 @@ where
         // Host mới chưa nhận vùng IME hay hình con trỏ nào.
         dispatch::host_replaced(&mut self.runtime, &mut self.input);
         self.accessibility.forget();
+        // Icon đánh thức vòng lặp cũ; lượt mới mở icon của nó.
+        #[cfg(feature = "tray")]
+        {
+            self.tray = TrayState::new();
+        }
     }
 
     /// Experimental: Returns the inner application, discarding the rest of `UiApp` (runtime, layout, built tree). Used
@@ -1977,6 +2049,10 @@ where
         // giới hạn) và SAU khi nó xử lý xong (đổi do `on_platform_event`, Tab...); trong lúc xử lý, sau mỗi `on_message`.
         self.settle_error = None;
         self.settle(host);
+        #[cfg(feature = "tray")]
+        if event == PlatformEvent::Woken {
+            self.run_tray_events(host);
+        }
         dispatch::tooltip::observe(&mut self.input, &event);
         let described = matches!(
             event,
@@ -1989,6 +2065,8 @@ where
         self.run_messages(dragged, host);
         dispatch::dock::follow(&mut env!(self, host));
         dispatch::tooltip::sync(&mut env!(self, host));
+        #[cfg(feature = "tray")]
+        self.sync_tray(host);
         self.sync_caret(host);
         self.sync_accessibility(described, host);
         self.clipboard.end_event(self.exited);
@@ -2390,6 +2468,10 @@ where
 
     /// Code app vừa chạy và có thể đã đổi giá trị của các ô: lần gõ kế đọc lại ([`refresh_field`](Self::refresh_field)).
     fn value_changed(&mut self) {
+        #[cfg(feature = "tray")]
+        {
+            self.tray.stale = true;
+        }
         self.value_stale = true;
         self.fresh = None;
     }
@@ -2870,6 +2952,8 @@ where
         self.settle_error = None;
         self.run_messages(messages.into_iter().collect(), host);
         dispatch::tooltip::sync(&mut env!(self, host));
+        #[cfg(feature = "tray")]
+        self.sync_tray(host);
         self.sync_caret(host);
         self.clipboard.end_event(self.exited);
     }
@@ -2906,9 +2990,47 @@ where
             target: None,
             clipboard_asked: &mut self.app_asked_clipboard,
             exited: &mut self.exited,
+            #[cfg(feature = "tray")]
+            tray: &mut self.tray.link,
         };
         self.app.on_message(message, &mut cx);
         self.note_app_clipboard();
+    }
+
+    /// Việc khay đã gửi, theo thứ tự. Mỗi việc đi kèm một lần đánh thức, nên chỉ `Woken` đọc chúng.
+    #[cfg(feature = "tray")]
+    fn run_tray_events(&mut self, host: &mut dyn UiHost) {
+        while !self.exited
+            && let Some(action) = self.tray.next_action()
+        {
+            match action {
+                TrayAction::Send(message) => self.run_messages(vec![message], host),
+                TrayAction::OpenWindow => {
+                    self.tray.link.hidden = false;
+                    host.window_command(WindowCommand::Raise);
+                }
+            }
+        }
+    }
+
+    /// Đưa icon về đúng mô tả của app, rồi mở lại cửa sổ đang ẩn nếu người dùng không còn thấy icon.
+    #[cfg(feature = "tray")]
+    fn sync_tray(&mut self, host: &mut dyn UiHost) {
+        // Thông điệp `on_status` có thể đổi mô tả. Đổi mãi thì phần còn lại chờ sự kiện sau.
+        for _ in 0..MAX_TRAY_ROUNDS {
+            if self.exited || !std::mem::take(&mut self.tray.stale) {
+                break;
+            }
+            let wanted = self.app.tray();
+            let message = self.tray.apply(wanted, host);
+            self.run_messages(message.into_iter().collect(), host);
+        }
+        if self.exited {
+            self.tray.close();
+        } else if self.tray.link.hidden && !self.tray.link.is_shown() {
+            self.tray.link.hidden = false;
+            host.window_command(WindowCommand::Raise);
+        }
     }
 
     /// Người dùng xin đóng cửa sổ, từ hệ thống hay từ nút đóng của [`crate::widgets::window_buttons`]: app được hỏi trước.
@@ -2948,9 +3070,21 @@ where
             target,
             clipboard_asked: &mut self.app_asked_clipboard,
             exited: &mut self.exited,
+            #[cfg(feature = "tray")]
+            tray: &mut self.tray.link,
         };
         let flow = self.app.on_platform_event(event, &mut cx);
         self.note_app_clipboard();
+        // App có thể đổi trạng thái rồi trả `Continue` mà không xin khung; cửa sổ ẩn thì không có khung nào để bắt kịp.
+        #[cfg(feature = "tray")]
+        {
+            self.tray.stale |= !matches!(
+                event,
+                PlatformEvent::PointerMoved { .. }
+                    | PlatformEvent::Scroll { .. }
+                    | PlatformEvent::Frame(_)
+            );
+        }
         if self.dirty || flow == EventFlow::Handled {
             self.value_changed();
         }
@@ -2977,6 +3111,8 @@ where
             target: None,
             clipboard_asked: &mut self.app_asked_clipboard,
             exited: &mut self.exited,
+            #[cfg(feature = "tray")]
+            tray: &mut self.tray.link,
         };
         let flow = self.app.on_key(press, &mut cx);
         self.note_app_clipboard();
@@ -3479,6 +3615,10 @@ where
         let mut tree = self.app.view();
         self.view_count += 1;
         self.stats.view_calls += 1;
+        #[cfg(feature = "tray")]
+        {
+            self.tray.stale = true;
+        }
         // Kiểm: không đổi gì (trừ bộ đếm lời gọi closure của danh sách ảo).
         let resolved = ResolvedTree::resolve(&tree)?;
         let checked =

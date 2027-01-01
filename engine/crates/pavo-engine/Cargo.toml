@@ -26,6 +26,18 @@ test = true
 tray = ["dep:windows-sys"]
 # Hộp thoại chọn tệp và thư mục của hệ điều hành (ADR 0026). Tắt mặc định: ứng dụng không dùng thì không kéo `rfd`.
 file-dialog = ["dep:rfd"]
+# Chỉ một bản chạy (ADR 0027). Tắt mặc định vì trên Windows nó cần `unsafe`; không thêm gói nào vào `Cargo.lock`.
+single-instance = [
+    "dep:rustix",
+    "dep:windows-sys",
+    "windows-sys/Win32_Security",
+    "windows-sys/Win32_Security_Authorization",
+    "windows-sys/Win32_Storage_FileSystem",
+    "windows-sys/Win32_System_IO",
+    "windows-sys/Win32_System_Pipes",
+    "windows-sys/Win32_System_RemoteDesktop",
+    "windows-sys/Win32_System_Threading",
+]
 
 [[example]]
 name = "tray"
@@ -66,12 +78,17 @@ arboard = { version = "3.7", default-features = false }
 # trên Linux: portal của desktop, và gắn cửa sổ cha trên Wayland.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"], optional = true }
 
+# Chỉ khi bật `single-instance`: hỏi số hiệu người dùng bằng hàm an toàn. Bản 1.x đã có trong `Cargo.lock`.
+[target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
+rustix = { version = "1.1", default-features = false, features = ["std", "process"], optional = true }
+
 # Ảnh trên clipboard của Windows (ADR 0026). `arboard` ở trên đã kéo crate này; khai trực tiếp để gọi các hàm an toàn của nó.
 [target.'cfg(windows)'.dependencies]
 clipboard-win = "5.5"
 # Hỏi số bản dựng bằng hàm WinRT an toàn (ADR 0025 QĐ-5). Phải là bản mà wgpu đã kéo, để `Cargo.lock` không có hai bản.
 windows = { version = "0.62", default-features = false, features = ["System_Profile"] }
-# Khay trên Windows (cờ `tray`): chỉ là khai báo hàm Win32, dùng trong `platform/tray/windows/win32.rs` (ADR 0024 QĐ-1). Giữ 0.61: cùng bản
+# Khay trên Windows (cờ `tray`) và một bản chạy (cờ `single-instance`): chỉ là khai báo hàm Win32, dùng trong hai tệp `win32.rs`
+# của `platform/tray/windows` (ADR 0024 QĐ-1) và `platform/instance/windows` (ADR 0027 QĐ-4). Giữ 0.61: cùng bản
 # mà `arboard` đã kéo, nên không thêm crate nào.
 windows-sys = { version = "0.61", optional = true, features = [
     "Win32_Foundation",
@@ -93,8 +110,23 @@ windows-sys = { version = "0.61", features = ["Win32_System_Threading"] }
 # Đọc lại cây như trình đọc thấy, trong test của `platform/accessibility`; đã có sẵn trong khoá qua `accesskit_windows`.
 accesskit_consumer = "0.39.3"
 
+# Ảnh trên clipboard của macOS (ADR 0026 QĐ-6). `arboard` đã kéo đúng hai crate và feature này; chỉ gọi hàm an toàn của chúng.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSData", "NSString"] }
+
+# Ảnh trên clipboard của Linux (ADR 0026 QĐ-5). Cả bốn crate đã có trong khoá: `arboard` kéo `x11rb`, `winit` kéo ba crate kia. Kiểu của
+# chúng không lộ ra API công khai (`tools/check_boundaries.py` kiểm). `staging` là nhóm giao thức có `ext-data-control-v1`.
+[target.'cfg(target_os = "linux")'.dependencies]
+rustix = { version = "1", features = ["event"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+x11rb = { version = "0.13", default-features = false }
+
 # Chỉ cho test khay: đọc những gì `busctl --json` in ra (`tests/tray_support`). Đã có sẵn trong khoá qua `gltf`.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
+# Nhận tệp mô tả qua socket, cho compositor giả trong test của `platform/clipboard_linux`.
+rustix = { version = "1", features = ["net"] }
 serde_json = "1"
 
 # Chỉ Android: winit bắt chọn một loại Activity, thiếu thì `android-activity` dừng bằng `compile_error!`.

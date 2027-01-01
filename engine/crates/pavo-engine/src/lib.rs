@@ -6,13 +6,14 @@
 //!
 //! # Status
 //!
-//! Version 1.4.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
+//! Version 1.5.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
 //! Known limits and how far they have been checked: `docs/RELEASE_NOTES.md`.
 //!
 //! # Module map
 //!
 //! - [`platform`]: windows and the event loop (`App`, `Context`, `PlatformEvent`, `platform::run`); the tray icon is in
-//!   `platform::tray` (feature `tray`).
+//!   `platform::tray` (feature `tray`), and the guard for one running copy in `platform::instance` (feature
+//!   `single-instance`).
 //! - [`headless`]: runs the same `App` without a window, optionally in virtual time.
 //! - [`offscreen`]: renders a display list to an RGBA image (`OffscreenRenderer`, `Image`).
 //! - [`display_list`]: the data that describes what to draw (rect, text, path, image, clip, segment, viewport...).
@@ -156,9 +157,12 @@
 //!   the time is over (`cargo run -p pavo-engine --example runtime_animation`; needs a screen).
 //!
 
-// `unsafe` (ADR 0024 QĐ-3): chỉ bản Windows bật cờ `tray` ở mức `deny` của workspace, để một module được nới; mọi bản khác
-// cấm tuyệt đối. `tools/check_boundaries.py` so nguyên văn dòng này.
-#![cfg_attr(not(all(windows, feature = "tray")), forbid(unsafe_code))]
+// `unsafe` (ADR 0024 QĐ-3, ADR 0027 QĐ-4): chỉ bản Windows bật cờ `tray` hay `single-instance` ở mức `deny` của workspace, để
+// module `win32` của cờ đó được nới; mọi bản khác cấm tuyệt đối. `tools/check_boundaries.py` so nguyên văn ba dòng này.
+#![cfg_attr(
+    not(all(windows, any(feature = "tray", feature = "single-instance"))),
+    forbid(unsafe_code)
+)]
 
 pub mod accessibility;
 mod damage;

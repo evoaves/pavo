@@ -387,7 +387,7 @@ fn theme(dark: bool) -> Theme {
 - The value is an opacity from 0 to 1. `None`, as in both themes, is the same as `state_layers.hover`: 0.08 in the light theme
   and 0.03 in the dark one. With 0 the user does not see which row is under the pointer.
 
-`row_hover` is experimental and was not tried in a real window.
+`row_hover` is experimental. Changing its strength was tried on one Windows 11 machine.
 
 ### A font of your own
 
@@ -526,7 +526,7 @@ impl Ui for Pane {
 - Without the call Enter and Space press the row, and it keeps the other characters to itself, like a button.
 - The mouse and a screen reader press the row whatever the keys are.
 
-`press_keys` was not tried in a real window.
+`press_keys` for Enter only was tried on one Windows 11 machine, with keys sent by a program.
 
 The example `tree` has the rest. Pressing a whole row and a whole column was tried with a mouse in a real window, on one
 Windows 11 machine. A button inside such a row, the keyboard, touch and a screen reader were not tried there.
@@ -1033,11 +1033,14 @@ ui.click(&WidgetId::from_keys(["paste"]));
 assert_eq!(ui.app().status, "1 files");
 ```
 
-- **A picture arrives later**, after other events, because it is decoded on another thread. It works on Windows only for
-  now; the other systems answer `ClipboardError::Unavailable`.
+- **A picture arrives later**, after other events, because it is decoded on another thread. It works on Windows,
+  Linux and macOS; on Linux and macOS it must be a PNG, which screenshots and browsers normally offer.
+- On Linux the window never waits for the other application. If that sends nothing for 10 seconds, or closes in the middle, the
+  answer is an error. In a Wayland session a compositor without the protocol `ext-data-control-v1`, such as that of GNOME, is
+  asked through XWayland. Nothing has to be turned on, and the feature of `arboard` above does not matter for pictures.
 - A request that you make while you handle an answer is dropped. Ask for everything at once, as above.
 - The clipboard does not say whether the files were copied or cut, so never delete the originals. A path may no longer exist.
-- Pasting a screenshot was tried on one Windows 11 machine. Pasting files was not tried with a real clipboard.
+- Pasting a screenshot was tried on one Windows 11 machine, not on a Linux desktop or a Mac. Pasting files was not tried with a real clipboard.
 
 ### Choosing files and folders
 
@@ -1067,6 +1070,147 @@ A long task is done and the user is in another application: `cx.window_command(W
 `pavo::app::WindowCommand`, marks the button in the task bar without taking the focus. Send it from `on_platform_event`, for example at
 `PlatformEvent::Woken`. It ends when the window gets the focus; see
 [the README](../README.md#asking-for-attention).
+
+### One running copy
+
+The user opens a second file from the file manager, and it should appear in the window that is open. This is experimental and
+behind a Cargo feature, because the engine needs `unsafe` code for it on Windows:
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.4.0", features = ["single-instance"] }
+```
+
+Give the application an id and a message that holds a `Launch`:
+
+```rust,ignore
+#[derive(Clone)]
+enum Msg {
+    StartedAgain(Launch),
+}
+
+fn main() -> Result<(), pavo::Error> {
+    Application::new("Viewer", Viewer::default())
+        .single_instance("org.example.Viewer", Msg::StartedAgain)
+        .run()
+}
+```
+
+A second start gives its arguments to the first copy, and its `run` returns `Ok(())` without a window. The first copy gets the
+message in `on_message`:
+
+```rust,ignore
+Msg::StartedAgain(launch) => {
+    let names = launch.arguments().iter();
+    // The other process ran in a directory of its own, so a relative name needs it.
+    self.files.extend(names.map(|name| launch.directory().join(name)));
+    cx.window_command(WindowCommand::Raise);
+}
+```
+
+- Load files in the message of `on_start`, not before `run`: a second copy would load them for nothing.
+- The arguments of the first start do not arrive as a message. Read them in `main`, with `Launch::of_this_process()`.
+- The second process waits until the first one has the message. After 10 seconds it gives up, and `run` returns
+  `Error::SingleInstance`: the first copy may hang.
+- Only processes of the same user reach the application. Another program of that user can, so check the arguments as you check
+  those of a command line.
+- An administrator and a normal copy on Windows are two applications, and so are copies on two displays on Linux.
+- On macOS the Finder shows the running copy itself, and the files opened that way do not arrive. On Wayland the window does not
+  come to the front. On other systems than Windows, Linux and macOS the option does nothing.
+- To test it, send the message yourself with `Launch::new(["notes.txt"], "/home/ada")`.
+- The automatic tests ran on Linux, with two processes. A second start was tried by hand on one Windows 11 machine, and
+  the code for macOS was only compiled.
+
+The example [`single`](../crates/pavo-sdk/examples/single.rs) is complete.
+
+### An icon in the system tray
+
+This is experimental and behind a Cargo feature that is off by default:
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.4.0", features = ["tray"] }
+```
+
+`Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the
+application goes on:
+
+```rust
+# #[cfg(feature = "tray")]
+# mod tray {
+use pavo::app::{DecodedImage, UiCx, WindowCommand};
+use pavo::prelude::*;
+use pavo::tray::{TrayIcon, TrayMenu};
+
+struct Backup {
+    icon: DecodedImage, // square, 32 pixels or more
+    paused: bool,
+}
+
+#[derive(Clone)]
+enum Msg {
+    Open,
+    Pause,
+    Close,
+    Quit,
+}
+
+impl Ui for Backup {
+    type Msg = Msg;
+
+    fn update(&mut self, _: Msg) {} // handled in `on_message`
+
+    fn on_message(&mut self, msg: Msg, cx: &mut UiCx<'_>) {
+        match msg {
+            Msg::Open => cx.window_command(WindowCommand::Raise),
+            Msg::Pause => self.paused = !self.paused,
+            Msg::Close => {
+                if !cx.hide_to_tray() {
+                    cx.exit(); // no icon to come back with
+                }
+            }
+            Msg::Quit => cx.exit(),
+        }
+    }
+
+    fn tray(&self) -> Option<TrayIcon<Msg>> {
+        let menu = TrayMenu::new()
+            .disabled_item("Backup")
+            .separator()
+            .item("open", "Open", Msg::Open)
+            .check_item("pause", "Paused", self.paused, Msg::Pause)
+            .item("quit", "Quit", Msg::Quit);
+        let icon = TrayIcon::new("org.example.Backup", self.icon.clone());
+        Some(icon.tooltip("Backup").menu(menu))
+    }
+
+    fn view(&self) -> Element<Msg> {
+        label(if self.paused { "Paused" } else { "Running" })
+    }
+}
+
+fn application(icon: DecodedImage) -> Application<Backup> {
+    Application::new("Backup", Backup { icon, paused: false }).on_close(Msg::Close)
+}
+# }
+```
+
+- **The window always has a way back.** `hide_to_tray` hides it only while the desktop shows the icon, and returns `false` otherwise:
+  then close the window as here, or minimize it. If the icon goes away later, the window opens by itself.
+- **What works where:** Windows shows the icon and hides the window. So does Linux with X11, if the desktop has a tray; GNOME needs an
+  extension. With Wayland there can be an icon, but no window can be hidden, so `hide_to_tray` is always `false`. macOS has no
+  icon yet, so it is `false` there too.
+- **Keep an "Open" item in the menu.** A click on the icon opens the window, but some Linux desktops open the menu instead.
+- With [one running copy](#one-running-copy) as well, a later start is another way back: the `WindowCommand::Raise` that answers it
+  opens the hidden window. A start that comes while the user quits is not lost: it opens a window of its own.
+- A hidden window draws nothing. Timers and threads still wake the application, and the icon follows the state.
+- To show whether the window can hide, take the status with `TrayIcon::on_status`. The example `tray` does.
+- An icon that cannot be shown is reported to `Application::on_error`, once.
+- When Explorer ends on Windows, nobody tells the application. A hidden window then waits until Explorer runs again.
+- A test has a tray of its own: `Harness::set_tray_shown(true)` first, then `activate_tray()`, `choose_tray("pause")` and
+  `host().window_hidden()`.
+- On one Windows 11 machine the icon appeared, and the window hid to the tray and came back. The tooltip and the choices of the
+  menu were not tried there, and nothing was tried on a Linux desktop.
 
 ## Test your application
 

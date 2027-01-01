@@ -645,6 +645,14 @@ impl FrameProfiler {
         self.current.map_or(self.level, |a| a.level)
     }
 
+    /// Web: kết quả GPU của lần thử `attempt` tới sau khi nó kết thúc, và là lỗi. Chỉ sửa được số liệu của lần thử gần nhất, vì số
+    /// của các lần trước không được giữ.
+    pub(crate) fn fail_late(&mut self, attempt: u64) {
+        if self.last.frame_attempt_id == attempt && self.last.outcome.presented() {
+            self.last.outcome = FrameAttemptOutcome::PresentedWithError;
+        }
+    }
+
     /// Kết thúc lần thử đang chạy với `outcome` và phần GPU `work`; trả `FrameStats` của nó (cũng là
     /// giá trị [`FrameProfiler::last`] từ giờ). Không có lần thử đang chạy thì không đổi gì.
     pub(crate) fn finish(
@@ -1237,6 +1245,34 @@ mod tests {
             Instant::now,
         );
         assert_eq!((s.shapes, s.layout_cache_hits), (3, 4));
+    }
+
+    /// Web: lỗi tới muộn sửa kết quả của đúng lần thử đó, và chỉ khi nó còn là lần thử gần nhất.
+    #[test]
+    fn a_late_failure_changes_only_its_own_attempt() {
+        let mut p = FrameProfiler::default();
+        let attempt = |p: &mut FrameProfiler, outcome| {
+            p.begin(Instant::now, TextCounters::default());
+            p.finish(
+                outcome,
+                FrameWork::default(),
+                TextCounters::default(),
+                Instant::now,
+            )
+        };
+        let first = attempt(&mut p, FrameAttemptOutcome::Presented);
+        p.fail_late(first.frame_attempt_id);
+        let failed = FrameStats {
+            outcome: FrameAttemptOutcome::PresentedWithError,
+            ..first
+        };
+        assert_eq!(p.last(), failed);
+        let second = attempt(&mut p, FrameAttemptOutcome::Presented);
+        p.fail_late(first.frame_attempt_id);
+        assert_eq!(p.last(), second);
+        let hidden = attempt(&mut p, FrameAttemptOutcome::SkippedHidden);
+        p.fail_late(hidden.frame_attempt_id);
+        assert_eq!(p.last(), hidden, "khung không trình thì giữ lý do của nó");
     }
 
     #[test]

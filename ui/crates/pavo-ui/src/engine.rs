@@ -111,6 +111,19 @@ pub mod platform {
     #[cfg(target_arch = "wasm32")]
     pub use pavo_engine::platform::{run_on_canvas, stop_on_canvas};
 
+    /// One running copy of an application. Needs the Cargo feature `single-instance`.
+    #[cfg(feature = "single-instance")]
+    pub mod instance {
+        pub use pavo_engine::platform::instance::{Claim, Instance, InstanceError, Launch, claim};
+    }
+
+    /// The icon in the system tray, as the engine knows it. An application describes it with `pavo_ui::tray` instead; this is for a
+    /// host. Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    pub mod tray {
+        pub use pavo_engine::platform::tray::{Tray, TrayConfig, TrayError, TrayEvent, TrayMenu};
+    }
+
     /// The start of an application on Android.
     #[cfg(target_os = "android")]
     pub mod android {

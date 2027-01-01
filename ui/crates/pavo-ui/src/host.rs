@@ -15,6 +15,8 @@ use crate::engine::geometry::{Color, Rect, Size};
 use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::graphics::texture::TextureHandle;
 use crate::engine::input::CursorIcon;
+#[cfg(feature = "tray")]
+use crate::engine::platform::tray::{Tray, TrayConfig, TrayError, TrayEvent, TrayMenu};
 use crate::engine::platform::{Context, RedrawMode, SystemTheme, WindowCommand, WindowMaterial};
 use crate::engine::scheduler::{Proxy, TimerId};
 use crate::engine::text::{FontFamily, FontId, TextStyle, TextSystem};
@@ -170,6 +172,27 @@ pub trait UiHost {
     fn window_command(&mut self, command: WindowCommand) {
         let _ = command;
     }
+    /// Experimental: Whether `WindowCommand::Hide` works, like the engine's `Context::can_hide_window`. Default `false`. A host that
+    /// wraps another one must forward this method.
+    fn can_hide_window(&self) -> bool {
+        false
+    }
+    /// Experimental: Shows an icon in the system tray, like the engine's `Tray::new`; dropping the handle removes it. `on_event` can run
+    /// on another thread. [`UiApp`](crate::app::UiApp) reads what it received at the next `PlatformEvent::Woken`: a host without a
+    /// [`proxy`](Self::proxy) sends that event itself. Default: `Err(TrayError::Unsupported)`. A host that wraps another one must
+    /// forward this method. Needs the Cargo feature `tray`.
+    ///
+    /// # Errors
+    /// Those of `Tray::new`; `TrayError::Unsupported` also without a window (headless).
+    #[cfg(feature = "tray")]
+    fn open_tray(
+        &mut self,
+        config: TrayConfig,
+        on_event: Box<dyn FnMut(TrayEvent) + Send>,
+    ) -> Result<Box<dyn TrayHandle>, TrayError> {
+        let _ = (config, on_event);
+        Err(TrayError::Unsupported)
+    }
     /// Experimental: The operating system's light or dark mode, like the engine's `Context::system_theme`; `None` means
     /// unknown. Default `None`.
     fn system_theme(&self) -> Option<SystemTheme> {
@@ -255,6 +278,41 @@ pub trait UiHost {
     }
 }
 
+/// Experimental: An icon in the system tray that [`UiHost::open_tray`] opened. Dropping it removes the icon.
+///
+/// `Send` and `Sync`, so that the feature `tray` does not take them from [`UiApp`](crate::app::UiApp).
+#[cfg(feature = "tray")]
+pub trait TrayHandle: Send + Sync {
+    /// Changes the tooltip.
+    ///
+    /// # Errors
+    /// `TrayError::Closed` if the tray has stopped.
+    fn set_tooltip(&self, text: String) -> Result<(), TrayError>;
+    /// Changes the icon.
+    ///
+    /// # Errors
+    /// `TrayError::InvalidConfig` if it breaks a rule (the old one stays), `TrayError::Closed` if the tray has stopped.
+    fn set_icon(&self, icon: DecodedImage) -> Result<(), TrayError>;
+    /// Replaces the menu.
+    ///
+    /// # Errors
+    /// `TrayError::InvalidConfig` if it breaks a rule (the old one stays), `TrayError::Closed` if the tray has stopped.
+    fn set_menu(&self, menu: TrayMenu) -> Result<(), TrayError>;
+}
+
+#[cfg(feature = "tray")]
+impl TrayHandle for Tray {
+    fn set_tooltip(&self, text: String) -> Result<(), TrayError> {
+        Tray::set_tooltip(self, text)
+    }
+    fn set_icon(&self, icon: DecodedImage) -> Result<(), TrayError> {
+        Tray::set_icon(self, icon)
+    }
+    fn set_menu(&self, menu: TrayMenu) -> Result<(), TrayError> {
+        Tray::set_menu(self, menu)
+    }
+}
+
 /// Lỗi của các hàm texture mặc định của [`UiHost`].
 fn no_textures() -> Error {
     Error::Device("this UI host has no GPU renderer".into())
@@ -329,6 +387,21 @@ impl UiHost for Context<'_> {
     }
     fn window_command(&mut self, command: WindowCommand) {
         Context::window_command(self, command);
+    }
+    fn can_hide_window(&self) -> bool {
+        Context::can_hide_window(self)
+    }
+    #[cfg(feature = "tray")]
+    fn open_tray(
+        &mut self,
+        config: TrayConfig,
+        on_event: Box<dyn FnMut(TrayEvent) + Send>,
+    ) -> Result<Box<dyn TrayHandle>, TrayError> {
+        // Chạy headless không để lại icon trên màn hình của người dùng.
+        if !Context::has_window(self) {
+            return Err(TrayError::Unsupported);
+        }
+        Ok(Box::new(Tray::new(config, on_event)?))
     }
     fn system_theme(&self) -> Option<SystemTheme> {
         Context::system_theme(self)

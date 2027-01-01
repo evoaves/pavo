@@ -60,6 +60,8 @@ pub(crate) struct LoopState {
     occluded: bool,
     /// Cửa sổ thu nhỏ (kích thước vật lý 0).
     minimized: bool,
+    /// Ứng dụng đã ẩn cửa sổ; xem `set_withdrawn`.
+    withdrawn: bool,
     /// Hệ điều hành đang treo ứng dụng (Android, iOS); xem `set_suspended`.
     suspended: bool,
     /// Lúc cửa sổ bắt đầu ẩn liên tục (bị che, thu nhỏ hoặc treo); `None` khi đang hiện. Hiện lại thì huỷ
@@ -129,7 +131,7 @@ impl LoopState {
         }
         let wanted = wanted || self.redraw_deferred;
         // `drawable` chưa đủ: cửa sổ `Custom` thu nhỏ trên Windows vẫn có cỡ khác 0.
-        let visible = drawable && !self.occluded && !self.minimized && !self.suspended;
+        let visible = drawable && !self.is_hidden() && !self.suspended;
         self.redraw_deferred = wanted && !visible;
         self.redraw_in_flight |= wanted && visible;
         wanted && visible
@@ -280,6 +282,7 @@ impl LoopState {
     pub(crate) fn wants_continuous_frame(&self, drawable: bool) -> bool {
         self.mode == RedrawMode::Continuous
             && !self.occluded
+            && !self.withdrawn
             && !self.suspended
             && !self.surface_stalled
             && drawable
@@ -289,9 +292,9 @@ impl LoopState {
         self.surface_stalled = stalled;
     }
 
-    /// Cửa sổ đang bị che hoặc thu nhỏ.
+    /// Cửa sổ đang bị che, thu nhỏ hoặc bị ứng dụng ẩn.
     pub(crate) fn is_hidden(&self) -> bool {
-        self.occluded || self.minimized
+        self.occluded || self.minimized || self.withdrawn
     }
 
     /// Ghi nhận cửa sổ bị che/hiện lại lúc `now`. Trả về `true` nếu cần xin một khung: đá lại vòng vẽ liên tục, hoặc trả
@@ -299,7 +302,7 @@ impl LoopState {
     pub(crate) fn set_occluded(&mut self, occluded: bool, now: Instant) -> bool {
         self.occluded = occluded;
         self.track_hidden(now);
-        if occluded || self.suspended {
+        if occluded || self.withdrawn || self.suspended {
             return false;
         }
         let deferred = !self.minimized && std::mem::take(&mut self.redraw_deferred);
@@ -312,6 +315,22 @@ impl LoopState {
     pub(crate) fn set_minimized(&mut self, minimized: bool, now: Instant) {
         self.minimized = minimized;
         self.track_hidden(now);
+    }
+
+    /// Ghi nhận ứng dụng ẩn cửa sổ (`WindowCommand::Hide`) hoặc mở lại lúc `now`. Trả `true` nếu phải xin một khung: lời xin
+    /// lúc còn ẩn có thể đã mất, nên hiện lại thì luôn vẽ (còn thu nhỏ hay bị treo thì giữ tới lúc vẽ được).
+    pub(crate) fn set_withdrawn(&mut self, withdrawn: bool, now: Instant) -> bool {
+        if self.withdrawn == withdrawn {
+            return false;
+        }
+        self.withdrawn = withdrawn;
+        self.track_hidden(now);
+        self.admit_redraw(!withdrawn, true)
+    }
+
+    /// Xem [`LoopState::set_withdrawn`].
+    pub(crate) fn is_withdrawn(&self) -> bool {
+        self.withdrawn
     }
 
     /// Ghi nhận hệ điều hành treo ứng dụng (`true`) hoặc cho chạy lại (`false`) lúc `now`. Trả `true` nếu trạng thái đổi:
@@ -331,7 +350,7 @@ impl LoopState {
     }
 
     fn track_hidden(&mut self, now: Instant) {
-        if self.occluded || self.minimized || self.suspended {
+        if self.is_hidden() || self.suspended {
             self.hidden_since.get_or_insert(now);
             self.redraw_deferred |= std::mem::take(&mut self.redraw_in_flight);
         } else {

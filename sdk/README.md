@@ -6,14 +6,16 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.4.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.5.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
 system, and copy, cut and paste in text fields). The size limits and the icon of the window, and the theme of the system,
 were checked in a real window on Windows 11 only, on an earlier development build. The clipboard has been tested without a window only, not with the
 clipboard of an operating system, except that a screenshot was pasted on one Windows 11 machine. The dialogs of the system for files and folders are behind the Cargo feature `file-dialog`
-([how to use them](docs/GUIDE.md#choosing-files-and-folders)). See [ROADMAP.md](ROADMAP.md).
+([how to use them](docs/GUIDE.md#choosing-files-and-folders)), the icon in the system tray behind `tray`
+([how to use it](docs/GUIDE.md#an-icon-in-the-system-tray)), and one running copy behind `single-instance`
+([how to use it](docs/GUIDE.md#one-running-copy)). See [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
 
@@ -95,12 +97,14 @@ In the directory `sdk` of a copy of this repository, for example `cargo run -p p
 | [`screens`](crates/pavo-sdk/examples/screens.rs) | Two screens, reached with buttons and shortcuts, and a theme that the user changes |
 | [`header`](crates/pavo-sdk/examples/header.rs) | A title bar that the application draws |
 | [`window`](crates/pavo-sdk/examples/window.rs) | An icon and a smallest size for the window, and the light or dark mode of the system |
+| [`single`](crates/pavo-sdk/examples/single.rs) | One running copy: a second start gives its files to the open window. Needs `--features single-instance` |
 | [`settings`](crates/pavo-sdk/examples/settings.rs) | Checkboxes, one of them for all others, and a picture that follows them |
 | [`meter`](crates/pavo-sdk/examples/meter.rs) | A meter that the application draws itself, in a `Canvas` |
 | [`chart`](crates/pavo-sdk/examples/chart.rs) | A line chart with an icon, drawn with paths in a `Canvas` |
 | [`files`](crates/pavo-sdk/examples/files.rs) | A table of 5000 files with columns that the user sizes and sorts, beside a pane with details |
 | [`chat`](crates/pavo-sdk/examples/chat.rs) | Messages of different heights that stay at the newest one, text that can be selected, a context menu and a tooltip |
 | [`workspace`](crates/pavo-sdk/examples/workspace.rs) | Panels in tabs that the user drags, splits and closes, and a layout that is saved and reset |
+| [`tray`](crates/pavo-sdk/examples/tray.rs) | A timer whose window hides in the system tray; run it with `--features tray` |
 | [`tree`](crates/pavo-sdk/examples/tree.rs) | A tree of files whose rows act as buttons, with icon buttons inside. A file can be dragged into another folder |
 | [`todo`](crates/pavo-sdk/examples/todo.rs) | The application of [the guide](docs/GUIDE.md): tabs, a list that scrolls, a dialog, a timer, a thread and the clipboard |
 

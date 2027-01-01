@@ -7,6 +7,8 @@ use pavo_ui::engine;
 use pavo_ui::layouts::LayoutError;
 use pavo_ui::runtime::ReconcileError;
 use pavo_ui::shortcuts::ChordParseError;
+#[cfg(feature = "tray")]
+use pavo_ui::tray::TrayError;
 use pavo_ui::widgets::virtual_list::VirtualListError;
 
 /// What can go wrong while an application starts or runs.
@@ -60,6 +62,12 @@ pub enum Error {
     /// }
     /// ```
     View(UiError),
+    /// **Experimental.** The icon of [`Ui::tray`](super::Ui::tray) cannot be shown, or its last image or menu was refused and the one
+    /// before stays. Only reported to [`Application::on_error`](super::Application::on_error): the application keeps running, and a
+    /// window that was hidden without an icon opens again. A desktop without a tray is no error, see
+    /// [`TrayStatus::Missing`](crate::tray::TrayStatus::Missing). Needs the Cargo feature `tray`.
+    #[cfg(feature = "tray")]
+    Tray(TrayError),
     /// The chord of an [`Application::shortcut`](super::Application::shortcut) cannot be read or is bound already, or that of
     /// [`Application::focus_escape`](super::Application::focus_escape) cannot be read. Returned by
     /// [`Application::run`](super::Application::run) before the window opens.
@@ -77,6 +85,12 @@ pub enum Error {
         /// The chord as the application wrote it.
         chord: String,
     },
+    /// **Experimental.** [`Application::single_instance`](super::Application::single_instance) could not do its work. Returned
+    /// by [`Application::run`](super::Application::run) when the id cannot be used, or when another copy runs that does not
+    /// take the arguments. Reported to [`Application::on_error`](super::Application::on_error) when the system cannot tell
+    /// whether another copy runs: the application then runs without this option. Needs the Cargo feature `single-instance`.
+    #[cfg(feature = "single-instance")]
+    SingleInstance(engine::platform::instance::InstanceError),
 }
 
 /// What pavo-ui shows after it rejected a view or the size of the window.
@@ -122,6 +136,8 @@ impl fmt::Display for Error {
                 "`Ui::on_message` keeps moving the focus between canvases; pavo-ui stopped after {limit} rounds"
             ),
             Self::View(error) => write!(f, "{error}"),
+            #[cfg(feature = "tray")]
+            Self::Tray(error) => write!(f, "the tray icon failed: {error}"),
             Self::Shortcut { chord, reason } => {
                 write!(f, "the shortcut `{chord}` cannot be used: ")?;
                 match reason {
@@ -145,6 +161,8 @@ impl fmt::Display for Error {
                 "the shortcut `{chord}` cannot be used: text fields need this key; add Ctrl, Alt or the logo key, or \
                  handle it in `Ui::on_key`"
             ),
+            #[cfg(feature = "single-instance")]
+            Self::SingleInstance(error) => write!(f, "{error}"),
         }
     }
 }

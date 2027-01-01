@@ -123,7 +123,7 @@ def check_workspace_os_api(metadata):
 MODULE_LAYERS = (
     ("engine",),
     ("callback", "host", "id", "layout_types", "shortcuts", "text_edit"),
-    ("capture", "dock_model", "keyboard", "retained", "styles"),
+    ("capture", "dock_model", "keyboard", "retained", "styles", "tray"),
     ("themes",),
     ("icons",),
     ("components",),

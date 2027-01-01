@@ -970,6 +970,23 @@ fn exit_still_writes_but_does_not_read() {
     assert_eq!(backend.text, "ghi");
 }
 
+/// Nơi không ẩn được cửa sổ thì lệnh ẩn không được thay lệnh khác của cùng sự kiện.
+#[test]
+fn hiding_is_ignored_where_the_system_cannot_hide_a_window() {
+    let mut text = TextSystem::deterministic();
+    let (mut timers, mut memory) = (Timers::default(), MemoryLedger::new());
+    let proxy = Proxy::new(NoWaker);
+    let mut ctx = Context::new(&mut text, &mut memory, &mut timers, &proxy, Instant::now());
+    ctx.window_command(WindowCommand::Minimize);
+    assert!(!ctx.can_hide_window());
+    ctx.window_command(WindowCommand::Hide);
+    assert_eq!(ctx.commands.window, Some(WindowCommand::Minimize));
+    ctx.hideable = true;
+    assert!(ctx.can_hide_window());
+    ctx.window_command(WindowCommand::Hide);
+    assert_eq!(ctx.commands.window, Some(WindowCommand::Hide));
+}
+
 /// Một sự kiện mở nhiều nhất một hộp thoại, và chỉ khi vòng lặp nói là mở được.
 #[cfg(feature = "file-dialog")]
 #[test]

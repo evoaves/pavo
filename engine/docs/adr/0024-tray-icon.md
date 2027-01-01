@@ -210,6 +210,7 @@ Cùng script đó: thêm `zbus` vào danh sách API hệ điều hành (`windows
 script khi crate đó thật sự bị gỡ: `tray_icon`, `muda`, `winmsg_executor` ở bước 2, `ksni` ở bước 3.
 
 **Quyền này chỉ cho khay.** Chỗ khác muốn `unsafe` (clipboard, khung cửa sổ, bộ đếm cấp phát) phải có ADR riêng.
+[ADR 0027](0027-single-instance.md) là ADR như vậy: một module thứ hai, sau cờ `single-instance`.
 
 **Điều kiện an toàn của `win32.rs`:**
 
@@ -323,10 +324,20 @@ pub enum TrayError { InvalidConfig(String), Unsupported, Unavailable(String), Cl
 
 ### QĐ-8 — Ngoài phạm vi
 
-- **Ẩn cửa sổ xuống khay trong cùng tiến trình.** Cần lệnh ẩn/hiện cửa sổ mà engine chưa có. Cách dùng hiện nay: tiến trình nền giữ khay, giao diện là
-  tiến trình riêng.
+- ~~Ẩn cửa sổ xuống khay trong cùng tiến trình.~~ Đã có, xem QĐ-9.
 - **macOS:** khay phải nằm ở luồng chính, trái với QĐ-7. `Tray::new` trả `Unsupported`, như web, Android và iOS.
 - Thông báo nổi, menu con, icon trong menu, icon theo nền sáng/tối, icon nhấp nháy.
+
+### QĐ-9 — Ẩn cửa sổ xuống khay, và biết chắc icon có đang hiện (thêm 2026-12-31)
+
+- **`WindowCommand::Hide`** ẩn cửa sổ, `Raise` hiện lại. Chỉ nơi hệ thống ẩn được (`Context::can_hide_window`): Windows, macOS, X11. Wayland không có cách
+  ẩn cửa sổ (winit bỏ qua lời gọi), nên lệnh bị bỏ qua thay vì giả vờ đã ẩn.
+- **`TrayEvent::IconChanged { shown }`**, phải bật bằng `TrayConfig::with_icon_events`. `AvailabilityChanged` không đủ: chỉ có trên Linux, và im lặng khi mọi
+  thứ ổn, nên ứng dụng không phân biệt được "có khay" với "chưa biết". Phải bật thì ứng dụng cũ không nhận sự kiện lạ.
+- Windows: Explorer từ chối icon khoảng 3 giây mới tính là mất. Ngắn hơn thì cửa sổ nhảy ra mỗi lần Explorer bận.
+- **Engine không tự mở lại cửa sổ khi icon mất**: khay và cửa sổ là hai phần độc lập, và khay chạy cả khi không có cửa sổ. `pavo-ui` nối hai phần
+  (`sdk/docs/TRAY-DESIGN.md`).
+- Còn hở: Explorer tắt mà không có gì đổi icon thì Windows không báo ai.
 
 ---
 
@@ -396,4 +407,4 @@ Bước 2 và 3 độc lập nhau. `CONTRIBUTING.md` mục 3 đổi cùng bướ
 
 ## 6. Còn mở
 
-- Lệnh ẩn/hiện cửa sổ, để làm "ẩn xuống khay" trong một tiến trình: chưa quyết.
+- Phát hiện Explorer tắt trong lúc cửa sổ đang ẩn (QĐ-9): chưa làm.

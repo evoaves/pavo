@@ -87,6 +87,10 @@ impl<A: App> GpuHost for WindowHost<'_, A> {
     fn request_frame(&mut self) {
         self.runner.request_frame();
     }
+
+    fn frame_failed(&mut self, attempt: u64) {
+        self.runner.profiler.fail_late(attempt);
+    }
 }
 
 impl<A: App> StopHost for WindowHost<'_, A> {

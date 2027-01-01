@@ -67,11 +67,12 @@ jobs:
       - run: rustup update stable --no-self-update && rustup show
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
-      # Các cờ tắt mặc định (`tray`, `file-dialog`): mã, ví dụ và test chỉ có khi bật.
+      # Các cờ tắt mặc định (`tray`, `file-dialog`, `single-instance`): mã, ví dụ và test chỉ có khi bật.
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
       # Mỗi cờ còn phải biên dịch được khi bật một mình.
       - run: cargo clippy -p pavo-engine --all-targets --features tray --locked -- -D warnings
       - run: cargo clippy -p pavo-engine --all-targets --features file-dialog --locked -- -D warnings
+      - run: cargo clippy -p pavo-engine --all-targets --features single-instance --locked -- -D warnings
       - run: cargo check --workspace --locked
       - run: cargo test --workspace --locked
         if: runner.os != 'Windows'
@@ -123,7 +124,9 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
         run: |
-          cargo test -p pavo-engine --all-features --locked --lib -- file_dialog one_dialog platform::background platform::tray
+          cargo test -p pavo-engine --all-features --locked --lib -- file_dialog one_dialog platform::background platform::tray platform::instance
+          # Hai tiến trình thật, trên cả hai hệ điều hành.
+          cargo test -p pavo-engine --features single-instance --locked --test single_instance
           cargo test -p pavo-engine --all-features --locked --doc
           cargo doc --workspace --no-deps --all-features --locked
       # Khay trên Linux nói chuyện với một desktop giả trên D-Bus riêng. Người chấm là phần mềm của người khác: `dbus-daemon`, `busctl`,
@@ -437,6 +440,18 @@ jobs:
           cargo test -p pavo-ui --features file-dialog --locked --test file_dialog
           cargo test -p pavo-ui --features file-dialog --locked --doc
           cargo doc -p pavo-ui --no-deps --features file-dialog --locked
+      # Cờ này chỉ chuyển tiếp xuống engine.
+      - run: cargo check -p pavo-ui --features single-instance --locked
+      - name: Feature tray
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo clippy -p pavo-ui --all-targets --features tray --locked -- -D warnings
+          cargo clippy -p pavo-ui --all-targets --all-features --locked -- -D warnings
+          cargo test -p pavo-ui --features tray --locked --test tray
+          cargo test -p pavo-ui --features tray --locked --doc
+          cargo doc -p pavo-ui --no-deps --features tray --locked
 
   ui-gpu:
     name: ui / gpu offscreen tests (ubuntu, lavapipe)
@@ -552,6 +567,26 @@ jobs:
           cargo test -p pavo-sdk --features file-dialog --locked --test prelude
           cargo test -p pavo-sdk --features file-dialog --locked --doc
           cargo doc -p pavo-sdk --no-deps --features file-dialog --locked
+      # Off by default too. The library tests start a second process.
+      - name: Feature single-instance
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo clippy -p pavo-sdk --all-targets --features single-instance --locked -- -D warnings
+          cargo test -p pavo-sdk --features single-instance --locked --lib --test prelude
+          cargo test -p pavo-sdk --features single-instance --locked --doc
+          cargo doc -p pavo-sdk --no-deps --features single-instance --locked
+      - name: Feature tray
+        shell: bash
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: |
+          cargo clippy -p pavo-sdk --all-targets --features tray --locked -- -D warnings
+          cargo clippy -p pavo-sdk --all-targets --all-features --locked -- -D warnings
+          cargo test -p pavo-sdk --features tray --locked --lib --test prelude
+          cargo test -p pavo-sdk --features tray --locked --doc
+          cargo doc -p pavo-sdk --no-deps --features tray --locked
 
   # The check job lets the tests that draw or need fonts skip themselves and pass. This one runs the whole suite on
   # lavapipe, the software Vulkan adapter of Mesa, with fonts installed, and fails when one of those tests is skipped.

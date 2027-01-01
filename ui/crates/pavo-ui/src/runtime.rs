@@ -36,6 +36,8 @@ use crate::invalidation::{
 use crate::retained::{Arena, NodeId, SegmentRole, widget_hash};
 use crate::runtime::cx::UiCx;
 use crate::themes::Theme;
+#[cfg(feature = "tray")]
+use crate::tray::TrayIcon;
 use crate::widget_state::rich_text::TextSelection;
 use crate::widget_state::scroll::{EndState, Hold, PendingScroll, ScrollIntent};
 use crate::widget_state::virtual_list::{VirtualCalls, VirtualState};
@@ -481,7 +483,7 @@ impl KeyPress {
 /// (scroll, hover...) does NOT live here but in [`UiRuntime`]. Run it on the engine loop with
 /// [`run`](crate::app::run) or [`UiApp`](crate::app::UiApp).
 ///
-/// Methods with default implementations (`theme`, `on_message`, `on_platform_event`, `on_key`) may be added later
+/// Methods with default implementations (`theme`, `tray`, `on_message`, `on_platform_event`, `on_key`) may be added later
 /// without breaking existing apps.
 pub trait Ui {
     /// The messages widgets can emit.
@@ -496,6 +498,16 @@ pub trait Ui {
     /// The theme used for layout and painting. Asked every time `view` is rebuilt. Default: [`Theme::light`].
     fn theme(&self) -> Theme {
         Theme::light()
+    }
+
+    /// Experimental: The icon of the application in the system tray, or `None` (the default) for no icon. See
+    /// [`tray`](crate::tray). Needs the Cargo feature `tray`.
+    ///
+    /// Asked again after each event that can have changed the state, also while the window is hidden and draws nothing. Only what
+    /// differs from the last answer goes to the system. Like [`Ui::view`], a pure function of the state.
+    #[cfg(feature = "tray")]
+    fn tray(&self) -> Option<TrayIcon<Self::Msg>> {
+        None
     }
 
     /// A message from a widget. By default calls [`Ui::update`]. Override to use `cx` (timers, proxy, exit).

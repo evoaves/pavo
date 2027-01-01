@@ -4,7 +4,13 @@ use std::fs;
 use std::path::Path;
 
 /// The functions that are re-exported. Any other name in lower case would be a module.
-const FUNCTIONS: [&str; 4] = ["run", "run_on_canvas", "stop_on_canvas", "decode_png"];
+const FUNCTIONS: [&str; 5] = [
+    "run",
+    "run_on_canvas",
+    "stop_on_canvas",
+    "decode_png",
+    "claim",
+];
 
 fn source(name: &str) -> String {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").join(name);

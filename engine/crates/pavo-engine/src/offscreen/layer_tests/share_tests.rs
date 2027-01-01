@@ -52,6 +52,9 @@ fn s20_uses_one_target() {
         assert_eq!(work.layers, 20, "khung {frame}: mọi lớp có target");
         assert_eq!(work.targets_created, created, "khung {frame}: texture tạo");
         assert_eq!(rig.r.gpu.pool_bytes().1, ONE, "khung {frame}: byte vật lý");
+        let stats = rig.r.resource_stats();
+        assert_eq!(stats.gpu_layer_bytes, ONE, "khung {frame}: thống kê");
+        assert!(stats.gpu_bytes_held >= ONE, "khung {frame}: tổng");
         assert_eq!(work.transient_peak_bytes, ONE, "khung {frame}: đỉnh");
         assert_eq!(work.passes, 40, "khung {frame}: pass");
     }

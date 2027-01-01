@@ -28,6 +28,7 @@ use super::paint::{PaintFallback, PaintState};
 use super::path::{FRAME_TESSELLATION_UNITS, PathState};
 use super::pipeline::{PerSamples, create_rect_pipeline};
 use super::plan::{PassGroup, PlanPhase, PlanStep};
+use super::retained::policy::SceneEvent;
 use super::retained::{Retained, SceneHold, ScenePool};
 use super::retry::{LayerRetry, Room};
 use super::samples::{AttachmentRetry, requested_samples};
@@ -770,13 +771,14 @@ impl Gpu {
     }
 
     /// `hook` chạy trong callback GPU xong của pool, ở luồng wgpu chọn, và khi trình duyệt trả lời một thao tác texture, nhóm
-    /// tứ giác hay lưới (web).
-    pub(crate) fn set_gpu_done_hook(&mut self, hook: GpuDoneHook) {
+    /// tứ giác hay lưới (web). Trả `hook` ở dạng `Waker`, cho câu trả lời của chính khung (`frame_check`).
+    pub(crate) fn set_gpu_done_hook(&mut self, hook: GpuDoneHook) -> Waker {
         let waker = Waker::from(Arc::new(HookWaker(Arc::clone(&hook))));
         self.textures.set_waker(waker.clone());
         self.quads.set_waker(waker.clone());
-        self.meshes.set_waker(waker);
+        self.meshes.set_waker(waker.clone());
         self.targets.set_gpu_done_hook(hook);
+        waker
     }
 
     /// Cache chỉ ở CPU (lưới path `pavo.path_mesh`; ảnh glyph `pavo.glyph_image`) áp mức áp lực của sổ và
@@ -882,6 +884,17 @@ impl Gpu {
     /// Bỏ vòng timer vừa tạo lỗi, trước khi lần thử ghi gì vào nó; lần thử sau ở `GpuTimings` tạo lại.
     pub(crate) fn drop_frame_timer(&mut self) {
         self.frame_timer = None;
+    }
+
+    /// Web: một khung đã được chốt như khung tốt rồi mới biết là hỏng (`frame_check`). Trả lại điều mà lần chốt đó đã xoá, để
+    /// `surface::settle_frame` xử lý như ở native; `fresh_attachments`: khung đó đã tạo attachment nhiều mẫu. Không còn biết `R` được
+    /// cấp hay ghi ở khung nào, nên bỏ `R`. Gọi khi không khung nào mở.
+    pub(super) fn distrust_late_frame(&mut self, fresh_attachments: bool) {
+        if fresh_attachments {
+            self.attachment_retry.created();
+        }
+        let (retained, pool) = self.scene_pool();
+        retained.event(SceneEvent::HardBudget, pool);
     }
 
     /// Lượt vẽ vừa gặp lỗi GPU (error scope hoặc mất device): tài nguyên tạo trong lượt có thể hỏng mà wgpu
@@ -1473,6 +1486,7 @@ impl Gpu {
             texture_bytes: self.textures.live_bytes(),
             pending_release_bytes: self.textures.pending_release(),
             scene_target_bytes: self.targets.scene_bytes(),
+            gpu_layer_bytes: self.targets.bytes(),
             scene_targets_created: counters.created,
             scene_seeds: counters.seeds,
             scene_copies: counters.copies,

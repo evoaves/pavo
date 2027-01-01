@@ -15,7 +15,7 @@ Not checked yet:
 - whether a click on the icon brings the window to the front (W12);
 - the menu at a display scale of 150 % and 200 % (W13);
 - the application runs as administrator (W14);
-- the tray on Windows in versions 1.3.0 and 1.4.0: the results above are older;
+- the tray on Windows in versions 1.3.0, 1.4.0 and 1.5.0: the results above are older;
 - everything on Linux (L1 to L6). Since 1.3.0 the engine speaks D-Bus with its own code instead of `zbus`, so do all of these steps.
 
 The automated tests use a simulated Explorer and a simulated Linux desktop. Only a real tray shows whether the icon appears.
@@ -59,3 +59,16 @@ The example prints one line for each event.
 | L4 | GNOME without the AppIndicator extension | Start the example | No error, no icon, and `AvailabilityChanged { available: false }` |
 | L5 | As in L4 | Turn the extension on while the example runs | `available: true`, and the icon appears. Write down whether a click sends `Activated` or opens the menu |
 | L6 | GNOME with the extension | Lock the screen and unlock it | The icon is there, or comes back. Write down the printed lines |
+
+## Hiding the window
+
+Nothing here was done yet. Run in the directory `sdk`: `cargo run -p pavo-sdk --example tray --features tray`.
+
+| # | System | Do this | Expect this |
+|---|---|---|---|
+| H1 | Windows, Linux with X11 | Close the window, wait 10 seconds, and click the icon | The window leaves the screen, the task bar and Alt+Tab. The tooltip goes on counting. The click brings the window back in front, at its old place, with the current time |
+| H2 | The same | Maximize the window, close it, and choose `Open` in the menu | It comes back maximized |
+| H3 | The same | Minimize the window, close it from the task bar, and click the icon | It comes back open, not minimized |
+| H4 | Linux with X11 | Hide the window and end the panel (`plasmashell --replace &` on KDE Plasma) | The window opens by itself within a few seconds |
+| H5 | Windows | Hide the window and end Windows Explorer in the Task Manager. Wait 10 seconds and run `explorer.exe` | The tooltip changes every second, so the window opens by itself after about 3 seconds. The icon comes back with Explorer |
+| H6 | Linux with Wayland, GNOME without the extension, macOS | Close the window | The application ends. No window is left hidden |

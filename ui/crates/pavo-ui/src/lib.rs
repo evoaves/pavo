@@ -40,5 +40,7 @@ pub mod styles;
 pub mod testing;
 pub mod text_edit;
 pub mod themes;
+#[cfg(feature = "tray")]
+pub mod tray;
 mod widget_state;
 pub mod widgets;

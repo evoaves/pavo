@@ -332,6 +332,7 @@ fn retained_target_bytes_are_exact_in_the_ledger() {
         );
         let (s_on, s_off) = (on.resource_stats(), off.resource_stats());
         assert_eq!(s_on.scene_target_bytes, bytes);
+        assert_eq!((s_on.gpu_layer_bytes, s_off.gpu_layer_bytes), (bytes, 0));
         assert_eq!(s_on.gpu_bytes_held, s_off.gpu_bytes_held + bytes);
         assert_eq!(on.scene_ledger(), (Some(bytes), true));
         let stats = ledger.memory_stats();

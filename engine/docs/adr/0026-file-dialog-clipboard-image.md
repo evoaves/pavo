@@ -1,6 +1,6 @@
 # ADR 0026: Hộp thoại chọn tệp và dán ảnh từ clipboard
 
-- **Trạng thái:** Chấp nhận, API Experimental (2026-12-28).
+- **Trạng thái:** Chấp nhận, API Experimental (2026-12-28). Bổ sung QĐ-5 và QĐ-6, ảnh trên Linux và macOS (2026-12-31).
 - **Phạm vi:** `Context::open_file_dialog`, `Context::request_clipboard_image` và các kiểu, sự kiện đi kèm.
 
 ## 1. Bối cảnh
@@ -56,7 +56,32 @@ PlatformEvent::ClipboardImage(Result<DecodedImage, ClipboardError>)
 - Cùng cổng cử chỉ và focus với văn bản (ADR 0016 QĐ-8).
 - Chép ở luồng vòng lặp, giải mã ở luồng khác. Vì vậy **ảnh tới sau**, còn lời từ chối tới ngay sau sự kiện đã xin.
 - Lời xin gửi khi ảnh trước chưa tới thì bị bỏ qua: giữ Ctrl+V không được chồng nhiều bản chép hàng trăm MB.
-- `ClipboardError` thêm `NoImage` và `Image(Error)`. Linux, macOS, web, di động: `Unavailable`; headless: `NoImage`.
+- `ClipboardError` thêm `NoImage` và `Image(Error)`. Web, di động: `Unavailable`; headless: `NoImage`. Linux: QĐ-5; macOS: QĐ-6.
+
+### QĐ-5. Ảnh trên Linux: X11 và `ext-data-control-v1`, đọc ở luồng nền
+
+- **Không crate mới.** `x11rb`, `wayland-client`, `wayland-protocols` và `rustix` đã có trong khoá qua `arboard` và `winit`; nay khai trực tiếp.
+  Không có `unsafe`. API không đổi.
+- **Không dùng `arboard`** để lấy ảnh: xem QĐ-3. Nó cũng gom hết dữ liệu trước khi ai kiểm được cỡ.
+- **Wayland dùng `ext-data-control-v1`** trên một kết nối riêng. `wl_data_device` thường chỉ báo clipboard cho kết nối đang có focus, tức kết nối
+  của `winit`; lấy lại nó từ con trỏ thô cần `unsafe` (ADR 0024 QĐ-3 đòi ADR riêng). Bản cũ hơn của giao thức (`wlr-data-control`) cần
+  `wayland-protocols-wlr`, không có trong khoá.
+- **Compositor không có giao thức thì đi qua X11** (XWayland), như văn bản và tệp. Compositor có giao thức mà nói không có ảnh thì tin, không hỏi X11.
+- **Chỉ nhận `image/png`.** Ứng dụng Linux đưa ảnh ra gần như luôn có kiểu này, và engine không phải thêm bộ đọc cho dữ liệu lạ.
+- **Mọi thứ chạy trong `ImageJob`**, ở luồng nền: vòng lặp không chờ ứng dụng khác. Đổi lại, `NoImage` và `Unavailable` cũng tới sau.
+- **Dữ liệu không tin cậy:** trần byte như trên Windows, kiểm trước mỗi lần chép và trước khi cấp phát. X11 cho biết cỡ của property; INCR chỉ cho
+  cận dưới và Wayland không cho gì, nên hai đường đó bị cắt khi chạm trần. Con số bên gửi báo không dùng để cấp phát.
+- **Hạn chờ:** 10 giây im lặng (ứng dụng nguồn thường nén PNG lúc được hỏi), 30 giây cho cả lần đọc, để bên gửi nhỏ giọt không giữ mãi chỗ của
+  lời xin sau. Trên X11 engine nghe `DestroyNotify` của cửa sổ giữ clipboard nên thấy ngay khi nó chết. Trên Wayland ống đóng lại: không có byte
+  nào thì là `Os`, thiếu một phần thì bộ giải mã báo ảnh hỏng.
+
+### QĐ-6. Ảnh trên macOS: PNG qua `NSPasteboard`
+
+- `objc2-app-kit` và `objc2-foundation` 0.3 đã có trong khoá qua `arboard`, và mọi hàm cần dùng đều an toàn. Không thêm crate, không `unsafe`.
+- Cùng quy tắc với Windows (`platform/clipboard_image.rs`): kiểm cỡ trước khi chép, chép ở vòng lặp, giải mã ở luồng khác. Không đọc ở luồng nền
+  như Linux, vì AppKit không hứa `NSPasteboard` dùng được ngoài luồng chính. `arboard` đọc văn bản và tệp ở đó cũng chặn như vậy.
+- Chỉ PNG. Ứng dụng chỉ đưa TIFF thì ra `NoImage`.
+- Mới kiểm biên dịch; chưa chạy trên máy Mac nào.
 
 ## 3. Hệ quả
 
@@ -66,10 +91,10 @@ PlatformEvent::ClipboardImage(Result<DecodedImage, ClipboardError>)
   Wayland của nó.
 - Lúc giải mã, dữ liệu đã chép và điểm ảnh cùng nằm trong bộ nhớ.
 - `Debug` của `DecodedImage` chỉ còn in cỡ ảnh, để in sự kiện không in hàng triệu số.
-- Chép ảnh chặn vòng lặp. Ứng dụng nguồn chỉ dựng ảnh khi được hỏi và đang treo thì Windows quyết định chờ bao lâu.
+- Trên Windows và macOS, chép ảnh chặn vòng lặp. Ứng dụng nguồn chỉ dựng ảnh khi được hỏi và đang treo thì hệ điều hành quyết định chờ bao lâu.
 
 ## 4. Chưa làm
 
-- Ảnh trên Linux (chọn lựa của X11, Wayland) và macOS: khi có ứng dụng cần.
+- Trên Linux và macOS: ảnh kiểu khác PNG. Trên Linux: compositor chỉ có `wlr-data-control`. Chưa dán thử trên desktop Linux thật hay máy Mac.
 - Ghi ảnh lên clipboard. Chọn nhiều thư mục. Thêm phần mở rộng còn thiếu khi lưu tệp.
 - Hộp thoại chưa thử trên Linux và macOS. Các bước kiểm tay: [`CHECK-DESKTOP.md`](../CHECK-DESKTOP.md).

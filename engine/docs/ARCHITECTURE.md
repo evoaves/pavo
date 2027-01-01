@@ -65,8 +65,8 @@ flowchart TD
    chiếu), `TextSystem`, hệ số scale và kích thước pixel vật lý.
 4. **Bề mặt.** `Renderer::render` (`gpu/surface.rs`) trả sớm nếu kích thước bằng 0 (`is_drawable`, `gpu/target.rs`)
    hoặc device đã mất. `Renderer::resize` cấu hình lại bề mặt nếu cần; chưa cấu hình được thì khung trả lỗi đó và không
-   lấy texture (`unready_outcome`). Phần còn lại chạy trong `with_frame_scopes` (`gpu/scope.rs`: error scope validation
-   và hết bộ nhớ quanh MỘT khung): `prepare_and_draw` giữ chỗ cho đích trung gian (bề mặt `PostMultiplied`) rồi mới lấy texture
+   lấy texture (`unready_outcome`). Phần còn lại chạy trong `window_frame_scopes` (error scope validation và hết bộ nhớ quanh MỘT khung, `gpu/scope.rs`;
+   native biết kết quả ngay, web nhận sau và `gpu/frame_check.rs` ghép nó với đúng khung, chốt theo thứ tự gửi, tối đa 2 khung chờ): `prepare_and_draw` giữ chỗ cho đích trung gian (bề mặt `PostMultiplied`) rồi mới lấy texture
    (`acquire_within_budget`: khung không vừa ngân sách thì không lấy ảnh nào của swapchain; `get_current_texture`; lỗi thì `recovery_after`, `gpu/recovery.rs`; `Lost` thì `recover_surface` tạo lại bề mặt), vẽ bằng `Gpu::draw` (hoặc
    `PostMultipliedOutput::draw`, `gpu/unpremultiply.rs`, với bề mặt `PostMultiplied`, và với khung có nền trong suốt của cửa sổ có vật liệu nền, `gpu/see_through.rs`, ADR 0025) rồi `Gpu::submit_frame`.
    Scope báo lỗi thì `settle_frame` bỏ mọi tài nguyên sống qua khung có thể đã hỏng (texture viewport, attachment,
@@ -230,8 +230,9 @@ Các luật dưới đây là những gì `CONTRIBUTING.md` (mục 3) nêu và `
 - API riêng của hệ điều hành (kể cả raw window handle, phần mở rộng theo nền tảng của winit) chỉ nằm trong module
   `platform`.
 - Kiểu `wgpu`/`winit`/`glam`, và của các crate khay (`windows_sys`, `zbus`), không lộ ở chữ ký `pub` của API công khai.
-- `unsafe` chỉ được có trong `platform/tray/windows/win32.rs` (ADR 0024 QĐ-3). Workspace đặt `unsafe_code = "deny"`,
-  `lib.rs` nâng lên `forbid` cho mọi bản không phải Windows + `tray`.
+- `unsafe` chỉ được có trong `platform/tray/windows/win32.rs` (ADR 0024 QĐ-3) và `platform/instance/windows/win32.rs`
+  (ADR 0027 QĐ-4). Workspace đặt `unsafe_code = "deny"`, `lib.rs` nâng lên `forbid` cho mọi bản không phải Windows với
+  cờ `tray` hay `single-instance`.
 - `runtime/` không import `platform`, `headless`, `gpu` hay `offscreen`, và không dùng `winit`/`wgpu`.
 - `headless` được dùng `offscreen` (ngoại lệ có chủ đích, để dựng ảnh) nhưng không import trực tiếp `platform` hay
   `gpu`, và không dùng `winit`/`wgpu`.
@@ -270,8 +271,9 @@ Test tích hợp ở `crates/pavo-engine/tests/`, test đơn vị ở `src/`.
 | Profiler khung, thời gian GPU | Hoạt động | `FrameStats`, `ProfileLevel::GpuTimings`, `FrameReport`; profiler cửa sổ mới kiểm tay | `tests/headless.rs`, `src/offscreen/stats_tests.rs`; SDK "Profiler khung", "Cần kiểm tay" |
 | Ngân sách tài nguyên, áp lực bộ nhớ | Hoạt động | Trần cứng `ResourceBudget`; `MemoryLedger` hợp tác | `tests/budget.rs`, `tests/resource_snapshot.rs`, `src/memory/tests.rs`; SDK mục 7, 7.1 |
 | Hộp thoại chọn tệp | Experimental, Cargo feature `file-dialog` | Huỷ và lỗi đều là `None`; chưa thử trên Linux, macOS | ADR 0026; `CHECK-DESKTOP.md` |
-| Clipboard | Hoạt động (native) | Văn bản UTF-8, danh sách tệp; ảnh chỉ đọc, chỉ Windows (ADR 0026); `wasm32` không có clipboard hệ thống | `tests/headless_clipboard.rs`; SDK "Clipboard" |
-| Icon khay | Experimental, cờ `tray` | Windows (mới kiểm tay phần cơ bản) và Linux (mới chạy với desktop giả); chưa ẩn cửa sổ xuống khay | `src/platform/tray/tests.rs`, `src/platform/tray/linux/tests.rs`, `tests/tray_dbus.rs`, `tests/tray_dbus_wire.rs`; SDK "Icon khay"; `docs/CHECK-TRAY.md` |
+| Clipboard | Hoạt động (native) | Văn bản UTF-8, danh sách tệp; ảnh chỉ đọc, Windows, Linux và macOS (ADR 0026); `wasm32` không có clipboard hệ thống | `tests/headless_clipboard.rs`; SDK "Clipboard" |
+| Icon khay | Experimental, cờ `tray` | Windows (mới kiểm tay phần cơ bản) và Linux (mới chạy với desktop giả); ẩn cửa sổ xuống khay (`WindowCommand::Hide`) mới thử với cửa sổ giả | `src/platform/tray/tests.rs`, `src/platform/tray/linux/tests.rs`, `tests/tray_dbus.rs`, `tests/tray_dbus_wire.rs`; SDK "Icon khay"; `docs/CHECK-TRAY.md` |
+| Chỉ một bản chạy | Experimental, cờ `single-instance` | Windows, Linux, macOS; mới chạy trên Linux, không có cửa sổ thật | `src/platform/instance/tests.rs`, `tests/single_instance.rs`; ADR 0027; SDK "Chỉ một bản chạy" |
 | Trợ năng | Hoạt động (Windows), chưa nghe thử bằng trình đọc màn hình | Dữ liệu và phép kiểm ở `accessibility`, bộ nối AccessKit ở `platform/accessibility`; nền khác: không bật (ADR 0021) | `headless/accessibility_tests.rs`, `platform/accessibility/translate/tests.rs`, `tools/accessibility/`; SDK "Trợ năng" |
 | Bề mặt `PostMultiplied` | Một phần | Pass cuối `unpremultiply.wgsl`; mới kiểm trên texture đại diện, chưa xem trên cửa sổ thật | `src/gpu/window_msaa_tests.rs`, test trong `src/gpu/unpremultiply.rs` |
 | Web (`wasm32`) | Experimental, mới thử trên Windows: khởi tạo và cảnh đầu trong Chrome, bản đồ và gỡ trong Edge | `platform::run_on_canvas` (WebGPU trên canvas), `platform::stop_on_canvas` (gỡ, mới thử trong Edge chạy ẩn); CI chỉ `cargo check`; `platform::run`, `OffscreenRenderer::new`, headless thời gian thật trả lỗi trên `wasm32` | job `wasm` của CI; SDK mục 9; ví dụ `web_canvas`, `web_map` |

@@ -2,6 +2,7 @@
 //! closure (cấu hình lại bề mặt, lấy texture, cấp phát, vẽ), để báo đúng khung thay vì chỉ in ra stderr.
 //!
 //! Tạo và cập nhật texture, tạo và ghi nhóm tứ giác, tạo lưới dùng [`with_op_scopes`]: mỗi thao tác một cặp scope, trên web thì kết quả tới sau.
+//! Khung của cửa sổ cũng vậy (`surface::window_frame_scopes`), và `frame_check` xếp kết quả theo thứ tự gửi.
 
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -32,8 +33,8 @@ impl ScopeErrors {
 /// được bao. Khung của cửa sổ không đưa `present` vào `f`: nó có scope riêng (`surface::present_checked`).
 ///
 /// Trên web không chặn luồng để chờ kết quả được: `f` chạy không có scope và `ScopeErrors` luôn sạch. Lỗi của `f` tới sau
-/// qua callback lỗi của device (`GpuHealth`) và được tính vào khung kế tiếp (`surface::late_errors`). Quy lỗi về đúng
-/// khung là việc của khung web bất đồng bộ (ADR 0018 QĐ-9).
+/// qua callback lỗi của device (`GpuHealth`) và được tính vào khung kế tiếp (`surface::late_errors`). Phần vẽ của khung không
+/// đi đường đó: nó dùng [`with_op_scopes`], và `frame_check` trả lỗi về đúng khung (ADR 0018 QĐ-9).
 pub(crate) fn with_frame_scopes<T>(
     device: &wgpu::Device,
     f: impl FnOnce() -> T,
@@ -91,7 +92,7 @@ fn pop_later(
     })
 }
 
-/// Lỗi của một thao tác tài nguyên.
+/// Lỗi của một thao tác tài nguyên hay một khung.
 pub(super) enum OpErrors {
     /// Đã biết (native: ngay trong lời gọi).
     Known(ScopeErrors),
@@ -103,6 +104,14 @@ pub(super) enum OpErrors {
 pub(super) struct WaitingErrors(Mutex<Pin<Box<dyn Answer>>>);
 
 impl OpErrors {
+    /// Câu trả lời do test điều khiển.
+    #[cfg(test)]
+    pub(super) fn later(
+        answer: impl Future<Output = ScopeErrors> + wgpu::WasmNotSend + 'static,
+    ) -> Self {
+        Self::Waiting(WaitingErrors(Mutex::new(Box::pin(answer))))
+    }
+
     /// Hỏi kết quả mà không chờ. Chưa có thì trả lại chính nó, và `waker` được gọi khi có.
     pub(super) fn ask(self, waker: &Waker) -> Result<ScopeErrors, Self> {
         let mut waiting = match self {

@@ -1,5 +1,58 @@
 # Release notes
 
+## 1.5.0 (2027-01-01)
+
+`pavo-ui` and the SDK get an icon in the system tray that the window can hide behind, and one running copy of an application. Images can be pasted on Linux and macOS too. An application that compiles with 1.4.0 compiles with this version.
+
+**Tried by hand, on one Windows 11 machine only**, in an application for testing built from the code of this version:
+
+- the icon appears in the tray;
+- hiding the window with a button and with the close button, bringing it back from the tray, and the application showing it again by itself after a few seconds;
+- starting the application a second time while it ran, with and without a file name with Vietnamese letters: no second window opened, and the first copy got the arguments.
+
+In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.4.0" }
+```
+
+The tray icon and one running copy are behind Cargo features that are off by default. Name the ones that you need:
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.4.0", features = ["tray", "single-instance"] }
+```
+
+### Added
+
+Every new name is experimental.
+
+- **A tray icon in `pavo-ui` and the SDK**, behind the new Cargo feature `tray` of both, which is off by default. `Ui::tray` describes the icon from the state: picture, tooltip, and a menu with items, separators, disabled items and check marks. A click and a choice arrive as messages of the application. `UiCx::hide_to_tray` hides the window while the application goes on, for example in answer to `Application::on_close`. **The window always has a way back:** it hides only while the desktop shows the icon, and opens by itself when the icon goes away; otherwise `hide_to_tray` returns `false`. With the icon, the window can hide on Windows and on Linux with X11. Linux with Wayland cannot hide a window, and macOS has no tray icon yet. The SDK example `tray` shows it.
+- **Hiding a window in `pavo-engine`**: `WindowCommand::Hide`, and `WindowCommand::Raise` shows the window again. `Context::can_hide_window` says whether the system can do it, and `Context::has_window` is false in a headless run. For the tray (feature `tray`), `TrayConfig::with_icon_events` asks for `TrayEvent::IconChanged`, which says on every system whether the icon is there; `TrayConfig::validate` checks a config without showing it, and `TrayEvent` has functions that build its events for tests. Without `with_icon_events` the tray sends the same events as before.
+- **One running copy** (the SDK and `pavo-engine`), behind the Cargo feature `single-instance`, which is off by default and adds no crate: `Application::single_instance` takes an id and a function that makes a message. When the user starts the application again, the second process hands its arguments and its directory to the first one and ends; the first one gets the message and can send `WindowCommand::Raise`. It is made for Windows, Linux and macOS, and works only between processes of the same user, and a copy that crashed does not stop the next start. With the feature, the engine has one more module with `unsafe` code on Windows. New names in the SDK: `pavo::app::Launch`, `pavo::app::InstanceError` and `Error::SingleInstance`. The SDK example `single` uses it.
+- **Pasting images on Linux** (`pavo-engine`, `pavo-ui` and the SDK): `request_clipboard_image` now reads PNG images on X11 and Wayland; before, the answer was always `ClipboardError::Unavailable`. The image is read on another thread, so the window does not wait for the other application. The size is limited by `DecodeLimits`, and the engine gives up after 10 seconds without data or 30 seconds in all. On Wayland it uses the protocol `ext-data-control-v1`, and XWayland where the compositor does not have it. No new crate.
+- **Pasting images on macOS** (`pavo-engine`, `pavo-ui` and the SDK): the same call now reads PNG images there. An application that offers only TIFF gives `NoImage`.
+- **GPU bytes of layers** (experimental): `ResourceStats::gpu_layer_bytes` is the memory of every texture that the engine draws into: layers, viewports, their multisampled and depth attachments, and the persistent render target. It is a part of `gpu_bytes_held`.
+
+### Fixed
+
+- **GPU errors of a frame on the web**: an error was counted for the frame after it, and running out of memory was reported as `GpuError`. Now each error reaches its own frame with the right kind, in the order of the frames, even when the browser answers out of order. While two frames wait for an answer, the next `RedrawRequested` waits too. Errors of configuring the surface and of presenting still count for the next frame. Tested with an emulated browser, not yet in a real one.
+
+### Known limits
+
+- **Not tried by hand:** the tooltip and the menu of the tray icon with its items and check marks, a second start while the window is minimized, and everything on Linux and macOS.
+- **The tray icon and hiding the window** were tested automatically with a simulated Explorer, a simulated Linux desktop and a window that is not real. On a real desktop only the checks above were made.
+- **When Explorer ends on Windows, nobody tells the application** until something changes the icon. A window that is hidden in the tray stays hidden until Explorer runs again. On Linux, a D-Bus session bus that hangs without closing the connection is not noticed either.
+- **One running copy** was tested automatically on Linux, with two processes and without a window, and on Windows only as described above. The code for macOS was only compiled. On macOS, files that the user opens from the Finder while the application runs do not reach it, and on Wayland `WindowCommand::Raise` does nothing.
+- **Pasting images on Linux was tested only with a simulated X server and a simulated Wayland compositor**, not on a desktop. Only `image/png` is read. On a Wayland compositor without `ext-data-control-v1` that shows the clipboard to XWayland only while an X11 window has the focus, the answer is `NoImage`.
+- **Pasting images on macOS was only compiled**, never run.
+- The limits of 1.4.0 and earlier below still apply.
+
 ## 1.4.0 (2026-12-31)
 
 `pavo-ui` and the SDK get what an application with its own title bar and its own terminal-like views needs: a title bar and window buttons with less code, text shortened with "…", the size of a text, a choice of the keys that press a row, and asking for attention. An application that compiles with 1.3.0 compiles with this version.
@@ -13,7 +66,7 @@
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -57,7 +110,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 

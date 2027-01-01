@@ -1,4 +1,4 @@
-//! Chọn và chép ảnh trên clipboard của Windows: "PNG" trước, rồi `CF_DIBV5`. Phần gọi hệ điều hành nằm sau [`Formats`], nên thứ
+//! Chọn và chép ảnh trên clipboard của Windows ("PNG" trước, rồi `CF_DIBV5`) và macOS (chỉ PNG). Phần gọi hệ điều hành nằm sau [`Formats`], nên thứ
 //! tự, giới hạn và lỗi được test trên mọi nền.
 
 use super::dib::decode_dib_v5;

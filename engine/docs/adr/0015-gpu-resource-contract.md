@@ -551,7 +551,7 @@ pub(crate) struct TargetPool { /* mục theo (size, format, samples, usage) + m�
 // ResourceStats { …,
 //     textures: u64, texture_bytes: u64,          // ADR 0013 QĐ-11
 //     pending_release_bytes: u64,                 // QĐ-5
-//     gpu_layer_bytes: u64,                       // nhóm Giữ lại: R + LayerCache + mục rảnh của pool
+//     gpu_layer_bytes: u64,                       // đã có: byte của MỌI texture trong pool target (lớp, viewport, attachment, R), đang dùng hay rảnh
 //     transient_peak_bytes: u64 }                 // đỉnh nhóm Khung của khung gần nhất
 // Diagnostics { …, images_skipped: u64, effects_degraded: u64, effects_skipped: u64 }
 

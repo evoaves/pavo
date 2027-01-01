@@ -22,6 +22,7 @@ Các ADR cũ được viết khi engine và UI còn là hai repo riêng; nay c�
 | 0024 | Icon khay hệ thống: tự viết phần nối, `unsafe` trong một module, API | Chấp nhận, API Experimental (2026-12-27) | [0024-tray-icon.md](0024-tray-icon.md) |
 | 0025 | Vật liệu nền cửa sổ: Mica và Acrylic trên Windows 11 | Chấp nhận, API Experimental (2026-12-28) | [0025-window-material.md](0025-window-material.md) |
 | 0026 | Hộp thoại chọn tệp và dán ảnh từ clipboard | Chấp nhận, API Experimental (2026-12-28) | [0026-file-dialog-clipboard-image.md](0026-file-dialog-clipboard-image.md) |
+| 0027 | Chỉ một bản chạy | Chấp nhận, API Experimental (2026-12-31) | [0027-single-instance.md](0027-single-instance.md) |
 
 ## Được tham chiếu nhưng chưa có văn bản trong repo này
 

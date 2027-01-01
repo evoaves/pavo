@@ -1,4 +1,4 @@
-//! Clipboard văn bản, danh sách tệp (qua `arboard`) và ảnh (Windows, qua `clipboard-win`; ADR 0026) của hệ điều hành (ADR 0016 QĐ-9, phương án A). Chỉ đường cửa sổ dùng;
+//! Clipboard văn bản, danh sách tệp (qua `arboard`) và ảnh (ADR 0026: Windows qua `clipboard-win`, macOS qua `NSPasteboard`, Linux ở `clipboard_linux`) của hệ điều hành (ADR 0016 QĐ-9, phương án A). Chỉ đường cửa sổ dùng;
 //! quy tắc (cử chỉ, focus, giới hạn byte, chuẩn hoá kết quả) nằm ở `runtime::clipboard`, ở đây chỉ gọi OS và
 //! đổi lỗi.
 //!
@@ -88,8 +88,19 @@ impl ClipboardBackend for ArboardBackend {
         windows_image::read(limits)
     }
 
-    /// Linux và macOS: chưa làm.
-    #[cfg(not(windows))]
+    /// Trả ngay: cả việc đọc nằm trong `ImageJob` (ADR 0026 QĐ-5), nên `NoImage` và `Unavailable` cũng tới sau.
+    #[cfg(target_os = "linux")]
+    fn get_image(&mut self, limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
+        Ok(super::clipboard_linux::image_job(limits))
+    }
+
+    #[cfg(target_os = "macos")]
+    fn get_image(&mut self, limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
+        mac_image::read(limits)
+    }
+
+    /// Các Unix khác: chưa làm.
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     fn get_image(&mut self, _limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
         Err(ClipboardError::Unavailable)
     }
@@ -180,6 +191,43 @@ mod windows_image {
             assert_eq!(pasted().unwrap().rgba(), [9, 8, 7, 6]);
             clipboard_win::set_clipboard_string("chữ").unwrap();
             assert_eq!(pasted().err(), Some(ClipboardError::NoImage));
+        }
+    }
+}
+
+/// Ảnh trên clipboard của macOS: chỉ PNG. Đọc ở vòng lặp như văn bản và tệp, vì AppKit không hứa `NSPasteboard` dùng được ở luồng khác.
+#[cfg(target_os = "macos")]
+mod mac_image {
+    use std::ops::Deref;
+
+    use objc2_app_kit::NSPasteboard;
+    use objc2_foundation::{NSData, NSString};
+
+    use super::super::clipboard_image::{Format, Formats, image_job};
+    use super::{ClipboardError, DecodeLimits, ImageJob};
+
+    pub(super) fn read(limits: DecodeLimits) -> Result<ImageJob, ClipboardError> {
+        // Giá trị của `NSPasteboardTypePNG`; đọc chính hằng đó cần `unsafe`.
+        let png = NSString::from_str("public.png");
+        let data = NSPasteboard::generalPasteboard().dataForType(&png);
+        image_job(&Png(data), limits)
+    }
+
+    /// Dữ liệu PNG trên clipboard, nếu có. Hệ điều hành đã đưa nó vào tiến trình; trần áp trước khi chép và giải mã.
+    struct Png<D>(Option<D>);
+
+    impl<D: Deref<Target = NSData>> Formats for Png<D> {
+        fn size(&self, format: Format) -> Option<usize> {
+            match format {
+                Format::Png => self.0.as_ref().map(|data| data.len()),
+                Format::DibV5 => None,
+            }
+        }
+
+        fn read(&self, _: Format, out: &mut Vec<u8>) -> Result<(), String> {
+            let data = self.0.as_ref().ok_or("the image is gone")?;
+            out.extend_from_slice(&data.to_vec());
+            Ok(())
         }
     }
 }

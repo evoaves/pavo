@@ -117,6 +117,10 @@ const RETRY_FIRST: Duration = Duration::from_secs(1);
 #[cfg(any(windows, test))]
 const RETRY_MAX: Duration = Duration::from_secs(30);
 
+/// Icon đã hiện mà lần thử lại kế tiếp phải chờ chừng này thì Explorer đã không nhận nó khoảng 3 giây (1 + 2): coi như icon mất.
+#[cfg(any(windows, test))]
+const GONE_AFTER: Duration = Duration::from_secs(4);
+
 /// Icon ở khay Windows. Explorer không nhận thì không phải lỗi: thử lại sau [`Presence::delay`] (ADR 0024 QĐ-1). Thả ra là gỡ.
 #[cfg(any(windows, test))]
 pub(super) struct Presence<S: Shell> {
@@ -125,6 +129,8 @@ pub(super) struct Presence<S: Shell> {
     shown: bool,
     /// Chờ chừng này rồi thử lại. `None` là Explorer đã nhận trạng thái mới nhất.
     delay: Option<Duration>,
+    /// Xem [`Presence::is_visible`].
+    visible: bool,
 }
 
 #[cfg(any(windows, test))]
@@ -135,6 +141,7 @@ impl<S: Shell> Presence<S> {
             shell,
             shown,
             delay: (!shown).then_some(RETRY_FIRST),
+            visible: shown,
         }
     }
 
@@ -168,6 +175,11 @@ impl<S: Shell> Presence<S> {
         self.delay
     }
 
+    /// Người dùng thấy icon. Explorer bận một lúc thì vẫn coi là thấy (xem [`GONE_AFTER`]).
+    pub(super) fn is_visible(&self) -> bool {
+        self.visible
+    }
+
     /// Đưa `look` tới Explorer; hỏng thì `delay` là khoảng chờ trước lần sau.
     fn place(&mut self, look: &S::Look, delay: Duration) {
         let placed = if self.shown {
@@ -181,6 +193,7 @@ impl<S: Shell> Presence<S> {
         };
         self.shown |= placed;
         self.delay = (!placed).then_some(delay);
+        self.visible = placed || (self.visible && delay < GONE_AFTER);
     }
 }
 
@@ -730,6 +743,41 @@ mod tests {
         assert_eq!(icon.delay(), None);
         std::mem::forget(icon);
         assert_eq!(shell.calls, ["add a", "modify b", "add b"]);
+    }
+
+    #[test]
+    fn an_icon_counts_as_gone_only_after_three_seconds() {
+        let mut shell = FakeShell::default();
+        let mut icon = Presence::new(&mut shell, &"a");
+        assert!(icon.is_visible());
+        for restart in [false, true] {
+            icon.shell.absent = true;
+            icon.shell.present = false;
+            if restart {
+                icon.restart(&"a");
+            } else {
+                icon.update(&"b");
+            }
+            assert!(icon.is_visible(), "Explorer có thể chỉ đang bận");
+            icon.retry(&"b");
+            assert!(icon.is_visible());
+            icon.retry(&"b");
+            assert!(!icon.is_visible());
+            icon.shell.absent = false;
+            icon.retry(&"b");
+            assert!(icon.is_visible());
+        }
+        drop(icon);
+
+        let mut shell = FakeShell {
+            absent: true,
+            ..FakeShell::default()
+        };
+        let mut icon = Presence::new(&mut shell, &"a");
+        assert!(!icon.is_visible(), "chưa bao giờ hiện");
+        icon.shell.absent = false;
+        icon.retry(&"a");
+        assert!(icon.is_visible());
     }
 
     #[test]

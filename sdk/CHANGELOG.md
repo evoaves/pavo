@@ -2,9 +2,31 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.5.0 (2027-01-01)
+
+The tray icon, hiding the window and one running copy were tried in part on one Windows 11 machine; nothing was tried on Linux or
+macOS. See the [release notes](../RELEASE_NOTES.md).
+An application that compiles with 1.4.0 compiles with this version.
+
+- **An icon in the system tray**, experimental, behind the new Cargo feature `tray`, which is off by default: `Ui::tray` describes
+  it with `pavo::tray::TrayIcon` and `TrayMenu`, and clicks are messages. `UiCx::hide_to_tray` hides the window, for example for
+  the message of `on_close`; it returns `false` and does nothing where the window would have no way back. The window opens by itself
+  when the icon goes away. `UiCx::tray_status`, `pavo::tray::TrayStatus`, `pavo::tray::TrayError` and `Error::Tray` say what is
+  wrong. `Harness` has a tray for tests: `set_tray_shown`, `activate_tray`, `choose_tray` and `stop_tray`. See
+  [the guide](docs/GUIDE.md#an-icon-in-the-system-tray) and the example `tray`.
+- **One running copy**, experimental, with the Cargo feature `single-instance`: `Application::single_instance` sends a message with a
+  `pavo::app::Launch`, the arguments and the directory, when the user starts the application again; the second process ends.
+  New: `pavo::app::InstanceError`, in the new `Error::SingleInstance`. Without the option nothing changes. See
+  [the guide](docs/GUIDE.md#one-running-copy) and the example `single`. Tested automatically on Linux and by hand on Windows 11; the code
+  for macOS was only compiled.
+- **Pasting images on Linux and macOS**, experimental: `UiCx::request_clipboard_image` now reads PNG images on X11, Wayland and
+  macOS; before, the answer there was always `Err(Unavailable)`. On Linux the window does not wait for the other application.
+  Tested with a simulated X server and compositor, not on a Linux desktop; on macOS only compiled. See [the guide](docs/GUIDE.md#files-and-pictures-from-the-clipboard).
+
 ## 1.4.0 (2026-12-31)
 
-Nothing new in this version was tried in a real window or on a real desktop; the automatic tests cover it without a window.
+Parts of it were tried on one Windows 11 machine, see the [release notes](../RELEASE_NOTES.md); the automatic tests cover the
+rest without a window.
 An application that compiles with 1.3.0 compiles with this version.
 
 - **A canvas knows when to show the focus**, experimental: `CanvasPaint::focus_visible` is true when Pavo would draw its own

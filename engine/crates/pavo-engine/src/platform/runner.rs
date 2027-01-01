@@ -44,7 +44,7 @@ use super::opening::{ANSWER_LIMIT, Opening};
 use super::safe_area::SafeArea;
 use super::teardown::{Opened, opened};
 use super::touch::TouchPointer;
-use super::window_frame::{FrameState, Reaction, has_area};
+use super::window_frame::{FrameState, Reaction, can_hide, has_area};
 use super::{
     DEFAULT_FOCUSED, DEFAULT_IME_ALLOWED, MOBILE, WinitWaker, clipboard, ime_change, input,
     maintenance, material, physical_to_logical, safe_area, theme, window_options,
@@ -534,6 +534,8 @@ impl<A: App> Runner<A> {
         ctx.safe_area = self.safe_area.current();
         ctx.system_theme = self.system_theme;
         ctx.window_material = self.shown_material;
+        ctx.windowed = true;
+        ctx.hideable = can_hide(event_loop);
         ctx.accessibility = self.accessibility.is_active();
         ctx.image_pending = self.background.image_pending();
         #[cfg(feature = "file-dialog")]
@@ -682,11 +684,20 @@ impl<A: App> Runner<A> {
             event_loop.exit();
             return true;
         };
+        let withdrawn = self.frame.is_withdrawn();
+        let shown_again = self.loop_state.set_withdrawn(withdrawn, SystemClock.now());
+        if shown_again && has_gpu {
+            gfx.window.request_redraw();
+        }
         // App đã `exit` thì không tới đây: không mở hộp thoại lúc đang thoát.
         #[cfg(feature = "file-dialog")]
         if let Some(dialog) = file_dialog {
             let wait = super::file_dialog::show(dialog, &gfx.window);
             self.background.wait_for_dialog(wait);
+        }
+        // Như cửa sổ vừa hết bị che: GPU đang mất thì đáng thử lại.
+        if shown_again {
+            self.nudge_gpu();
         }
         let release = dragged.then(|| drag_release(self.pointer));
         // Menu sắp mở: hẹn ứng dụng vừa đặt ở lần này phải có chuông.

@@ -6,9 +6,11 @@ mod alarm;
 pub mod android;
 mod background;
 mod clipboard;
-#[cfg(any(windows, test))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod clipboard_image;
-#[cfg(any(windows, test))]
+#[cfg(target_os = "linux")]
+mod clipboard_linux;
+#[cfg(any(windows, target_os = "macos", test))]
 mod dib;
 mod dispatch;
 mod events;
@@ -18,6 +20,8 @@ mod file_drop;
 mod gpu_slot;
 mod host;
 mod input;
+#[cfg(feature = "single-instance")]
+pub mod instance;
 mod maintenance;
 mod material;
 mod menu;

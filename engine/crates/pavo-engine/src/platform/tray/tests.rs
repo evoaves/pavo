@@ -815,12 +815,21 @@ impl Taskbar {
     }
 
     fn tray(self: &Arc<Self>, on_event: impl FnMut(TrayEvent) + Send + 'static) -> Tray {
+        self.tray_with(config(), on_event)
+    }
+
+    fn tray_with(
+        self: &Arc<Self>,
+        config: TrayConfig,
+        on_event: impl FnMut(TrayEvent) + Send + 'static,
+    ) -> Tray {
         let taskbar = self.clone();
-        Tray::with_backend(config(), on_event, move |desired, _| {
+        Tray::with_backend(config, on_event, move |desired, sink| {
             Ok(TaskbarIcon {
                 presence: Presence::new(TaskbarShell(taskbar.clone()), &desired.tooltip),
                 look: desired.tooltip.clone(),
                 alarm: Alarm::default(),
+                sink,
             })
         })
         .unwrap()
@@ -849,6 +858,7 @@ struct TaskbarIcon {
     presence: Presence<TaskbarShell>,
     look: String,
     alarm: Alarm,
+    sink: Sink,
 }
 
 impl Backend for TaskbarIcon {
@@ -865,6 +875,7 @@ impl Backend for TaskbarIcon {
     fn poll_broken(&mut self, cx: &mut Context<'_>) -> Poll<()> {
         self.alarm
             .tend(&mut self.presence, &self.look, false, cx.waker());
+        self.sink.icon(self.presence.is_visible());
         Poll::Pending
     }
 }
@@ -883,6 +894,71 @@ fn an_icon_that_was_refused_at_first_appears_by_itself() {
     drop(tray);
     taskbar.wait(&["add first", "delete", "add first", "delete"]);
     assert!(events.recv_timeout(LIMIT).is_err());
+}
+
+#[test]
+fn icon_events_say_when_explorer_takes_the_icon() {
+    let taskbar = Arc::new(Taskbar::default());
+    taskbar.busy.store(true, Ordering::SeqCst);
+    let (on_event, events) = recorder();
+    let tray = taskbar.tray_with(config().with_icon_events(true), on_event);
+    let next = || events.recv_timeout(LIMIT).unwrap();
+    assert_eq!(next(), TrayEvent::IconChanged { shown: false });
+    taskbar.busy.store(false, Ordering::SeqCst);
+    assert_eq!(next(), TrayEvent::IconChanged { shown: true });
+    drop(tray);
+    assert!(events.recv_timeout(LIMIT).is_err(), "chỉ báo khi đổi");
+}
+
+#[test]
+fn icon_events_replace_the_availability_events() {
+    let world = Arc::new(World::default());
+    let (on_event, events) = recorder();
+    let _tray = world
+        .try_tray(config().with_icon_events(true), on_event)
+        .unwrap();
+    let sink = world.sink();
+    for available in [true, true, false, false, true] {
+        sink.available(available);
+    }
+    sink.event(ACTIVATED);
+    let got: Vec<_> = (0..4)
+        .map(|_| events.recv_timeout(LIMIT).unwrap())
+        .collect();
+    assert_eq!(
+        got,
+        [
+            TrayEvent::IconChanged { shown: true },
+            TrayEvent::IconChanged { shown: false },
+            TrayEvent::IconChanged { shown: true },
+            ACTIVATED
+        ]
+    );
+}
+
+/// Dựng lại xong chưa phải là desktop đã nhận icon: phần nối mới phải nói lại.
+#[test]
+fn a_lost_connection_takes_the_icon_away_until_the_desktop_answers() {
+    let world = Arc::new(World::default());
+    let (on_event, events) = recorder();
+    let _tray = world
+        .try_tray(config().with_icon_events(true), on_event)
+        .unwrap();
+    let next = || events.recv_timeout(LIMIT).unwrap();
+    world.sink().icon(true);
+    assert_eq!(next(), TrayEvent::IconChanged { shown: true });
+    world.lose();
+    assert_eq!(next(), TrayEvent::IconChanged { shown: false });
+    world.sink().icon(true);
+    assert_eq!(next(), TrayEvent::IconChanged { shown: true });
+}
+
+#[test]
+fn a_config_can_be_checked_without_a_tray() {
+    assert_eq!(config().validate(), Ok(()));
+    let twice = TrayMenu::new().item("a", "A").item("a", "B");
+    assert!(invalid(config().with_menu(twice).validate()));
+    assert!(invalid(TrayConfig::new("", icon(16, 16)).validate()));
 }
 
 #[test]

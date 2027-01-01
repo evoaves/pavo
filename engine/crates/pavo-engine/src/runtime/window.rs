@@ -63,7 +63,8 @@ pub enum SystemTheme {
 ///
 /// It only holds actions that happen once; lasting properties of the window are not here. While the window is
 /// minimized, every command except [`Minimize`](WindowCommand::Minimize), [`Raise`](WindowCommand::Raise) and
-/// [`RequestAttention`](WindowCommand::RequestAttention) is ignored. A command that the platform does not support does nothing.
+/// [`RequestAttention`](WindowCommand::RequestAttention) is ignored, and [`Hide`](WindowCommand::Hide) works too. While the window is
+/// hidden, only [`Raise`](WindowCommand::Raise) does something. A command that the platform does not support does nothing.
 ///
 /// `#[non_exhaustive]`: outside the crate, a `match` needs a `_` arm.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -90,7 +91,7 @@ pub enum WindowCommand {
     /// Maximizes if not maximized (ignored in the same cases as [`Maximize`](WindowCommand::Maximize)), otherwise
     /// leaves the maximized state.
     ToggleMaximize,
-    /// Opens a window again if it is minimized, brings it to the front and asks for the focus.
+    /// Opens a window again if it is minimized or hidden, brings it to the front and asks for the focus.
     ///
     /// For an application that has to ask something, e.g. about unsaved work when
     /// [`CloseRequested`](crate::platform::PlatformEvent::CloseRequested) arrives while its window is minimized. It takes the
@@ -117,6 +118,20 @@ pub enum WindowCommand {
     ///
     /// Checked with a fake window only, not on a real desktop.
     RequestAttention,
+    /// Hides the window: it leaves the screen, the task bar and the list of Alt+Tab, and the application goes on. Send
+    /// [`Raise`](WindowCommand::Raise) to show it again, with its size, its place and its maximized state.
+    ///
+    /// **The user has no way back on their own.** Hide a window only while something else can send `Raise`, such as an icon in the
+    /// system tray that is shown right now (`platform::tray`, feature `tray`). `pavo-ui` looks after this by itself.
+    ///
+    /// Ignored where [`Context::can_hide_window`](crate::platform::Context::can_hide_window) is `false`. A hidden window gets no
+    /// [`RedrawRequested`](crate::platform::PlatformEvent::RedrawRequested), but timers, [`Woken`](crate::platform::PlatformEvent::Woken)
+    /// and everything else go on. It gets one frame when it is shown again, and
+    /// [`MemoryPressure`](crate::platform::PlatformEvent::MemoryPressure) after a while, like a minimized window. Sent before the
+    /// first frame, it waits until the window has shown that frame.
+    ///
+    /// Checked with a fake window only, not on a real desktop.
+    Hide,
     /// Opens the system menu of the window (Windows, Wayland; elsewhere nothing happens). Build it with
     /// [`WindowCommand::show_menu`]. Ignored if the coordinates are not finite.
     ///

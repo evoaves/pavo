@@ -14,6 +14,9 @@ pub(crate) struct FakeWindow {
     /// Hệ thống từ chối kéo (`drag_window` trả `Err`).
     pub(crate) refuses_drag: Cell<bool>,
     pub(crate) focused: Cell<bool>,
+    pub(crate) hidden: Cell<bool>,
+    /// `set_visible(true)` trả về mà hệ thống chưa hiện xong (X11).
+    pub(crate) shows_late: Cell<bool>,
     /// Số lần đọc `is_maximized`.
     pub(crate) reads: Cell<u32>,
     /// Cỡ mà hệ thống báo.
@@ -29,6 +32,8 @@ impl Default for FakeWindow {
             reopens_late: Cell::default(),
             refuses_drag: Cell::default(),
             focused: Cell::default(),
+            hidden: Cell::default(),
+            shows_late: Cell::default(),
             reads: Cell::default(),
             size: Cell::new(PhysicalSize::new(100, 100)),
         }
@@ -82,7 +87,7 @@ impl FrameWindow for FakeWindow {
 
     fn focus(&self) {
         // Như `focus_window` của winit 0.30.13 trên Windows, macOS và X11.
-        self.log(if self.minimized.get() {
+        self.log(if self.minimized.get() || self.hidden.get() {
             "focus ignored"
         } else {
             "focus"
@@ -109,6 +114,17 @@ impl FrameWindow for FakeWindow {
 
     fn is_minimized(&self) -> bool {
         self.minimized.get()
+    }
+
+    fn set_visible(&self, visible: bool) {
+        self.log(if visible { "show" } else { "hide" });
+        if !visible || !self.shows_late.get() {
+            self.hidden.set(!visible);
+        }
+    }
+
+    fn is_visible(&self) -> bool {
+        !self.hidden.get()
     }
 
     fn inner_size(&self) -> PhysicalSize<u32> {
@@ -332,6 +348,82 @@ fn a_window_that_was_not_minimized_leaves_no_raise_waiting() {
     assert_eq!(window.take(), ["focus"]);
     state.finish_raise(&window, SystemClock.now());
     assert!(window.take().is_empty());
+}
+
+#[test]
+fn a_hidden_window_only_opens_by_raise() {
+    let window = FakeWindow::default();
+    let mut state = FrameState::default();
+    click(&mut state, &window, LEFT, DOWN);
+    state.run(&window, WindowCommand::Hide);
+    assert!(state.is_withdrawn());
+    // `Minimize` và `Maximize` sẽ làm Windows hiện lại cửa sổ.
+    for command in [
+        WindowCommand::Hide,
+        WindowCommand::Drag,
+        WindowCommand::Minimize,
+        WindowCommand::Maximize,
+        WindowCommand::Restore,
+        WindowCommand::ToggleMaximize,
+        WindowCommand::RequestAttention,
+        WindowCommand::show_menu(MIDDLE),
+    ] {
+        assert!(!state.run(&window, command), "{command:?}");
+    }
+    assert_eq!(window.take(), ["hide"]);
+    state.run(&window, WindowCommand::Raise);
+    assert!(!state.is_withdrawn());
+    assert_eq!(window.take(), ["show", "focus"]);
+    state.run(&window, WindowCommand::Raise);
+    assert_eq!(window.take(), ["focus"], "không hiện lần nữa");
+}
+
+/// Đóng từ thanh tác vụ lúc đang thu nhỏ: mở lại là mở hẳn, không phải còn thu nhỏ.
+#[test]
+fn a_window_hidden_while_minimized_opens_completely() {
+    let window = FakeWindow::default();
+    window.minimized.set(true);
+    let mut state = FrameState::default();
+    state.run(&window, WindowCommand::Hide);
+    state.run(&window, WindowCommand::Raise);
+    assert_eq!(window.take(), ["hide", "show", "unminimize", "focus"]);
+}
+
+#[test]
+fn a_window_that_shows_late_gets_the_focus_once_it_is_there() {
+    let window = FakeWindow::default();
+    window.shows_late.set(true);
+    let mut state = FrameState::default();
+    state.run(&window, WindowCommand::Hide);
+    state.run(&window, WindowCommand::Raise);
+    assert_eq!(window.take(), ["hide", "show"], "chưa xin focus được");
+    window.hidden.set(false);
+    state.finish_raise(&window, SystemClock.now());
+    assert_eq!(window.take(), ["focus"]);
+}
+
+/// Bấm icon khay rồi mở ứng dụng lần nữa: `Raise` thứ hai tới khi X11 còn chưa hiện xong cửa sổ.
+#[test]
+fn a_second_raise_still_waits_for_a_window_that_shows_late() {
+    let window = FakeWindow::default();
+    window.shows_late.set(true);
+    let mut state = FrameState::default();
+    state.run(&window, WindowCommand::Hide);
+    state.run(&window, WindowCommand::Raise);
+    state.run(&window, WindowCommand::Raise);
+    assert_eq!(window.take(), ["hide", "show"], "chưa xin focus được");
+    window.hidden.set(false);
+    state.finish_raise(&window, SystemClock.now());
+    assert_eq!(window.take(), ["focus"]);
+}
+
+#[test]
+fn hiding_cancels_a_raise_that_still_waits() {
+    let (window, mut state) = raised_late();
+    state.run(&window, WindowCommand::Hide);
+    window.reopen(false);
+    state.finish_raise(&window, SystemClock.now());
+    assert_eq!(window.take(), ["hide"]);
 }
 
 #[test]

@@ -175,6 +175,11 @@ impl AttachmentRetry {
         self.wait > 0
     }
 
+    /// Lần thử đang chạy đã tạo attachment mới; [`end_attempt`](Self::end_attempt) xoá.
+    pub(crate) fn is_fresh(&self) -> bool {
+        self.fresh
+    }
+
     /// Lần thử này vừa tạo một attachment mới.
     pub(crate) fn created(&mut self) {
         self.fresh = true;

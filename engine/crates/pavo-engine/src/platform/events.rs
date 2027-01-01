@@ -201,11 +201,17 @@ impl<A: App> ApplicationHandler for Runner<A> {
                     },
                 );
             }
-            // Không có bề mặt để vẽ; `suspend::resume` luôn xin một khung.
-            WindowEvent::RedrawRequested if self.loop_state.is_suspended() => {}
+            // Không có bề mặt để vẽ, hay ứng dụng đã ẩn cửa sổ; lúc trở lại engine luôn xin một khung.
+            WindowEvent::RedrawRequested
+                if self.loop_state.is_suspended() || self.loop_state.is_withdrawn() => {}
             WindowEvent::RedrawRequested => {
-                // GPU đang mất thì không có khung nào để vẽ.
-                let redraw = gfx.gpu.renderer().map(|_| PlatformEvent::RedrawRequested);
+                // GPU đang mất thì không có khung nào để vẽ. Web: trình duyệt chưa trả lời hai khung trước thì khung này chờ
+                // (`serve_gpu` xin lại nó).
+                let redraw = gfx.gpu.renderer_mut().and_then(|renderer| {
+                    renderer
+                        .takes_frame()
+                        .then_some(PlatformEvent::RedrawRequested)
+                });
                 let events = self
                     .frame
                     .before_redraw(&*gfx.window)

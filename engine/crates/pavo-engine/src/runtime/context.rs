@@ -54,6 +54,10 @@ pub struct Context<'a> {
     pub(crate) system_theme: Option<SystemTheme>,
     /// Vật liệu nền đang lộ ra được qua vùng trong suốt của khung.
     pub(crate) window_material: Option<WindowMaterial>,
+    /// Hệ thống này ẩn được cửa sổ (`WindowCommand::Hide`).
+    pub(crate) hideable: bool,
+    /// Chạy bằng `platform::run`, không phải headless.
+    pub(crate) windowed: bool,
     /// Trình đọc màn hình đã hỏi cây trợ năng của cửa sổ này.
     pub(crate) accessibility: bool,
     /// Ảnh dán trước đó còn đang được giải mã.
@@ -88,6 +92,8 @@ impl<'a> Context<'a> {
             safe_area: EdgeInsets::ZERO,
             system_theme: None,
             window_material: None,
+            hideable: false,
+            windowed: false,
             accessibility: false,
             image_pending: false,
             #[cfg(feature = "file-dialog")]
@@ -203,6 +209,20 @@ impl Context<'_> {
     /// inactive, in battery saver, or when transparency effects are off. Headless and offscreen rendering always have `None`.
     pub fn window_material(&self) -> Option<WindowMaterial> {
         self.window_material
+    }
+
+    /// Whether the application runs with a window ([`run`](crate::platform::run)): `false` in a headless run, where nothing should
+    /// appear on the desktop of the user, such as an icon in the system tray. **Experimental.**
+    pub fn has_window(&self) -> bool {
+        self.windowed
+    }
+
+    /// **Experimental.** Whether [`WindowCommand::Hide`] works for this window; where it does not, the command is ignored.
+    ///
+    /// `true` on Windows, macOS and Linux with X11. `false` with Wayland, whose protocol cannot hide a window, on the web, Android and
+    /// iOS, and in headless. It says nothing about a way back for the user: see [`WindowCommand::Hide`].
+    pub fn can_hide_window(&self) -> bool {
+        self.hideable
     }
 
     /// **Experimental.** Whether a screen reader or another assistive program has asked for the content of this window.
@@ -748,8 +768,12 @@ impl Context<'_> {
     ///
     /// A deferred command: applied after `event` returns; the last call in an event wins. It does nothing if the
     /// application called `exit` in the same event, there is no window yet, it runs headless, or the platform does not
-    /// support the command.
+    /// support the command. [`WindowCommand::Hide`] where [`can_hide_window`](Self::can_hide_window) is `false` does not count as
+    /// a call.
     pub fn window_command(&mut self, command: WindowCommand) {
+        if command == WindowCommand::Hide && !self.hideable {
+            return;
+        }
         self.commands.window = Some(command);
     }
 
@@ -927,8 +951,8 @@ impl Context<'_> {
     }
 
     /// **Experimental.** Asks for the image on the clipboard, for example a screenshot. The answer is
-    /// [`PlatformEvent::ClipboardImage`](crate::platform::PlatformEvent::ClipboardImage). **Windows only for now:** Linux, macOS, the
-    /// web, Android and iOS give `Err(Unavailable)`, headless `Err(NoImage)`.
+    /// [`PlatformEvent::ClipboardImage`](crate::platform::PlatformEvent::ClipboardImage). It works on Windows,
+    /// Linux and macOS; the web, Android and iOS give `Err(Unavailable)`, headless `Err(NoImage)`.
     ///
     /// The rules are those of [`request_clipboard_text`](Self::request_clipboard_text): the clipboard is only read while
     /// handling a `Key` or `PointerButton` event of a focused window, otherwise the answer is `Err(NotAllowed)`. A request made
@@ -936,20 +960,27 @@ impl Context<'_> {
     ///
     /// **An image arrives later**, after other events, because it is decoded on another thread. A refusal (`NotAllowed`,
     /// `NoImage`, `Unavailable`, too many bytes) comes right after the current event, after the text and the files if those were
-    /// asked for too. Until the answer to an accepted request has arrived, further requests are ignored, so a held Ctrl+V does
-    /// not pile up copies.
+    /// asked for too; on Linux only `NotAllowed` does, and every other answer arrives later. Until the answer to an accepted
+    /// request has arrived, further requests are ignored, so a held Ctrl+V does not pile up copies.
     ///
-    /// The engine reads the registered format `PNG` first, then `CF_DIBV5`, which Windows makes from any other bitmap. A bitmap
+    /// On Windows the engine reads the registered format `PNG` first, then `CF_DIBV5`, which Windows makes from any other bitmap. A bitmap
     /// must have 16, 24 or 32 bits per pixel without compression. If its alpha is zero everywhere, it is taken as opaque.
-    /// Colour profiles are ignored.
+    /// On Linux and macOS it reads PNG and nothing else. Colour profiles are ignored.
     ///
-    /// `limits` bounds the image. The engine asks for the size of the data before it copies anything, and refuses data over
-    /// `max_decoded_bytes` (plus 64 KiB for headers) and images over the limits with `Err(Image(Error::Budget))`. While an
+    /// `limits` bounds the image. The engine refuses data over `max_decoded_bytes` (plus 64 KiB for headers) and images over the
+    /// limits with `Err(Image(Error::Budget))`. It asks for the size of the data before it copies anything; where the system
+    /// does not know the size (Wayland, and large images on X11) it stops copying at the limit. While an
     /// image is decoded, the copied data and the pixels are both in memory. A texture has its own limit: see
     /// [`max_texture_dimension`](Self::max_texture_dimension).
     ///
-    /// Copying blocks the event loop. If the application that owns the clipboard makes the image only when asked and does not
-    /// respond, Windows decides how long that takes.
+    /// On Windows and macOS, copying blocks the event loop. If the application that owns the clipboard makes the image only when
+    /// asked and does not respond, the system decides how long that takes. On Linux the event loop never waits: another thread reads the
+    /// image, and gives up with `Err(Os)` when the other application sends nothing for 10 seconds, has not finished after 30, or
+    /// closes in the middle.
+    ///
+    /// In a Wayland session the engine uses the protocol `ext-data-control-v1`. A compositor without it (GNOME) is asked through
+    /// XWayland; without that too, the answer is `Err(Unavailable)`. Some compositors show the clipboard to XWayland only while
+    /// an X11 window has the focus, and then the answer is `Err(NoImage)`.
     ///
     /// ```no_run
     /// use pavo_engine::graphics::image::DecodeLimits;

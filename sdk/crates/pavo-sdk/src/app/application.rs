@@ -9,6 +9,8 @@ use pavo_ui::engine::geometry::Size;
 use pavo_ui::engine::graphics::image::DecodedImage;
 use pavo_ui::engine::graphics::msaa::Msaa;
 use pavo_ui::engine::input::Key;
+#[cfg(feature = "single-instance")]
+use pavo_ui::engine::platform::instance::{self, Claim, Instance, InstanceError, Launch};
 use pavo_ui::engine::platform::{
     self, Context, PlatformEvent, WindowConfig, WindowFrame, WindowMaterial,
 };
@@ -17,6 +19,8 @@ use pavo_ui::layouts::LayoutError;
 use pavo_ui::runtime::{EventFlow, KeyPress, Ui};
 use pavo_ui::shortcuts::{ChordKey, KeyChord, Shortcuts};
 use pavo_ui::themes::Theme;
+#[cfg(feature = "tray")]
+use pavo_ui::tray::{TrayError, TrayIcon};
 
 use super::Error;
 
@@ -81,6 +85,25 @@ pub struct Application<A: Ui> {
     focus_escape: Option<KeyChord>,
     start: Option<A::Msg>,
     close: Option<A::Msg>,
+    #[cfg(feature = "single-instance")]
+    single: Option<Single<A::Msg>>,
+}
+
+/// The option [`Application::single_instance`].
+#[cfg(feature = "single-instance")]
+struct Single<Msg> {
+    id: String,
+    message: Box<dyn Fn(Launch) -> Msg>,
+    /// Some while this process is the first copy.
+    instance: Option<Instance>,
+}
+
+#[cfg(feature = "single-instance")]
+impl<Msg> Single<Msg> {
+    /// The message of the oldest launch that waits. The process that sent it ends now.
+    fn next(&self) -> Option<Msg> {
+        self.instance.as_ref()?.take().map(&self.message)
+    }
 }
 
 impl<A: Ui> Application<A>
@@ -98,6 +121,8 @@ where
             focus_escape: None,
             start: None,
             close: None,
+            #[cfg(feature = "single-instance")]
+            single: None,
         }
     }
 
@@ -446,10 +471,96 @@ where
     /// on Wayland the command does nothing. So let the [`title`](Self::title) ask as well: the task bar shows it. The
     /// example `form` does both, and was checked by hand on one Windows 11 machine.
     ///
+    /// **To keep running without the window**, answer with `UiCx::hide_to_tray` (experimental, Cargo feature `tray`), and exit when
+    /// it returns `false`: see the module `pavo::tray`.
+    ///
     /// `UiCx::exit` is not a request to close and sends no message. A close button that the application draws sends `msg`
     /// itself, see [`frame`](Self::frame).
     pub fn on_close(mut self, msg: A::Msg) -> Self {
         self.close = Some(msg);
+        self
+    }
+
+    /// **Experimental.** Keeps the application to one running copy, and sends a message when the user starts it again. Needs
+    /// the Cargo feature `single-instance`.
+    ///
+    /// `id` names the application, for example `org.example.Viewer`: 1 to 64 ASCII letters, digits, `.`, `-` and `_`. Upper
+    /// and lower case are the same. [`run`](Self::run) then does one of two things:
+    ///
+    /// - No copy runs: the window opens as usual. Each later start arrives as the message that `message` makes from its
+    ///   [`Launch`](super::Launch), which has the arguments and the directory they are relative to. It goes to
+    ///   [`Ui::on_message`], never before the message of [`on_start`](Self::on_start).
+    /// - A copy runs: it gets the arguments of this process, and `run` returns `Ok(())` without opening a window. Return from
+    ///   `main` then, and do slow work such as loading files in the message of `on_start`, not before `run`.
+    ///
+    /// The first copy reads its own arguments itself, with `std::env::args_os`. To the user a second start looks as if
+    /// nothing happened, so send [`WindowCommand::Raise`](super::WindowCommand::Raise):
+    ///
+    /// ```no_run
+    /// use std::path::PathBuf;
+    ///
+    /// use pavo::app::{Launch, UiCx, WindowCommand};
+    /// use pavo::prelude::*;
+    ///
+    /// #[derive(Default)]
+    /// struct Viewer {
+    ///     files: Vec<PathBuf>,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// enum Msg {
+    ///     StartedAgain(Launch),
+    /// }
+    ///
+    /// impl Ui for Viewer {
+    ///     type Msg = Msg;
+    ///
+    ///     fn update(&mut self, _: Msg) {} // handled in `on_message`
+    ///
+    ///     fn on_message(&mut self, msg: Msg, cx: &mut UiCx<'_>) {
+    ///         let Msg::StartedAgain(launch) = msg;
+    ///         let files = launch.arguments().iter();
+    ///         self.files.extend(files.map(|file| launch.directory().join(file)));
+    ///         cx.window_command(WindowCommand::Raise);
+    ///     }
+    ///
+    ///     fn view(&self) -> Element<Msg> {
+    ///         label(format!("{} files", self.files.len()))
+    ///     }
+    /// }
+    ///
+    /// fn main() -> Result<(), pavo::Error> {
+    ///     Application::new("Viewer", Viewer::default())
+    ///         .single_instance("org.example.Viewer", Msg::StartedAgain)
+    ///         .run()
+    /// }
+    /// ```
+    ///
+    /// **Who counts as a copy.** Only processes of the same user. On Windows also of the same session, and a copy that runs
+    /// as administrator is apart from one that does not. On Linux also on the same display. Another program of the same user
+    /// can send such a message on purpose, so treat the arguments like a command line, not as proof of who asks.
+    ///
+    /// **Failures.** The later process waits until the first copy has the message, for 10 seconds at most: then `run` returns
+    /// [`Error::SingleInstance`]. When the first copy ends while the other one waits, the other one opens its window. A copy
+    /// that crashed leaves nothing behind that stops the next start. When the system cannot tell whether a copy runs, for
+    /// example without a directory that only the user can open, the window opens anyway and the failure goes to
+    /// [`on_error`](Self::on_error).
+    ///
+    /// **Systems.** Windows, Linux and macOS. On macOS the Finder and the Dock show the running copy themselves and start no
+    /// second process, so no message comes from there. On other systems the option does nothing. It also sends
+    /// [`PlatformEvent::Woken`](super::PlatformEvent::Woken) to [`Ui::on_platform_event`], as a wake-up from a thread does.
+    /// Not tried in a real window yet.
+    #[cfg(feature = "single-instance")]
+    pub fn single_instance(
+        mut self,
+        id: impl Into<String>,
+        message: impl Fn(Launch) -> A::Msg + 'static,
+    ) -> Self {
+        self.single = Some(Single {
+            id: id.into(),
+            message: Box::new(message),
+            instance: None,
+        });
         self
     }
 
@@ -489,10 +600,51 @@ where
     /// [`size`](Self::size), a [`min_size`](Self::min_size) or an [`icon`](Self::icon) that cannot be used is one too,
     /// before the window opens, and so is an [`msaa`](Self::msaa) that the GPU does not support, when the window is created.
     /// [`Error::Shortcut`] and [`Error::PlainShortcut`] for a mistake in a [`shortcut`](Self::shortcut) or in the chord of
-    /// [`focus_escape`](Self::focus_escape), before the window opens.
+    /// [`focus_escape`](Self::focus_escape), before the window opens. With the Cargo feature `single-instance`,
+    /// `Error::SingleInstance` when the id cannot be used or the running copy does not answer.
     pub fn run(self) -> Result<(), Error> {
-        let (window, runner) = self.into_parts()?;
+        #[cfg(feature = "single-instance")]
+        let Some(this) = self.claim()? else {
+            return Ok(());
+        };
+        #[cfg(not(feature = "single-instance"))]
+        let this = self;
+        let (window, runner) = this.into_parts()?;
         platform::run(window, runner).map_err(Error::Platform)
+    }
+
+    /// Looks for another copy, if the application wants to be the only one. `None` when that copy took the launch.
+    #[cfg(feature = "single-instance")]
+    pub(super) fn claim(self) -> Result<Option<Self>, Error> {
+        match &self.single {
+            // A mistake in a shortcut is an error in every copy, so `into_parts` returns it first.
+            Some(single) if self.shortcuts.is_ok() => {
+                let answer = instance::claim(&single.id, &Launch::of_this_process());
+                self.answered(answer)
+            }
+            _ => Ok(Some(self)),
+        }
+    }
+
+    /// What the answer of the engine means for `run`.
+    #[cfg(feature = "single-instance")]
+    pub(super) fn answered(
+        mut self,
+        answer: Result<Claim, InstanceError>,
+    ) -> Result<Option<Self>, Error> {
+        match answer {
+            Ok(Claim::First(instance)) => {
+                if let Some(single) = &mut self.single {
+                    single.instance = Some(instance);
+                }
+            }
+            Ok(_) => return Ok(None),
+            Err(error @ InstanceError::Unavailable(_)) => {
+                (self.report)(&Error::SingleInstance(error));
+            }
+            Err(error) => return Err(Error::SingleInstance(error)),
+        }
+        Ok(Some(self))
     }
 
     pub(super) fn into_parts(self) -> Result<(WindowConfig, Runner<A>), Error> {
@@ -501,6 +653,8 @@ where
             shortcuts: self.shortcuts?,
             start: self.start,
             close: self.close,
+            #[cfg(feature = "single-instance")]
+            single: self.single,
             background_events: 0,
         };
         let mut ui = UiApp::new(shell);
@@ -518,6 +672,8 @@ where
             settle_error: None,
             gpu_error: None,
             exhausted_error: None,
+            #[cfg(feature = "tray")]
+            tray_error: None,
             frame_failed: false,
         };
         Ok((self.window, runner))
@@ -568,8 +724,37 @@ pub(super) struct Shell<A: Ui> {
     /// The start message, until it is sent.
     start: Option<A::Msg>,
     close: Option<A::Msg>,
+    #[cfg(feature = "single-instance")]
+    single: Option<Single<A::Msg>>,
     /// How many events other than input the application received. Each can change the state while no view is built.
     background_events: usize,
+}
+
+#[cfg(feature = "single-instance")]
+impl<A: Ui> Shell<A>
+where
+    A::Msg: Clone,
+{
+    /// Lets later launches wake the application from now on.
+    fn attach(&self, cx: &UiCx<'_>) {
+        if let Some(instance) = self.single.as_ref().and_then(|s| s.instance.as_ref())
+            && let Some(proxy) = cx.proxy()
+        {
+            instance.attach(proxy);
+        }
+    }
+
+    /// Sends a message for each launch that waits. An application that ends takes none: the process that sent it then opens its
+    /// own window.
+    fn send_launches(&mut self, cx: &mut UiCx<'_>) {
+        while !cx.is_exiting()
+            && let Some(msg) = self.single.as_ref().and_then(Single::next)
+        {
+            self.state.on_message(msg, cx);
+            // pavo-ui asks for a frame after the message of a widget, and not after this event.
+            cx.request_redraw();
+        }
+    }
 }
 
 // A method with a default body that is missing here would compile, and the one of the application would never run.
@@ -591,6 +776,11 @@ where
 
     fn theme(&self) -> Theme {
         self.state.theme()
+    }
+
+    #[cfg(feature = "tray")]
+    fn tray(&self) -> Option<TrayIcon<A::Msg>> {
+        self.state.tray()
     }
 
     fn on_message(&mut self, msg: A::Msg, cx: &mut UiCx<'_>) {
@@ -621,6 +811,16 @@ where
                 if let Some(msg) = self.start.take() {
                     self.state.on_message(msg, cx);
                 }
+                #[cfg(feature = "single-instance")]
+                {
+                    self.attach(cx);
+                    self.send_launches(cx);
+                }
+                flow
+            }
+            #[cfg(feature = "single-instance")]
+            PlatformEvent::Woken => {
+                self.send_launches(cx);
                 flow
             }
             PlatformEvent::CloseRequested if flow == EventFlow::Continue => {
@@ -692,6 +892,8 @@ where
     gpu_error: Option<Error>,
     /// Kept apart from `gpu_error`, so that neither failure starts again when the other one comes in between.
     exhausted_error: Option<Error>,
+    #[cfg(feature = "tray")]
+    tray_error: Option<TrayError>,
     /// The engine said that the current frame is not a good one.
     frame_failed: bool,
 }
@@ -744,6 +946,13 @@ where
         ] {
             if started && let Some(error) = error {
                 (self.report)(error);
+            }
+        }
+        #[cfg(feature = "tray")]
+        if self.tray_error.as_ref() != self.ui.tray_error() {
+            self.tray_error = self.ui.tray_error().cloned();
+            if let Some(error) = &self.tray_error {
+                (self.report)(&Error::Tray(error.clone()));
             }
         }
     }

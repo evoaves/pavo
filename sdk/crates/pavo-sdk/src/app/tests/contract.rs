@@ -57,6 +57,12 @@ impl Ui for Recorder {
         own_theme()
     }
 
+    #[cfg(feature = "tray")]
+    fn tray(&self) -> Option<pavo_ui::tray::TrayIcon<()>> {
+        self.call("tray");
+        None
+    }
+
     fn on_message(&mut self, (): (), cx: &mut UiCx<'_>) {
         self.call("on_message");
         cx.exit();
@@ -78,7 +84,9 @@ fn every_method_of_ui_is_forwarded() {
     let mut stage = Stage::of(Application::new("Recorder", Recorder::default()));
     let mut calls_of = |event: PlatformEvent| {
         stage.deliver(event);
-        let calls = stage.driver.ui.app().state.calls.take();
+        let mut calls = stage.driver.ui.app().state.calls.take();
+        // `the_icon_of_the_application_is_forwarded` looks at it.
+        calls.retain(|call| *call != "tray");
         (
             calls,
             stage.window.host.take_redraw_request(),
@@ -114,6 +122,15 @@ fn every_method_of_ui_is_forwarded() {
     assert!(stage.window.host.exited(), "`on_message` had no context");
     let theme = stage.driver.ui.app().theme();
     assert_eq!(theme, own_theme(), "the answer of `theme` was lost");
+}
+
+#[cfg(feature = "tray")]
+#[test]
+fn the_icon_of_the_application_is_forwarded() {
+    let mut stage = Stage::of(Application::new("Recorder", Recorder::default()));
+    stage.deliver(resized(WINDOW));
+    let calls = stage.driver.ui.app().state.calls.take();
+    assert_eq!(calls, ["on_platform_event", "tray"]);
 }
 
 #[test]

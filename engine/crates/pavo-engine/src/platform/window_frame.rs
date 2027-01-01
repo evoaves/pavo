@@ -4,6 +4,7 @@
 use std::time::Duration;
 
 use winit::dpi::{LogicalPosition, PhysicalPosition, PhysicalSize};
+use winit::event_loop::ActiveEventLoop;
 use winit::window::{
     CursorIcon as WinitCursor, ResizeDirection, UserAttentionType, Window, WindowAttributes,
 };
@@ -40,6 +41,10 @@ pub(super) trait FrameWindow {
     fn set_maximized(&self, maximized: bool);
     fn is_maximized(&self) -> bool;
     fn is_minimized(&self) -> bool;
+    /// Hiện hay ẩn hẳn cửa sổ (không còn nút trên thanh tác vụ). Ẩn chỉ được gọi khi `Context::can_hide_window`.
+    fn set_visible(&self, visible: bool);
+    /// Hệ thống đã hiện cửa sổ; không biết thì coi như đã hiện. X11 hiện xong sau khi `set_visible` trả về.
+    fn is_visible(&self) -> bool;
     /// Cỡ vùng client (pixel vật lý) đúng như hệ thống báo; phần còn lại của engine dùng `FrameState::physical_size`.
     fn inner_size(&self) -> PhysicalSize<u32>;
     /// Mở menu hệ thống tại `position` (dp).
@@ -90,6 +95,14 @@ impl FrameWindow for Window {
     fn is_minimized(&self) -> bool {
         // Wayland không cho biết (`None`): coi như không thu nhỏ.
         Window::is_minimized(self).unwrap_or(false)
+    }
+
+    fn set_visible(&self, visible: bool) {
+        Window::set_visible(self, visible);
+    }
+
+    fn is_visible(&self) -> bool {
+        Window::is_visible(self).unwrap_or(true)
     }
 
     fn inner_size(&self) -> PhysicalSize<u32> {
@@ -158,6 +171,18 @@ fn custom_attributes(attributes: WindowAttributes) -> WindowAttributes {
 #[cfg(not(any(target_os = "windows", target_os = "macos", target_arch = "wasm32")))]
 fn custom_attributes(attributes: WindowAttributes) -> WindowAttributes {
     attributes.with_decorations(false)
+}
+
+/// Hệ thống ẩn được cửa sổ. Giao thức Wayland không có cách nào; winit bỏ qua lời gọi ở đó, trên web và di động.
+#[cfg(target_os = "linux")]
+pub(super) fn can_hide(event_loop: &ActiveEventLoop) -> bool {
+    use winit::platform::wayland::ActiveEventLoopExtWayland;
+    !event_loop.is_wayland()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) fn can_hide(_event_loop: &ActiveEventLoop) -> bool {
+    cfg!(any(windows, target_os = "macos"))
 }
 
 /// Đầu nào của một chiều.
@@ -249,6 +274,10 @@ pub(super) struct FrameState {
     raising: Option<Instant>,
     /// Đã xin chú ý mà cửa sổ chưa có focus từ lúc đó.
     attention: bool,
+    /// Xem `is_withdrawn`.
+    withdrawn: bool,
+    /// `raising` là của một cửa sổ vừa được hiện lại: X11 chỉ cho focus khi nó đã hiện xong.
+    showing: bool,
 }
 
 impl FrameState {
@@ -260,6 +289,11 @@ impl FrameState {
             minimized_has_area: frame == WindowFrame::Custom && cfg!(target_os = "windows"),
             ..Self::default()
         }
+    }
+
+    /// Ứng dụng đã ẩn cửa sổ bằng `WindowCommand::Hide` và chưa mở lại.
+    pub(super) fn is_withdrawn(&self) -> bool {
+        self.withdrawn
     }
 
     /// Con trỏ tới `at`. `size` là cỡ cửa sổ (dp), chỉ tính khi cần.
@@ -337,10 +371,14 @@ impl FrameState {
     /// Áp `command` lên `window`. Trả `true` nếu đã bắt đầu kéo: người gọi phải phát một lần nhả nút chính cho ứng
     /// dụng, sau các sự kiện đi kèm khác của lần phát này. Lần nhả thật kế tiếp sẽ bị `button` nuốt.
     pub(super) fn run(&mut self, window: &impl FrameWindow, command: WindowCommand) -> bool {
+        // Các lệnh khác hoặc vô nghĩa với cửa sổ đang ẩn, hoặc làm Windows hiện nó ra (thu nhỏ, phóng to).
+        if self.withdrawn && command != WindowCommand::Raise {
+            return false;
+        }
         let minimized = command != WindowCommand::Minimize && window.is_minimized();
         let reaches_minimized = matches!(
             command,
-            WindowCommand::Raise | WindowCommand::RequestAttention
+            WindowCommand::Raise | WindowCommand::RequestAttention | WindowCommand::Hide
         );
         if minimized && !reaches_minimized {
             return false;
@@ -366,12 +404,24 @@ impl FrameState {
             // - X11: mở lại đã là `_NET_ACTIVE_WINDOW`, cùng yêu cầu với `focus_window`; trạng thái đổi sau.
             // - Wayland: không biết cửa sổ có thu nhỏ không, và cả hai lời gọi đều không làm gì.
             WindowCommand::Raise => {
+                let hidden = std::mem::take(&mut self.withdrawn);
+                // Lần `Raise` trước có thể còn đang chờ cửa sổ hiện xong.
+                self.showing = hidden || (self.showing && self.raising.is_some());
+                if hidden {
+                    window.set_visible(true);
+                }
                 if minimized {
                     window.unminimize();
                 }
                 let now = SystemClock.now();
                 self.raising = Some(now);
                 self.finish_raise(window, now);
+            }
+            WindowCommand::Hide => {
+                self.raising = None;
+                self.held.clear();
+                self.withdrawn = true;
+                window.set_visible(false);
             }
             // Windows tự bỏ lời xin của cửa sổ đang ở trước; X11 thì đánh dấu và giữ dấu đó.
             WindowCommand::RequestAttention if window.has_focus() => {}
@@ -408,7 +458,7 @@ impl FrameState {
         };
         if now.saturating_duration_since(asked) > RAISE_LIMIT {
             self.raising = None;
-        } else if !window.is_minimized() {
+        } else if !window.is_minimized() && (!self.showing || window.is_visible()) {
             self.raising = None;
             window.focus();
         }

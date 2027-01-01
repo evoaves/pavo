@@ -6,10 +6,16 @@ mod contract;
 mod engine;
 mod examples;
 mod failures;
+#[cfg(all(feature = "tray", feature = "single-instance"))]
+mod hidden;
 mod process;
 mod shortcuts;
+#[cfg(feature = "single-instance")]
+mod single;
 mod support;
 mod title;
+#[cfg(feature = "tray")]
+mod tray;
 mod window;
 
 // Tests cannot open the window that `main` opens, so `main` is unused here.
@@ -25,9 +31,17 @@ mod screens_example;
 #[allow(dead_code)]
 #[path = "../../examples/settings.rs"]
 mod settings_example;
+#[cfg(feature = "single-instance")]
+#[allow(dead_code)]
+#[path = "../../examples/single.rs"]
+mod single_example;
 #[allow(dead_code)]
 #[path = "../../examples/todo.rs"]
 mod todo_example;
+#[cfg(feature = "tray")]
+#[allow(dead_code)]
+#[path = "../../examples/tray.rs"]
+mod tray_example;
 #[allow(dead_code)]
 #[path = "../../examples/window.rs"]
 mod window_example;

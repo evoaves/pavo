@@ -414,7 +414,9 @@ fn the_window_loop_drives_gpu_recovery() {
     let alarm = body(&platform, "fnarm_alarm(", "fnnext_gpu_attempt(");
     assert!(alarm.contains("self.next_gpu_attempt()"), "chuông");
     let window = body(&platform, "fnwindow_event(", "pub(super)fnime_event(");
-    assert!(window.contains("gfx.gpu.renderer().map(|_|PlatformEvent::RedrawRequested)"));
+    assert!(window.contains(
+        "gfx.gpu.renderer_mut().and_then(|renderer|{renderer.takes_frame().then_some(PlatformEvent::RedrawRequested)"
+    ));
     assert_eq!(window.matches("self.nudge_gpu();").count(), 3);
 }
 

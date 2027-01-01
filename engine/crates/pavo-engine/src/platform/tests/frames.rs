@@ -260,6 +260,37 @@ fn a_hidden_window_keeps_one_redraw_request_until_it_is_shown() {
     assert!(!state.set_occluded(false, now));
 }
 
+/// Cửa sổ mà ứng dụng ẩn không vẽ khung nào, kể cả ở chế độ liên tục, và vẽ đúng một khung khi hiện lại.
+#[test]
+fn a_window_hidden_by_the_application_draws_once_when_it_shows() {
+    let quiet = Commands::default();
+    let now = Instant::now();
+    for mode in [RedrawMode::OnDemand, RedrawMode::Continuous] {
+        let mut state = LoopState::default();
+        state.apply(&commands(|c| c.mode = Some(mode)), true, false);
+        state.frame_attempted(FrameAttemptOutcome::Presented);
+        assert!(!state.set_withdrawn(true, now));
+        assert!(state.is_withdrawn() && state.is_hidden(), "{mode:?}");
+        let ask = commands(|c| c.redraw = true);
+        for _ in 0..10 {
+            assert!(!state.apply(&ask, true, false).request_redraw, "{mode:?}");
+        }
+        let later = now + crate::runtime::loop_state::HIDDEN_LONG;
+        assert_eq!(state.memory_pressure(later), MemoryPressure::Hidden);
+        assert!(state.set_withdrawn(false, later), "{mode:?}");
+        assert!(!state.set_withdrawn(false, later), "chỉ một lần");
+        assert_eq!(state.memory_pressure(later), MemoryPressure::Normal);
+    }
+
+    // Hiện lại mà không ai xin gì vẫn phải vẽ; còn thu nhỏ thì chờ tới lúc mở.
+    let mut state = LoopState::default();
+    state.set_minimized(true, now);
+    state.set_withdrawn(true, now);
+    assert!(!state.set_withdrawn(false, now));
+    state.set_minimized(false, now);
+    assert!(state.apply(&quiet, true, false).request_redraw);
+}
+
 /// Lời xin đã giao cho winit lúc cửa sổ còn hiện, nhưng cửa sổ ẩn trước khi khung được vẽ. Nó phải còn khi
 /// cửa sổ hiện lại, đúng một lần, dù `RedrawRequested` không tới, tới lúc đã ẩn, hay tới trước tin báo ẩn.
 #[test]

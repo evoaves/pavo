@@ -213,6 +213,85 @@ fn a_default_report_is_one_line() {
     assert_eq!(stderr, Ok(lines));
 }
 
+/// The application of the next test, with an id of its own for each run of the tests.
+#[cfg(feature = "single-instance")]
+fn single(run: u32) -> crate::app::Application<super::support::Editor> {
+    use super::support::{Order, editor};
+
+    editor()
+        .on_start(Order::Start)
+        .single_instance(format!("pavo.sdk.test.{run}"), |launch| {
+            Order::Text(format!("{:?}", launch.arguments()))
+        })
+}
+
+#[cfg(feature = "single-instance")]
+fn start_a_second_copy() {
+    let marker = std::env::args()
+        .find_map(|argument| argument.strip_prefix(CHILD).map(str::to_owned))
+        .expect("the marker");
+    let ended = single(marker.parse().expect("the id of the parent")).run();
+    assert_eq!(ended, Ok(()));
+}
+
+/// This process is the first copy, on the event loop of the engine and without a window. The second one is a process of its
+/// own, which calls `Application::run` like an application does. Skipped without system fonts.
+#[cfg(feature = "single-instance")]
+#[test]
+fn a_second_process_sends_its_arguments_and_ends_without_a_window() {
+    use pavo_ui::engine::geometry::Size;
+    use pavo_ui::engine::headless::{self, HeadlessConfig};
+    use pavo_ui::engine::platform::{App, Context};
+
+    use super::support::{Editor, Order, parts};
+    use crate::app::application::Runner;
+
+    struct UntilStartedAgain<'a> {
+        runner: Runner<Editor>,
+        received: &'a mut Vec<Order>,
+    }
+
+    impl App for UntilStartedAgain<'_> {
+        fn event(&mut self, event: PlatformEvent, cx: &mut Context<'_>) {
+            self.runner.event(event, cx);
+            self.received
+                .clone_from(&self.runner.ui.app().state.received);
+            if self.received.len() > 1 {
+                cx.exit();
+            }
+        }
+    }
+
+    if in_child(start_a_second_copy) {
+        return;
+    }
+    let first = single(std::process::id())
+        .claim()
+        .expect("an answer")
+        .expect("no other copy");
+    let (_, mut runner) = parts(first);
+    runner.ui = runner.ui.with_draw(false);
+    let name = "a_second_process_sends_its_arguments_and_ends_without_a_window";
+    let second = TestProcess::start(name, Stdio::piped());
+    let mut received = Vec::new();
+    let config = HeadlessConfig::new(Size::new(200.0, 100.0)).with_duration(Some(CHILD_LIMIT));
+    let app = UntilStartedAgain {
+        runner,
+        received: &mut received,
+    };
+    let ended = headless::run(config, app, |_| {});
+    if let Err(engine::Error::Font(reason)) = &ended {
+        super::engine::skip("no system fonts", reason);
+        return;
+    }
+    assert_eq!(ended, Ok(()));
+    let marker = second.marker.clone();
+    second.finish(CHILD_LIMIT).expect("the second copy ends");
+    let test = format!("app::tests::process::{name}");
+    let arguments = format!("{:?}", ["--exact", &test, &marker, "--nocapture"]);
+    assert_eq!(received, [Order::Start, Order::Text(arguments)]);
+}
+
 /// A windowed program may have no usable standard error.
 #[cfg(target_os = "linux")]
 #[test]

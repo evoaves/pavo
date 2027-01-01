@@ -17,7 +17,9 @@ CLI_TIMEOUT = 60
 # Cấu hình `unsafe` (ADR 0024 QĐ-3) mà mọi workspace giả phải có để script thật thoát 0.
 ROOT_LINTS = '[workspace.lints.rust]\nunsafe_code = "deny"\n'
 CRATE_LINTS = "[lints]\nworkspace = true\n"
-FORBID = '#![cfg_attr(not(all(windows, feature = "tray")), forbid(unsafe_code))]\n'
+FORBID = (
+    '#![cfg_attr(\n    not(all(windows, any(feature = "tray", feature = "single-instance"))),\n    forbid(unsafe_code)\n)]\n'
+)
 
 
 def pkg(name, deps=(), manifest="/x/crates/c/Cargo.toml"):
@@ -1161,10 +1163,12 @@ class LayersEndToEnd(unittest.TestCase):
 
 
 class UnsafeCode(unittest.TestCase):
-    """ADR 0024 QĐ-3: `unsafe` chỉ ở `platform/tray/windows/win32.rs`, và cấu hình lint canh nó còn nguyên."""
+    """ADR 0024 QĐ-3, ADR 0027 QĐ-4: `unsafe` chỉ ở hai tệp `win32.rs`, và cấu hình lint canh nó còn nguyên."""
 
     WIN32 = "src/platform/tray/windows/win32.rs"
     PARENT = "src/platform/tray/windows.rs"
+    OTHER_WIN32 = "src/platform/instance/windows/win32.rs"
+    OTHER_PARENT = "src/platform/instance/windows.rs"
     BLOCK = "pub fn f() { unsafe { g() } }"
 
     def check(self, files=None, root_toml=ROOT_LINTS, crate_toml=CRATE_LINTS, lib=FORBID):
@@ -1189,9 +1193,16 @@ class UnsafeCode(unittest.TestCase):
         ):
             self.assertEqual(self.check({self.PARENT: decl, self.WIN32: self.BLOCK}), [], decl)
 
+    def test_the_second_module_has_an_allow_of_its_own(self):
+        allow = "#[allow(unsafe_code)]\nmod win32;\n"
+        both = {self.PARENT: allow, self.WIN32: self.BLOCK, self.OTHER_PARENT: allow, self.OTHER_WIN32: self.BLOCK}
+        self.assertEqual(self.check(both), [])
+        self.assert_one(self.check({**both, self.OTHER_PARENT: allow + allow}), "instance/windows.rs:3:", "một lần")
+        self.assert_one(self.check({"src/platform/instance.rs": allow}), "instance.rs:1:", "unsafe_code")
+
     def test_unsafe_anywhere_else_in_the_crate_is_an_error(self):
         for rel in (
-            self.PARENT, "src/platform/tray/linux.rs", "src/platform/win32.rs", "src/gpu/mod.rs", "src/undeclared.rs",
+            self.PARENT, self.OTHER_PARENT, "src/platform/instance/active.rs", "src/platform/tray/linux.rs", "src/platform/win32.rs", "src/gpu/mod.rs", "src/undeclared.rs",
             "tests/a.rs", "tests/common/mod.rs", "examples/b/main.rs", "benches/c.rs", "build.rs",
         ):
             self.assert_one(self.check({rel: "\n" + self.BLOCK}), f"{rel}:2:", "unsafe")
@@ -1266,11 +1277,12 @@ class UnsafeCode(unittest.TestCase):
         for toml in ("", "[lints]\nworkspace = false\n", "[package]\nworkspace = true\n", "[lints]\n# workspace = true\n"):
             self.assert_one(self.check(crate_toml=toml), "pavo-engine/Cargo.toml", "[lints]")
 
-    def test_lib_rs_must_forbid_outside_windows_with_tray(self):
+    def test_lib_rs_must_forbid_outside_windows_with_a_feature_that_needs_it(self):
         line = FORBID.strip()
         for lib in (
             "", "// " + line, f"/*\n{line}\n*/", f'const A: &str = r#"\n{line}\n"#;', f"mod a {{\n{line}\n}}",
             line.replace("forbid", "deny"), line.replace("not(all(windows, ", "not(any(windows, "),
+            line.replace('"single-instance"', '"file-dialog"'),
         ):
             self.assert_one(self.check(lib=lib), "lib.rs", "forbid(unsafe_code)")
         self.assertEqual(self.check(lib="//! Doc.\n\n" + line + "\n\nmod a;\n"), [])

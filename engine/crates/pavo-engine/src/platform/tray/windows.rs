@@ -153,6 +153,7 @@ impl<S: Shell<Look = Look>> Backend for IconBackend<S> {
         let started = win32::take_explorer_started();
         self.alarm
             .tend(&mut self.presence, &self.look, started, cx.waker());
+        self.sink.icon(self.presence.is_visible());
         // Không cần giữ `Waker`: mất cửa sổ thì `block_on` tự chạy `future`.
         match win32::problem() {
             Some(_) => Poll::Ready(()),

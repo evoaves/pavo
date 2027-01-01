@@ -8,7 +8,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use crate::error::Error;
-use crate::gpu::{Card, CreateError, Released, Renderer};
+use crate::gpu::{Card, CreateError, LateFrame, Released, Renderer};
 use crate::resource::{Handover, ResourceBudget, ResourceStats};
 use crate::runtime::event::PlatformEvent;
 use crate::runtime::frame::FrameOutcome;
@@ -30,6 +30,10 @@ pub(super) trait WindowRenderer: Sized {
     fn broken(&self) -> Option<Error>;
     /// Kết quả mất device mà ứng dụng chưa được báo; chỉ trả `Some` một lần.
     fn take_loss_report(&mut self) -> Option<FrameOutcome>;
+    /// Khung hỏng kế tiếp mà kết quả tới sau lần thử của nó (chỉ web), theo thứ tự gửi.
+    fn next_late_frame(&mut self) -> Option<LateFrame>;
+    /// Khung bị giữ lại vì trình duyệt chưa trả lời nay vẽ được (chỉ web); chỉ trả `true` một lần.
+    fn take_awaited_frame(&mut self) -> bool;
     fn handover(&self) -> Handover;
     fn take_over(&mut self, handover: &Handover);
     /// Bắt đầu thả bộ vẽ, giữ khoá GPU suốt lúc huỷ device.
@@ -55,6 +59,14 @@ impl WindowRenderer for Renderer {
 
     fn take_loss_report(&mut self) -> Option<FrameOutcome> {
         self.take_loss_report()
+    }
+
+    fn next_late_frame(&mut self) -> Option<LateFrame> {
+        self.next_late_frame()
+    }
+
+    fn take_awaited_frame(&mut self) -> bool {
+        self.take_awaited_frame()
     }
 
     fn handover(&self) -> Handover {
@@ -314,12 +326,35 @@ pub(super) trait GpuHost {
     /// Phát một sự kiện; `true` nếu ứng dụng đã thoát.
     fn dispatch(&mut self, event: PlatformEvent) -> bool;
     fn request_frame(&mut self);
+    /// Lần thử khung `attempt`, đã kết thúc, hoá ra hỏng (chỉ web): số liệu của nó được sửa trước khi ứng dụng nhận `Frame`.
+    fn frame_failed(&mut self, attempt: u64);
     /// Một dòng nhật ký phục hồi GPU: ra console trên web (`stderr` không đi đâu cả), ra `stderr` nơi khác.
     fn log(&mut self, message: &str) {
         #[cfg(target_arch = "wasm32")]
         super::web::warn(message);
         #[cfg(not(target_arch = "wasm32"))]
         eprintln!("{message}");
+    }
+}
+
+/// Web: báo các khung hỏng mà trình duyệt vừa trả lời, theo thứ tự gửi, rồi xin khung đã bị giữ lại vì chờ chúng.
+fn serve_late_frames<H: GpuHost>(host: &mut H) {
+    while let Some(late) = host
+        .slot()
+        .and_then(GpuSlot::renderer_mut)
+        .and_then(WindowRenderer::next_late_frame)
+    {
+        host.frame_failed(late.attempt);
+        if host.dispatch(PlatformEvent::Frame(late.outcome)) {
+            return;
+        }
+    }
+    let awaited = host
+        .slot()
+        .and_then(GpuSlot::renderer_mut)
+        .is_some_and(WindowRenderer::take_awaited_frame);
+    if awaited {
+        host.request_frame();
     }
 }
 
@@ -339,6 +374,7 @@ pub(super) fn serve_gpu<H: GpuHost>(host: &mut H) {
     }
     if let Some(renderer) = slot.renderer_mut() {
         let Some(reason) = renderer.broken() else {
+            serve_late_frames(host);
             return;
         };
         if let Some(lost) = renderer.take_loss_report()
@@ -427,6 +463,7 @@ pub(super) fn serve_gpu<H: GpuHost>(host: &mut H) {
 #[cfg(test)]
 pub(super) mod tests {
     use std::cell::RefCell;
+    use std::collections::VecDeque;
     use std::rc::Rc;
     use std::sync::mpsc::{Receiver, channel};
 
@@ -460,6 +497,9 @@ pub(super) mod tests {
         ui_thread_only: bool,
         /// Được thả qua `close`, tức là giữ khoá GPU.
         closed: bool,
+        /// Khung hỏng mà kết quả vừa tới, và khung bị giữ lại đã vẽ được (web).
+        late: VecDeque<LateFrame>,
+        awaited: bool,
         log: Log,
     }
 
@@ -480,6 +520,14 @@ pub(super) mod tests {
         fn take_loss_report(&mut self) -> Option<FrameOutcome> {
             (self.lost && !std::mem::replace(&mut self.reported, true))
                 .then(|| FrameOutcome::GpuError(Error::DeviceLost("gone".into())))
+        }
+
+        fn next_late_frame(&mut self) -> Option<LateFrame> {
+            self.late.pop_front()
+        }
+
+        fn take_awaited_frame(&mut self) -> bool {
+            std::mem::take(&mut self.awaited)
         }
 
         fn handover(&self) -> Handover {
@@ -617,6 +665,8 @@ pub(super) mod tests {
                     slow_release: None,
                     ui_thread_only: false,
                     closed: false,
+                    late: VecDeque::new(),
+                    awaited: false,
                     log: Rc::clone(&log),
                 }),
                 clock: ManualClock::new(),
@@ -703,6 +753,8 @@ pub(super) mod tests {
                 slow_release: None,
                 ui_thread_only: false,
                 closed: false,
+                late: VecDeque::new(),
+                awaited: false,
                 log: Rc::clone(&self.log),
             }))
         }
@@ -711,6 +763,8 @@ pub(super) mod tests {
             let name = match event {
                 PlatformEvent::Frame(FrameOutcome::GpuError(Error::DeviceLost(_))) => "Frame",
                 PlatformEvent::Frame(FrameOutcome::GpuError(Error::Surface(_))) => "Frame(surface)",
+                PlatformEvent::Frame(FrameOutcome::GpuError(Error::Device(_))) => "Frame(device)",
+                PlatformEvent::Frame(FrameOutcome::ResourceExhausted) => "Frame(exhausted)",
                 PlatformEvent::Resized { .. } => "Resized",
                 PlatformEvent::PointerLeft => "Touch",
                 PlatformEvent::GpuRestored => "GpuRestored",
@@ -735,6 +789,10 @@ pub(super) mod tests {
 
         fn request_frame(&mut self) {
             self.log.borrow_mut().push("frame".into());
+        }
+
+        fn frame_failed(&mut self, attempt: u64) {
+            self.log.borrow_mut().push(format!("failed {attempt}"));
         }
 
         fn log(&mut self, message: &str) {
@@ -819,6 +877,44 @@ pub(super) mod tests {
         );
         serve_gpu(&mut host);
         assert_eq!(host.take(), [""; 0], "phục hồi xong thì yên");
+    }
+
+    /// Web: kết quả tới muộn được báo theo thứ tự gửi, không thay bộ vẽ, rồi khung bị giữ lại được xin.
+    #[test]
+    fn late_frames_are_reported_in_order_and_then_a_frame_is_asked_for() {
+        let late = |host: &mut Host| {
+            let renderer = host.slot.renderer_mut().expect("có GPU");
+            let invalid = FrameOutcome::GpuError(Error::Device("bad".into()));
+            renderer.late = [(3, FrameOutcome::ResourceExhausted), (4, invalid)]
+                .map(|(attempt, outcome)| LateFrame { attempt, outcome })
+                .into();
+            renderer.awaited = true;
+        };
+        let mut host = Host::new(Next::Real);
+        late(&mut host);
+        serve_gpu(&mut host);
+        assert_eq!(
+            host.take(),
+            [
+                "failed 3",
+                "Frame(exhausted)",
+                "failed 4",
+                "Frame(device)",
+                "frame"
+            ]
+        );
+        serve_gpu(&mut host);
+        assert_eq!(host.take(), [""; 0]);
+
+        let mut host = Host::new(Next::Real);
+        late(&mut host);
+        host.exit_on = "Frame(exhausted)";
+        serve_gpu(&mut host);
+        assert_eq!(
+            host.take(),
+            ["failed 3", "Frame(exhausted)"],
+            "ứng dụng đã thoát"
+        );
     }
 
     #[test]

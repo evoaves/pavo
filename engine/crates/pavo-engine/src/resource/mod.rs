@@ -243,6 +243,11 @@ pub struct ResourceStats {
     /// The bytes of the retained render target `R` that is held (`width × height × 4`; 0 without one). Already included
     /// in `gpu_bytes_held`. `R` only exists with `OffscreenConfig::with_retained_target` (ADR 0017, decision 9).
     pub scene_target_bytes: u64,
+    /// **Experimental.** The GPU bytes of the render targets that the engine keeps between frames to draw again without
+    /// creating them: the targets of layers and viewports, multisampled and depth attachments, and the retained render
+    /// target `R`. It includes `scene_target_bytes` and is already included in `gpu_bytes_held`. Targets that no frame
+    /// uses are released after a while, so the number goes down again.
+    pub gpu_layer_bytes: u64,
     /// The total number of times `R` was allocated (a new texture) since the start.
     pub scene_targets_created: u64,
     /// The total number of full draws into `R` (the path `RenderPath::RetainedFull`, which "seeds" `R` again) since the
@@ -271,6 +276,7 @@ impl ResourceStats {
             texture_bytes: _,
             pending_release_bytes: _,
             scene_target_bytes: _,
+            gpu_layer_bytes: _,
             scene_targets_created,
             scene_seeds,
             scene_copies,
@@ -773,6 +779,7 @@ mod tests {
             },
             gpu_bytes_held: 16 * k,
             scene_target_bytes: 17 * k,
+            gpu_layer_bytes: 29 * k,
             scene_targets_created: 18 * k,
             scene_seeds: 19 * k,
             scene_copies: 20 * k,
@@ -792,6 +799,7 @@ mod tests {
                 texture_bytes: now.texture_bytes,
                 pending_release_bytes: now.pending_release_bytes,
                 scene_target_bytes: now.scene_target_bytes,
+                gpu_layer_bytes: now.gpu_layer_bytes,
                 ..stats(101)
             }
         );

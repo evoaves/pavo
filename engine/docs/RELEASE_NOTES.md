@@ -1,6 +1,18 @@
-# Pavo Engine `1.4.0` (phát hành 2026-12-31): giới hạn đã biết
+# Pavo Engine `1.5.0` (phát hành 2027-01-01): giới hạn đã biết
 
-Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-31. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.5.0 (2027-01-01)
+
+API chỉ thêm.
+
+- Thêm `WindowCommand::Hide` (Experimental): ẩn cửa sổ, ứng dụng chạy tiếp; `Raise` hiện lại. `Context::can_hide_window` cho biết hệ thống có ẩn được không: Windows, macOS và Linux X11 có; Wayland, web, Android, iOS và headless không, và lệnh bị bỏ qua. `Context::has_window` là `false` khi chạy headless. **Mức đã kiểm:** test tự động với cửa sổ giả; chưa thử trên desktop thật nào.
+- Khay (cờ `tray`): `TrayConfig::with_icon_events` bật `TrayEvent::IconChanged { shown }`, cho biết icon có đang hiện hay không trên mọi hệ thống, thay cho `AvailabilityChanged`. Không bật thì các sự kiện như cũ. Thêm `TrayConfig::validate` và các hàm dựng sự kiện của `TrayEvent` cho test. **Còn lại:** Explorer tắt mà không có gì đổi icon thì không ai báo. **Mức đã kiểm:** test tự động với Explorer giả và desktop Linux giả.
+- Thêm `platform::instance` sau cờ `single-instance`, tắt mặc định (Experimental): lần mở thứ hai đưa tham số và thư mục đang đứng cho bản đang chạy rồi thoát. Windows, Linux, macOS; nền khác không làm gì. Không thêm gói nào vào `Cargo.lock`. Bật cờ trên Windows thì engine có thêm một module `unsafe`. **Mức đã kiểm:** test tự động trên Linux, có hai tiến trình thật; mã Windows và macOS mới được biên dịch. Chưa thử với cửa sổ thật.
+- **Dán ảnh trên Linux** (Experimental): `Context::request_clipboard_image` nay đọc `image/png` trên X11 và Wayland (`ext-data-control-v1`, hoặc qua XWayland). Trước đây luôn trả `Unavailable`. Đọc ở luồng khác, có trần byte và hạn chờ (10 giây im lặng, 30 giây cả lần đọc). Không đổi API, không thêm crate. **Mức đã kiểm:** test tự động với X server giả và compositor giả; chưa thử trên desktop Linux thật ([`CHECK-DESKTOP.md`](CHECK-DESKTOP.md), L1 tới L6).
+- **Dán ảnh trên macOS** (Experimental): cùng lời gọi, chỉ PNG, qua `NSPasteboard`. **Mức đã kiểm:** chỉ biên dịch; chưa chạy trên máy Mac.
+- Sửa lỗi: trên web, lỗi GPU của một khung bị tính cho khung sau, và hết bộ nhớ bị báo thành `GpuError`. Nay mỗi lỗi về đúng khung và đúng loại, theo thứ tự các khung, dù trình duyệt trả lời đảo thứ tự. Khi hai khung còn chờ trả lời thì khung kế đợi. Lỗi của việc cấu hình bề mặt và của `present` trên web vẫn tính vào khung sau. **Mức đã kiểm:** test tự động với trình duyệt giả lập; chưa thử trên trình duyệt thật.
+- Thêm `ResourceStats::gpu_layer_bytes` (Experimental): byte GPU của mọi texture mà engine vẽ vào (lớp, viewport, attachment, render target bền vững), đã nằm trong `gpu_bytes_held`. **Mức đã kiểm:** test tự động.
 
 ## 1.4.0 (2026-12-31)
 
@@ -144,7 +156,7 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 - Mỗi ứng dụng một cửa sổ.
 - Kéo thả tệp không có trên Wayland, web và di động. Trên X11, sự kiện kết thúc một lần kéo có thể bị thiếu.
 - Tệp từ clipboard: trên X11, lời gọi có thể chặn khoảng 4 giây khi ứng dụng kia không trả lời.
-- Ảnh từ clipboard: chỉ đọc, chỉ Windows; ảnh chụp màn hình đã chạy bằng script và đã dán tay trên một máy Windows 11 (Win+Shift+S), chưa thử ảnh chép từ trình duyệt.
+- Ảnh từ clipboard: chỉ đọc; Windows, và Linux, macOS từ 1.5.0 (chưa thử trên máy thật). Trên Windows ảnh chụp màn hình đã chạy bằng script và đã dán tay trên một máy Windows 11 (Win+Shift+S), chưa thử ảnh chép từ trình duyệt.
 - Dán ảnh rất lớn làm bộ nhớ tăng tạm, kể cả khi ảnh vượt giới hạn và bị từ chối: Windows chép ảnh vào tiến trình trước khi engine biết cỡ của nó. Trong một lần thử với ảnh vượt giới hạn, bộ nhớ tiến trình tăng từ 263 MB lên 629 MB rồi mới giảm.
 - Hộp thoại chọn tệp (feature `file-dialog`): hệ điều hành từ chối chậm hơn 100 ms thì ứng dụng thấy như người dùng huỷ; chưa thử trường hợp này.
 - Hộp thoại chọn tệp: chọn một mục không có đường dẫn tệp (vd. ảnh trên điện thoại cắm USB ở Windows, URI từ portal không phải `file://` ở Linux) cũng ra `Cancelled`. Chọn nhiều tệp: một mục như vậy làm cả lượt ra `Cancelled` trên Windows; trên Linux mục đó bị bỏ khỏi danh sách.

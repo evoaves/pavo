@@ -6,7 +6,8 @@
 //! - `release`: thả device của một GPU đã mất mà không làm sập hay treo tiến trình.
 //! - `backend`: backend đồ hoạ xin của wgpu (`WGPU_BACKEND`).
 //! - `see_through`: bề mặt của cửa sổ có vật liệu nền (ADR 0025), và ba lần thử mở bộ vẽ cho nó.
-//! - `scope`: error scope đồng bộ (hết bộ nhớ, validation) quanh một khung.
+//! - `scope`: error scope đồng bộ (hết bộ nhớ, validation) quanh một khung. `frame_check`: trên web, ghép câu trả lời tới sau với
+//!   đúng khung của nó và chốt các khung theo thứ tự gửi (ADR 0018 QĐ-9).
 //! - `pipeline`, `batch`, `instance`, `target`, `clip`: pipeline dùng chung, gộp lượt vẽ, mã hoá instance, kích thước đích, vùng clip (scissor).
 //!   Clip bo góc: `clip::rounded` là số học, luật bỏ hình thừa và bản ghi; `clip::pipelines` là biến thể có
 //!   clip của mọi pipeline (`clip.wgsl`).
@@ -101,6 +102,7 @@ mod fault;
 #[cfg(test)]
 mod format_tests;
 mod frame;
+mod frame_check;
 #[cfg(test)]
 pub(crate) mod frame_fault;
 mod frame_timer;
@@ -195,6 +197,7 @@ pub(crate) use frame::{drawn_outcome, offscreen_result};
 pub(crate) use frame::{
     presented_attempt_outcome, surface_attempt_outcome, surface_failure_outcome,
 };
+pub(crate) use frame_check::LateFrame;
 #[cfg(test)]
 pub(crate) use layer_decide::Row as LayerRow;
 pub(crate) use lock::lock_gpu;

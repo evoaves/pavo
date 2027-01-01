@@ -1,24 +1,29 @@
 //! Các kho tài nguyên theo luật của web, giả lập trên bộ vẽ phần mềm.
 
 use super::super::context::Gpu;
-use super::super::scope::with_frame_scopes;
+use super::super::frame_check::FrameChecks;
+use super::super::frame_fault::{FrameFault, Stage, arm};
+use super::super::scope::{ScopeErrors, with_frame_scopes};
+use super::super::surface::{begin_attempt, settle_frame, window_frame_scopes};
 use super::super::targets::book::{FramePins, TargetDesc, TargetKind};
-use super::super::unpremultiply::{frame_with, rgba_bytes, surface_stand_in};
+use super::super::unpremultiply::{frame_with, read_rgba, rgba_bytes, surface_stand_in};
 use super::super::window_texture_tests::{image, window, window_for};
 use super::super::{Fault, FaultPoint, MAX_PENDING_UPLOAD_BYTES, arm_fault};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::Emulated;
-use crate::display_list::{DisplayList, ViewportPrimitive};
+use crate::display_list::{DisplayList, RectPrimitive, ViewportPrimitive};
 use crate::error::Error;
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::graphics::quads::{Quad, QuadEdges, QuadGroupHandle, QuadGroupStatus};
 use crate::graphics::scene3d::{MeshData, MeshHandle, MeshStatus};
 use crate::graphics::texture::{TextureFailure, TextureHandle, TextureStatus};
 use crate::offscreen::scene3d_tests::{scene3d, small_scene};
+use crate::profile::ProfileLevel;
 use crate::resource::ResourceBudget;
 use crate::runtime::event::PlatformEvent;
+use crate::runtime::frame::FrameOutcome;
 use crate::runtime::resources::TextureTurns;
 use crate::time::Instant;
 
@@ -425,4 +430,97 @@ fn a_lost_device_ends_the_wait_for_an_answer() {
     let status = gpu.quad_group_status(group);
     assert!(matches!(status, Err(Error::DeviceLost(_))), "{status:?}");
     assert_eq!(gpu.destroy_quads(group), Ok(()));
+}
+
+const FRAME: (u32, u32) = (64, 48);
+
+/// Một lần thử khung như `Renderer::render_frame`, không có bề mặt. Trả lỗi biết ngay trong khung, và ảnh.
+fn checked_frame(
+    gpu: &mut Gpu,
+    checks: &mut FrameChecks,
+    attempt: u64,
+    list: &DisplayList,
+) -> (ScopeErrors, wgpu::Texture) {
+    let (device, health) = (gpu.core.device.clone(), gpu.textures.health());
+    begin_attempt(gpu, &health, attempt, ProfileLevel::Counters);
+    if let Some(fresh_attachments) = checks.take_unsettled() {
+        gpu.distrust_late_frame(fresh_attachments);
+        settle_frame(gpu, None, true);
+    }
+    let target = surface_stand_in(&device, FRAME);
+    let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+    let waker = checks.waker().clone();
+    let ((), errors) = window_frame_scopes(&device, &health, &waker, || {
+        gpu.draw(&view, Color::BLACK, list, None, 1.0, FRAME);
+        gpu.submit_frame(&Instant::now);
+    });
+    let errors = checks.track(attempt, gpu.attachment_retry.is_fresh(), errors);
+    settle_frame(gpu, None, errors != ScopeErrors::default());
+    gpu.end_attempt();
+    (errors, target)
+}
+
+/// Trên web lỗi GPU của một khung tới sau khung đó: nó về đúng khung, và tài nguyên hỏng của nó không làm hỏng các khung vẽ sau câu
+/// trả lời. Native: cùng lỗi đó được biết ngay trong khung.
+#[test]
+fn a_frame_failure_reaches_its_own_frame_when_the_browser_answers() {
+    let _gpu = crate::gpu::test_gpu();
+    let (Some(mut gpu), Some(mut good)) = (window(), window()) else {
+        return;
+    };
+    let mut inside = DisplayList::new();
+    inside.push_rect(RectPrimitive::new(
+        Rect::new(Point::new(2.0, 2.0), Size::new(9.0, 7.0)),
+        Color::WHITE,
+    ));
+    let mut list = DisplayList::new();
+    list.push_viewport(ViewportPrimitive::new(
+        Rect::new(Point::new(5.0, 4.0), Size::new(20.0, 16.0)),
+        Color::rgb(0.0, 0.0, 1.0),
+        inside,
+    ));
+    let read = |gpu: &Gpu, image| read_rgba(&gpu.core.device, &gpu.core.queue, image);
+
+    let mut checks = FrameChecks::default();
+    let (errors, image) = checked_frame(&mut good, &mut checks, 1, &list);
+    assert_eq!(errors, ScopeErrors::default());
+    let expected = read(&good, &image);
+    let break_viewport = |gpu: &Gpu| {
+        let health = gpu.textures.health();
+        arm(Stage::Viewport, FrameFault::Validation, health);
+    };
+    good.release_idle_viewports();
+    break_viewport(&good);
+    let (errors, _) = checked_frame(&mut good, &mut checks, 2, &list);
+    assert!(errors.validation.is_some(), "native biết ngay");
+    assert!(checks.collect().is_empty());
+
+    let web = Emulated::start();
+    break_viewport(&gpu);
+    for attempt in [1, 2] {
+        assert!(checks.admit(), "lần thử {attempt}");
+        let (errors, _) = checked_frame(&mut gpu, &mut checks, attempt, &list);
+        assert_eq!(errors, ScopeErrors::default(), "chưa có câu trả lời");
+    }
+    assert!(checks.collect().is_empty());
+    assert!(!checks.admit(), "hai khung chưa có kết quả");
+    web.answer();
+    // Khung 2 dùng lại texture hỏng của khung 1.
+    assert_eq!(checks.collect(), [true, true]);
+    for attempt in [1, 2] {
+        let late = checks.next_report().expect("khung hỏng");
+        assert_eq!(late.attempt, attempt);
+        assert!(matches!(
+            late.outcome,
+            FrameOutcome::GpuError(Error::Device(_))
+        ));
+    }
+    let (_, image) = checked_frame(&mut gpu, &mut checks, 3, &list);
+    web.answer();
+    assert_eq!(checks.collect(), [false], "khung 3 không dùng lại đồ hỏng");
+    assert!(checks.next_report().is_none());
+    assert!(
+        read(&gpu, &image) == expected,
+        "ảnh khác bộ vẽ chưa gặp lỗi"
+    );
 }

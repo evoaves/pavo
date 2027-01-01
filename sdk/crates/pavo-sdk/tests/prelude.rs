@@ -389,6 +389,18 @@ fn argument_names_are_the_upstream_items() {
         |cx| cx.set_clipboard_text("");
 }
 
+/// The names behind the feature `single-instance`.
+#[cfg(feature = "single-instance")]
+#[test]
+fn single_instance_names_are_the_upstream_items() {
+    use engine::platform::instance;
+    use pavo::app;
+
+    let _: fn(app::Launch) -> instance::Launch = |x| x;
+    let _: fn(app::InstanceError) -> instance::InstanceError = |x| x;
+    let _: fn(instance::InstanceError) -> pavo::Error = pavo::Error::SingleInstance;
+}
+
 /// The names behind the feature `file-dialog`.
 #[cfg(feature = "file-dialog")]
 #[test]
@@ -397,6 +409,21 @@ fn file_dialog_names_are_the_upstream_items() {
 
     let _: fn(app::FileDialog) -> engine::file_dialog::FileDialog = |x| x;
     let _: fn(app::FileDialogError) -> engine::file_dialog::FileDialogError = |x| x;
+}
+
+/// The names behind the feature `tray`.
+#[cfg(feature = "tray")]
+#[test]
+fn tray_names_are_the_upstream_items() {
+    use pavo::{app, tray};
+    use pavo_ui::tray as upstream;
+
+    let _: fn(tray::TrayIcon<u8>) -> upstream::TrayIcon<u8> = |x| x;
+    let _: fn(tray::TrayMenu<u8>) -> upstream::TrayMenu<u8> = |x| x;
+    let _: fn(tray::TrayStatus) -> upstream::TrayStatus = |x| x;
+    let _: fn(tray::TrayError) -> engine::platform::tray::TrayError = |x| x;
+    let _: fn(tray::TrayError) -> pavo::Error = pavo::Error::Tray;
+    let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> bool = |cx| cx.hide_to_tray();
 }
 
 /// The names for checkboxes, images and the textures in them.

@@ -66,6 +66,8 @@ pub mod layout;
 pub mod prelude;
 pub mod testing;
 pub mod theme;
+#[cfg(feature = "tray")]
+pub mod tray;
 pub mod widgets;
 
 // At the root because `main` almost always names it, and kept out of the prelude because a glob import of

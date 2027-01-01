@@ -37,7 +37,7 @@ impl Background {
         self.image_pending
     }
 
-    /// Giải mã ảnh vừa chép từ clipboard; kết quả là `ClipboardImage`.
+    /// Giải mã ảnh vừa chép từ clipboard (trên Linux: chép rồi giải mã); kết quả là `ClipboardImage`.
     pub(super) fn decode(&mut self, job: ImageJob) {
         self.image_pending = true;
         let lost = ClipboardError::Os("the image could not be decoded".into());

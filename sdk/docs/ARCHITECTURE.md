@@ -117,6 +117,9 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `clipboard::ClipboardError` | `pavo::app::ClipboardError` | What `UiCx::set_clipboard_text` returns and `PlatformEvent::ClipboardText`, `ClipboardFiles` and `ClipboardImage` hold; the application matches on it |
 | `file_dialog::FileDialog` | `pavo::app::FileDialog`, experimental, feature `file-dialog` | Argument of `UiCx::open_file_dialog` |
 | `file_dialog::FileDialogError` | `pavo::app::FileDialogError`, experimental, feature `file-dialog` | What `PlatformEvent::FileDialogClosed` holds; the application tells a cancelled dialog from one that did not open |
+| `platform::instance::Launch` | `pavo::app::Launch`, experimental, feature `single-instance` | Argument of the closure of `Application::single_instance`; the message of the application holds it |
+| `platform::instance::InstanceError` | `pavo::app::InstanceError`, experimental, feature `single-instance` | What `Error::SingleInstance` holds; the application tells a copy that hangs from a mistake in the id |
+| `platform::tray::TrayError` | `pavo::tray::TrayError`, experimental, feature `tray` | What `TrayStatus::Failed` and `Error::Tray` hold. The icon, its menu and its status are types of pavo-ui |
 | `input::CursorIcon` | `pavo::widgets::CursorIcon` | Argument of `Element::cursor_icon` and `Canvas::cursor` |
 | `platform::WindowFrame` | `pavo::app::WindowFrame` | Argument of `Application::frame` and `WindowConfig::with_frame`, for a title bar that the application draws |
 | `platform::WindowCommand` | `pavo::app::WindowCommand` | Argument of `UiCx::window_command`, for the same title bar, to open a minimized window that asks something, and to ask for attention in the task bar |

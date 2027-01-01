@@ -16,6 +16,7 @@ use super::frame::{
     DrawReport, frame_after_draw, presented_attempt_outcome, surface_attempt_outcome,
     surface_failure_outcome,
 };
+use super::frame_check::{FrameChecks, LateFrame};
 use super::lock::lock_gpu;
 use super::present_damage::PresentDamage;
 use super::recovery::{
@@ -23,11 +24,12 @@ use super::recovery::{
 };
 use super::release::{Retired, Running, may_leave_thread};
 use super::scene_output::surface_usage;
-use super::scope::{ScopeErrors, frame_scopes_async, with_frame_scopes};
+use super::scope::{OpErrors, ScopeErrors, frame_scopes_async, with_frame_scopes, with_op_scopes};
 use super::see_through::{Attempt, log_material, open_see_through, see_through_formats};
 use super::target::is_drawable;
 use super::targets::require_msaa;
 use super::unpremultiply::{FinalPass, PostMultipliedOutput};
+use super::web;
 use crate::runtime::frame::FrameOutcome;
 use crate::runtime::loop_state::Refusal;
 use crate::runtime::resources::{ResourceService, TextureTurns};
@@ -114,6 +116,10 @@ pub(crate) struct Renderer {
     begin_errors: ScopeErrors,
     /// Chỉ web: số lỗi không vào scope nào đã tính vào khung (`late_errors`).
     seen_uncaptured: u64,
+    /// Chỉ web: các khung đã gửi mà trình duyệt chưa trả lời.
+    checks: FrameChecks,
+    /// Id của lần thử gần nhất (`begin_attempt`).
+    attempt: u64,
     /// Mất device đã báo ứng dụng chưa.
     loss: LossReport,
     /// Mất device và lỗi không bị scope bắt (callback của wgpu ghi vào đây).
@@ -294,6 +300,8 @@ impl Renderer {
             deferred: None,
             begin_errors: ScopeErrors::default(),
             seen_uncaptured: 0,
+            checks: FrameChecks::default(),
+            attempt: 0,
             loss: LossReport::default(),
             health,
             post,
@@ -425,9 +433,10 @@ impl Renderer {
     }
 
     /// `notify` chạy mỗi khi GPU xong một submit mà pool target theo dõi, hoặc trình duyệt trả lời một lần tạo hay cập nhật
-    /// texture, tạo lưới (`Gpu::set_gpu_done_hook`). Vòng lặp web dùng nó thay hẹn bảo trì.
+    /// texture, tạo lưới, hay kết quả của một khung (`Gpu::set_gpu_done_hook`). Vòng lặp web dùng nó thay hẹn bảo trì.
     pub(crate) fn on_gpu_done(&mut self, notify: impl Fn() + Send + Sync + 'static) {
-        self.gpu.set_gpu_done_hook(Arc::new(notify));
+        let waker = self.gpu.set_gpu_done_hook(Arc::new(notify));
+        self.checks.set_waker(waker);
     }
 
     /// Đặt ngân sách cho các khung sau.
@@ -516,6 +525,7 @@ impl Renderer {
     pub(crate) fn begin_attempt(&mut self, attempt: u64, level: ProfileLevel) {
         let errors = begin_attempt(&mut self.gpu, &self.health, attempt, level);
         self.begin_errors = std::mem::take(&mut self.begin_errors).then(errors);
+        self.attempt = attempt;
     }
 
     /// Kết thúc lần thử: bộ đếm, thời gian các pha và mẫu GPU đã sẵn sàng. Không chờ GPU.
@@ -580,6 +590,49 @@ impl Renderer {
         self.refused
     }
 
+    /// Vẽ thêm một khung được không. Chỉ web trả `false`: hai khung đã gửi mà trình duyệt chưa trả lời. Khi đó khung bị giữ lại,
+    /// và [`take_awaited_frame`](Self::take_awaited_frame) báo lúc xin lại nó.
+    pub(crate) fn takes_frame(&mut self) -> bool {
+        self.collect_frames();
+        self.checks.admit()
+    }
+
+    /// Chỉ web: khung hỏng kế tiếp mà kết quả tới sau khi lần thử của nó đã kết thúc, theo thứ tự gửi.
+    pub(crate) fn next_late_frame(&mut self) -> Option<LateFrame> {
+        self.collect_frames();
+        self.checks.next_report()
+    }
+
+    /// Chỉ web: khung bị giữ lại nay vẽ được, người gọi xin nó.
+    pub(crate) fn take_awaited_frame(&mut self) -> bool {
+        self.collect_frames();
+        self.checks.take_awaited()
+    }
+
+    /// Chốt các khung mà trình duyệt đã trả lời; lỗi cứng được đếm ở đây, không ở lúc gửi.
+    fn collect_frames(&mut self) {
+        let stalled = self.surface_stalled();
+        for hard in self.checks.collect() {
+            self.hard_failures = next_hard_failures(self.hard_failures, hard);
+        }
+        // Vòng liên tục đã ngừng vì lỗi cứng, và không sự kiện nào khác báo nó chạy lại.
+        if stalled && !self.surface_stalled() {
+            self.checks.ask_for_frame();
+        }
+    }
+
+    /// Một khung đã gửi hoá ra hỏng: bỏ các tài nguyên có thể hỏng theo nó, và cấu hình lại bề mặt, trước khi vẽ khung này. Đích trung
+    /// gian `PostMultiplied` không có trên web.
+    fn settle_late_frames(&mut self) {
+        let Some(fresh_attachments) = self.checks.take_unsettled() else {
+            return;
+        };
+        self.gpu.distrust_late_frame(fresh_attachments);
+        settle_frame(&mut self.gpu, self.post.as_mut(), true);
+        self.damage.presented(false);
+        self.configured = None;
+    }
+
     /// Xoá bề mặt bằng `color`, vẽ `list` (dp, nhân `scale` ra pixel vật lý) rồi present. Bề mặt
     /// mất/lỗi thời thì cấu hình lại và bỏ khung này. Trả về `FrameOutcome` (`NeedsRetry` khi cần vẽ lại khung nữa:
     /// atlas glyph hết chỗ giữa khung nên khung thiếu glyph; khung sau xoá atlas và dựng lại). Chỉ
@@ -611,6 +664,8 @@ impl Renderer {
     ) -> (FrameOutcome, FrameAttemptOutcome) {
         // Trước phép kiểm cỡ: khung cỡ 0 không bị từ chối.
         self.refused = None;
+        self.collect_frames();
+        self.settle_late_frames();
         self.gpu.begin_window_scene();
         if !is_drawable(physical) {
             return (
@@ -621,7 +676,7 @@ impl Renderer {
         // Trước mọi đường trả sớm vì mất device: lần thử trên device đã mất vẫn phân giải texture và trả sổ.
         // Damage của texture đã được đánh dấu cho khung này.
         self.gpu.open_texture_attempt();
-        // Web: khung không có error scope (`with_frame_scopes`), nên lỗi của các khung trước tới đây.
+        // Web: cấu hình bề mặt và present không có error scope (`with_frame_scopes`), nên lỗi của chúng tới đây.
         if cfg!(target_arch = "wasm32") {
             let late = late_errors(&self.health, &mut self.seen_uncaptured);
             self.begin_errors = std::mem::take(&mut self.begin_errors).then(late);
@@ -642,9 +697,13 @@ impl Renderer {
         let health = Arc::clone(&self.health);
         // Scope ĐỒNG BỘ bao lấy texture (và cấu hình lại khi bề mặt mất/lỗi thời), cấp phát và vẽ. `present` có scope riêng
         // (`present_checked`), sau khi `settle_frame` đã xử lý tài nguyên của khung.
-        let (step, errors) = with_counted_scopes(&device, &health, || {
+        let waker = self.checks.waker().clone();
+        let (step, errors) = window_frame_scopes(&device, &health, &waker, || {
             self.prepare_and_draw(permit, color, list, text_system, scale, physical)
         });
+        // Web: chưa biết thì khung đi tiếp như khung sạch; kết quả tới qua `collect_frames`.
+        let fresh_attachments = self.gpu.attachment_retry.is_fresh();
+        let errors = self.checks.track(self.attempt, fresh_attachments, errors);
         let errors = std::mem::take(&mut self.begin_errors).then(errors);
         let validation = errors.validation;
         let scope_failed = errors.out_of_memory || validation.is_some();
@@ -719,7 +778,9 @@ impl Renderer {
             || (presented
                 && matches!(outcome, FrameOutcome::ResourceExhausted)
                 && self.gpu.acct.gpu_over_budget(self.gpu.gpu_bytes_held()));
-        self.hard_failures = next_hard_failures(self.hard_failures, hard);
+        if !self.checks.note_hard(self.attempt, hard) {
+            self.hard_failures = next_hard_failures(self.hard_failures, hard);
+        }
         // Lỗi lúc resize (ngoài khung) thay thế một khung present bình thường; khung NeedsRetry/ẩn giữ nó lại.
         let (outcome, remaining) = merge_deferred(self.deferred.take(), outcome);
         self.deferred = remaining;
@@ -1058,6 +1119,21 @@ fn with_counted_scopes<T>(
         errors.validation = Some(format!("{uncaptured} uncaptured GPU error(s)"));
     }
     (value, errors)
+}
+
+/// Error scope quanh phần vẽ của một khung cửa sổ. Native: biết lỗi ngay, như [`with_counted_scopes`]. Web: hai scope được đóng
+/// ngay, câu trả lời tới sau và gọi `waker` (ADR 0018 QĐ-9).
+pub(super) fn window_frame_scopes<T>(
+    device: &wgpu::Device,
+    health: &GpuHealth,
+    waker: &std::task::Waker,
+    f: impl FnOnce() -> T,
+) -> (T, OpErrors) {
+    if web::can_wait() {
+        let (value, errors) = with_counted_scopes(device, health, f);
+        return (value, OpErrors::Known(errors));
+    }
+    with_op_scopes(device, waker, f)
 }
 
 /// Present khung có lỗi `frame`, trong scope riêng (W-12). Trả lỗi của cả khung lẫn `present` (lỗi của khung có trước nên

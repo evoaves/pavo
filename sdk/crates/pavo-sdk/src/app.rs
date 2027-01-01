@@ -26,6 +26,9 @@
 //! [`WindowCommand::RequestAttention`], experimental, marks the button in the task bar when something is ready while the user
 //! is in another application.
 //!
+//! With the Cargo feature `single-instance`, experimental, `Application::single_instance` keeps the application to one running
+//! copy: a second start sends its arguments to the first one as a message.
+//!
 //! An application that asks before it closes sends [`WindowCommand::Raise`] with the question, because a minimized window
 //! draws nothing: see [`Application::on_close`].
 //!
@@ -172,6 +175,29 @@ pub use pavo_ui::engine::file_dialog::FileDialog;
 #[cfg(feature = "file-dialog")]
 #[doc(inline)]
 pub use pavo_ui::engine::file_dialog::FileDialogError;
+
+/// **Experimental.** Why the application could not be kept to one copy: what [`Error::SingleInstance`] holds. It is
+/// `non_exhaustive`, so a `match` needs an arm for other reasons. Needs the Cargo feature `single-instance`.
+// An application tells "the other copy hangs" from a mistake in the id by it. Defined by the engine, reached through pavo-ui.
+#[cfg(feature = "single-instance")]
+#[doc(inline)]
+pub use pavo_ui::engine::platform::instance::InstanceError;
+/// **Experimental.** How the user started the application again: what the closure of [`Application::single_instance`] takes.
+/// It has the arguments and the directory they are relative to. Needs the Cargo feature `single-instance`.
+///
+/// A test makes one itself:
+///
+/// ```
+/// use pavo::app::Launch;
+///
+/// let launch = Launch::new(["notes.txt"], "/home/ada");
+/// assert_eq!(launch.arguments(), ["notes.txt"]);
+/// assert!(launch.directory().join("notes.txt").ends_with("ada/notes.txt"));
+/// ```
+// The message of the application holds it. Defined by the engine, reached through pavo-ui.
+#[cfg(feature = "single-instance")]
+#[doc(inline)]
+pub use pavo_ui::engine::platform::instance::Launch;
 
 // A table of shortcuts for an `on_key` that does more than `Application::shortcut`; and what is wrong with a chord, in
 // `Error::Shortcut`.

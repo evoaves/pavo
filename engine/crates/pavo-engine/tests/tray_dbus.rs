@@ -61,6 +61,12 @@ fn activation_tokens_belong_to_the_next_click() {
     run_session("token_session");
 }
 
+#[test]
+fn icon_events_follow_the_watcher_and_the_host() {
+    let _watchdog = common::watchdog!();
+    run_session("icon_session");
+}
+
 /// Bus riêng mà test tắt được; `dbus-run-session` thì không.
 #[test]
 fn a_lost_bus_stops_the_tray_once() {
@@ -576,6 +582,28 @@ fn token_session() {
     std::thread::sleep(Duration::from_millis(1100));
     desktop.activate();
     expect_activated(&events, None);
+}
+
+#[test]
+#[ignore = "chạy trong dbus-run-session của icon_events_follow_the_watcher_and_the_host"]
+fn icon_session() {
+    let (send, events) = channel();
+    let config = config().with_icon_events(true);
+    let _tray = Tray::new(config, move |event| send.send(event).unwrap()).unwrap();
+    let expect = |expected: bool| {
+        let event = next(&events);
+        let same = matches!(event, TrayEvent::IconChanged { shown, .. } if shown == expected);
+        assert!(same, "chờ {expected}, nhận {event:?}");
+    };
+    expect(false);
+    let desktop = Desktop::start();
+    expect(true);
+    desktop.set_host(false);
+    expect(false);
+    desktop.set_host(true);
+    expect(true);
+    desktop.stop();
+    expect(false);
 }
 
 #[test]

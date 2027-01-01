@@ -16,6 +16,8 @@ use pavo_ui::engine::geometry::{Color, Point, Rect, Size};
 use pavo_ui::engine::graphics::image::{DecodeLimits, DecodedImage};
 use pavo_ui::engine::graphics::texture::TextureHandle;
 use pavo_ui::engine::input::{ButtonState, CursorIcon, Key, Modifiers, NamedKey, PointerButton};
+#[cfg(feature = "tray")]
+use pavo_ui::engine::platform::tray::{TrayConfig, TrayError, TrayEvent};
 use pavo_ui::engine::platform::{
     PlatformEvent, RedrawMode, SystemTheme, WindowCommand, WindowConfig, WindowMaterial,
 };
@@ -25,6 +27,8 @@ use pavo_ui::engine::{self, Diagnostics};
 use pavo_ui::id::WidgetId;
 use pavo_ui::runtime::{EventFlow, KeyPress, Ui};
 use pavo_ui::testing::{FakeHost, dump_display_list};
+#[cfg(feature = "tray")]
+use pavo_ui::tray::TrayHandle;
 use pavo_ui::widgets::modal::Modal;
 use pavo_ui::widgets::text_input::{CaretMetrics, TextInput};
 
@@ -45,7 +49,7 @@ pub(super) const CTRL_SHIFT: Modifiers = CTRL.with_shift(true);
 pub(super) const DUPLICATE_K: &str =
     "two children of / have the key `k`; the window keeps the last good frame";
 
-/// The `FakeHost` of pavo-ui, which ignores window commands, and the commands it was given.
+/// The `FakeHost` of pavo-ui, and the window commands it was given.
 #[derive(Debug)]
 pub(super) struct Host {
     inner: FakeHost,
@@ -79,6 +83,20 @@ impl UiHost for Host {
 
     fn window_command(&mut self, command: WindowCommand) {
         self.commands.push(command);
+        self.inner.window_command(command);
+    }
+
+    fn can_hide_window(&self) -> bool {
+        self.inner.can_hide_window()
+    }
+
+    #[cfg(feature = "tray")]
+    fn open_tray(
+        &mut self,
+        config: TrayConfig,
+        on_event: Box<dyn FnMut(TrayEvent) + Send>,
+    ) -> Result<Box<dyn TrayHandle>, TrayError> {
+        self.inner.open_tray(config, on_event)
     }
 
     fn measure_text(&mut self, text: &str, style: &TextStyle) -> Size {

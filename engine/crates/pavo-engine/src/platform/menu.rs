@@ -174,6 +174,14 @@ impl<W: FrameWindow> FrameWindow for MenuWindow<'_, W> {
         self.window.is_minimized()
     }
 
+    fn set_visible(&self, visible: bool) {
+        self.window.set_visible(visible);
+    }
+
+    fn is_visible(&self) -> bool {
+        self.window.is_visible()
+    }
+
     fn inner_size(&self) -> PhysicalSize<u32> {
         self.window.inner_size()
     }
