@@ -6,7 +6,7 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.6.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.7.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
@@ -14,9 +14,10 @@ system, and copy, cut and paste in text fields). The size limits and the icon of
 were checked in a real window on Windows 11 only, on an earlier development build. The clipboard has been tested without a window only, not with the
 clipboard of an operating system, except that a screenshot was pasted on one Windows 11 machine. The dialogs of the system for files and folders are behind the Cargo feature `file-dialog`
 ([how to use them](docs/GUIDE.md#choosing-files-and-folders)), the icon in the system tray behind `tray`
-([how to use it](docs/GUIDE.md#an-icon-in-the-system-tray)), notifications of the system, not released yet, behind `notifications`
-([how to use them](docs/GUIDE.md#a-notification-of-the-system)), and one running copy behind `single-instance`
-([how to use it](docs/GUIDE.md#one-running-copy)). See [ROADMAP.md](ROADMAP.md).
+([how to use it](docs/GUIDE.md#an-icon-in-the-system-tray)), notifications of the system behind `notifications`
+([how to use them](docs/GUIDE.md#a-notification-of-the-system)), one running copy behind `single-instance`
+([how to use it](docs/GUIDE.md#one-running-copy)), and opening a file in the default application, not released yet, behind `open-file`
+([how to use it](docs/GUIDE.md#opening-a-file-in-another-application)). See [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
 
@@ -33,7 +34,7 @@ Add the SDK from the repository. It is the only dependency that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.0" }
 ```
 
 The package is called `pavo-sdk`. The library inside it is called `pavo`, so that is the name you write in code:
@@ -103,9 +104,11 @@ In the directory `sdk` of a copy of this repository, for example `cargo run -p p
 | [`settings`](crates/pavo-sdk/examples/settings.rs) | Checkboxes, one of them for all others, and a picture that follows them |
 | [`meter`](crates/pavo-sdk/examples/meter.rs) | A meter that the application draws itself, in a `Canvas` |
 | [`chart`](crates/pavo-sdk/examples/chart.rs) | A line chart with an icon, drawn with paths in a `Canvas` |
+| [`model`](crates/pavo-sdk/examples/model.rs) | A cube and a ball in 3D with a picture on them, which the user turns and zooms |
 | [`files`](crates/pavo-sdk/examples/files.rs) | A table of 5000 files with columns that the user sizes and sorts, beside a pane with details |
 | [`chat`](crates/pavo-sdk/examples/chat.rs) | Messages of different heights that stay at the newest one, text that can be selected, a context menu and a tooltip |
 | [`workspace`](crates/pavo-sdk/examples/workspace.rs) | Panels in tabs that the user drags, splits and closes, and a layout that is saved and reset |
+| [`open`](crates/pavo-sdk/examples/open.rs) | A button that opens a film or a document in the application of the system for it, and refuses every kind that is not in its list; run it with `--features open-file` |
 | [`tray`](crates/pavo-sdk/examples/tray.rs) | A timer whose window hides in the system tray; run it with `--features tray` |
 | [`notify`](crates/pavo-sdk/examples/notify.rs) | A reminder that comes as a notification of the system; run it with `--features notifications` |
 | [`tree`](crates/pavo-sdk/examples/tree.rs) | A tree of files whose rows act as buttons, with icon buttons inside. A file can be dragged into another folder |
@@ -728,6 +731,8 @@ fn chart(values: [u8; 4]) -> Element<()> {
 - **Give `paint_key` a number that changes with the state you draw.** The function does not run for each frame, and without
   a new key the old picture stays. When the state does not fit into a `u64`, use a `std::hash::DefaultHasher`, as the example
   [`chart`](crates/pavo-sdk/examples/chart.rs) does. It runs by itself when the size, the place or the theme changes, for example.
+- A 3D model is drawn in a canvas too, with `DisplayList::push_scene3d` (experimental):
+  [the guide](docs/GUIDE.md#a-3d-model) shows how, and what to do when the window lost its GPU device.
 - `PathBuilder` makes slanted lines, curves and icons, as the example [`chart`](crates/pavo-sdk/examples/chart.rs) shows. **A path
   that cannot be built is an error**, for example with a value that is not a number: leave it out and draw the rest.
 - The edges of a path are jagged. `Application::msaa` with `pavo::app::Msaa::Auto` makes them smooth. While a path is

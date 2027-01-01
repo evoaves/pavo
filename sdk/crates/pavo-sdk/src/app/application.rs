@@ -94,10 +94,92 @@ pub struct Application<A: Ui> {
 /// The option [`Application::single_instance`].
 #[cfg(feature = "single-instance")]
 struct Single<Msg> {
-    id: String,
+    /// `None` once `claim` has used it.
+    ask: Option<Ask>,
     message: Box<dyn Fn(Launch) -> Msg>,
     /// Some while this process is the first copy.
     instance: Option<Instance>,
+}
+
+/// How `run` learns whether another copy runs.
+#[cfg(feature = "single-instance")]
+enum Ask {
+    /// It asks the engine with this id.
+    Id(String),
+    /// An [`InstanceClaim`] asked already.
+    Answered(Result<Claim, InstanceError>),
+}
+
+/// **Experimental.** This process as the one running copy of the application, taken before
+/// [`Application::run`]. Needs the Cargo feature `single-instance`.
+///
+/// [`Application::single_instance`] looks for another copy in `run`, after the application built its state. An
+/// application that does slow work before that, such as loading files, takes the claim first and ends early when
+/// another copy runs. Then it hands the claim to [`Application::single_instance_claimed`]:
+///
+/// ```no_run
+/// use pavo::app::{InstanceClaim, Launch};
+/// use pavo::prelude::*;
+///
+/// # struct Viewer;
+/// # impl Viewer { fn load() -> Self { Viewer } }
+/// # impl Ui for Viewer {
+/// #     type Msg = Msg;
+/// #     fn update(&mut self, _: Msg) {}
+/// #     fn view(&self) -> Element<Msg> { label("") }
+/// # }
+/// # #[derive(Clone)]
+/// # enum Msg { StartedAgain(Launch) }
+/// fn main() -> Result<(), pavo::Error> {
+///     let Some(claim) = InstanceClaim::claim("org.example.Viewer")? else {
+///         return Ok(()); // the running copy has the arguments
+///     };
+///     let viewer = Viewer::load(); // the slow work
+///     Application::new("Viewer", viewer)
+///         .single_instance_claimed(claim, Msg::StartedAgain)
+///         .run()
+/// }
+/// ```
+///
+/// **A later start waits** until the running application takes its launch, 10 seconds at most, and that is possible
+/// only once `run` has opened the window. Slow work between the claim and `run` that takes longer makes the later
+/// start fail with [`Error::SingleInstance`]. Do very slow work in the message of [`Application::on_start`] or on a
+/// thread.
+///
+/// Dropping the claim lets another process become the first copy.
+#[cfg(feature = "single-instance")]
+#[derive(Debug)]
+#[must_use = "dropping the claim lets another copy start"]
+pub struct InstanceClaim {
+    /// `First`, or an error that `run` reports before it goes on.
+    answer: Result<Claim, InstanceError>,
+}
+
+#[cfg(feature = "single-instance")]
+impl InstanceClaim {
+    /// Becomes the one running copy with this id, or hands the arguments of this process to the copy that runs.
+    ///
+    /// `None` when that copy took them: this process should end. It waits for that, for 10 seconds at most. The id and
+    /// who counts as a copy are those of [`Application::single_instance`].
+    ///
+    /// When the system cannot tell whether a copy runs, the answer is `Some`, and `run` gives the failure to
+    /// [`Application::on_error`], as with `single_instance`.
+    ///
+    /// # Errors
+    ///
+    /// [`Error::SingleInstance`] when the id cannot be used or the running copy does not answer.
+    pub fn claim(id: impl AsRef<str>) -> Result<Option<Self>, Error> {
+        Self::answered(instance::claim(id.as_ref(), &Launch::of_this_process()))
+    }
+
+    /// What the answer of the engine means before `run`.
+    pub(super) fn answered(answer: Result<Claim, InstanceError>) -> Result<Option<Self>, Error> {
+        match answer {
+            Ok(Claim::First(_)) | Err(InstanceError::Unavailable(_)) => Ok(Some(Self { answer })),
+            Ok(_) => Ok(None),
+            Err(error) => Err(Error::SingleInstance(error)),
+        }
+    }
 }
 
 #[cfg(feature = "single-instance")]
@@ -559,7 +641,26 @@ where
         message: impl Fn(Launch) -> A::Msg + 'static,
     ) -> Self {
         self.single = Some(Single {
-            id: id.into(),
+            ask: Some(Ask::Id(id.into())),
+            message: Box::new(message),
+            instance: None,
+        });
+        self
+    }
+
+    /// **Experimental.** Like [`single_instance`](Self::single_instance), with a claim that was taken before: see
+    /// [`InstanceClaim`]. [`run`](Self::run) does not look for another copy again. Needs the Cargo feature
+    /// `single-instance`.
+    ///
+    /// The last call of this method and of `single_instance` wins.
+    #[cfg(feature = "single-instance")]
+    pub fn single_instance_claimed(
+        mut self,
+        claim: InstanceClaim,
+        message: impl Fn(Launch) -> A::Msg + 'static,
+    ) -> Self {
+        self.single = Some(Single {
+            ask: Some(Ask::Answered(claim.answer)),
             message: Box::new(message),
             instance: None,
         });
@@ -617,15 +718,20 @@ where
 
     /// Looks for another copy, if the application wants to be the only one. `None` when that copy took the launch.
     #[cfg(feature = "single-instance")]
-    pub(super) fn claim(self) -> Result<Option<Self>, Error> {
-        match &self.single {
-            // A mistake in a shortcut is an error in every copy, so `into_parts` returns it first.
-            Some(single) if self.shortcuts.is_ok() => {
-                let answer = instance::claim(&single.id, &Launch::of_this_process());
-                self.answered(answer)
-            }
-            _ => Ok(Some(self)),
+    pub(super) fn claim(mut self) -> Result<Option<Self>, Error> {
+        // A mistake in a shortcut is an error in every copy, so `into_parts` returns it first.
+        if self.shortcuts.is_err() {
+            return Ok(Some(self));
         }
+        let Some(single) = &mut self.single else {
+            return Ok(Some(self));
+        };
+        let answer = match single.ask.take() {
+            Some(Ask::Id(id)) => instance::claim(&id, &Launch::of_this_process()),
+            Some(Ask::Answered(answer)) => answer,
+            None => return Ok(Some(self)),
+        };
+        self.answered(answer)
     }
 
     /// What the answer of the engine means for `run`.

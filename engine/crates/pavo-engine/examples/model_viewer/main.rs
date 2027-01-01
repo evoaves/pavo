@@ -2,6 +2,7 @@
 //!
 //! `cargo run --release --example model_viewer -- [tệp.glb] [--msaa auto|off] [--check [--software]]`
 //!
+//! - Ảnh màu PNG nằm trong tệp được đặt lên vật. Ảnh loại khác, như JPEG, thì vật hiện màu và có một dòng báo.
 //! - Không có tệp: xem mô hình tự dựng. Bộ đọc `.glb` (`glb.rs`) thuộc ví dụ này, không thuộc engine.
 //! - Kéo nút trái: xoay. Kéo nút khác: dời. Con lăn: phóng. Bấm nút trái: chọn vật. `R`: nhìn lại từ đầu. Esc: thoát.
 //! - Đứng yên thì không vẽ khung nào (`RedrawMode::OnDemand`).
@@ -13,9 +14,11 @@ use std::time::Duration;
 use glam::Mat4;
 use pavo_engine::display_list::{DisplayList, Primitive, TextPrimitive};
 use pavo_engine::geometry::{Color, Point, Rect, Size};
+use pavo_engine::graphics::image::DecodedImage;
 use pavo_engine::graphics::msaa::Msaa;
+use pavo_engine::graphics::texture::{TextureHandle, TextureStatus};
 use pavo_engine::graphics::{
-    Camera3d, MeshData, MeshHandle, MeshStatus, Object3d, Scene3dPrimitive,
+    Camera3d, MeshData, MeshHandle, MeshStatus, Object3d, ObjectTexture, Scene3dPrimitive,
 };
 use pavo_engine::headless::{HeadlessConfig, HeadlessRunner, InputScript, TimeMode};
 use pavo_engine::input::{ButtonState, Key, NamedKey, PointerButton, ScrollDelta};
@@ -52,10 +55,19 @@ struct Part {
     shape: usize,
     transform: Mat4,
     color: Color,
+    picture: Option<Picture>,
+}
+
+struct Picture {
+    /// Chỉ số trong `Model::images`.
+    image: usize,
+    from: viewer::glb::Picture,
 }
 
 struct Model {
     shapes: Vec<Shape>,
+    /// Các ảnh khác nhau của mô hình, để tạo texture (tạo lại sau khi mất GPU).
+    images: Vec<Rc<DecodedImage>>,
     parts: Vec<Part>,
 }
 
@@ -68,6 +80,7 @@ impl Model {
                 shape: shapes.len(),
                 transform: solid.transform,
                 color: solid.color,
+                picture: None,
             });
             shapes.push(Shape {
                 pick: pick::Mesh::new(shape.positions.clone(), shape.indices.clone())
@@ -76,13 +89,25 @@ impl Model {
                     .map_err(|e| e.to_string())?,
             });
         }
-        Ok(Self { shapes, parts })
+        Ok(Self {
+            shapes,
+            images: Vec::new(),
+            parts,
+        })
     }
 
     fn open(path: &str) -> Result<Self, String> {
         let bytes = std::fs::read(path).map_err(|e| format!("không đọc được {path}: {e}"))?;
         let loaded = viewer::glb::load(&bytes).map_err(|e| format!("{path}: {e}"))?;
-        let (mut shapes, mut parts) = (Vec::new(), Vec::new());
+        let (mut shapes, mut images, mut parts) = (Vec::new(), Vec::new(), Vec::new());
+        // Mỗi câu một dòng, dù bao nhiêu vật cùng lý do.
+        let mut notes = std::collections::BTreeMap::new();
+        for why in loaded.iter().filter_map(|part| part.note) {
+            *notes.entry(why).or_insert(0) += 1;
+        }
+        for (why, count) in notes {
+            eprintln!("{count} vật không hiện đúng ảnh của tệp: {why}");
+        }
         // Nhiều vật dùng chung một lưới thì chỉ tạo lưới đó một lần.
         let mut known = std::collections::HashMap::new();
         for part in loaded {
@@ -99,14 +124,29 @@ impl Model {
                     shapes.len() - 1
                 }
             };
+            let picture = part.picture.map(|from| {
+                let known = images
+                    .iter()
+                    .position(|image| Rc::ptr_eq(image, &from.image));
+                let image = known.unwrap_or_else(|| {
+                    images.push(Rc::clone(&from.image));
+                    images.len() - 1
+                });
+                Picture { image, from }
+            });
             let [r, g, b, _] = part.base_color.map(linear_to_srgb);
             parts.push(Part {
                 shape,
                 transform: part.transform,
                 color: Color::rgb(r, g, b),
+                picture,
             });
         }
-        Ok(Self { shapes, parts })
+        Ok(Self {
+            shapes,
+            images,
+            parts,
+        })
     }
 
     /// Các vật theo thứ tự vẽ, cho phép chọn vật.
@@ -148,6 +188,8 @@ struct Viewer {
     model: Model,
     /// Một lưới GPU cho mỗi `Model::shapes`, cùng thứ tự.
     meshes: Vec<MeshHandle>,
+    /// Một texture cho mỗi `Model::images`; `None` là không tạo được, vật của nó hiện màu.
+    textures: Vec<Option<TextureHandle>>,
     orbit: Option<Orbit>,
     size: Size,
     scale: f32,
@@ -162,6 +204,7 @@ impl Viewer {
         Self {
             model,
             meshes: Vec::new(),
+            textures: Vec::new(),
             orbit: None,
             size: Size::new(0.0, 0.0),
             scale: 1.0,
@@ -190,8 +233,8 @@ impl Viewer {
         Ok(())
     }
 
-    /// Tạo mọi lưới trên GPU. Lưới tạo trước lúc mất GPU đã chết, không cần huỷ.
-    fn create_meshes(&mut self, ctx: &mut Context) -> Result<(), Error> {
+    /// Tạo mọi lưới và texture trên GPU. Thứ tạo trước lúc mất GPU đã chết, không cần huỷ.
+    fn create_resources(&mut self, ctx: &mut Context) -> Result<(), Error> {
         self.meshes.clear();
         for shape in &self.model.shapes {
             let mesh = ctx.create_mesh(&shape.data)?;
@@ -200,6 +243,18 @@ impl Viewer {
                 eprintln!("một lưới không tạo được: {why:?}");
             }
             self.meshes.push(mesh);
+        }
+        self.textures.clear();
+        for image in &self.model.images {
+            self.textures.push(match ctx.create_texture(image) {
+                Ok(texture) => Some(texture),
+                // Ảnh không vừa thì mô hình vẫn xem được, không có ảnh đó.
+                Err(why @ (Error::Budget(_) | Error::InvalidSize(_))) => {
+                    eprintln!("một ảnh không tạo được, vật của nó hiện màu: {why}");
+                    None
+                }
+                Err(other) => return Err(other),
+            });
         }
         Ok(())
     }
@@ -271,8 +326,17 @@ impl Viewer {
                 } else {
                     part.color
                 };
-                Object3d::new(self.meshes[part.shape], color)
-                    .with_transform(part.transform.to_cols_array_2d())
+                let object = Object3d::new(self.meshes[part.shape], color)
+                    .with_transform(part.transform.to_cols_array_2d());
+                let Some(picture) = &part.picture else {
+                    return object;
+                };
+                let texture = self.textures[picture.image];
+                texture.map_or(object, |texture| {
+                    let from = &picture.from;
+                    let texture = ObjectTexture::new(texture).with_sampling(from.sampling);
+                    object.with_texture(texture.with_wrap(from.wrap))
+                })
             })
             .collect();
         let cell = Rect::new(Point::new(0.0, 0.0), self.size);
@@ -307,12 +371,24 @@ impl Viewer {
             } => {
                 (self.size, self.scale) = (size, scale_factor);
                 if self.orbit.is_none() {
-                    self.create_meshes(ctx)?;
+                    self.create_resources(ctx)?;
                     self.fit()?;
                 }
             }
             PlatformEvent::GpuRestored => {
-                self.create_meshes(ctx)?;
+                self.create_resources(ctx)?;
+                self.redraw.invalidate();
+            }
+            PlatformEvent::TextureStatus {
+                texture,
+                status: TextureStatus::Failed(why),
+                ..
+            } => {
+                // Vật mang texture hỏng bị bỏ khi vẽ: chuyển nó về màu.
+                for slot in self.textures.iter_mut().filter(|t| **t == Some(texture)) {
+                    eprintln!("một ảnh không lên được GPU, vật của nó hiện màu: {why:?}");
+                    *slot = None;
+                }
                 self.redraw.invalidate();
             }
             PlatformEvent::PointerMoved { position, .. } => self.drag_to(position),
@@ -420,7 +496,7 @@ fn check(model: Model, msaa: Msaa, software: bool) -> Result<(), Error> {
             at(500),
             PlatformEvent::scroll(ScrollDelta::Lines { x: 0.0, y: 2.0 }, centre),
         )?
-        // Khung 6: mất GPU, lưới được tạo lại, hình như khung 5.
+        // Khung 6: mất GPU, lưới và ảnh được tạo lại, hình như khung 5.
         .with_gpu_loss(at(600))?;
     let config = HeadlessConfig::new(WINDOW)
         .with_time(TimeMode::Virtual)
@@ -489,7 +565,13 @@ fn main() -> Result<(), Error> {
         eprintln!("{why}");
         std::process::exit(1)
     });
-    println!("{} vật, {} lưới", model.parts.len(), model.shapes.len());
+    let (parts, shapes, images) = (&model.parts, &model.shapes, &model.images);
+    println!(
+        "{} vật, {} lưới, {} ảnh",
+        parts.len(),
+        shapes.len(),
+        images.len()
+    );
     let result = if run_check {
         check(model, msaa, software)
     } else {

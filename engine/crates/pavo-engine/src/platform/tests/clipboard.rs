@@ -1005,6 +1005,30 @@ fn only_one_file_dialog_is_accepted() {
     assert_eq!(ctx.commands.file_dialog, Some(FileDialog::open_files()));
 }
 
+/// Mỗi lời gọi được nhận là một tệp phải mở, theo thứ tự; quá số chỗ, hay nền không mở được, thì báo ngay.
+#[cfg(feature = "open-file")]
+#[test]
+fn files_are_accepted_up_to_the_free_places() {
+    use crate::runtime::open_file::OpenFileError;
+
+    let mut text = TextSystem::deterministic();
+    let (mut timers, mut memory) = (Timers::default(), MemoryLedger::new());
+    let proxy = Proxy::new(NoWaker);
+    let mut ctx = Context::new(&mut text, &mut memory, &mut timers, &proxy, Instant::now());
+    assert_eq!(
+        ctx.open_with_default_app("a"),
+        Err(OpenFileError::Unsupported)
+    );
+    ctx.open_slots = Some(2);
+    assert_eq!(ctx.open_with_default_app("a"), Ok(()));
+    assert_eq!(ctx.open_with_default_app("b"), Ok(()));
+    assert_eq!(ctx.open_with_default_app("c"), Err(OpenFileError::Busy));
+    assert_eq!(
+        ctx.commands.open_files,
+        ["a", "b"].map(std::path::PathBuf::from)
+    );
+}
+
 /// Ảnh có sẵn thì chép ngay nhưng không trả lời ngay; bị từ chối thì trả lời sau văn bản và tệp; đã `exit` thì không đọc.
 #[test]
 fn an_image_becomes_a_job_and_a_refusal_an_event() {

@@ -128,7 +128,7 @@ pub use crate::components::kinds::split::{Pane, SplitAxis, SplitPane, SplitSpec,
 /// Độ dày đường giữa của vạch đang hover hoặc đang kéo, dp.
 const ACTIVE_LINE: f32 = 2.0;
 
-/// Vẽ một vạch chia: đường giữa màu `outline`; hover hoặc đang kéo thì thêm lớp trạng thái phủ vạch và đường giữa dày hơn, màu
+/// Vẽ một vạch chia: đường giữa màu `divider` của theme (mặc định `outline`); hover hoặc đang kéo thì thêm lớp trạng thái phủ vạch và đường giữa dày hơn, màu
 /// `primary`. Trên nền `Primary` và `Selection` đường giữa lấy màu "trên nền" để giữ tương phản 3:1. Vô hiệu thì mờ đi và không
 /// có lớp trạng thái.
 pub(crate) fn paint_splitter(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, axis: SplitAxis) {
@@ -139,7 +139,10 @@ pub(crate) fn paint_splitter(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, axis:
     let (width, tint) = if active {
         (ACTIVE_LINE, colors.primary)
     } else {
-        (painter.theme.controls.outline_width, colors.outline)
+        (
+            painter.theme.controls.outline_width,
+            colors.divider.unwrap_or(colors.outline),
+        )
     };
     let line = match ctx.backdrop {
         SurfaceRole::Primary | SurfaceRole::Selection => on_color,

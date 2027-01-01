@@ -49,6 +49,7 @@ use crate::engine::display_list::DisplayList;
 use crate::engine::geometry::{Color, Point, Rect, Size};
 use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::graphics::texture::TextureHandle;
+use crate::engine::graphics::{MeshData, MeshHandle, MeshStatus};
 use crate::engine::input::ButtonState;
 use crate::engine::platform::{
     self, App, Context, PlatformEvent, SystemTheme, WindowCommand, WindowConfig, WindowMaterial,
@@ -170,6 +171,15 @@ impl UiCx<'_> {
             return;
         }
         self.host.window_command(command);
+    }
+
+    /// Experimental: Whether the window can be hidden with `WindowCommand::Hide`, like the engine's
+    /// `Context::can_hide_window`. `false` for example on Wayland: do not offer to hide the window then.
+    ///
+    /// `true` says nothing about an icon in the system tray. To hide to the tray, that icon must be shown too: see
+    /// `tray_status` and `hide_to_tray`, with the Cargo feature `tray`.
+    pub fn can_hide_window(&self) -> bool {
+        self.host.can_hide_window()
     }
 
     /// Experimental: Hides the window; the application goes on, and its icon in the system tray brings the window back
@@ -389,6 +399,44 @@ impl UiCx<'_> {
         self.host.max_texture_dimension()
     }
 
+    /// Experimental: Creates a 3D mesh from `mesh`; the app keeps the handle and destroys it itself with
+    /// [`UiCx::destroy_mesh`] (the UI never destroys it). Takes effect immediately and can be drawn immediately. Does not
+    /// request a frame. To show it, put it in an [`Object3d`](crate::engine::graphics::Object3d) of a
+    /// [`Scene3dPrimitive`](crate::engine::graphics::Scene3dPrimitive), which the painter of a
+    /// [`Canvas`](crate::widgets::canvas::Canvas) adds with `DisplayList::push_scene3d`. The painter only runs again when
+    /// [`Canvas::paint_key`](crate::widgets::canvas::Canvas::paint_key) changes, so hash the handle, the camera and
+    /// everything else of the scene into it.
+    ///
+    /// **When the window loses the GPU** and gets it back, `PlatformEvent::GpuRestored` arrives in
+    /// [`Ui::on_platform_event`]: every mesh created before that is gone (`Error::InvalidHandle`), like every texture. The
+    /// app creates them again right there, from a `MeshData` that it kept or builds again (a clone shares its arrays), and
+    /// puts the new handles in its state; the engine requests a frame itself. Until then an object with an old handle is
+    /// left out and counted in `mesh_draws_skipped` of [`UiCx::diagnostics`].
+    ///
+    /// No event reports the GPU result: read [`UiCx::mesh_status`]. The call copies the data on the UI thread: build a large
+    /// `MeshData` on a background thread and then call [`Proxy::wake`]. Host errors are returned as is: `Budget` when the
+    /// budget is insufficient, `DeviceLost` while the device is lost, `NoAdapter` when the machine has no adapter
+    /// (headless), `Device` when the host has no renderer.
+    pub fn create_mesh(&mut self, mesh: &MeshData) -> Result<MeshHandle, Error> {
+        self.host.create_mesh(mesh)
+    }
+
+    /// Experimental: Destroys `mesh`; the handle is dead immediately. A scene that still uses it is drawn without the
+    /// object, and the frame does not fail. Does **not** request a frame. `InvalidHandle` when the handle is already dead;
+    /// `Ok` while the GPU is lost, because the mesh is already gone. The bytes are returned as for
+    /// [`UiCx::destroy_texture`].
+    pub fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), Error> {
+        self.host.destroy_mesh(mesh)
+    }
+
+    /// Experimental: What the GPU said about `mesh`. In a window it is known as soon as [`UiCx::create_mesh`] returns:
+    /// `Ready`, or `Failed` when the GPU refused the mesh, which is then never drawn and keeps its bytes until it is
+    /// destroyed. On the web it is `Pending` until the browser answers, and a pending mesh can be drawn. `InvalidHandle`
+    /// when the handle is dead, `DeviceLost` while the GPU is lost.
+    pub fn mesh_status(&self, mesh: MeshHandle) -> Result<MeshStatus, Error> {
+        self.host.mesh_status(mesh)
+    }
+
     /// Experimental: The engine's whole [`Diagnostics`]: how many things were left out, or drawn at lower quality,
     /// because of a limit. Check every counter the app cares about, not only one: missing text can be in
     /// `glyphs_dropped`, `texts_skipped` (whole runs) or `glyphs_unsupported`, and missing shapes in `paths_dropped`.
@@ -397,7 +445,7 @@ impl UiCx<'_> {
     /// whether something was lost **now**, keep the previous reading and compare: a loss in one frame shows at a later
     /// event. `paths_deferred` alone is not a loss: the engine draws those paths in the next frames. Requests no frame
     /// and schedules nothing: an app that must notice a loss while idle sets a timer. All zero before the first frame of
-    /// a headless run and on a host with no renderer ([`FakeHost`](crate::testing::FakeHost)).
+    /// a headless run and on a host with no renderer ([`FakeHost`](crate::testing::FakeHost) without a simulated GPU).
     pub fn diagnostics(&self) -> Diagnostics {
         self.host.diagnostics()
     }
@@ -876,6 +924,94 @@ impl UiCx<'_> {
     #[cfg(feature = "file-dialog")]
     pub fn open_file_dialog(&mut self, dialog: crate::engine::file_dialog::FileDialog) -> bool {
         self.host.open_file_dialog(dialog)
+    }
+
+    /// Experimental: Opens the file at `path` in the application that the system uses for it, after the current event
+    /// ([`UiHost::open_with_default_app`]). Needs the Cargo feature `open-file`, which is off by default.
+    ///
+    /// **Security: opening a program runs it.** On Windows this starts `.exe`, `.bat`, `.lnk` and every other kind that a double click
+    /// starts, and other systems have such kinds too. Pavo does not look at the kind of the file. Decide in your application which
+    /// kinds may be opened, with a list of allowed extensions as below, and never pass a path that you cannot trust, for example
+    /// one from a document, a message, an archive or the network. An allowed extension does not make such a file safe: Linux desktops
+    /// also look at the content, so a `film.mp4` can open in something else than a player.
+    ///
+    /// `Ok(())`: exactly one `PlatformEvent::FileOpened` with the same path arrives at [`Ui::on_platform_event`]. Its `Ok` means that the
+    /// system took the file, not that the other application shows it. The window does not wait. [`exit`](Self::exit) in the same event
+    /// drops the request.
+    ///
+    /// `path` is the path of an existing file, not an address and not a folder, and there are no arguments. The rules are those of
+    /// the engine's `Context::open_with_default_app`.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is opened and no event follows:
+    /// [`OpenFileError::Unsupported`](crate::engine::open_file::OpenFileError::Unsupported) where there is no such service (headless, web,
+    /// Android, iOS, or the trait default), and [`OpenFileError::Busy`](crate::engine::open_file::OpenFileError::Busy) while eight files
+    /// are being opened.
+    ///
+    /// ```
+    /// use std::path::{Path, PathBuf};
+    ///
+    /// use pavo_ui::app::UiCx;
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::engine::open_file::OpenFileError;
+    /// use pavo_ui::engine::platform::PlatformEvent;
+    /// use pavo_ui::runtime::{EventFlow, Ui};
+    ///
+    /// /// Documents and media only: a program would run.
+    /// fn may_open(path: &Path) -> bool {
+    ///     let kind = path.extension().and_then(|kind| kind.to_str());
+    ///     kind.is_some_and(|kind| ["mp4", "mp3", "pdf"].contains(&kind.to_ascii_lowercase().as_str()))
+    /// }
+    ///
+    /// struct Viewer {
+    ///     file: PathBuf,
+    ///     status: String,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// struct Open;
+    ///
+    /// impl Ui for Viewer {
+    ///     type Msg = Open;
+    ///
+    ///     fn update(&mut self, _: Open) {} // handled in `on_message`
+    ///
+    ///     fn on_message(&mut self, _: Open, cx: &mut UiCx<'_>) {
+    ///         if !may_open(&self.file) {
+    ///             self.status = "This kind of file is not opened".to_owned();
+    ///         } else if let Err(error) = cx.open_with_default_app(&self.file) {
+    ///             self.status = error.to_string();
+    ///         }
+    ///     }
+    ///
+    ///     fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+    ///         let PlatformEvent::FileOpened { result, .. } = event else {
+    ///             return EventFlow::Continue;
+    ///         };
+    ///         self.status = match result {
+    ///             Ok(()) => String::new(),
+    ///             Err(OpenFileError::NoApplication) => "Install an application for this file".to_owned(),
+    ///             Err(error) => error.to_string(),
+    ///         };
+    ///         cx.request_redraw();
+    ///         EventFlow::Handled
+    ///     }
+    ///
+    ///     fn view(&self) -> Element<Open> {
+    ///         Element::column(vec![
+    ///             Element::label(self.status.clone()),
+    ///             Element::button("Open in the default application", Open),
+    ///         ])
+    ///     }
+    /// }
+    /// ```
+    #[cfg(feature = "open-file")]
+    pub fn open_with_default_app(
+        &mut self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<(), crate::engine::open_file::OpenFileError> {
+        self.host.open_with_default_app(path.into())
     }
 }
 

@@ -6,7 +6,7 @@
 //!
 //! # Status
 //!
-//! Version 1.6.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
+//! Version 1.7.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
 //! Known limits and how far they have been checked: `docs/RELEASE_NOTES.md`.
 //!
 //! # Module map
@@ -37,6 +37,8 @@
 //!   `Context::request_clipboard_text`, `Context::request_clipboard_files`, `Context::request_clipboard_image`).
 //! - `file_dialog` (Cargo feature `file-dialog`): the file selection dialogs of the operating system
 //!   (`Context::open_file_dialog`).
+//! - `open_file` (Cargo feature `open-file`): why a file was not opened in the application of the system for it
+//!   (`Context::open_with_default_app`).
 //! - [`Error`]: the common error of the engine.
 //!
 //! # Quick start
@@ -157,10 +159,14 @@
 //!   the time is over (`cargo run -p pavo-engine --example runtime_animation`; needs a screen).
 //!
 
-// `unsafe` (ADR 0024 QĐ-3, ADR 0027 QĐ-4): chỉ bản Windows bật cờ `tray` hay `single-instance` ở mức `deny` của workspace, để
-// module `win32` của cờ đó được nới; mọi bản khác cấm tuyệt đối. `tools/check_boundaries.py` so nguyên văn ba dòng này.
+// `unsafe` (ADR 0024 QĐ-3, ADR 0027 QĐ-4, ADR 0029 QĐ-5): chỉ bản Windows bật cờ `tray`, `single-instance` hay `open-file` ở mức
+// `deny` của workspace, để module `win32` của cờ đó được nới; mọi bản khác cấm tuyệt đối. `tools/check_boundaries.py` so nguyên văn
+// thuộc tính này.
 #![cfg_attr(
-    not(all(windows, any(feature = "tray", feature = "single-instance"))),
+    not(all(
+        windows,
+        any(feature = "tray", feature = "single-instance", feature = "open-file")
+    )),
     forbid(unsafe_code)
 )]
 
@@ -180,6 +186,8 @@ pub mod profile;
 mod runtime;
 #[cfg(feature = "file-dialog")]
 pub use runtime::file_dialog;
+#[cfg(feature = "open-file")]
+pub use runtime::open_file;
 pub use runtime::{clipboard, input, scheduler};
 pub mod time;
 

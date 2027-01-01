@@ -10,7 +10,10 @@ use crate::error::Error;
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::graphics::image::DecodedImage;
 use crate::graphics::scene3d::tests::{cube, handle};
-use crate::graphics::scene3d::{Camera3d, Light3d, MeshStatus, Object3d, Scene3dPrimitive};
+use crate::graphics::scene3d::{
+    Camera3d, Light3d, MeshStatus, Object3d, ObjectTexture, Scene3dPrimitive,
+};
+use crate::graphics::scene3d_ref::tests::with_quad_uvs;
 use crate::graphics::texture::{TextureFailure, TextureHandle, TextureStatus};
 use crate::memory::MemoryLedger;
 use crate::offscreen::{
@@ -1020,6 +1023,64 @@ fn a_gpu_loss_kills_meshes_until_the_app_creates_them_again() {
     assert!(frames >= 2, "{frames}");
     assert_eq!(counts[0], (0, 0, 0));
     assert_eq!(counts[1], (1, 0, 0), "tay cầm cũ bị bỏ, lưới mới được vẽ");
+}
+
+/// Ảnh trên vật 3D khi mất GPU: cả lưới và ảnh chết, ứng dụng tạo lại cả hai trong `GpuRestored`. Vật còn mang ảnh cũ bị bỏ và đếm,
+/// kể cả khi lưới của nó là lưới mới.
+#[test]
+fn a_gpu_loss_kills_the_pictures_of_objects_too() {
+    let _watchdog = crate::offscreen::test_watchdog();
+    if standalone().is_none() {
+        return;
+    }
+    let shape = with_quad_uvs(&cube(1.0), 0.0, 1.0);
+    let create = |ctx: &mut Context| {
+        let mesh = ctx.create_mesh(&shape).expect("mesh");
+        (mesh, ctx.create_texture(&pixel()).expect("texture"))
+    };
+    let mut old = None;
+    let mut new = None;
+    let mut counts = Vec::new();
+    let (ran, _, frames) = run_script(losses(&[20]), 100, |event, ctx| match event {
+        PlatformEvent::Resized { .. } => old = Some(create(ctx)),
+        PlatformEvent::GpuRestored => new = Some(create(ctx)),
+        PlatformEvent::RedrawRequested => {
+            let up = [0.0, 1.0, 0.0];
+            let camera = Camera3d::new([3.0, 2.0, 4.0], [0.0; 3], up, 0.8, 0.1, 100.0);
+            let cell = Rect::new(Point::new(0.0, 0.0), Size::new(32.0, 32.0));
+            let object = |mesh, texture| {
+                Object3d::new(mesh, Color::WHITE).with_texture(ObjectTexture::new(texture))
+            };
+            let mut objects: Vec<_> = old.iter().chain(&new).map(|&(m, t)| object(m, t)).collect();
+            if let (Some((_, texture)), Some((mesh, _))) = (old, new) {
+                objects.push(object(mesh, texture));
+            }
+            let light = Light3d::new(up, 0.5, 0.5);
+            let mut list = DisplayList::new();
+            list.push(Primitive::Scene3d(Scene3dPrimitive::new(
+                cell,
+                camera.expect("camera"),
+                light,
+                objects,
+            )));
+            ctx.draw(list);
+            // Khung thứ hai đọc bộ đếm của khung thứ nhất.
+            if counts.len() < 2 {
+                ctx.request_redraw();
+            }
+            let d = ctx.resource_stats().diagnostics;
+            counts.push((d.mesh_draws_skipped, d.scenes_skipped, d.over_budget));
+        }
+        _ => {}
+    });
+    ran.expect("the run ends normally");
+    assert!(frames >= 2, "{frames}");
+    assert_eq!(counts[0], (0, 0, 0));
+    assert_eq!(
+        counts[1],
+        (2, 0, 0),
+        "chỉ vật có cả lưới và ảnh mới được vẽ"
+    );
 }
 
 /// Mất nhiều lần, mỗi lần một bộ vẽ mới; cache của bộ vẽ cũ rời sổ của runner. App thoát giữa chừng thì không có

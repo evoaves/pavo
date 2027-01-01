@@ -26,7 +26,7 @@ screenshot was pasted on one Windows 11 machine. There, choosing in the file dia
 and dragging a file onto a folder were tried with a mouse too. Switches, sliders,
 radio groups, progress bars, select boxes, popups, the fonts and elevation of a theme, and `Application::msaa` were not
 checked in a real window. What was tried of 1.4.0 is in the
-[release notes](../RELEASE_NOTES.md); what 1.6.0 adds was tried only in part, as its release notes say.
+[release notes](../RELEASE_NOTES.md); what 1.6.0 and 1.7.0 add was tried only in part, as its release notes say.
 
 ## Open
 

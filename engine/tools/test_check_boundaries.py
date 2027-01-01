@@ -18,7 +18,8 @@ CLI_TIMEOUT = 60
 ROOT_LINTS = '[workspace.lints.rust]\nunsafe_code = "deny"\n'
 CRATE_LINTS = "[lints]\nworkspace = true\n"
 FORBID = (
-    '#![cfg_attr(\n    not(all(windows, any(feature = "tray", feature = "single-instance"))),\n    forbid(unsafe_code)\n)]\n'
+    '#![cfg_attr(\n    not(all(\n        windows,\n        any(feature = "tray", feature = "single-instance", feature = "open-file")\n    )),\n'
+    "    forbid(unsafe_code)\n)]\n"
 )
 
 
@@ -1237,6 +1238,14 @@ class UnsafeCode(unittest.TestCase):
         ):
             self.assert_one(self.check({self.PARENT: text}), "windows.rs:1:", "unsafe_code")
 
+    def test_the_module_that_opens_files_may_use_unsafe_and_nothing_beside_it(self):
+        folder = "src/platform/open_file"
+        allow = "#[allow(unsafe_code)]\nmod win32;\n"
+        call = "fn f() { unsafe { g() } }"
+        self.assertEqual(self.check({f"{folder}/windows.rs": allow, f"{folder}/windows/win32.rs": call}), [])
+        for rel in ("rules.rs", "linux.rs", "command.rs", "windows.rs"):
+            self.assert_one(self.check({f"{folder}/{rel}": call}), f"{rel}:1:", "`unsafe`")
+
     def test_the_allow_appears_at_most_once(self):
         once = "#[allow(unsafe_code)]\nmod win32;\n"
         self.assert_one(self.check({self.PARENT: once + once}), "windows.rs:3:", "một lần")
@@ -1281,8 +1290,8 @@ class UnsafeCode(unittest.TestCase):
         line = FORBID.strip()
         for lib in (
             "", "// " + line, f"/*\n{line}\n*/", f'const A: &str = r#"\n{line}\n"#;', f"mod a {{\n{line}\n}}",
-            line.replace("forbid", "deny"), line.replace("not(all(windows, ", "not(any(windows, "),
-            line.replace('"single-instance"', '"file-dialog"'),
+            line.replace("forbid", "deny"), line.replace("not(all(", "not(any("),
+            line.replace('"single-instance"', '"file-dialog"'), line.replace('"open-file"', '"file-dialog"'),
         ):
             self.assert_one(self.check(lib=lib), "lib.rs", "forbid(unsafe_code)")
         self.assertEqual(self.check(lib="//! Doc.\n\n" + line + "\n\nmod a;\n"), [])

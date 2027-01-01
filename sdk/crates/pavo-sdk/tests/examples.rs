@@ -30,6 +30,10 @@ mod fonts;
 #[allow(dead_code)]
 #[path = "../examples/form.rs"]
 mod form;
+#[cfg(feature = "open-file")]
+#[allow(dead_code)]
+#[path = "../examples/open.rs"]
+mod open;
 #[allow(dead_code)]
 #[path = "../examples/screens.rs"]
 mod screens;
@@ -1032,4 +1036,49 @@ fn a_monospaced_font_is_picked_and_drawn_in_the_preview() {
     let all = find(&ui, "all");
     ui.click(&all).click(&button);
     assert!(painted(&mut ui).contains("\"Proportional\""));
+}
+
+#[cfg(feature = "open-file")]
+#[test]
+fn the_open_example_opens_films_but_never_programs() {
+    use pavo::app::OpenFileError;
+
+    let start = |file: &str| {
+        let (file, status) = (file.into(), String::new());
+        Harness::new(open::Viewer { file, status }, Size::new(480.0, 180.0))
+    };
+    let button = WidgetId::from_keys(["open"]);
+    for program in [
+        "a.exe",
+        "a.BAT",
+        "a.lnk",
+        "a.mp4.exe",
+        "a.sh",
+        "mp4",
+        "a.mp4 ",
+    ] {
+        let mut ui = start(program);
+        ui.click(&button);
+        assert!(ui.host().opened_files().is_empty(), "{program}");
+        assert_eq!(ui.app().status, "This kind of file is not opened.");
+    }
+
+    let mut ui = start("Film.MP4");
+    ui.click(&button);
+    assert_eq!(
+        ui.host().opened_files(),
+        ["Film.MP4"].map(std::path::PathBuf::from)
+    );
+    let answer = |result| PlatformEvent::FileOpened {
+        path: "Film.MP4".into(),
+        result,
+    };
+    ui.send(answer(Err(OpenFileError::NoApplication)));
+    assert_eq!(ui.app().status, "Install an application for it first.");
+    ui.send(answer(Ok(())));
+    assert_eq!(ui.app().status, "Opened in another application.");
+
+    ui.refuse_open_file(Some(OpenFileError::Unsupported));
+    ui.click(&button);
+    assert!(ui.app().status.starts_with("Cannot open it: "));
 }

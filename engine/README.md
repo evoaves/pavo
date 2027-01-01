@@ -7,7 +7,7 @@ What the renderer draws today:
 - Rectangles (`RectPrimitive`) with rounded corners (`rounded`) and borders (`bordered`), and text.
 - Paths, filled or stroked (`PathPrimitive::fill`, `PathPrimitive::stroke`), added with `DisplayList::push_path`.
 - Linear and radial gradients (`LinearGradient`, `RadialGradient` in `graphics::gradient`) on rectangles with `RectPrimitive::with_paint`; paths take them too through `PathPrimitive::with_paint`.
-- Images from application textures (`create_texture`, then `ImagePrimitive` and `DisplayList::push_image`). Only PNG decoding is provided.
+- Images from application textures (`create_texture`, then `ImagePrimitive` and `DisplayList::push_image`). PNG and JPEG (experimental) can be decoded.
 - Shadows of (rounded) rectangles (`BoxShadow` in `graphics::effect`), computed analytically in the shader with CSS semantics: an outer box shadow with `RectPrimitive::with_shadow` and an inner (inset) shadow with `RectPrimitive::with_inner_shadow`.
 - Optional 4x MSAA (`Msaa::X4` in `graphics::msaa`), set with `with_msaa` on `WindowConfig`, `HeadlessConfig` or `OffscreenConfig`. The default is `Msaa::Off`: rectangles, borders, text and shadows are already anti-aliased in the shader, so MSAA is meant for path edges (`Msaa::Auto` uses 4 samples only in passes that draw paths).
 
@@ -26,7 +26,7 @@ Geometry is in dp (device-independent pixels); the renderer multiplies dp by the
 
 ## Status
 
-Version `1.6.0` (tag `v1.6.0`); the [release notes](../RELEASE_NOTES.md) list the known limits, and the [full list for the engine](docs/RELEASE_NOTES.md) is in Vietnamese. The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). It is **not published to crates.io**, and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.7.0` (tag `v1.7.0`); the [release notes](../RELEASE_NOTES.md) list the known limits, and the [full list for the engine](docs/RELEASE_NOTES.md) is in Vietnamese. The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). It is **not published to crates.io**, and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 

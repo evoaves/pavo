@@ -814,6 +814,7 @@ impl DamageTracker {
             return;
         }
         self.shown.mark(texture);
+        self.cells_shown.mark_texture(texture);
     }
 
     /// Một ô 3D nhìn thấy được và vùng pixel của đích phụ thuộc nó. Gọi ở mọi nơi như [`Self::image`]; độc lập với

@@ -14,7 +14,10 @@ use crate::engine::file_dialog::FileDialog;
 use crate::engine::geometry::{Color, Rect, Size};
 use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
 use crate::engine::graphics::texture::TextureHandle;
+use crate::engine::graphics::{MeshData, MeshHandle, MeshStatus};
 use crate::engine::input::CursorIcon;
+#[cfg(feature = "open-file")]
+use crate::engine::open_file::OpenFileError;
 #[cfg(feature = "notifications")]
 use crate::engine::platform::notification::{
     Notification, NotificationError, NotificationEvent, Notifier,
@@ -162,6 +165,19 @@ pub trait UiHost {
         let _ = dialog;
         false
     }
+    /// Experimental: Opens the file at `path` in the application that the system uses for it, after the current event, like the
+    /// engine's `Context::open_with_default_app`. **That runs a program** if the file is one: the caller decides what may be opened.
+    /// `Ok`: exactly one `PlatformEvent::FileOpened` with this path follows. A host that wraps another one must forward this method.
+    /// Needs the Cargo feature `open-file`.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is opened and no event follows. Default: `Err(OpenFileError::Unsupported)`.
+    #[cfg(feature = "open-file")]
+    fn open_with_default_app(&mut self, path: std::path::PathBuf) -> Result<(), OpenFileError> {
+        let _ = path;
+        Err(OpenFileError::Unsupported)
+    }
     /// Turns IME on or off for the window (the engine's `Context::set_ime_allowed`). `UiApp` turns it off when a
     /// field's composing session is interrupted (focus change, mouse click, field removed) so the operating system
     /// drops that session, then turns it back on at the **next** event: the engine merges one event's commands (the
@@ -259,7 +275,7 @@ pub trait UiHost {
     /// the host has no renderer.
     fn create_texture(&mut self, image: &DecodedImage) -> Result<TextureHandle, Error> {
         let _ = image;
-        Err(no_textures())
+        Err(no_renderer())
     }
     /// Experimental: Replaces the region of size `image` at `origin` (pixels) of `texture` (the engine's
     /// `Context::update_texture`). Default `Err(Error::Device(..))`.
@@ -270,16 +286,34 @@ pub trait UiHost {
         image: &DecodedImage,
     ) -> Result<(), Error> {
         let _ = (texture, origin, image);
-        Err(no_textures())
+        Err(no_renderer())
     }
     /// Experimental: Destroys `texture` (the engine's `Context::destroy_texture`). Default `Err(Error::Device(..))`.
     fn destroy_texture(&mut self, texture: TextureHandle) -> Result<(), Error> {
         let _ = texture;
-        Err(no_textures())
+        Err(no_renderer())
     }
     /// Experimental: The largest side (pixels) of a texture; `None` when there is no renderer yet (default).
     fn max_texture_dimension(&self) -> Option<u32> {
         None
+    }
+    /// Experimental: Creates a mesh from `mesh` like the engine's `Context::create_mesh`: takes effect immediately, and no
+    /// event reports the GPU result ([`UiHost::mesh_status`] does). Default `Err(Error::Device(..))`: the host has no
+    /// renderer. A host that wraps another one must forward this method, [`UiHost::destroy_mesh`] and `mesh_status`.
+    fn create_mesh(&mut self, mesh: &MeshData) -> Result<MeshHandle, Error> {
+        let _ = mesh;
+        Err(no_renderer())
+    }
+    /// Experimental: Destroys `mesh` (the engine's `Context::destroy_mesh`). Default `Err(Error::Device(..))`.
+    fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), Error> {
+        let _ = mesh;
+        Err(no_renderer())
+    }
+    /// Experimental: What the GPU said about `mesh` (the engine's `Context::mesh_status`). Default
+    /// `Err(Error::Device(..))`.
+    fn mesh_status(&self, mesh: MeshHandle) -> Result<MeshStatus, Error> {
+        let _ = mesh;
+        Err(no_renderer())
     }
     /// Experimental: The renderer's counters of what was left out or drawn at lower quality (the `diagnostics` of the
     /// engine's `Context::resource_stats`), as they were when the current event began. Default: all zero (a host with
@@ -367,8 +401,8 @@ impl NotifierHandle for Notifier {
     }
 }
 
-/// Lỗi của các hàm texture mặc định của [`UiHost`].
-fn no_textures() -> Error {
+/// Lỗi của các hàm texture và lưới mặc định của [`UiHost`].
+pub(crate) fn no_renderer() -> Error {
     Error::Device("this UI host has no GPU renderer".into())
 }
 
@@ -435,6 +469,10 @@ impl UiHost for Context<'_> {
     #[cfg(feature = "file-dialog")]
     fn open_file_dialog(&mut self, dialog: FileDialog) -> bool {
         Context::open_file_dialog(self, dialog)
+    }
+    #[cfg(feature = "open-file")]
+    fn open_with_default_app(&mut self, path: std::path::PathBuf) -> Result<(), OpenFileError> {
+        Context::open_with_default_app(self, path)
     }
     fn set_ime_allowed(&mut self, allowed: bool) {
         Context::set_ime_allowed(self, allowed);
@@ -505,6 +543,15 @@ impl UiHost for Context<'_> {
     }
     fn max_texture_dimension(&self) -> Option<u32> {
         Context::max_texture_dimension(self)
+    }
+    fn create_mesh(&mut self, mesh: &MeshData) -> Result<MeshHandle, Error> {
+        Context::create_mesh(self, mesh)
+    }
+    fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), Error> {
+        Context::destroy_mesh(self, mesh)
+    }
+    fn mesh_status(&self, mesh: MeshHandle) -> Result<MeshStatus, Error> {
+        Context::mesh_status(self, mesh)
     }
     fn diagnostics(&self) -> Diagnostics {
         Context::resource_stats(self).diagnostics

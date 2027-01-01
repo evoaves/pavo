@@ -1,4 +1,4 @@
-//! Kho lưới 3D của ứng dụng (ADR 0020 QĐ-4): buffer đỉnh và buffer chỉ số sống qua khung, byte qua sổ `ResourceLedger` của
+//! Kho lưới 3D của ứng dụng (ADR 0020 QĐ-4): buffer đỉnh, chỉ số và toạ độ ảnh (QĐ-11) sống qua khung, byte qua sổ `ResourceLedger` của
 //! chính kho (`ResourceKind::AppMesh`). Cùng hợp đồng với kho texture (`textures`), trừ các điểm sau:
 //!
 //! - Lưới bất biến: không có cập nhật, không có hàng báo cáo; chỉ huỷ mới sinh damage. Trạng thái chỉ để đọc.
@@ -14,7 +14,7 @@ use std::task::Waker;
 
 use crate::error::Error;
 use crate::graphics::scene3d::{
-    INDEX_BYTES, MeshData, MeshFailure, MeshHandle, MeshStatus, VERTEX_BYTES,
+    INDEX_BYTES, MeshData, MeshFailure, MeshHandle, MeshStatus, UV_BYTES, VERTEX_BYTES,
 };
 use crate::resource::ledger::{NoPins, ReserveRequest, ResourceId, ResourceKind, Retention};
 use crate::resource::table::{ResourceTable, next_renderer_id};
@@ -40,6 +40,8 @@ const UPLOAD_CHUNK: usize = 1 << 20;
 pub(super) struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
+    /// Toạ độ ảnh, nếu lưới có.
+    uvs: Option<wgpu::Buffer>,
     count: u32,
 }
 
@@ -62,9 +64,17 @@ impl GpuMesh {
         for_each_chunk(index_words(mesh), |at, bytes| {
             queue.write_buffer(&indices, at, bytes);
         });
+        let uvs = mesh.uvs().map(|uvs| {
+            let size = uvs.len() as u64 * UV_BYTES;
+            let to = buffer("mesh uvs", size, wgpu::BufferUsages::VERTEX);
+            let words = uvs.iter().flatten().map(|v| v.to_le_bytes());
+            for_each_chunk(words, |at, bytes| queue.write_buffer(&to, at, bytes));
+            to
+        });
         Self {
             vertices,
             indices,
+            uvs,
             // `MeshData` chặn 2²² tam giác, nên số chỉ số vừa `u32`.
             count: 3 * mesh.triangles().len() as u32,
         }
@@ -80,6 +90,11 @@ impl GpuMesh {
         &self.indices
     }
 
+    /// Buffer toạ độ ảnh `f32×2`, nếu lưới có.
+    pub(super) fn uvs(&self) -> Option<&wgpu::Buffer> {
+        self.uvs.as_ref()
+    }
+
     pub(super) fn index_count(&self) -> u32 {
         self.count
     }
@@ -89,6 +104,9 @@ impl Drop for GpuMesh {
     fn drop(&mut self) {
         web::free_buffer(&self.vertices);
         web::free_buffer(&self.indices);
+        if let Some(uvs) = &self.uvs {
+            web::free_buffer(uvs);
+        }
     }
 }
 
@@ -444,7 +462,7 @@ fn upload_scratch(mesh: &MeshData) -> u64 {
     mesh.gpu_bytes().min(UPLOAD_CHUNK as u64)
 }
 
-/// Cỡ của buffer lớn nhất mà lưới cần.
+/// Cỡ của buffer lớn nhất mà lưới cần. Buffer toạ độ ảnh luôn nhỏ hơn buffer đỉnh.
 fn largest_buffer(mesh: &MeshData) -> u64 {
     let (vertices, indices) = buffer_bytes(mesh);
     vertices.max(indices)

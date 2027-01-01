@@ -18,6 +18,8 @@ single-instance = ["pavo-engine/single-instance"]
 tray = ["pavo-engine/tray"]
 # Thông báo của hệ điều hành (`UiCx::notify`). Tắt mặc định như ở engine.
 notifications = ["pavo-engine/notifications"]
+# Mở tệp bằng ứng dụng mặc định của hệ điều hành (`UiCx::open_with_default_app`). Tắt mặc định như ở engine.
+open-file = ["pavo-engine/open-file"]
 
 [dependencies]
 pavo-engine = { workspace = true }

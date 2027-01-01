@@ -4,11 +4,13 @@ use std::fs;
 use std::path::Path;
 
 /// The functions that are re-exported. Any other name in lower case would be a module.
-const FUNCTIONS: [&str; 5] = [
+const FUNCTIONS: [&str; 7] = [
     "run",
     "run_on_canvas",
     "stop_on_canvas",
     "decode_png",
+    "decode_jpeg",
+    "decode_jpeg_upright",
     "claim",
 ];
 

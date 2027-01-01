@@ -52,8 +52,8 @@ An application has to leave room for these, as for any crate that follows Semant
 2. **With a reason.** The source gives one for each re-export: the contract needs it, or a public builder takes
    or returns it.
 3. **The item itself, not a copy.** No wrapper types and no parallel widget tree. `tests/prelude.rs` checks
-   that each re-exported prelude name is the same type as upstream. The types of the SDK itself are `Application` and
-   `Error`; [their rules](#application-facade) are below.
+   that each re-exported prelude name is the same type as upstream. The types of the SDK itself are `Application`,
+   `InstanceClaim` and `Error`; [their rules](#application-facade) are below.
 4. **Through public upstream paths only**, and pavo-engine only through pavo-ui (`pavo_ui::engine`). The SDK
    has no direct dependency on pavo-engine.
 5. **A small prelude.** It holds what almost every application needs; the rest stays in its module. Adding a name
@@ -154,6 +154,7 @@ application comes first every time. These rules are part of the API:
 | Errors | A chord that cannot be read or is bound twice, and a character without Ctrl, Alt or the logo key. Accepting such a character later would be compatible. `focus_escape`, which is experimental, reads its chord by the same rules |
 | `on_start` | Once, at the first size of the window and before the first `view`, whatever `Ui::on_platform_event` answers to that size |
 | `single_instance` | One message for each later start, in the order in which they came, and never before that of `on_start`. The other process ends only after the application got the message. The facade does not raise the window: the application sends `WindowCommand::Raise` itself. Experimental, with the Cargo feature `single-instance` |
+| `InstanceClaim` | The same look for another copy as `single_instance`, before `run`. `run` does not look again, and reports then that the system could not tell. Experimental, with the Cargo feature `single-instance` |
 | `on_close` | Each time the user asks, also with the close button of `Element::window_buttons`, unless `Ui::on_platform_event` handled the request. The window closes only by `UiCx::exit`. Without `on_close` it closes when `Ui::on_platform_event` answers `Continue`, and stays open when that handled the request. `UiCx::exit` is no request and sends nothing, so a close button of the application sends the message itself. It sends no command to the window: an application that asks sends `WindowCommand::Raise` itself |
 
 Not promised: which character a keyboard layout reports. Some systems report AltGr as Ctrl and Alt, and a digit or a sign
@@ -203,6 +204,7 @@ After a change of the public API of pavo-ui:
 | 1.4.0 | 1.4.0 | 1.4.0 | 1.101.0 |
 | 1.5.0 | 1.5.0 | 1.5.0 | 1.101.0 |
 | 1.6.0 | 1.6.0 | 1.6.0 | 1.101.0 |
+| 1.7.0 | 1.7.0 | 1.7.0 | 1.101.0 |
 
 The Rust column is the minimum supported version, `rust-version` in `Cargo.toml`. It is the toolchain of
 `rust-toolchain.toml`, the only one that is tested, and `tests/policy.rs` checks that the two are the same. Cargo refuses

@@ -117,6 +117,7 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `clipboard::ClipboardError` | `pavo::app::ClipboardError` | What `UiCx::set_clipboard_text` returns and `PlatformEvent::ClipboardText`, `ClipboardFiles` and `ClipboardImage` hold; the application matches on it |
 | `file_dialog::FileDialog` | `pavo::app::FileDialog`, experimental, feature `file-dialog` | Argument of `UiCx::open_file_dialog` |
 | `file_dialog::FileDialogError` | `pavo::app::FileDialogError`, experimental, feature `file-dialog` | What `PlatformEvent::FileDialogClosed` holds; the application tells a cancelled dialog from one that did not open |
+| `open_file::OpenFileError` | `pavo::app::OpenFileError`, experimental, feature `open-file` | What `UiCx::open_with_default_app` returns and `PlatformEvent::FileOpened` holds; the application tells a missing application from a missing file |
 | `platform::instance::Launch` | `pavo::app::Launch`, experimental, feature `single-instance` | Argument of the closure of `Application::single_instance`; the message of the application holds it |
 | `platform::instance::InstanceError` | `pavo::app::InstanceError`, experimental, feature `single-instance` | What `Error::SingleInstance` holds; the application tells a copy that hangs from a mistake in the id |
 | `platform::tray::TrayError` | `pavo::tray::TrayError`, experimental, feature `tray` | What `TrayStatus::Failed` and `Error::Tray` hold. The icon, its menu and its status are types of pavo-ui |
@@ -131,7 +132,7 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `input::PointerButton`, `input::ButtonState` | `pavo::app`, same names | What `CanvasEvent::PointerButton` holds; a canvas tells a click from a right click by them |
 | `input::ScrollDelta` | `pavo::app::ScrollDelta`, experimental | What `CanvasEvent::Scroll` and `PlatformEvent::Scroll` hold; the application matches on it for the distance and the direction, to zoom or move a picture |
 | `graphics::image::DecodedImage` | `pavo::app::DecodedImage` | Argument of `UiCx::create_texture` and `UiCx::update_texture`, and of `Application::icon` |
-| `graphics::image::decode_png`, `graphics::image::DecodeLimits` | `pavo::app`, same names | Make a `DecodedImage` from a PNG file; an application would need a decoder of its own without them. `DecodeLimits` is also the argument of `UiCx::request_clipboard_image` |
+| `graphics::image::decode_png`, `graphics::image::decode_jpeg`, `graphics::image::decode_jpeg_upright`, `graphics::image::DecodeLimits` | `pavo::app`, same names (the JPEG ones experimental) | Make a `DecodedImage` from a PNG or JPEG file; an application would need a decoder of its own without them. `DecodeLimits` is also the argument of `UiCx::request_clipboard_image` |
 | `graphics::texture::TextureHandle` | `pavo::app::TextureHandle` | What `UiCx::create_texture` returns, the application keeps and `ImageSource::new` takes |
 | `graphics::texture::TextureStatus`, `graphics::texture::TextureFailure` | `pavo::app`, same names | What `PlatformEvent::TextureStatus` holds: the answer of the GPU, and why it failed |
 | `display_list::DisplayList` | `pavo::drawing::DisplayList`, experimental | What the painter of a `Canvas` returns |
@@ -139,6 +140,10 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `display_list::PathPrimitive` | `pavo::drawing::PathPrimitive`, experimental | Argument of `DisplayList::push_path`: slanted lines, curves and icons |
 | `graphics::path::PathBuilder`, `graphics::path::StrokeStyle`, `graphics::path::FillRule` | `pavo::drawing`, same names, experimental | Make the arguments of `PathPrimitive::stroke` and `PathPrimitive::fill` |
 | `graphics::path::LineCap` | `pavo::drawing::LineCap`, experimental | Argument of `StrokeStyle::with_cap`: an icon drawn with lines needs round ends |
+| `graphics::MeshData`, `graphics::MeshHandle` | `pavo::drawing`, same names, experimental | Argument of `UiCx::create_mesh`, and what it returns; the application keeps the handle |
+| `graphics::MeshStatus`, `graphics::MeshFailure` | `pavo::drawing`, same names, experimental | What `UiCx::mesh_status` returns: no event tells it |
+| `graphics::Scene3dPrimitive`, `graphics::Camera3d`, `graphics::Light3d`, `graphics::Object3d` | `pavo::drawing`, same names, experimental | Argument of `DisplayList::push_scene3d`, and what it is made of |
+| `graphics::ObjectTexture`, `graphics::TextureWrap` | `pavo::drawing`, same names, experimental | Argument of `Object3d::with_texture`: a picture on a model, and what is outside of it |
 | `geometry::Point`, `geometry::Rect` | `pavo::drawing`, same names, experimental | Arguments of the drawing types above, and `CanvasPaint::rect`, where the canvas is in the window. Also the place of a system menu, that of the window of an input method, and the argument of the closure of `on_context_menu`, which `Anchor::Point` takes, and what `DragEvent` and `DropTarget` hold |
 | `graphics::texture::PixelRegion` | `pavo::widgets::PixelRegion` | Argument of `ImageSource::region` |
 | `display_list::ImageSampling` | `pavo::widgets::ImageSampling` | Argument of `Image::sampling` |
@@ -171,7 +176,7 @@ makes up, not those of a font.
 
 ### What a canvas can draw
 
-`pavo::drawing` has the names for rectangles, thin rectangles as lines, paths, and text, in the colours and text
+`pavo::drawing` has the names for rectangles, thin rectangles as lines, paths, 3D scenes, and text, in the colours and text
 styles of the theme, and `CanvasPaint::text_size` gives the width and height of a text, to centre it or align it to the right. That is
 enough for a meter, a bar chart, a line chart or an icon. The rest of the display list has no name in the SDK,
 on purpose:
@@ -189,7 +194,7 @@ on purpose:
 | `TextAlign` | Experimental in the engine. `CanvasPaint::text_size` is enough to centre one line or align it to the right |
 | `Span`: several styles in one text | Nobody asked for it yet, and it brings an error type of its own |
 | `graphics::path::Dash` | Dashed lines are experimental in the engine, and `dump_display_list` does not print the dashes |
-| `QuadGroupPrimitive`, `Scene3dPrimitive` | Groups of quads and 3D scenes need calls on the `Context` of the engine that `UiCx` does not offer |
+| `QuadGroupPrimitive` | Groups of quads need calls on the `Context` of the engine that `UiCx` does not offer |
 
 **A path that cannot be built is left out, and the rest of the picture is drawn.** `PathBuilder::finish` and
 `StrokeStyle::new` return `pavo::app::EngineError`, and the painter pushes only what is `Ok`. This is what the

@@ -2879,3 +2879,23 @@ fn bench_scroll_trees() {
         summarize("khung dựng lại hoàn toàn (đối chứng)", full);
     }
 }
+
+#[test]
+fn a_scrollbar_color_of_the_theme_replaces_the_thumb_at_rest_only() {
+    let own = Color::new(1.0, 0.0, 1.0, 1.0);
+    let mut theme = Theme::light();
+    theme.colors.scrollbar = Some(own);
+    // The color of the dividers is another one.
+    theme.colors.divider = Some(Color::new(0.0, 1.0, 1.0, 1.0));
+    let thumb_fill = |pressed: bool| {
+        let (tree, list) = paint_scene(&list_tree(), 1.0, &theme, |rt| {
+            rt.state_mut(&sv_id()).unwrap().pressed = pressed;
+        });
+        let thumb = tree.get(&sv_id()).unwrap().scroll.unwrap().thumb.unwrap();
+        let mut all = Vec::new();
+        rects_in(&list, &mut all);
+        all.iter().find(|r| r.rect == thumb).expect("thumb").fill
+    };
+    assert_eq!(thumb_fill(false), own);
+    assert_eq!(thumb_fill(true), theme.colors.text_secondary);
+}

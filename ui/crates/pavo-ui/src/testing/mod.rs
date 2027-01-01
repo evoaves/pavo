@@ -194,6 +194,15 @@ fn dump_into(list: &DisplayList, depth: usize, out: &mut String) {
                     color(p.color)
                 );
             }
+            Primitive::Scene3d(s) => {
+                let _ = writeln!(
+                    out,
+                    "{pad}scene3d {} bg={} objects={}",
+                    rect(s.rect),
+                    color(s.background),
+                    s.objects.len()
+                );
+            }
             _ => {
                 let _ = writeln!(out, "{pad}other");
             }
@@ -230,7 +239,8 @@ fn dump_into(list: &DisplayList, depth: usize, out: &mut String) {
 /// `image <destination> src=<pixel region or all> sampling=<sampling mode> opacity=<opacity>` on one line, without the
 /// texture handle (it is not deterministic between runs); a path as
 /// `path <translation> segments=<segment count> fill=<rule>|stroke=<width> color=<color>` (the path's shape is not
-/// printed: compare `Path` with `==`).
+/// printed: compare `Path` with `==`); a 3D scene as `scene3d <cell> bg=<color> objects=<count>` (neither the camera nor
+/// the objects are printed: compare the `DisplayList` with `==`).
 pub fn dump_display_list(list: &DisplayList) -> String {
     let mut out = String::new();
     dump_into(list, 0, &mut out);

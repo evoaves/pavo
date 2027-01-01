@@ -109,8 +109,8 @@
 //! - **Scrollbar** (ADR 0017 H4: a paint layer outside tree order): the thumb is `controls.scrollbar_width` (6 dp)
 //!   wide against the right edge, painted **after** all descendants of the `ScrollView` (over the content) and before
 //!   the focus ring; it exists only when the content is longer than the viewport and the thumb still has at least one
-//!   physical pixel of travel in the track. Color `outline` (meets 3:1 UI component contrast), `text_secondary` while
-//!   pressed (dragged).
+//!   physical pixel of travel in the track. Color `scrollbar` of the theme, by default `outline` (meets 3:1 UI component
+//!   contrast), `text_secondary` while pressed (dragged).
 //!   Its paint inputs: `LayoutNode::scroll`, `rect`, `clip`, `WidgetState::pressed`, `StyleProps::disabled`.
 
 use crate::components::ElementKind;
@@ -142,7 +142,7 @@ pub(crate) fn paint_scrollbar(
     let base = if pressed {
         colors.text_secondary
     } else {
-        colors.outline
+        colors.scrollbar.unwrap_or(colors.outline)
     };
     let color = painter.fade(base, disabled);
     let thickness = thumb.size.width.min(thumb.size.height);

@@ -1,4 +1,4 @@
-//! Drawing in a [`Canvas`](crate::widgets::Canvas): rectangles, lines, paths and text. Experimental.
+//! Drawing in a [`Canvas`](crate::widgets::Canvas): rectangles, lines, paths, text and 3D scenes. Experimental.
 //!
 //! A canvas has a painter, a function from [`CanvasPaint`](crate::widgets::CanvasPaint) to a [`DisplayList`]. What is
 //! pushed last is on top, and what is outside the canvas is cut off.
@@ -101,7 +101,48 @@
 //!   and costs memory of the GPU for the whole window.
 //! - The canvas cuts off what is outside, and half of a line is on each side of its points. Leave room at the edges.
 //!
-//! The example `meter` is a whole application with rectangles and text, and `chart` is one with paths.
+//! # 3D scenes
+//!
+//! A scene is a camera, a light and objects in a rectangle of the canvas. The shape of an object is a mesh: the
+//! application creates it once with [`UiCx::create_mesh`](crate::app::UiCx::create_mesh), keeps the [`MeshHandle`] in its
+//! state, and destroys it with [`UiCx::destroy_mesh`](crate::app::UiCx::destroy_mesh).
+//!
+//! ```
+//! use std::hash::{DefaultHasher, Hash, Hasher};
+//!
+//! use pavo::drawing::{Camera3d, DisplayList, Light3d, MeshHandle, Object3d, Scene3dPrimitive};
+//! use pavo::prelude::*;
+//! use pavo::theme::Color;
+//! use pavo::widgets::Canvas;
+//!
+//! /// The model, seen from a camera that goes around it.
+//! fn model(mesh: MeshHandle, angle: f32) -> Element<()> {
+//!     let mut key = DefaultHasher::new();
+//!     (mesh, angle.to_bits()).hash(&mut key);
+//!     let canvas = Canvas::new(move |canvas| {
+//!         let mut list = DisplayList::new();
+//!         let eye = [4.0 * angle.sin(), 1.0, 4.0 * angle.cos()];
+//!         if let Ok(camera) = Camera3d::new(eye, [0.0; 3], [0.0, 1.0, 0.0], 0.8, 0.1, 100.0) {
+//!             let object = Object3d::new(mesh, Color::rgb(0.9, 0.5, 0.2));
+//!             let light = Light3d::new(eye, 0.8, 0.2);
+//!             list.push_scene3d(Scene3dPrimitive::new(canvas.rect, camera, light, [object]));
+//!         }
+//!         list
+//!     });
+//!     Element::canvas(canvas.paint_key(key.finish())).fill()
+//! }
+//! ```
+//!
+//! - **The handles and the camera belong into `paint_key`**, like everything else that the painter uses.
+//! - **A window that lost its GPU device has lost every mesh.** Create them again at
+//!   [`PlatformEvent::GpuRestored`](crate::app::PlatformEvent::GpuRestored), together with the textures, and keep the new
+//!   handles. An object with an old handle is left out, and the rest is drawn.
+//! - No event says whether the GPU took a mesh. Ask [`UiCx::mesh_status`](crate::app::UiCx::mesh_status).
+//! - A picture on an object is a texture: [`MeshData::with_uvs`] and [`Object3d::with_texture`].
+//! - The edges are smooth with [`Msaa::Auto`](crate::app::Msaa::Auto) only, as for paths.
+//!
+//! The example `meter` is a whole application with rectangles and text, `chart` is one with paths, and `model` one with a
+//! 3D scene.
 
 // What a painter returns.
 #[doc(inline)]
@@ -127,6 +168,30 @@ pub use pavo_ui::engine::graphics::path::LineCap;
 pub use pavo_ui::engine::graphics::path::PathBuilder;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::StrokeStyle;
+
+// What `DisplayList::push_scene3d` takes: a scene with a camera, a light and objects.
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::Camera3d;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::Light3d;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::Object3d;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::ObjectTexture;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::Scene3dPrimitive;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::TextureWrap;
+
+// What `UiCx::create_mesh` takes and returns, and what `UiCx::mesh_status` answers.
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::MeshData;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::MeshFailure;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::MeshHandle;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::MeshStatus;
 
 // Where they are: `CanvasPaint::rect`, and the arguments of all the above. `Size` is in `pavo::layout`.
 #[doc(inline)]

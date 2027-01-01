@@ -35,6 +35,7 @@
 //! | use the keyboard | `type_text("Milk")`, `press("Ctrl+S")`, `key(NamedKey::Tab)` |
 //! | let time pass, so that timers fire | `advance(duration)`; it does not wait |
 //! | send a message, or any event | `post([msg])`, `send(event)` |
+//! | lose the GPU and get it back | `lose_gpu()`, `restore_gpu()`, see below |
 //! | look at the result | `app()`, `focused()`, `rect_of(&id)`, `exited()`, `render()` |
 //!
 //! `press` sends the key only, and `type_text` the text only. `click` panics when the widget does not exist or cannot be
@@ -47,6 +48,13 @@
 //! Two more things differ from a window. Every character is half as wide as the text is high, so do not test the exact
 //! place of something that depends on the width of a text. And `UiCx::proxy` returns `None`, because there is no event
 //! loop that a thread could wake.
+//!
+//! **Pictures and 3D models need `simulated_gpu`.** A harness has no GPU, so creating a texture or a mesh is an error.
+//! `Harness::builder(app, size).simulated_gpu(true).start()` has one that gives out handles and draws nothing. After
+//! `ui.lose_gpu().restore_gpu()` the old handles are dead and the application got `PlatformEvent::GpuRestored`, so look
+//! whether it created everything again: `ui.host().live_textures()` and `live_meshes()` count what it holds, and
+//! `mesh_draws_skipped()` the 3D objects that a frame left out. Between the two calls no frame is drawn, as in a window.
+//! No `PlatformEvent::TextureStatus` arrives; send it with `send` if the application waits for it.
 //!
 //! [`dump_display_list`] turns a picture into text, one line for each thing that is drawn. It is there to look for a text
 //! or a colour and to read when a test fails. The form of the lines is not part of the API and can change with any commit

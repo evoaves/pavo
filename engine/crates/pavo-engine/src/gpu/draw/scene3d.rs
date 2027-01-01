@@ -75,6 +75,7 @@ fn scene_object(object: &Object3d) -> SceneObject {
         mesh: object.mesh,
         model: Mat4::from_cols_array_2d(&object.transform),
         color: [r, g, b],
+        texture: object.texture,
     }
 }
 
@@ -450,7 +451,10 @@ impl Gpu {
     ) {
         // Pass nhiều mẫu luôn resolve (K13).
         let samples = pass.resolve_to.map_or(1, |_| MSAA_SAMPLES);
-        self.scene3d.ensure(&self.core.device, samples);
+        let objects: Vec<_> = scene.objects.iter().map(scene_object).collect();
+        let layout = self.textures.bind_layout();
+        self.scene3d
+            .ensure(&self.core.device, layout, samples, &objects);
         let timed = self.next_timed_pass(pass.group);
         let frame = SceneFrame {
             device: &self.core.device,
@@ -458,9 +462,9 @@ impl Gpu {
             pool: &self.targets,
             plan,
             meshes: &self.meshes,
+            textures: &self.textures,
             timestamps: self.pass_timestamps(timed),
         };
-        let objects: Vec<_> = scene.objects.iter().map(scene_object).collect();
         let view = Scene {
             camera: scene.camera.camera(),
             light: &scene.light.light(),
@@ -486,6 +490,12 @@ impl Gpu {
     #[cfg(test)]
     pub(crate) fn scene3d_used(&self) -> bool {
         self.scene3d.has_pipeline()
+    }
+
+    /// Đã tạo pipeline của vật 3D có ảnh chưa.
+    #[cfg(test)]
+    pub(crate) fn scene3d_textures_used(&self) -> bool {
+        self.scene3d.has_textured_pipeline()
     }
 
     /// Số target mà pool đã tạo từ đầu.

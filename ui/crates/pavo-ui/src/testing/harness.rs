@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
-use crate::app::{EventScope, UiApp};
+use crate::app::{EventScope, UiApp, UiHost};
 use crate::engine::accessibility::{
     AccessAction, AccessNode, AccessNodeId, AccessRole, AccessTree,
 };
@@ -17,6 +17,7 @@ use crate::engine::platform::notification::{NotificationError, NotificationEvent
 use crate::engine::platform::tray::{TrayError, TrayEvent};
 use crate::engine::platform::{PlatformEvent, WindowMaterial};
 use crate::engine::time::Instant;
+use crate::engine::{Error, FrameOutcome};
 use crate::id::WidgetId;
 use crate::layouts::{LayoutTree, TextMeasure};
 use crate::runtime::Ui;
@@ -263,6 +264,27 @@ where
         self
     }
 
+    /// Experimental: The window loses its GPU: every texture and mesh of the app is gone, creating new ones is
+    /// `Error::DeviceLost`, and the app gets `PlatformEvent::Frame` with `FrameOutcome::GpuError`. Needs
+    /// [`HarnessBuilder::simulated_gpu`]; without it only the event arrives. Like in a window, no frame comes until
+    /// [`Harness::restore_gpu`], and the requests for one become one frame there. Only [`Harness::render`] still forces one.
+    pub fn lose_gpu(&mut self) -> &mut Self {
+        self.host.lose_gpu();
+        let lost = Error::DeviceLost("the simulated GPU is lost".into());
+        self.send(PlatformEvent::Frame(FrameOutcome::GpuError(lost)))
+    }
+
+    /// Experimental: The window has a GPU again, without the old textures and meshes: the app gets
+    /// `PlatformEvent::GpuRestored`, where it creates them again, and then a frame, like in a window. Call it after
+    /// [`Harness::lose_gpu`]: the event arrives in any case, but a GPU that was not lost keeps what is on it.
+    pub fn restore_gpu(&mut self) -> &mut Self {
+        self.host.restore_gpu();
+        self.dispatch(PlatformEvent::GpuRestored);
+        self.host.request_redraw();
+        self.drain_redraws();
+        self
+    }
+
     /// Experimental: Changes the material behind the view ([`FakeHost::set_window_material`]) from the next frame on. For
     /// a window that has one from the start, use [`HarnessBuilder::window_material`].
     pub fn set_window_material(&mut self, material: Option<WindowMaterial>) -> &mut Self {
@@ -417,6 +439,16 @@ where
     #[cfg(feature = "notifications")]
     pub fn refuse_notifications(&mut self, error: Option<NotificationError>) -> &mut Self {
         self.host.refuse_notifications(error);
+        self
+    }
+
+    /// Experimental: [`FakeHost::refuse_open_file`]. Needs the Cargo feature `open-file`.
+    #[cfg(feature = "open-file")]
+    pub fn refuse_open_file(
+        &mut self,
+        error: Option<crate::engine::open_file::OpenFileError>,
+    ) -> &mut Self {
+        self.host.refuse_open_file(error);
         self
     }
 
@@ -625,8 +657,9 @@ where
     /// Phát `RedrawRequested` chừng nào host còn yêu cầu vẽ (gộp thành một mỗi vòng).
     fn drain_redraws(&mut self) {
         for _ in 0..MAX_CASCADE {
-            // Cửa sổ ẩn không có khung; yêu cầu vẽ chờ tới khi nó hiện lại.
-            if self.host.exited() || self.host.window_hidden() || !self.host.take_redraw_request() {
+            // Cửa sổ ẩn hay mất GPU không có khung; yêu cầu vẽ chờ tới khi nó hiện lại, hay có GPU lại.
+            let waits = self.host.window_hidden() || self.host.gpu_lost();
+            if self.host.exited() || waits || !self.host.take_redraw_request() {
                 return;
             }
             self.dispatch(PlatformEvent::RedrawRequested);
@@ -681,6 +714,15 @@ where
     #[must_use]
     pub fn accessibility(mut self, on: bool) -> Self {
         self.host.set_accessibility_active(on);
+        self
+    }
+
+    /// Experimental: A GPU from the first event on that gives out handles of textures and meshes and draws nothing (default
+    /// off: both are refused; see [`FakeHost::set_simulated_gpu`]). [`Harness::lose_gpu`] and [`Harness::restore_gpu`] play
+    /// the loss of a real one, and `harness.host().live_meshes()` counts what the app holds.
+    #[must_use]
+    pub fn simulated_gpu(mut self, on: bool) -> Self {
+        self.host.set_simulated_gpu(on);
         self
     }
 

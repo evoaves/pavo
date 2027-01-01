@@ -1,11 +1,12 @@
 # ADR 0020 — API cảnh 3D: `Primitive::Scene3d`, `create_mesh`, `destroy_mesh`
 
-- **Trạng thái:** Chấp nhận, API Experimental (hướng thiết kế 2026-12-23; chữ ký API 2026-12-25)
+- **Trạng thái:** Chấp nhận, API Experimental (hướng thiết kế 2026-12-23; chữ ký API 2026-12-25; texture trên lưới 2027-01-01, mục 6)
 - **Ngày:** 2026-12-23
 - **Phạm vi:**
   - Vẽ lưới tam giác đặc, có depth, trong một ô chữ nhật của khung 2D; một đèn hướng và ánh sáng nền.
   - Lưới bền trên GPU do ứng dụng tạo và huỷ.
-  - **Ngoài phạm vi:** đọc tệp mô hình (để ngoài engine), texture trên lưới, trong suốt, PBR, nhiều đèn, bóng đổ, hoạt hình xương, instancing, shader của ứng dụng, cho ứng dụng chạm `wgpu`.
+  - Một ảnh bề mặt cho mỗi vật (mục 6).
+  - **Ngoài phạm vi:** đọc tệp mô hình (để ngoài engine), trong suốt, PBR, nhiều đèn, bóng đổ, hoạt hình xương, instancing, shader của ứng dụng, cho ứng dụng chạm `wgpu`.
 - **Đã quyết:** 3D trước hết để xem mô hình; dùng `glam` trong engine và `gltf` ngoài engine; phần vẽ 3D nằm trong `pavo-engine`.
 - **Liên quan:** ADR 0013 (texture: mẫu cho tay cầm, lỗi, trạng thái), ADR 0015 (sổ ngân sách, vòng đời, kế hoạch khung), ADR 0018 (web), ADR 0019 (phương án lùi, bộ đếm hiệu ứng).
 - Lúc soạn chưa chạy pass 3D nào trên GPU: mọi điều về GPU ở mục 2 là thiết kế, không phải số đo.
@@ -168,8 +169,110 @@ Các struct `#[non_exhaustive]` có `new` và `with_*` như phần còn lại c�
 | Q6 | Sự kiện trạng thái của lưới hay chỉ hàm đọc? | Chỉ hàm đọc `mesh_status`, không thêm sự kiện ở V1. Lưới chờ xác nhận vẫn vẽ được, lưới hỏng đã có bộ đếm; thêm sự kiện về sau không phá mã |
 | Q7 | Trần chậm 1 % cho khung không có 3D (QĐ-8) | Có, nhưng đổi cách chặn: chặn bằng cấu trúc, 1 % là số đo kèm theo (QĐ-8) |
 
+## 6. Bổ sung 2027-01-01 — texture trên lưới
+
+Lúc đầu texture trên lưới nằm ngoài phạm vi; nay mở, trong ba giới hạn: ảnh do ứng dụng đưa vào ở dạng đã giải mã (`DecodedImage`, PNG qua `decode_png` sẵn có), không thêm phụ thuộc, engine không đọc tệp mô hình.
+
+### QĐ-11 — UV nằm trong `MeshData`, ở buffer riêng
+
+- `MeshData::with_uvs(uvs)`: một cặp `[f32; 2]` mỗi đỉnh. (0, 0) là góc **trên-trái** của ảnh, `v` đi xuống, như glTF. Giá trị ngoài `[0, 1]` hợp lệ (QĐ-13).
+- Số cặp khác số đỉnh, số không hữu hạn, hoặc trị tuyệt đối trên 1e9 thì trả `Error::InvalidScene`, chuỗi nói rõ lỗi ở UV.
+- `f32` có 24 bit: UV quanh 1000 trên ảnh cạnh 4096 chỉ còn chính xác tới khoảng 1/4 texel. Ứng dụng nên giữ UV gần 0.
+- Trên GPU, UV ở buffer đỉnh riêng, 8 byte mỗi đỉnh. Lưới không có UV giữ đúng 24 byte mỗi đỉnh, cùng buffer và cùng layout như trước. Ở trần 2²² đỉnh, UV thêm 32 MiB.
+
+| Phương án | Kết luận |
+|---|---|
+| **(A) Buffer riêng** | **Chọn.** Lưới cũ không đổi gì; pipeline cũ không phải sửa |
+| (B) Xen vào đỉnh (32 byte) | Loại: mọi lưới phải trả thêm byte, hoặc phải có hai layout đỉnh cho cùng một pipeline |
+| (C) Hàm tạo thứ hai nhận cả bốn mảng | Loại: `with_uvs` cộng thêm được mà không lặp phép kiểm |
+
+### QĐ-12 — Vật trỏ tới ảnh bằng `TextureHandle`
+
+- `Object3d::texture: Option<ObjectTexture>`, mặc định `None`. `ObjectTexture` gồm `TextureHandle` (ADR 0013), cách lấy mẫu và cách lặp mép. Không có loại texture hay kho thứ hai: tạo, cập nhật, huỷ, trạng thái đều qua API texture sẵn có.
+- Ảnh nằm ở vật, không ở lưới: nhiều vật dùng chung lưới mà khác ảnh; đổi ảnh không phải tạo lại lưới.
+- Vật bị **bỏ và đếm** ở `Diagnostics::mesh_draws_skipped`, khung vẫn `Ok`, khi ảnh không vẽ được: tay cầm đã huỷ, của bộ vẽ khác, của GPU đã mất, hoặc `Failed`. Ảnh `Pending` vẽ được (ADR 0013 QĐ-5). Cùng luật với lưới chết (QĐ-7).
+- Lưới **không có UV** mà vật đặt ảnh: cũng bỏ và đếm. Chỗ này không trả lỗi được vì `Object3d` là dữ liệu thuần, không thấy `MeshData`.
+- Không tự lùi về màu đặc: hình sai mà không ai đếm thì khó thấy hơn vật thiếu. Ứng dụng muốn lùi thì đặt `texture` về `None`.
+- Mất GPU: lưới và texture đều chết, ứng dụng tạo lại cả hai khi nhận `GpuRestored`.
+- Nội dung ảnh đổi (`update_texture`, huỷ, `Failed`) mà danh sách không đổi: mọi ô có vật dùng ảnh đó hỏng, như khi lưới đổi trạng thái (QĐ-8).
+
+### QĐ-13 — Lấy mẫu, lặp mép
+
+- Lọc: `ImageSampling` sẵn có, mặc định `Linear`. Kiểu này chuyển định nghĩa xuống `graphics::texture`, vì `graphics` không được phụ thuộc `display_list`; đường dẫn `display_list::ImageSampling` vẫn dùng được.
+- Mép: `TextureWrap { Repeat (mặc định), Clamp }`, `#[non_exhaustive]`, áp cho cả hai trục. `Repeat` là mặc định của glTF. Lặp soi gương và khác nhau theo trục: cộng thêm về sau.
+
+### QĐ-14 — Màu và alpha
+
+- `màu bề mặt = màu vật × (ảnh + (1 − alpha))`, tính trong màu tuyến tính, rồi nhân ánh sáng như QĐ-5. `ảnh` là màu **đã nhân alpha**, dạng mà kho texture lưu (ADR 0013 QĐ-3).
+- Ảnh đục: đúng bằng `màu vật × ảnh`. Màu vật trắng thì thấy nguyên ảnh.
+- Ảnh có alpha: vật **vẫn đục**. Chỗ trong suốt hiện màu vật, như hình dán lên bề mặt. Không chia ngược cho alpha: màu ở alpha 0 đã mất khi tải lên, và phép chia khuếch đại sai số 8 bit ở alpha thấp.
+- glTF `alphaMode: OPAQUE` bảo bỏ qua alpha. Ứng dụng muốn đúng thế thì đặt alpha về 255 trước khi tạo texture (ví dụ `model_viewer` làm vậy).
+- sRGB: ảnh lưu ở `Rgba8UnormSrgb`, phần cứng đổi sang tuyến tính trước khi lọc. Không đổi không gian màu thêm lần nào.
+
+### QĐ-15 — Nhìn xa: lọc trong shader, chưa có mipmap
+
+Ảnh bề mặt của mô hình thường có cạnh 2048 tới 4096, còn mô hình chiếm vài trăm pixel, nên mỗi pixel phủ nhiều texel. Lấy một mẫu song tuyến thì ảnh nhiễu và lấp lánh khi xoay: **phải** lọc thu nhỏ.
+
+| | (A) Không làm gì | (B) Mipmap | **(C) Lấy nhiều mẫu trong shader** |
+|---|---|---|---|
+| Nhìn xa | Nhiễu từ 2 texel mỗi pixel | Đúng ở mọi cỡ; mờ khi nhìn xiên nếu không thêm lọc dị hướng | Chi tiết từ 2 texel trở lên: đủ tới 8 texel mỗi pixel mỗi chiều. Nhỏ hơn, hay xa hơn: còn nhiễu |
+| Byte GPU | 0 | Thêm 1/3 (ảnh 4096²: 64 → 85,3 MiB) | 0 |
+| Lúc tạo | 0 | Thu nhỏ cả ảnh: CPU đọc lại mọi texel, hoặc thêm pipeline và một submit | 0 |
+| `update_texture` một vùng | Không đổi | Phải dựng lại các mức; kho không giữ bản CPU nên phải làm trên GPU | Không đổi |
+| Lúc vẽ, mỗi pixel | 1 mẫu | 1 mẫu, lọc thêm giữa hai mức | 1 mẫu khi phóng to; tối đa 16 mẫu khi thu nhỏ |
+| API | 0 | Cờ lúc tạo texture, vì ảnh 2D không cần | 0 |
+
+- **Chọn (C).** Shader lấy bước UV giữa hai pixel kề nhau (`dpdx`, `dpdy`), và mỗi chiều dùng `ceil(số texel / 2)` mẫu, kẹp trong 1..4, rải đều trên vùng pixel phủ. Hai chiều tính riêng nên mặt nhìn xiên không bị mờ oan.
+- Từ 2 texel trở xuống thì là đúng một mẫu ở tâm.
+- Các mẫu cách nhau tới 2 texel, nên hoạ tiết xen kẽ từng texel một (bàn cờ một texel) chỉ bớt tương phản chứ không thành xám đều. Muốn hết hẳn thì phải cách nhau 1 texel, tức gấp bốn số mẫu. Ảnh bề mặt thường không có hoạ tiết như vậy.
+- Chi phí GPU của 16 mẫu **chưa đo** trên card thật. Mipmap vẫn cộng thêm được về sau mà không phá API.
+
+### QĐ-16 — Pipeline và gộp lệnh vẽ
+
+- Vật có ảnh dùng pipeline riêng; vật không có ảnh giữ nguyên pipeline, bản ghi và buffer như trước, nên ảnh không đổi. Pipeline có ảnh và sampler chỉ được tạo ở khung đầu tiên có vật mang ảnh.
+- Vật liền nhau gộp thành một lệnh khi cùng lưới **và** cùng `ObjectTexture` (tay cầm, lọc, mép). Không đổi thứ tự vật để gộp (QĐ-3).
+- Hai mặt trùng nhau tuyệt đối, một mặt có ảnh và một mặt không: depth đi qua hai pipeline. Cả hai dùng cùng phép tính, nhưng WGSL chỉ hứa kết quả giống từng bit khi có `@invariant`. Không thêm thuộc tính đó, vì nó có thể đổi ảnh của vật không có ảnh. Vật đứng trước thắng trong ca này **không** được hứa.
+
+### QĐ-17 — Ngân sách và web
+
+- Byte UV tính vào byte lưới (`AppMesh`); byte ảnh đã tính ở kho texture. Target của ô không đổi (QĐ-6). Không có cấp phát GPU mới nào theo khung.
+- Lưới có UV vượt ngân sách: `Error::Budget` từ `create_mesh`, như trước.
+- Web: chỉ dùng thứ có trong WebGPU gốc (`Rgba8UnormSrgb` lọc được, đạo hàm trong fragment). Mới biên dịch, chưa chạy trên trình duyệt.
+
+### QĐ-18 — Kiểm chứng
+
+- `scene3d_ref` vẽ được vật có ảnh (lọc, lặp, alpha) ở nơi mỗi pixel phủ tới 2 texel; so với GPU theo luật của QĐ-9. Hai đầu của khoảng màu lấy riêng từng kênh, vì màu không còn là một màu nhân một hệ số.
+- Phần thu nhỏ (QĐ-15) kiểm bằng tính chất: bàn cờ đen trắng có ô 2 texel, nhìn ở 6,8 texel mỗi pixel, phải ra xám gần đều. Chỗ đặt và số mẫu của từng chiều thì so từng pixel trên tường nhìn thẳng, nơi bước uv là hằng số. Mặt nhìn xiên không so từng pixel, vì WGSL cho phép đạo hàm khác nhau giữa các phần cứng.
+
+### API thêm
+
+```rust
+impl MeshData {
+    pub fn with_uvs(self, uvs: Vec<[f32; 2]>) -> Result<Self, Error>;
+}
+
+#[non_exhaustive]
+pub enum TextureWrap { Repeat, Clamp }
+
+#[non_exhaustive]
+pub struct ObjectTexture { pub texture: TextureHandle, pub sampling: ImageSampling, pub wrap: TextureWrap }
+impl ObjectTexture {
+    pub const fn new(texture: TextureHandle) -> Self;
+    pub const fn with_sampling(self, sampling: ImageSampling) -> Self;
+    pub const fn with_wrap(self, wrap: TextureWrap) -> Self;
+}
+
+// Object3d: thêm trường `pub texture: Option<ObjectTexture>`
+impl Object3d {
+    pub fn with_texture(self, texture: ObjectTexture) -> Self;
+}
+```
+
+Cộng thêm, không phá biên dịch: `Object3d` là `#[non_exhaustive]`, nên ngoài crate không ai dựng hay khớp nó theo đủ trường.
+
 ## Chưa kiểm chứng
 
+- Vật có ảnh (mục 6): card thật, trình duyệt, và thời gian vẽ khi lấy 16 mẫu mỗi pixel đều chưa chạy.
 - Pass 3D đã khớp `scene3d_ref` trên lavapipe; WARP cũng khớp (CI, 12 lượt, 0 pixel sai); RTX 5060 chưa biết.
 - Thời gian khung 2D trước và sau (QĐ-8): chưa đo. Thời gian tạo lưới ở trần và thời gian vẽ mới đo trên một card (RTX 5060, Vulkan, 2026-12-26).
 - Cửa sổ thật có ô 3D, và khung có cả ô 3D lẫn nhóm tứ giác (ADR 0023) trên card thật: chưa chạy.

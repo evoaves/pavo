@@ -1,5 +1,49 @@
 # Release notes
 
+## 1.7.0 (2027-01-01)
+
+JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.0" }
+```
+
+Opening a file, notifications, the tray icon and one running copy are behind Cargo features that are off by default. Name the ones that you need:
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.0", features = ["open-file", "notifications", "tray", "single-instance"] }
+```
+
+### Added
+
+Every new name is experimental.
+
+- **Colours of their own for dividers and scrollbars** (`pavo-ui` and the SDK, experimental): `ColorTokens::divider` colours the line of a splitter and `ColorTokens::scrollbar` the thumb of a scrollbar. Both are `None` by default, which draws them in `outline` as before.
+- **The claim of the one running copy before `run`** (the SDK, experimental, Cargo feature `single-instance`): `pavo::app::InstanceClaim::claim` tells a second copy to end before it does slow work, and `Application::single_instance_claimed` takes the claim.
+- **`UiCx::can_hide_window`** (`pavo-ui` and the SDK, experimental): whether the window can be hidden, so that an application does not offer it where it cannot.
+- **JPEG images** (experimental; `pavo-engine`, `pavo-ui` and the SDK, as `pavo::app::decode_jpeg`): `graphics::image::decode_jpeg` makes a `DecodedImage` from a JPEG file, with the same `DecodeLimits` as `decode_png`. `decode_jpeg_upright` also turns the image as its EXIF orientation asks, for photos from a phone. It reads baseline, extended and progressive files with 8 bits, grey or YCbCr, with 4:4:4, 4:2:2, 4:2:0, 4:4:0 and 4:1:1 sampling. The decoder is written for the engine: no new crate and no `unsafe`. In the test images every colour value is within 3 of 255 of what libjpeg-turbo gives. A 2048 x 2048 image takes about 53 ms for a baseline file and 70 ms for a progressive one with 4:2:0, and 54 and 94 ms with 4:4:4 (one thread, Xeon E5-2699 v3, release build).
+- **Images on 3D objects** (`pavo-engine`, Experimental): `MeshData::with_uvs` adds texture coordinates to a mesh, and `Object3d::with_texture` puts a texture of the application on an object. The image is multiplied by the color of the object, and the object stays opaque. `ObjectTexture` and `TextureWrap` set the filter and what lies outside the image. Objects without an image are drawn as before. The example `model_viewer` shows the PNG color images inside a `.glb` file; for other images, such as JPEG, it shows the plain color and prints one line.
+- **Opening a file in the default application** (experimental), behind the new Cargo feature `open-file` of `pavo-engine`, `pavo-ui` and the SDK, which is off by default: `open_with_default_app(path)` on `UiCx` and on the `Context` of the engine, for a film, a song or a document that the application does not show itself. The answer is `PlatformEvent::FileOpened`, and `OpenFileError` tells a missing file, no application for this kind, a system that cannot do it and other errors apart. It takes the path of an existing file only: no address, no arguments. The window does not wait. Windows uses its shell, Linux `xdg-open`, macOS `open`. No new crate; on Windows the feature adds one module with `unsafe` code to the engine. The SDK example `open` shows it. **Security: opening a program runs it.** On Windows that includes `.exe`, `.bat`, `.lnk` and many more kinds, and Pavo does not look at the kind of the file. An application must have a list of the kinds that it opens, and must not pass a path that it cannot trust. An allowed extension does not make a file from a stranger safe, because Linux desktops also look at the content.
+- **3D models in a `Canvas`** (`pavo-ui` and the SDK, Experimental): `UiCx::create_mesh`, `destroy_mesh` and `mesh_status` work like the calls for textures, and the painter of a `Canvas` adds a scene with the new `DisplayList::push_scene3d`. The types of a scene have names in `pavo_ui::engine::graphics` and in `pavo::drawing`, so an application does not depend on the engine for them. The new SDK example `model` shows a cube and a ball with a picture on them, which the user turns with the mouse and zooms with the wheel.
+  - **After the loss of a GPU device the application creates its meshes again**, together with its textures, when `PlatformEvent::GpuRestored` arrives. Put the handles and the camera into `Canvas::paint_key`; without a new key the old picture stays.
+- **Tests with textures, meshes and a lost GPU, without a GPU** (Experimental): `Harness::builder(..).simulated_gpu(true)` in `pavo::testing` and `pavo_ui::testing` gives out handles and draws nothing. `Harness::lose_gpu` and `restore_gpu` play the loss, and `FakeHost::live_meshes`, `live_textures` and `mesh_draws_skipped` show what the application holds and what was left out. It is off by default, and then a test refuses textures as before. The rules are in the new `pavo_engine::graphics::SimulatedGpu`.
+- **A gallery** in the README: the SDK examples `showcase_workspace`, `showcase_dashboard`, `showcase_settings` and `showcase_messages`, each with a picture in light and in dark.
+
+### Known limits
+
+- **Opening a file:** on one Windows 11 machine a text file and a PDF opened in their applications, a missing file answered with an error, and a file with an unknown ending was handed to Windows. Videos and songs were not tried. On Linux only simulated programs were used, and the code for macOS is only compiled, never run ([steps](engine/docs/CHECK-OPEN-FILE.md)). "Opened" means that the system took the file. Windows can ask the user when it does not know the kind, and that counts as opened. Linux needs `xdg-open`, and a program that still runs after five seconds counts as opened; a path with a line break or a backslash is refused there, because `xdg-open` can take it for another file. Windows refuses a file or a folder whose name ends in a dot or a space, because its shell can take it for another one. On Wayland the other window may stay behind. The web, Android and iOS answer `Unsupported`.
+- **3D models in a `Canvas`** were tested with a software renderer and with a simulated GPU and a simulated loss, and a cube and a ball were shown in a real window on one Windows 11 machine. They were not tried on Linux, on macOS or in a browser, and not through a real loss of a GPU. No event tells the status of a mesh: ask `UiCx::mesh_status`. Nothing reads model files, and nothing tells which object is under the pointer.
+- **JPEG:** CMYK, RGB without colour conversion, arithmetic coding, 12 bits, lossless and hierarchical files are refused, and colour profiles are ignored. A progressive file needs more memory than its pixels, 3 bytes more for each pixel with 4:2:0 and 6 with 4:4:4, and this counts against `max_decoded_bytes`. A damaged or truncated file is an error, not a partial image. It was not tried by hand in an application, and not with a photo from a camera or a phone.
+- **Images on 3D objects** were tested with a software renderer and, with a PNG picture, on one Windows 11 machine; not in a browser. There are no mipmaps: a large image seen from far away can flicker while it moves. The image cannot repeat as in a mirror.
+- **The new colours, `can_hide_window` and the claim before `run`** were tried on one Windows 11 machine only.
+- The limits of [1.6.0](#160-2027-01-01) and before still apply, except where this version says otherwise.
+
 ## 1.6.0 (2027-01-01)
 
 Notifications of the system and a list of fonts for a font picker, both new in `pavo-ui` and the SDK. Large paths that do not change are drawn with much less work, and two faults of curves are fixed. An application that compiles with 1.5.0 compiles with this version.
@@ -10,7 +54,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -71,7 +115,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -125,7 +169,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -169,7 +213,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 

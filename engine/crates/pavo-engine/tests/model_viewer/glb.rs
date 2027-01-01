@@ -3,6 +3,8 @@
 use std::rc::Rc;
 
 use glam::{Mat4, Vec3};
+use pavo_engine::display_list::ImageSampling;
+use pavo_engine::graphics::TextureWrap;
 
 use super::viewer::glb::{Limits, LoadError, Part, load, load_with};
 use super::viewer::orbit::Orbit;
@@ -353,6 +355,7 @@ fn limits_stop_a_file_before_it_grows() {
         parts: 1,
         vertices: 4,
         triangles: 2,
+        image_bytes: 0,
     };
     assert!(load_with(&file, &exact).is_ok());
     for limits in [
@@ -392,6 +395,7 @@ fn limits_stop_a_file_before_it_grows() {
         parts: 2,
         vertices: 8,
         triangles: 4,
+        image_bytes: 0,
     };
     assert_eq!(load_with(&twice, &roomy).unwrap().len(), 2);
     for limits in [
@@ -443,6 +447,307 @@ fn no_single_byte_damage_makes_the_loader_panic() {
             old ^ 1,
             old ^ 0x80,
         ] {
+            damaged[at] = new;
+            let _ = load(&damaged);
+        }
+        damaged[at] = old;
+    }
+}
+
+// ---- ảnh ----
+
+/// Toạ độ ảnh của từng góc [`QUAD`].
+const UVS: [[f32; 2]; 4] = [[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
+/// Hai texel, một trong nửa chừng.
+const TEXELS: [u8; 8] = [200, 100, 50, 255, 10, 20, 30, 128];
+
+fn png_file() -> Vec<u8> {
+    let mut file = Vec::new();
+    let mut encoder = png::Encoder::new(&mut file, 2, 1);
+    encoder.set_color(png::ColorType::Rgba);
+    encoder.set_depth(png::BitDepth::Eight);
+    let mut writer = encoder.write_header().unwrap();
+    writer.write_image_data(&TEXELS).unwrap();
+    writer.finish().unwrap();
+    file
+}
+
+/// Hình vuông có vật liệu mang ảnh `image`, toạ độ ảnh `uvs` ở view 3, ảnh ở view 4. `edit` sửa JSON trước khi đóng gói.
+fn pictured(uvs: &[u8], image: &[u8], edit: impl Fn(String) -> String) -> Vec<u8> {
+    let mut bin = quad_bin();
+    bin.extend(uvs);
+    let at = bin.len();
+    bin.extend(image);
+    let json = doc(
+        r#""scene":0,"#,
+        r#""scene":0,"materials":[{"pbrMetallicRoughness":{"baseColorFactor":[0.5,0.25,0,1],"baseColorTexture":{"index":0}}}],
+"textures":[{"source":0}],"images":[{"bufferView":4,"mimeType":"image/png"}],"#,
+    );
+    let json = json
+        .replace(r#""indices":2"#, r#""indices":2,"material":0"#)
+        .replace(r#""NORMAL":1"#, r#""NORMAL":1,"TEXCOORD_0":3"#)
+        .replace(
+            r#""byteLength":12}"#,
+            &format!(
+                r#""byteLength":12}},{{"buffer":0,"byteOffset":108,"byteLength":{}}},{{"buffer":0,"byteOffset":{at},"byteLength":{}}}"#,
+                uvs.len(),
+                image.len()
+            ),
+        )
+        .replace(
+            r#""count":6,"type":"SCALAR"}"#,
+            r#""count":6,"type":"SCALAR"},{"bufferView":3,"componentType":5126,"count":4,"type":"VEC2"}"#,
+        )
+        .replace(r#""byteLength":108}]"#, &format!(r#""byteLength":{}}}]"#, bin.len()));
+    glb(&edit(json), &bin)
+}
+
+fn uv_bytes(uvs: &[[f32; 2]]) -> Vec<u8> {
+    uvs.iter().flatten().flat_map(|v| v.to_le_bytes()).collect()
+}
+
+/// Phần duy nhất của tệp có ảnh PNG, JSON thay `from` bằng `to`.
+fn pictured_part(from: &str, to: &str) -> Part {
+    let file = pictured(&uv_bytes(&UVS), &png_file(), |json| {
+        assert!(json.contains(from), "JSON không có {from}");
+        json.replacen(from, to, 1)
+    });
+    let parts = load(&file).expect("tệp hợp lệ");
+    assert_eq!(parts.len(), 1);
+    parts[0].clone()
+}
+
+#[test]
+fn an_embedded_png_lands_on_the_mesh() {
+    let part = pictured_part("", "");
+    assert_eq!(part.note, None);
+    assert_eq!(part.base_color, [0.5, 0.25, 0.0, 1.0]);
+    assert_eq!(part.shape.uvs, UVS);
+    assert_eq!(part.shape.positions, QUAD);
+    let picture = part.picture.expect("có ảnh");
+    assert_eq!((picture.image.width(), picture.image.height()), (2, 1));
+    assert_eq!(picture.sampling, ImageSampling::Linear);
+    assert_eq!(picture.wrap, TextureWrap::Repeat);
+    // Vật liệu mặc định là OPAQUE: alpha của ảnh không dùng.
+    assert_eq!(picture.image.rgba(), [200, 100, 50, 255, 10, 20, 30, 255]);
+}
+
+#[test]
+fn a_material_that_uses_alpha_keeps_the_alpha_of_its_image() {
+    for mode in ["BLEND", "MASK"] {
+        let to = format!(r#""materials":[{{"alphaMode":"{mode}","#);
+        let part = pictured_part(r#""materials":[{"#, &to);
+        assert_eq!(part.picture.unwrap().image.rgba(), TEXELS, "{mode}");
+    }
+}
+
+#[test]
+fn the_sampler_sets_filter_and_wrap() {
+    let (near, repeat) = (ImageSampling::Nearest, TextureWrap::Repeat);
+    for (sampler, sampling, wrap, noted) in [
+        (r#""magFilter":9728"#, near, repeat, false),
+        (
+            r#""magFilter":9729,"minFilter":9984"#,
+            ImageSampling::Linear,
+            repeat,
+            false,
+        ),
+        (
+            r#""magFilter":9728,"wrapS":33071,"wrapT":33071"#,
+            near,
+            TextureWrap::Clamp,
+            false,
+        ),
+        (r#""magFilter":9728,"wrapS":33071"#, near, repeat, true),
+        (
+            r#""magFilter":9728,"wrapS":33648,"wrapT":33648"#,
+            near,
+            repeat,
+            true,
+        ),
+    ] {
+        let to = format!(r#""samplers":[{{{sampler}}}],"textures":[{{"source":0,"sampler":0}}]"#);
+        let part = pictured_part(r#""textures":[{"source":0}]"#, &to);
+        let picture = part.picture.expect(sampler);
+        assert_eq!(
+            (picture.sampling, picture.wrap),
+            (sampling, wrap),
+            "{sampler}"
+        );
+        assert_eq!(part.note.is_some(), noted, "{sampler}: {:?}", part.note);
+    }
+}
+
+/// Ảnh không đọc được thì vật hiện màu, kèm một câu nói vì sao; tệp không bị từ chối.
+#[test]
+fn an_image_that_cannot_be_read_leaves_the_colour_and_a_note() {
+    let plain = |file: &[u8], case: &str| {
+        let parts = load(file).unwrap_or_else(|e| panic!("{case}: {e}"));
+        assert!(parts[0].picture.is_none(), "{case}");
+        assert!(parts[0].shape.uvs.is_empty(), "{case}");
+        assert_eq!(parts[0].base_color, [0.5, 0.25, 0.0, 1.0], "{case}");
+        parts[0]
+            .note
+            .unwrap_or_else(|| panic!("{case}: không có câu nào"))
+    };
+    let uvs = uv_bytes(&UVS);
+    let same = |json: String| json;
+    let jpeg = [0xff, 0xd8, 0xff, 0xe0, 0, 16, b'J', b'F', b'I', b'F'];
+    let png = png_file();
+    let to_jpeg = |json: String| json.replace("image/png", "image/jpeg");
+    for file in [pictured(&uvs, &jpeg, to_jpeg), pictured(&uvs, &jpeg, same)] {
+        assert!(plain(&file, "JPEG").contains("JPEG"));
+    }
+    plain(&pictured(&uvs, &png[..png.len() / 2], same), "PNG cụt");
+    plain(&pictured(&uvs, b"GIF89a", same), "loại khác");
+    let edited = |from: &'static str, to: &'static str| {
+        pictured(&uvs, &png, move |json| {
+            assert!(json.contains(from), "JSON không có {from}");
+            json.replacen(from, to, 1)
+        })
+    };
+    let image = r#"{"bufferView":4,"mimeType":"image/png"}"#;
+    plain(&edited(image, r#"{"uri":"wood.png"}"#), "ảnh rời");
+    plain(&edited(image, "{}"), "ảnh không có nguồn");
+    plain(&edited(r#","TEXCOORD_0":3"#, ""), "thiếu toạ độ");
+    plain(
+        &edited(r#"{"index":0}"#, r#"{"index":0,"texCoord":1}"#),
+        "thiếu bộ toạ độ 1",
+    );
+    plain(
+        &edited(r#""type":"VEC2""#, r#""type":"SCALAR""#),
+        "toạ độ sai kiểu",
+    );
+    let broken = uv_bytes(&[[0.0, f32::NAN]; 4]);
+    plain(&pictured(&broken, &png, same), "toạ độ NaN");
+
+    let file = pictured(&uvs, &png, same);
+    let limits = |image_bytes| Limits {
+        image_bytes,
+        ..Limits::DEFAULT
+    };
+    let parts = load_with(&file, &limits(7)).unwrap();
+    assert!(parts[0].picture.is_none() && parts[0].note.is_some());
+    assert!(load_with(&file, &limits(8)).unwrap()[0].picture.is_some());
+    // Không ghi `mimeType` mà byte là PNG thì vẫn đọc.
+    let parts = load(&edited(image, r#"{"bufferView":4}"#)).unwrap();
+    assert!(parts[0].picture.is_some());
+}
+
+/// Ảnh hỏng cũng tốn công giải mã, nên cũng trừ vào trần: một tệp nhỏ không bắt được bộ đọc giải mã mãi.
+#[test]
+fn a_broken_image_uses_up_the_image_budget_too() {
+    let good = png_file();
+    let broken = &good[..good.len() / 2];
+    let primitive = |material: u32| {
+        format!(
+            r#"{{"attributes":{{"POSITION":0,"NORMAL":1,"TEXCOORD_0":3}},"indices":2,"material":{material}}}"#
+        )
+    };
+    let material = |texture: u32| {
+        format!(r#"{{"pbrMetallicRoughness":{{"baseColorTexture":{{"index":{texture}}}}}}}"#)
+    };
+    // Vật đầu mang ảnh hỏng, vật sau mang ảnh tốt nằm ngay sau ảnh hỏng trong cùng khối.
+    let images = [broken, &good].concat();
+    let at = quad_bin().len() + uv_bytes(&UVS).len();
+    let file = pictured(&uv_bytes(&UVS), &images, |json| {
+        let whole = format!(r#""byteOffset":{at},"byteLength":{}}}"#, images.len());
+        let split = format!(
+            r#""byteOffset":{at},"byteLength":{}}},{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#,
+            broken.len(),
+            at + broken.len(),
+            good.len()
+        );
+        assert!(json.contains(&whole) && json.contains(&primitive(0)));
+        json.replace(&whole, &split)
+            .replace(&primitive(0), &format!("{},{}", primitive(0), primitive(1)))
+            .replace(
+                r#""materials":["#,
+                &format!(r#""materials":[{},{},"#, material(0), material(1)),
+            )
+            .replace(
+                r#""textures":[{"source":0}]"#,
+                r#""textures":[{"source":0},{"source":1}]"#,
+            )
+            .replace(
+                r#""images":[{"bufferView":4,"mimeType":"image/png"}]"#,
+                r#""images":[{"bufferView":4},{"bufferView":5}]"#,
+            )
+    });
+    let shown = |image_bytes| {
+        let limits = Limits {
+            image_bytes,
+            ..Limits::DEFAULT
+        };
+        let parts = load_with(&file, &limits).unwrap();
+        parts
+            .iter()
+            .map(|p| p.picture.is_some())
+            .collect::<Vec<_>>()
+    };
+    // Mỗi ảnh ghi cỡ 2×1, tức 8 byte.
+    assert_eq!(shown(16), [false, true]);
+    assert_eq!(shown(15), [false, false]);
+}
+
+#[test]
+fn image_coordinates_may_be_normalized_integers_of_another_set() {
+    for (kind, width) in [(5121, 1), (5123, 2)] {
+        let whole = UVS.iter().flatten();
+        let uvs: Vec<u8> = whole
+            .flat_map(|&v| vec![if v == 1.0 { 0xff } else { 0 }; width])
+            .collect();
+        let file = pictured(&uvs, &png_file(), |json| {
+            json.replace(
+                r#""componentType":5126,"count":4,"type":"VEC2""#,
+                &format!(r#""componentType":{kind},"normalized":true,"count":4,"type":"VEC2""#),
+            )
+            .replace("TEXCOORD_0", "TEXCOORD_2")
+            .replace(r#"{"index":0}"#, r#"{"index":0,"texCoord":2}"#)
+        });
+        let parts = load(&file).unwrap();
+        assert_eq!(parts[0].note, None, "{kind}");
+        assert_eq!(parts[0].shape.uvs, UVS, "{kind}");
+    }
+}
+
+/// Không có pháp tuyến thì đỉnh được tách theo tam giác: toạ độ ảnh phải đi theo đúng góc của nó.
+#[test]
+fn flat_triangles_keep_the_image_coordinates_of_their_corners() {
+    let part = pictured_part(r#""NORMAL":1,"#, "");
+    assert!(part.picture.is_some());
+    let corner = |i: u16| (QUAD[usize::from(i)], UVS[usize::from(i)]);
+    let want: Vec<_> = INDICES.into_iter().map(corner).collect();
+    let (positions, uvs) = (part.shape.positions.iter(), part.shape.uvs.iter());
+    let got: Vec<_> = positions.copied().zip(uvs.copied()).collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn objects_share_an_image_that_is_decoded_once() {
+    let primitive =
+        r#"{"attributes":{"POSITION":0,"NORMAL":1,"TEXCOORD_0":3},"indices":2,"material":0}"#;
+    let file = pictured(&uv_bytes(&UVS), &png_file(), |json| {
+        assert!(json.contains(primitive));
+        json.replace(primitive, &format!("{primitive},{primitive}"))
+    });
+    let limits = Limits {
+        image_bytes: 8,
+        ..Limits::DEFAULT
+    };
+    let parts = load_with(&file, &limits).unwrap();
+    let images: Vec<_> = parts.iter().map(|p| p.picture.as_ref().unwrap()).collect();
+    assert_eq!(images.len(), 2);
+    assert!(Rc::ptr_eq(&images[0].image, &images[1].image));
+}
+
+#[test]
+fn no_single_byte_damage_of_a_pictured_file_makes_the_loader_panic() {
+    let file = pictured(&uv_bytes(&UVS), &png_file(), |json| json);
+    let mut damaged = file.clone();
+    for at in 0..file.len() {
+        let old = file[at];
+        for new in [0, b'0', b'9', b'"', b'}', 0xff, old ^ 1, old ^ 0x80] {
             damaged[at] = new;
             let _ = load(&damaged);
         }

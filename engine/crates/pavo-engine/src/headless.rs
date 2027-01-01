@@ -463,6 +463,9 @@ fn engine_owned_name(event: &PlatformEvent) -> Option<&'static str> {
         // Headless không mở hộp thoại, nên ứng dụng thử câu trả lời bằng kịch bản.
         #[cfg(feature = "file-dialog")]
         PlatformEvent::FileDialogClosed(_) => None,
+        // Cũng vậy: headless không mở tệp nào.
+        #[cfg(feature = "open-file")]
+        PlatformEvent::FileOpened { .. } => None,
         PlatformEvent::RedrawRequested => Some("RedrawRequested"),
         PlatformEvent::Woken => Some("Woken"),
         PlatformEvent::Timer(_) => Some("Timer"),

@@ -15,7 +15,10 @@ use pavo_ui::engine::file_dialog::FileDialog;
 use pavo_ui::engine::geometry::{Color, Point, Rect, Size};
 use pavo_ui::engine::graphics::image::{DecodeLimits, DecodedImage};
 use pavo_ui::engine::graphics::texture::TextureHandle;
+use pavo_ui::engine::graphics::{MeshData, MeshHandle, MeshStatus};
 use pavo_ui::engine::input::{ButtonState, CursorIcon, Key, Modifiers, NamedKey, PointerButton};
+#[cfg(feature = "open-file")]
+use pavo_ui::engine::open_file::OpenFileError;
 #[cfg(feature = "notifications")]
 use pavo_ui::engine::platform::notification::NotificationError;
 #[cfg(feature = "tray")]
@@ -181,6 +184,11 @@ impl UiHost for Host {
         self.inner.open_file_dialog(dialog)
     }
 
+    #[cfg(feature = "open-file")]
+    fn open_with_default_app(&mut self, path: std::path::PathBuf) -> Result<(), OpenFileError> {
+        self.inner.open_with_default_app(path)
+    }
+
     fn set_ime_allowed(&mut self, allowed: bool) {
         self.inner.set_ime_allowed(allowed);
     }
@@ -236,6 +244,18 @@ impl UiHost for Host {
 
     fn max_texture_dimension(&self) -> Option<u32> {
         self.inner.max_texture_dimension()
+    }
+
+    fn create_mesh(&mut self, mesh: &MeshData) -> Result<MeshHandle, engine::Error> {
+        self.inner.create_mesh(mesh)
+    }
+
+    fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), engine::Error> {
+        self.inner.destroy_mesh(mesh)
+    }
+
+    fn mesh_status(&self, mesh: MeshHandle) -> Result<MeshStatus, engine::Error> {
+        self.inner.mesh_status(mesh)
     }
 
     fn diagnostics(&self) -> Diagnostics {

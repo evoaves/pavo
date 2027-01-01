@@ -1,15 +1,21 @@
-//! Việc chạy ở luồng khác mà kết quả là một sự kiện cho ứng dụng: giải mã ảnh dán, hộp thoại chọn tệp. Kết quả chờ ở đây tới khi
+//! Việc chạy ở luồng khác mà kết quả là một sự kiện cho ứng dụng: giải mã ảnh dán, hộp thoại chọn tệp, mở tệp bằng ứng dụng khác. Kết quả chờ ở đây tới khi
 //! vòng lặp được `Proxy` đánh thức và lấy ra.
 
+#[cfg(feature = "open-file")]
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 
+#[cfg(feature = "open-file")]
+use super::open_file;
 use crate::runtime::clipboard::{ClipboardError, ImageJob};
 use crate::runtime::event::PlatformEvent;
 #[cfg(feature = "file-dialog")]
 use crate::runtime::file_dialog::FileDialogError;
+#[cfg(feature = "open-file")]
+use crate::runtime::open_file::OpenFileError;
 use crate::runtime::scheduler::Proxy;
 
-/// Các việc nền của một cửa sổ; mỗi loại nhiều nhất một việc một lúc.
+/// Các việc nền của một cửa sổ; mỗi loại nhiều nhất một việc một lúc, trừ mở tệp (`open_file::LIMIT`).
 pub(super) struct Background {
     proxy: Proxy,
     sender: Sender<PlatformEvent>,
@@ -17,6 +23,9 @@ pub(super) struct Background {
     image_pending: bool,
     #[cfg(feature = "file-dialog")]
     dialog_open: bool,
+    /// Số tệp đang mở mà ứng dụng chưa nhận câu trả lời.
+    #[cfg(feature = "open-file")]
+    opening: usize,
 }
 
 impl Background {
@@ -29,6 +38,8 @@ impl Background {
             image_pending: false,
             #[cfg(feature = "file-dialog")]
             dialog_open: false,
+            #[cfg(feature = "open-file")]
+            opening: 0,
         }
     }
 
@@ -62,9 +73,55 @@ impl Background {
         });
     }
 
+    /// Còn mở thêm được bao nhiêu tệp; `None` là nền này không mở được.
+    #[cfg(feature = "open-file")]
+    pub(super) fn open_slots(&self) -> Option<usize> {
+        open_file::SUPPORTED.then(|| open_file::LIMIT.saturating_sub(self.opening))
+    }
+
+    /// Mở `path` bằng ứng dụng mặc định của hệ thống; kết quả là `FileOpened`.
+    #[cfg(feature = "open-file")]
+    pub(super) fn open_file(&mut self, path: PathBuf) {
+        self.open_file_with(path, open_file::open);
+    }
+
+    /// `open` nhận đường dẫn tuyệt đối và trả lời qua `Tell`, rồi có thể còn chạy tiếp.
+    #[cfg(feature = "open-file")]
+    fn open_file_with(
+        &mut self,
+        path: PathBuf,
+        open: impl FnOnce(&Path, open_file::Tell) + Send + 'static,
+    ) {
+        self.opening += 1;
+        // Tính ở đây, không ở luồng kia: thư mục đang đứng có thể đổi ngay sau đó.
+        let absolute = open_file::absolute(&path);
+        let lost = PlatformEvent::FileOpened {
+            path: path.clone(),
+            result: Err(OpenFileError::Failed("it could not be tried".into())),
+        };
+        self.start_telling(lost, move |mut answer| {
+            let tell: open_file::Tell = Box::new(move |result| {
+                answer.event = Some(PlatformEvent::FileOpened { path, result });
+                drop(answer);
+            });
+            match absolute {
+                Ok(absolute) => open(&absolute, tell),
+                Err(error) => tell(Err(error)),
+            }
+        });
+    }
+
     /// Chạy `work` ở luồng mới. `lost` là câu trả lời khi `work` không chạy hết: hệ điều hành không cho thêm luồng, hoặc panic.
     fn start(&self, lost: PlatformEvent, work: impl FnOnce() -> PlatformEvent + Send + 'static) {
-        let mut answer = Answer {
+        self.start_telling(lost, move |mut answer| {
+            answer.event = Some(work());
+            drop(answer);
+        });
+    }
+
+    /// Như `start`, nhưng `work` tự chọn lúc trả lời: lúc nó thả [`Answer`].
+    fn start_telling(&self, lost: PlatformEvent, work: impl FnOnce(Answer) + Send + 'static) {
+        let answer = Answer {
             event: Some(lost),
             sender: self.sender.clone(),
             proxy: self.proxy.clone(),
@@ -72,10 +129,7 @@ impl Background {
         // Không tạo được luồng thì closure bị thả ngay, và `Answer` gửi `lost`.
         let _ = std::thread::Builder::new()
             .name("pavo-background".into())
-            .spawn(move || {
-                answer.event = Some(work());
-                drop(answer);
-            });
+            .spawn(move || work(answer));
     }
 
     /// Kết quả kế tiếp để phát cho ứng dụng.
@@ -85,6 +139,8 @@ impl Background {
             PlatformEvent::ClipboardImage(_) => self.image_pending = false,
             #[cfg(feature = "file-dialog")]
             PlatformEvent::FileDialogClosed(_) => self.dialog_open = false,
+            #[cfg(feature = "open-file")]
+            PlatformEvent::FileOpened { .. } => self.opening = self.opening.saturating_sub(1),
             _ => {}
         }
         Some(event)
@@ -191,6 +247,77 @@ mod tests {
             "{event:?}"
         );
         assert!(background.dialog_ready());
+    }
+
+    #[cfg(feature = "open-file")]
+    const SLOTS: Option<usize> = if open_file::SUPPORTED {
+        Some(open_file::LIMIT)
+    } else {
+        None
+    };
+
+    /// Câu trả lời tới trước khi việc mở kết thúc: ứng dụng được mở có thể sống rất lâu. Nó mang đường dẫn như ứng dụng đã đưa, còn hệ
+    /// thống nhận đường dẫn tuyệt đối.
+    #[cfg(feature = "open-file")]
+    #[test]
+    fn an_opened_file_is_answered_while_the_other_application_still_runs() {
+        let (mut background, _proxy, bell) = background();
+        assert_eq!(background.open_slots(), SLOTS);
+        let (seen, given) = channel();
+        let (end, running) = channel::<()>();
+        background.open_file_with("-a.mp4".into(), move |path, tell| {
+            seen.send(path.to_owned()).unwrap();
+            tell(Ok(()));
+            let _ = running.recv();
+        });
+        wait(&bell);
+        assert_eq!(
+            given.recv().unwrap(),
+            std::env::current_dir().unwrap().join("-a.mp4")
+        );
+        assert_eq!(background.open_slots(), SLOTS.map(|slots| slots - 1));
+        let answer = PlatformEvent::FileOpened {
+            path: "-a.mp4".into(),
+            result: Ok(()),
+        };
+        assert_eq!(background.take(), Some(answer));
+        assert_eq!(background.open_slots(), SLOTS);
+        drop(end);
+        assert!(
+            bell.recv_timeout(Duration::from_millis(200)).is_err(),
+            "chỉ một câu trả lời"
+        );
+        assert_eq!(background.take(), None);
+    }
+
+    #[cfg(feature = "open-file")]
+    #[test]
+    fn every_end_of_opening_a_file_is_answered_once() {
+        let (mut background, _proxy, bell) = background();
+        // Đường dẫn rỗng không tới được hệ thống.
+        background.open_file_with(PathBuf::new(), |_, _| panic!("không được gọi"));
+        wait(&bell);
+        let missing = PlatformEvent::FileOpened {
+            path: PathBuf::new(),
+            result: Err(OpenFileError::NotFound),
+        };
+        assert_eq!(background.take(), Some(missing));
+        background.proxy.take();
+        background.open_file_with("a".into(), |_, _| panic!("cố ý"));
+        wait(&bell);
+        let event = background.take();
+        assert!(
+            matches!(
+                event,
+                Some(PlatformEvent::FileOpened {
+                    result: Err(OpenFileError::Failed(_)),
+                    ..
+                })
+            ),
+            "{event:?}"
+        );
+        assert_eq!(background.open_slots(), SLOTS);
+        assert_eq!(background.take(), None);
     }
 
     /// Không có câu trả lời thì ứng dụng chờ mãi và không dán được ảnh nào nữa.

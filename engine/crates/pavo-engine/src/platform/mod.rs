@@ -27,6 +27,8 @@ mod material;
 mod menu;
 #[cfg(feature = "notifications")]
 pub mod notification;
+#[cfg(feature = "open-file")]
+mod open_file;
 mod opening;
 #[cfg(any(test, target_arch = "wasm32"))]
 mod page;

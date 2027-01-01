@@ -1,4 +1,4 @@
-//! Images as a drawing source, the CPU-only part: limited PNG decoding and handles with a generation.
+//! Images as a drawing source, the CPU-only part: limited PNG and JPEG decoding.
 //!
 //! Decoding is separate from the GPU upload: [`decode_png`] only creates a [`DecodedImage`] (CPU data); putting it on the
 //! GPU is a later step. PNG is an attack surface (decompression bombs, a huge size in the header of a small file, broken
@@ -41,11 +41,20 @@
 //! | Desktop (default) | 256 MiB | 16384 | |
 //!
 //! These numbers are a proposal, not measured on real devices.
+//!
+//! # JPEG (experimental)
+//! [`decode_jpeg`] and [`decode_jpeg_upright`] take the same [`DecodeLimits`]. The decoder is part of the engine, so its
+//! workspace is computed exactly, not estimated. A progressive file also keeps its coefficients until the last scan; they
+//! count against `max_decoded_bytes` together with the output (see [`decode_jpeg`]).
 
 use std::io::Cursor;
 use std::sync::Arc;
 
 use crate::error::Error;
+
+mod jpeg;
+
+pub use jpeg::{decode_jpeg, decode_jpeg_upright};
 
 /// The limits for decoding one image.
 ///
@@ -54,15 +63,15 @@ use crate::error::Error;
 #[non_exhaustive]
 pub struct DecodeLimits {
     /// The maximum bytes of the resulting RGBA8 image (`width * height * 4`); this buffer is the largest part of the peak
-    /// memory (see the module documentation).
+    /// memory (see the module documentation). For a progressive JPEG, its coefficients count here too.
     pub max_decoded_bytes: u64,
     /// The maximum side (pixels). A GPU texture also has the limit of the device (`max_texture_dimension_2d`, 8192 with the
     /// default limits), checked again when the texture is created (ADR 0013, decision 8): a larger image can be decoded but
     /// cannot be uploaded to the GPU.
     pub max_dimension: u32,
-    /// The budget (bytes) for the workspace of the decoder, compared with the ESTIMATE
-    /// [`estimated_decoder_workspace_bytes`] (not a measurement of real allocation); SEPARATE from `max_decoded_bytes`. An
-    /// image with a larger estimate is rejected (`Error::Budget`) before allocation.
+    /// The budget (bytes) for the workspace of the decoder; SEPARATE from `max_decoded_bytes`. For PNG it is compared with
+    /// the ESTIMATE [`estimated_decoder_workspace_bytes`] (not a measurement of real allocation), for JPEG with the exact
+    /// size. An image that needs more is rejected (`Error::Budget`) before allocation.
     pub max_workspace_bytes: u64,
 }
 

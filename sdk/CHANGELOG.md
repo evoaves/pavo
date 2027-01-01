@@ -2,6 +2,39 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.7.0 (2027-01-01)
+
+An application that compiles with 1.6.0 compiles with this version.
+
+- **JPEG images**, experimental: `pavo::app::decode_jpeg` makes a `DecodedImage` from a JPEG file, and `decode_jpeg_upright`
+  also turns it as its EXIF orientation says. The same limits and error as `decode_png`. Not tried by hand, and not with a photo from a camera.
+- **Opening a file in the default application**, experimental, behind the new Cargo feature `open-file`, which is off by default:
+  `UiCx::open_with_default_app` opens an existing file in the application that the system uses for it, and
+  `PlatformEvent::FileOpened` says what became of it. New name: `pavo::app::OpenFileError`. **Opening a program runs it**, and Pavo does
+  not look at the kind of the file: your application needs a list of the kinds that it opens. In a test, `FakeHost::opened_files`
+  lists what was asked for, and `Harness::refuse_open_file` is a system that cannot do it. See
+  [the guide](docs/GUIDE.md#opening-a-file-in-another-application) and the example `open`. By hand, on one Windows 11 machine, a text file and a
+  PDF opened; nothing real was opened on Linux or macOS.
+- **Colours of their own for dividers and scrollbars**, experimental: `theme.colors.divider` colours the line of a splitter
+  at rest and `theme.colors.scrollbar` the thumb of a scrollbar that is not pressed. Both are `None` by default, which draws
+  them in `outline` as before. `ColorTokens::named` lists them when they are set. See
+  [the guide](docs/GUIDE.md#lines-between-panes-and-scrollbars).
+- **`InstanceClaim` and `Application::single_instance_claimed`**, experimental, with the Cargo feature `single-instance`:
+  an application takes the claim of the one running copy before it does slow work, and ends early when another copy runs.
+  `single_instance` is unchanged. See [the guide](docs/GUIDE.md#one-running-copy). New name: `pavo::app::InstanceClaim`.
+- **`UiCx::can_hide_window`**, experimental: false where the window cannot be hidden, for example on Wayland.
+- **3D models in a `Canvas`**, experimental: `UiCx::create_mesh` takes the corners and triangles of a model and returns a
+  handle, like `create_texture` for a picture; `UiCx::destroy_mesh` and `UiCx::mesh_status` belong to it. The painter shows it
+  with `DisplayList::push_scene3d`. New names in `pavo::drawing`: `Scene3dPrimitive`, `Camera3d`, `Light3d`, `Object3d`,
+  `ObjectTexture`, `TextureWrap`, `MeshData`, `MeshHandle`, `MeshStatus` and `MeshFailure`. When a window lost its GPU
+  device, create the meshes again at `PlatformEvent::GpuRestored`, like the textures. See
+  [the guide](docs/GUIDE.md#a-3d-model) and the example `model`. Tested with a software renderer and a simulated loss, and by
+  hand in a real window on one Windows 11 machine.
+- **Tests of pictures and models without a GPU**, experimental: `Harness::builder(..).simulated_gpu(true)` gives out handles
+  and draws nothing, and `Harness::lose_gpu` and `Harness::restore_gpu` play the loss of a GPU. `host().live_meshes()`,
+  `live_textures()` and `mesh_draws_skipped()` find a model that was not destroyed or not created again. Without
+  `simulated_gpu` a test refuses textures, as before. A scene is now a line `scene3d ..` in `dump_display_list`.
+
 ## 1.6.0 (2027-01-01)
 
 An application that compiles with 1.5.0 compiles with this version.

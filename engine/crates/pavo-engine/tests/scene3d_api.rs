@@ -4,9 +4,14 @@
 use std::sync::Arc;
 
 use pavo_engine::Error;
-use pavo_engine::display_list::{DisplayList, Primitive};
+use pavo_engine::display_list::{DisplayList, ImageSampling, Primitive};
 use pavo_engine::geometry::{Color, Point, Rect, Size};
-use pavo_engine::graphics::{Camera3d, Light3d, MeshData, Object3d, Scene3dPrimitive};
+use pavo_engine::graphics::image::DecodedImage;
+use pavo_engine::graphics::texture::TextureHandle;
+use pavo_engine::graphics::{
+    Camera3d, Light3d, MeshData, MeshHandle, Object3d, ObjectTexture, Scene3dPrimitive, TextureWrap,
+};
+use pavo_engine::offscreen::{OffscreenConfig, OffscreenRenderer};
 
 const UP: [f32; 3] = [0.0, 1.0, 0.0];
 
@@ -44,6 +49,50 @@ fn a_refused_mesh_or_camera_is_an_invalid_scene_that_says_why() {
 
     let shown = Error::InvalidScene("mesh is bad".into()).to_string();
     assert_eq!(shown, "invalid 3D scene: mesh is bad");
+}
+
+/// Toạ độ ảnh: một cặp cho mỗi đỉnh, hữu hạn; chữ của lỗi nói sai gì.
+#[test]
+fn texture_coordinates_are_checked_like_the_mesh() -> Result<(), Error> {
+    let mesh = triangle(vec![0, 1, 2])?;
+    assert!(mesh.clone().with_uvs(vec![[0.0, 1.0]; 3]).is_ok());
+    let detail = refusal(mesh.clone().with_uvs(vec![[0.0, 1.0]; 2]));
+    assert_eq!(detail, "mesh has 3 positions but 2 uvs");
+    let detail = refusal(mesh.with_uvs(vec![[0.0, 0.0], [0.0, f32::NAN], [0.0, 0.0]]));
+    assert!(detail.starts_with("mesh uv 1 "), "{detail}");
+    Ok(())
+}
+
+/// Ảnh trên vật dựng và sửa được từ ngoài crate; mặc định lọc tuyến tính và lặp, vật mới không có ảnh.
+#[test]
+fn an_object_takes_a_texture_from_outside_the_crate() {
+    fn paint(mesh: MeshHandle, texture: TextureHandle) -> Object3d {
+        let plain = Object3d::new(mesh, Color::WHITE);
+        assert_eq!(plain.texture, None);
+        let mut image = ObjectTexture::new(texture);
+        assert_eq!(image.sampling, ImageSampling::Linear);
+        assert_eq!(image.wrap, TextureWrap::Repeat);
+        assert_eq!(image.wrap, TextureWrap::default());
+        image = image.with_sampling(ImageSampling::Nearest);
+        plain.with_texture(image.with_wrap(TextureWrap::Clamp))
+    }
+    let mut r = match OffscreenRenderer::new(OffscreenConfig::new().with_prefer_software(true)) {
+        Ok(renderer) => renderer,
+        Err(e @ Error::NoAdapter(_)) if std::env::var_os("PAVO_REQUIRE_GPU").is_none() => {
+            eprintln!("SKIPPED: {e}");
+            return;
+        }
+        Err(e) => panic!("{e}"),
+    };
+    let mesh = triangle(vec![0, 1, 2]).unwrap();
+    let mesh = r.create_mesh(&mesh).unwrap();
+    let image = DecodedImage::from_rgba8(1, 1, vec![255; 4]).unwrap();
+    let texture = r.create_texture(&image).unwrap();
+    let object = paint(mesh, texture);
+    let shown = object.texture.unwrap();
+    assert_eq!(shown.texture, texture);
+    assert_eq!(shown.sampling, ImageSampling::Nearest);
+    assert_eq!(shown.wrap, TextureWrap::Clamp);
 }
 
 /// Cảnh dựng được từ ngoài crate, sửa được qua trường công khai, và đi vào danh sách vẽ. Nền mặc định trong suốt.

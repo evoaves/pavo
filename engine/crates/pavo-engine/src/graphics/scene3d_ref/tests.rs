@@ -41,7 +41,12 @@ fn wall(h: f32) -> MeshData {
 }
 
 fn object(mesh: &MeshData, model: Mat4, color: [f64; 3]) -> Object<'_> {
-    Object { mesh, model, color }
+    Object {
+        mesh,
+        model,
+        color,
+        picture: None,
+    }
 }
 
 fn same(a: [f64; 4], b: [f64; 4]) -> bool {
@@ -446,13 +451,23 @@ pub(crate) struct Case {
     pub(crate) camera: Camera,
     pub(crate) light: Light,
     pub(crate) clear: [f64; 4],
+    /// Ảnh của từng vật; vật không có mục nào thì không có ảnh.
+    pub(crate) pictures: Vec<Option<Picture>>,
 }
 
 impl Case {
+    /// Ảnh của vật thứ `object`.
+    pub(crate) fn picture(&self, object: usize) -> Option<&Picture> {
+        self.pictures.get(object)?.as_ref()
+    }
+
     fn objects(&self) -> Vec<Object<'_>> {
-        let objects = self.objects.iter();
+        let objects = self.objects.iter().enumerate();
         objects
-            .map(|&(mesh, model, color)| object(&self.meshes[mesh], model, color))
+            .map(|(i, &(mesh, model, color))| Object {
+                picture: self.picture(i),
+                ..object(&self.meshes[mesh], model, color)
+            })
             .collect()
     }
 
@@ -512,6 +527,7 @@ pub(crate) fn cases() -> Vec<Case> {
             camera: corner_camera(),
             light: light(1.0, 2.0, 3.0),
             clear: [0.02, 0.03, 0.05, 1.0],
+            pictures: Vec::new(),
         },
         Case {
             name: "sàn ra sau lưng camera",
@@ -520,6 +536,7 @@ pub(crate) fn cases() -> Vec<Case> {
             camera: front(4.0, 0.1, 60.0),
             light: light(0.3, 1.0, 0.5),
             clear: CLEAR,
+            pictures: Vec::new(),
         },
         Case {
             name: "mặt gần và mặt xa cắt khối",
@@ -532,6 +549,7 @@ pub(crate) fn cases() -> Vec<Case> {
             camera: front(2.0, 1.0, 2.2),
             light: light(-1.0, 1.0, 2.0),
             clear: CLEAR,
+            pictures: Vec::new(),
         },
         Case {
             name: "cầu mịn kéo giãn và soi gương, nền trong",
@@ -544,6 +562,7 @@ pub(crate) fn cases() -> Vec<Case> {
                 ..light(1.0, 1.0, 1.0)
             },
             clear: [0.05, 0.1, 0.02, 0.5],
+            pictures: Vec::new(),
         },
         Case {
             name: "cảnh cách gốc một triệu đơn vị",
@@ -552,6 +571,7 @@ pub(crate) fn cases() -> Vec<Case> {
             camera: far_camera,
             light: light(1.0, 2.0, 3.0),
             clear: CLEAR,
+            pictures: Vec::new(),
         },
         Case {
             name: "pháp tuyến nội suy theo phối cảnh",
@@ -560,8 +580,199 @@ pub(crate) fn cases() -> Vec<Case> {
             camera: front(2.0, 0.1, 100.0),
             light: light(0.0, 1.0, 0.0),
             clear: CLEAR,
+            pictures: Vec::new(),
         },
     ]
+}
+
+/// Ảnh `side`×`side` đổi màu dần theo cả hai trục, không có kênh nào tối: sai số lọc 8 bit của phần cứng không thành hơn một
+/// mã. `alpha` cho alpha của từng texel.
+fn gradient(side: u32, alpha: impl Fn(u32, u32) -> u8) -> DecodedImage {
+    let at = |v: u32| (110 + v * 120 / (side - 1)) as u8;
+    let texels = (0..side).flat_map(|y| (0..side).map(move |x| (x, y)));
+    let texels = texels.flat_map(|(x, y)| [at(x), at(y), at(side - 1 - x), alpha(x, y)]);
+    DecodedImage::from_rgba8(side, side, texels.collect()).unwrap()
+}
+
+/// Toạ độ ảnh cho lưới mà cứ bốn đỉnh là một tứ giác ([`quad`], `cube`): từ `low` tới `high` ở cả hai trục, `v` đi xuống.
+pub(crate) fn with_quad_uvs(mesh: &MeshData, low: f32, high: f32) -> MeshData {
+    let corners = [[low, high], [high, high], [high, low], [low, low]];
+    let uvs = corners.into_iter().cycle().take(mesh.positions().len());
+    mesh.clone().checked_uvs(uvs.collect()).unwrap()
+}
+
+/// Cảnh có ảnh trên vật; một pixel phủ không quá 2 texel mỗi chiều, tính theo bước uv trong khối 2×2 pixel như GPU.
+pub(crate) fn textured_cases() -> Vec<Case> {
+    let light = Light {
+        to_light: Vec3::new(0.3, 0.6, 1.0),
+        diffuse: 0.6,
+        ambient: 0.4,
+    };
+    let opaque = |side| gradient(side, |_, _| 255);
+    let picture = |image, sampling, wrap| {
+        Some(Picture {
+            image,
+            sampling,
+            wrap,
+        })
+    };
+    let (linear, nearest) = (ImageSampling::Linear, ImageSampling::Nearest);
+    let (repeat, clamp) = (TextureWrap::Repeat, TextureWrap::Clamp);
+    let side_by_side = |x: f32| Mat4::from_translation(Vec3::new(x, 0.0, 0.0));
+    let (cube_mesh, [a, b, c]) = interlocked();
+    vec![
+        Case {
+            name: "ảnh trên tường xiên, theo phối cảnh",
+            meshes: vec![with_quad_uvs(&wall(1.6), 0.0, 1.0)],
+            objects: vec![(0, Mat4::from_rotation_y(0.9), [1.0; 3])],
+            camera: front(2.4, 0.1, 20.0),
+            light,
+            clear: CLEAR,
+            pictures: vec![picture(opaque(8), linear, clamp)],
+        },
+        Case {
+            name: "ảnh lặp và kẹp, lấy texel gần nhất và lọc",
+            meshes: vec![with_quad_uvs(&wall(0.95), -0.6, 1.7)],
+            objects: vec![
+                (0, side_by_side(-1.0), [1.0; 3]),
+                (0, side_by_side(1.0), SAND),
+            ],
+            camera: front(1.8, 0.1, 20.0),
+            light,
+            clear: CLEAR,
+            pictures: vec![
+                picture(opaque(4), nearest, repeat),
+                picture(opaque(4), linear, clamp),
+            ],
+        },
+        Case {
+            name: "ảnh trong suốt dần, và lọc qua mép lặp",
+            meshes: vec![with_quad_uvs(&wall(0.95), 0.0, 1.5)],
+            objects: vec![
+                (0, side_by_side(-1.0), ORANGE),
+                (0, side_by_side(1.0), [1.0; 3]),
+            ],
+            camera: front(1.8, 0.1, 20.0),
+            light,
+            clear: CLEAR,
+            pictures: vec![
+                picture(
+                    gradient(6, |x, y| (x * 51).min(y * 51) as u8),
+                    linear,
+                    clamp,
+                ),
+                picture(opaque(6), linear, repeat),
+            ],
+        },
+        Case {
+            name: "khối có ảnh đan với khối không ảnh",
+            meshes: vec![with_quad_uvs(&cube_mesh, 0.0, 1.0)],
+            objects: vec![(0, a, [1.0; 3]), (0, b, TEAL), (0, c, SAND)],
+            camera: corner_camera(),
+            light,
+            clear: CLEAR,
+            pictures: vec![
+                picture(opaque(8), linear, repeat),
+                None,
+                // Mặt trên của khối này nhìn gần sát cạnh: bước uv của khối 2×2 pixel ở góc xa là 1,8 texel (ảnh cạnh 6 thì
+                // 2,7, GPU lấy hai mẫu, ngoài vùng so được).
+                picture(opaque(4), linear, repeat),
+            ],
+        },
+    ]
+}
+
+/// Bốn texel trên một tường nhìn thẳng: góc trên-trái của ảnh ở góc trên-trái, màu vật nhân vào, chỗ trong suốt hiện màu vật.
+#[test]
+fn a_picture_hangs_upright_and_is_multiplied_by_the_object() {
+    let texels = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [9, 9, 9, 0],
+    ];
+    let picture = Picture {
+        image: DecodedImage::from_rgba8(2, 2, texels.concat()).unwrap(),
+        sampling: ImageSampling::Nearest,
+        wrap: TextureWrap::Clamp,
+    };
+    let mesh = with_quad_uvs(&wall(1.0), 0.0, 1.0);
+    let painted = Object {
+        picture: Some(&picture),
+        ..object(&mesh, Mat4::IDENTITY, SAND)
+    };
+    let camera = front(1.5, 0.1, 20.0);
+    let image = render(TARGET, Mode::Aliased, &camera, &FLAT, CLEAR, &[painted]);
+    let [r, g, b] = SAND;
+    for (at, want) in [
+        ((24, 16), [r, 0.0, 0.0]),
+        ((40, 16), [0.0, g, 0.0]),
+        ((24, 32), [0.0, 0.0, b]),
+        ((40, 32), SAND),
+    ] {
+        let got = image.pixel(at.0, at.1);
+        assert!(same(got, opaque(want)), "{at:?}: {got:?}");
+    }
+}
+
+/// Giữa hai tâm texel, phép lọc cho trung bình tuyến tính; ngoài ảnh thì lặp hoặc giữ texel mép.
+#[test]
+fn a_picture_is_filtered_in_linear_color_and_wraps() {
+    let texels = [[255, 255, 255, 255], [0, 0, 0, 255]];
+    let red = |sampling, wrap, u: f64| {
+        let image = DecodedImage::from_rgba8(2, 1, texels.concat()).unwrap();
+        let picture = Picture {
+            image,
+            sampling,
+            wrap,
+        };
+        picture.at(DVec2::new(u, 0.5)).x
+    };
+    let (linear, nearest) = (ImageSampling::Linear, ImageSampling::Nearest);
+    let (repeat, clamp) = (TextureWrap::Repeat, TextureWrap::Clamp);
+    for (sampling, wrap, u, want) in [
+        (linear, clamp, 0.25, 1.0),
+        (linear, clamp, 0.5, 0.5),
+        (linear, clamp, 0.0, 1.0),
+        (linear, repeat, 0.0, 0.5),
+        (linear, clamp, -3.0, 1.0),
+        (nearest, clamp, 7.0, 0.0),
+        (nearest, repeat, 7.0, 1.0),
+        (nearest, repeat, -0.25, 0.0),
+    ] {
+        let got = red(sampling, wrap, u);
+        close(got, want);
+    }
+}
+
+#[test]
+fn comparison_checks_pictures_and_sees_half_a_pixel_of_motion() {
+    for case in textured_cases() {
+        for mode in Mode::ALL {
+            let result = case.compare(mode, &case.codes(mode));
+            let (name, seen) = (case.name, (result.covered, result.uncertain));
+            assert!(result.failures.is_empty(), "{name} {mode:?}");
+            assert!(result.covered > 300, "{name} {mode:?}: {seen:?}");
+            assert!(result.within_gate(), "{name} {mode:?}: {seen:?}");
+            let plain = Case {
+                pictures: Vec::new(),
+                meshes: case.meshes.clone(),
+                objects: case.objects.clone(),
+                ..case
+            };
+            let caught = case.compare(mode, &plain.codes(mode)).failures.len();
+            assert!(caught * 4 > result.covered, "{name} {mode:?}: {caught}");
+            let moved = Variant {
+                shift: [0.5, 0.5],
+                ..Variant::default()
+            };
+            let (camera, light) = (&case.camera, &case.light);
+            let objects = case.objects();
+            let moved = render_variant(TARGET, mode, camera, light, case.clear, &objects, &moved);
+            let caught = case.compare(mode, &moved.codes()).failures.len();
+            assert!(caught >= 5, "{name} {mode:?}: {caught}");
+        }
+    }
 }
 
 #[test]

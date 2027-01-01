@@ -406,3 +406,36 @@ fn splitter_contrast_is_at_least_3_on_every_surface() {
         }
     }
 }
+
+#[test]
+fn a_divider_color_of_the_theme_replaces_the_line_at_rest_only() {
+    let own = Color::new(1.0, 0.0, 1.0, 1.0);
+    let mut theme = Theme::light();
+    theme.colors.divider = Some(own);
+    let fills =
+        |scene: Scene| -> Vec<Color> { rects(&scene.paint(None)).iter().map(|r| r.fill).collect() };
+    let count = |fills: &[Color], color| fills.iter().filter(|c| **c == color).count();
+
+    let rest = fills(Scene::new(columns(), WINDOW, 1.0, theme));
+    assert_eq!(count(&rest, own), 2, "two splitters");
+    assert_eq!(count(&rest, theme.colors.outline), 0);
+
+    // Hovered, the line is `primary` as before.
+    let hovered = fills(Scene::new(columns(), WINDOW, 1.0, theme).hover(0));
+    assert_eq!(count(&hovered, own), 1);
+    assert_eq!(count(&hovered, theme.colors.primary), 1);
+
+    // On a `Primary` ground the line keeps the color that contrasts with it.
+    let on_primary = columns().surface(SurfaceRole::Primary);
+    let grounded = fills(Scene::new(on_primary, WINDOW, 1.0, theme));
+    assert_eq!(count(&grounded, own), 0);
+}
+
+#[test]
+fn a_scrollbar_color_does_not_recolor_the_splitters() {
+    let mut theme = Theme::light();
+    theme.colors.scrollbar = Some(Color::new(1.0, 0.0, 1.0, 1.0));
+    let outline = theme.colors.outline;
+    let list = Scene::new(columns(), WINDOW, 1.0, theme).paint(None);
+    assert_eq!(rects(&list).iter().filter(|r| r.fill == outline).count(), 2);
+}

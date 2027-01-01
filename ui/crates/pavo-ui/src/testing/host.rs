@@ -9,15 +9,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use crate::app::UiHost;
-use crate::engine::Error;
 use crate::engine::accessibility::AccessTree;
 use crate::engine::clipboard::{ClipboardError, MAX_CLIPBOARD_TEXT_BYTES};
-use crate::engine::display_list::DisplayList;
+use crate::engine::display_list::{DisplayList, Primitive};
 #[cfg(feature = "file-dialog")]
 use crate::engine::file_dialog::FileDialog;
 use crate::engine::geometry::{Color, Rect, Size};
 use crate::engine::graphics::image::{DecodeLimits, DecodedImage};
+use crate::engine::graphics::texture::TextureHandle;
+use crate::engine::graphics::{MeshData, MeshHandle, MeshStatus};
 use crate::engine::input::CursorIcon;
+#[cfg(feature = "open-file")]
+use crate::engine::open_file::OpenFileError;
 #[cfg(feature = "notifications")]
 use crate::engine::platform::notification::{Notification, NotificationError, NotificationEvent};
 #[cfg(feature = "tray")]
@@ -28,12 +31,15 @@ use crate::engine::platform::{
 use crate::engine::scheduler::{Proxy, TimerId};
 use crate::engine::text::{FontFamily, FontFamilyInfo, FontId, TextStyle, TextSystem};
 use crate::engine::time::Instant;
+use crate::engine::{Diagnostics, Error};
 #[cfg(feature = "notifications")]
 use crate::host::NotifierHandle;
 #[cfg(feature = "tray")]
 use crate::host::TrayHandle;
+use crate::host::no_renderer;
 use crate::layouts::{FixedAdvanceMeasure, TextMeasure};
 use crate::widgets::text_input::CaretMetrics;
+use pavo_engine::graphics::SimulatedGpu;
 use pavo_engine::scheduler::Scheduler;
 
 /// Experimental: How [`FakeHost`]'s fake clipboard applies an accepted (`Ok`) write, so tests can simulate the
@@ -95,6 +101,9 @@ pub enum FiredTimer {
 /// measurer above does not use them, and [`UiHost::system_font`] always finds nothing. [`UiHost::font_families`] and
 /// [`UiHost::find_font`] know the loaded fonts only.
 ///
+/// Textures and meshes are refused with `Error::Device`, like by a host without a renderer, until
+/// [`FakeHost::set_simulated_gpu`] turns on a GPU that gives out handles and draws nothing.
+///
 /// All `TimerId`s are issued by the same real engine `Scheduler` so they are unique within a `FakeHost`. `proxy()`
 /// is always `None` (the engine does not allow building a `Proxy` from outside).
 pub struct FakeHost {
@@ -122,9 +131,18 @@ pub struct FakeHost {
     mode: RedrawMode,
     clipboard: FakeClipboard,
     accessibility: FakeAccessibility,
+    /// `None`: host không có bộ vẽ.
+    gpu: Option<SimulatedGpu>,
+    /// Vật 3D bị bỏ vì tay cầm chết, cộng dồn qua các khung đã present.
+    mesh_draws_skipped: u64,
     /// Hộp chọn tệp đang mở.
     #[cfg(feature = "file-dialog")]
     file_dialog: Option<FileDialog>,
+    /// Mọi tệp đã nhận mở, và lý do từ chối những tệp sau.
+    #[cfg(feature = "open-file")]
+    opened_files: Vec<PathBuf>,
+    #[cfg(feature = "open-file")]
+    refuses_open_file: Option<OpenFileError>,
     can_hide_window: bool,
     window_hidden: bool,
     #[cfg(feature = "tray")]
@@ -297,8 +315,14 @@ impl FakeHost {
             mode: RedrawMode::OnDemand,
             clipboard: FakeClipboard::default(),
             accessibility: FakeAccessibility::default(),
+            gpu: None,
+            mesh_draws_skipped: 0,
             #[cfg(feature = "file-dialog")]
             file_dialog: None,
+            #[cfg(feature = "open-file")]
+            opened_files: Vec::new(),
+            #[cfg(feature = "open-file")]
+            refuses_open_file: None,
             can_hide_window: true,
             window_hidden: false,
             #[cfg(feature = "tray")]
@@ -397,6 +421,10 @@ impl FakeHost {
         let list = self.pending_draw.take()?;
         if matches!(event, PlatformEvent::RedrawRequested) {
             self.cleared = clear;
+            // Cửa sổ mất GPU thì không vẽ, nên không đếm gì; khung ở đây chỉ có khi test ép.
+            if let Some(gpu) = self.gpu.as_ref().filter(|_| !self.gpu_lost()) {
+                self.mesh_draws_skipped += skipped_objects(&list, gpu);
+            }
             Some(list)
         } else {
             self.redraw_requested = true;
@@ -428,6 +456,55 @@ impl FakeHost {
     /// Experimental: Sets the value of [`UiHost::system_theme`] (default `None`). Emits no event.
     pub fn set_system_theme(&mut self, theme: Option<SystemTheme>) {
         self.system_theme = theme;
+    }
+
+    /// Experimental: Turns on a GPU that draws nothing but gives out handles of textures and meshes by the rules of the engine
+    /// ([`SimulatedGpu`]), so that an app that creates them runs in a test. Default off: the host has no renderer and refuses
+    /// both. Every call starts with a GPU that holds nothing. No `PlatformEvent::TextureStatus` follows a texture: a test
+    /// that needs the answer sends the event itself.
+    pub fn set_simulated_gpu(&mut self, on: bool) {
+        self.gpu = on.then(SimulatedGpu::new);
+    }
+
+    /// Experimental: Loses the simulated GPU with everything on it: creating is `Error::DeviceLost` until
+    /// [`FakeHost::restore_gpu`]. Emits no event ([`Harness::lose_gpu`](crate::testing::Harness::lose_gpu) does). Does nothing
+    /// without a simulated GPU.
+    pub fn lose_gpu(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.lose();
+        }
+    }
+
+    /// Experimental: A new simulated GPU in the place of a lost one. Every earlier handle is `Error::InvalidHandle`. Emits no
+    /// event ([`Harness::restore_gpu`](crate::testing::Harness::restore_gpu) does). Does nothing when none was lost.
+    pub fn restore_gpu(&mut self) {
+        if let Some(gpu) = &mut self.gpu {
+            gpu.restore();
+        }
+    }
+
+    /// GPU giả lập đang mất: cửa sổ thật không có khung nào tới khi có lại.
+    pub(crate) fn gpu_lost(&self) -> bool {
+        let gpu = self.gpu.as_ref();
+        gpu.is_some_and(|gpu| gpu.max_texture_dimension().is_none())
+    }
+
+    /// Experimental: How many meshes the app holds on the simulated GPU. It grows when the app forgets to destroy the old ones.
+    pub fn live_meshes(&self) -> usize {
+        self.gpu.as_ref().map_or(0, SimulatedGpu::live_meshes)
+    }
+
+    /// Experimental: Like [`FakeHost::live_meshes`], for textures.
+    pub fn live_textures(&self) -> usize {
+        self.gpu.as_ref().map_or(0, SimulatedGpu::live_textures)
+    }
+
+    /// Experimental: How many 3D objects the presented frames left out, because the mesh or the texture of the object is dead,
+    /// the mesh has no texture coordinates for its texture, or the transform cannot be used. Counted in every frame, also
+    /// for a scene that did not change, and added up since the start; a frame while the GPU is lost counts nothing. It is
+    /// also in [`UiHost::diagnostics`], whose other counters stay 0. Always 0 without a simulated GPU.
+    pub fn mesh_draws_skipped(&self) -> u64 {
+        self.mesh_draws_skipped
     }
 
     /// Experimental: Sets the value of [`UiHost::window_material`] (default `None`). Emits no event and requests no frame.
@@ -470,6 +547,22 @@ impl FakeHost {
     #[cfg(feature = "file-dialog")]
     pub fn file_dialog(&self) -> Option<&FileDialog> {
         self.file_dialog.as_ref().filter(|_| !self.exited)
+    }
+
+    /// Experimental: Every file that [`UiHost::open_with_default_app`] accepted, the oldest first. Nothing is opened, and the fake does
+    /// not look whether the file exists. A test answers by sending `PlatformEvent::FileOpened`, for example with
+    /// [`Harness::send`](crate::testing::Harness::send). Unlike the engine, a request stays in the list when `exit` follows in the same
+    /// event. Needs the Cargo feature `open-file`.
+    #[cfg(feature = "open-file")]
+    pub fn opened_files(&self) -> &[PathBuf] {
+        &self.opened_files
+    }
+
+    /// Experimental: Makes [`UiHost::open_with_default_app`] fail with `error`, like a system that cannot do it
+    /// (`OpenFileError::Unsupported`); `None` (the default) lets it work. Needs the Cargo feature `open-file`.
+    #[cfg(feature = "open-file")]
+    pub fn refuse_open_file(&mut self, error: Option<OpenFileError>) {
+        self.refuses_open_file = error;
     }
 
     /// Experimental: Sets the value of [`UiHost::can_hide_window`] (default `true`); `false` is a desktop with Wayland.
@@ -688,11 +781,27 @@ impl FakeHost {
         self.clipboard.write = mode;
     }
 
+    /// GPU giả lập, hoặc lỗi của host không có bộ vẽ.
+    fn gpu(&mut self) -> Result<&mut SimulatedGpu, Error> {
+        self.gpu.as_mut().ok_or_else(no_renderer)
+    }
+
     fn after(&mut self, delay: Duration, redraw: bool) -> Result<TimerId, Error> {
         let id = self.scheduler.after(self.now, delay)?;
         self.kinds.insert(id, redraw);
         Ok(id)
     }
+}
+
+/// Số vật trong các ô 3D của `list` mà bộ vẽ sẽ bỏ, kể cả trong vùng cắt và viewport.
+fn skipped_objects(list: &DisplayList, gpu: &SimulatedGpu) -> u64 {
+    let skipped = |primitive: &Primitive| match primitive {
+        Primitive::Scene3d(scene) => scene.objects.iter().filter(|o| !gpu.draws(o)).count() as u64,
+        Primitive::Clip(group) => skipped_objects(group.content(), gpu),
+        Primitive::Viewport(viewport) => skipped_objects(&viewport.content, gpu),
+        _ => 0,
+    };
+    list.iter_flat().map(skipped).sum()
 }
 
 impl Default for FakeHost {
@@ -889,6 +998,46 @@ impl UiHost for FakeHost {
         self.fonts.as_mut()?.find_font(name)
     }
 
+    fn create_texture(&mut self, image: &DecodedImage) -> Result<TextureHandle, Error> {
+        self.gpu()?.create_texture(image)
+    }
+
+    fn update_texture(
+        &mut self,
+        texture: TextureHandle,
+        origin: (u32, u32),
+        image: &DecodedImage,
+    ) -> Result<(), Error> {
+        self.gpu()?.update_texture(texture, origin, image)
+    }
+
+    fn destroy_texture(&mut self, texture: TextureHandle) -> Result<(), Error> {
+        self.gpu()?.destroy_texture(texture)
+    }
+
+    fn max_texture_dimension(&self) -> Option<u32> {
+        self.gpu.as_ref()?.max_texture_dimension()
+    }
+
+    fn create_mesh(&mut self, mesh: &MeshData) -> Result<MeshHandle, Error> {
+        self.gpu()?.create_mesh(mesh)
+    }
+
+    fn destroy_mesh(&mut self, mesh: MeshHandle) -> Result<(), Error> {
+        self.gpu()?.destroy_mesh(mesh)
+    }
+
+    fn mesh_status(&self, mesh: MeshHandle) -> Result<MeshStatus, Error> {
+        let gpu = self.gpu.as_ref().ok_or_else(no_renderer)?;
+        gpu.mesh_status(mesh)
+    }
+
+    fn diagnostics(&self) -> Diagnostics {
+        let mut diagnostics = Diagnostics::default();
+        diagnostics.mesh_draws_skipped = self.mesh_draws_skipped;
+        diagnostics
+    }
+
     fn caret_metrics(&mut self) -> Option<&mut dyn CaretMetrics> {
         match &mut self.caret {
             Some(metrics) => Some(metrics.as_mut() as &mut dyn CaretMetrics),
@@ -940,5 +1089,16 @@ impl UiHost for FakeHost {
             self.file_dialog = Some(dialog);
         }
         free
+    }
+
+    #[cfg(feature = "open-file")]
+    fn open_with_default_app(&mut self, path: PathBuf) -> Result<(), OpenFileError> {
+        match &self.refuses_open_file {
+            Some(error) => Err(error.clone()),
+            None => {
+                self.opened_files.push(path);
+                Ok(())
+            }
+        }
     }
 }

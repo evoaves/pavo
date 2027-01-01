@@ -66,6 +66,9 @@ pub struct Context<'a> {
     /// Có cửa sổ mở được hộp thoại, và chưa hộp thoại nào đang mở.
     #[cfg(feature = "file-dialog")]
     pub(crate) dialog_ready: bool,
+    /// Còn mở thêm được bao nhiêu tệp bằng ứng dụng khác; `None` là nền này không mở được.
+    #[cfg(feature = "open-file")]
+    pub(crate) open_slots: Option<usize>,
     pub(crate) commands: Commands,
     /// Bộ vẽ giữ texture của ứng dụng; `None` khi `Context` không có bộ vẽ. `+ 'static` là bắt buộc: thiếu nó, giới hạn mặc
     /// định của `dyn` là `'a` và `Context<'a>` mất tính hiệp biến theo `'a`.
@@ -99,6 +102,8 @@ impl<'a> Context<'a> {
             image_pending: false,
             #[cfg(feature = "file-dialog")]
             dialog_ready: false,
+            #[cfg(feature = "open-file")]
+            open_slots: None,
             commands: Commands::default(),
             resources: None,
         }
@@ -1070,6 +1075,90 @@ impl Context<'_> {
             self.commands.file_dialog = Some(dialog);
         }
         accepted
+    }
+
+    /// **Experimental.** Opens the file at `path` in the application that the system uses for it, after the current event, as if the user
+    /// had opened it in the file manager. Needs the Cargo feature `open-file`.
+    ///
+    /// # Security
+    ///
+    /// **Opening a program runs it.** On Windows this call starts `.exe`, `.bat`, `.cmd`, `.msi`, `.lnk`, `.js` and every other kind that
+    /// a double click starts, and other systems have such kinds too, for example scripts and `.desktop` files or installers. The
+    /// engine does **not** look at the kind of the file. The application must decide which kinds it opens, best with a list of allowed
+    /// extensions, and must not pass a path that it cannot trust, for example one from a document, a message, an archive or the network.
+    /// Do not rely on a list of dangerous extensions: no such list is complete.
+    ///
+    /// **The extension does not always decide.** Windows goes by it, but Linux desktops also look at the content, and some look at nothing
+    /// else: there a `film.mp4` that holds a web page opens in the browser, and one that holds a Java archive can run. An extension in
+    /// the list is therefore no reason to trust a file from a stranger. A symbolic link can have another extension than its target.
+    ///
+    /// # Answer
+    ///
+    /// `Ok(())`: the request is taken, and exactly one [`PlatformEvent::FileOpened`](crate::platform::PlatformEvent::FileOpened) with the
+    /// same path follows. `Err`: nothing happens and no event follows.
+    /// [`Unsupported`](crate::runtime::open_file::OpenFileError::Unsupported) is for headless, the web, Android, iOS and other systems;
+    /// [`Busy`](crate::runtime::open_file::OpenFileError::Busy) is for a ninth file while eight are being opened. Calling
+    /// [`exit`](Self::exit) in the same event drops the request, and if the application exits before the answer, the file may not open.
+    ///
+    /// `path` is the path of an existing file. A relative one starts at the current directory of the process. An address such as
+    /// `https://...` is taken as the name of a file, so the answer is
+    /// [`NotFound`](crate::runtime::open_file::OpenFileError::NotFound); a folder is refused. There are no arguments.
+    ///
+    /// The event loop never waits: the disk, the system and its questions to the user are on another thread.
+    ///
+    /// | System | How | Note |
+    /// |---|---|---|
+    /// | Windows | `ShellExecuteExW`, default action of the file | The folder of the file is the working directory, unless it is very long. A name that the shell takes for another one gives `Failed`: a file or a folder whose name ends in a dot or a space, and with `\\?\` also the name of a device. Windows may ask the user which application to use, or whether to trust the file |
+    /// | Linux | The program `xdg-open` | If it still runs after five seconds, the file counts as opened. A path with a line break or a backslash gives `Failed`, because `xdg-open` can take it for another file |
+    /// | macOS | The program `/usr/bin/open` | Not yet run on a Mac |
+    ///
+    /// ```no_run
+    /// use std::path::Path;
+    ///
+    /// use pavo_engine::input::{ButtonState, Key};
+    /// use pavo_engine::open_file::OpenFileError;
+    /// use pavo_engine::platform::{App, Context, PlatformEvent};
+    ///
+    /// /// Only kinds that the application knows to be documents, never programs.
+    /// fn may_open(path: &Path) -> bool {
+    ///     let kind = path.extension().and_then(|kind| kind.to_str());
+    ///     kind.is_some_and(|kind| ["mp4", "mp3", "pdf"].contains(&kind.to_ascii_lowercase().as_str()))
+    /// }
+    ///
+    /// struct Viewer;
+    /// impl App for Viewer {
+    ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
+    ///         match event {
+    ///             PlatformEvent::Key { key: Key::Character(c), state: ButtonState::Pressed, .. } if c == "o" => {
+    ///                 let film = Path::new("film.mp4");
+    ///                 if may_open(film)
+    ///                     && let Err(error) = ctx.open_with_default_app(film)
+    ///                 {
+    ///                     eprintln!("{error}");
+    ///                 }
+    ///             }
+    ///             PlatformEvent::FileOpened { result: Err(OpenFileError::NoApplication), .. } => {
+    ///                 eprintln!("install a player first");
+    ///             }
+    ///             PlatformEvent::FileOpened { result: Err(error), .. } => eprintln!("{error}"),
+    ///             _ => {}
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    #[cfg(feature = "open-file")]
+    pub fn open_with_default_app(
+        &mut self,
+        path: impl Into<std::path::PathBuf>,
+    ) -> Result<(), crate::runtime::open_file::OpenFileError> {
+        use crate::runtime::open_file::OpenFileError;
+
+        let slots = self.open_slots.ok_or(OpenFileError::Unsupported)?;
+        if self.commands.open_files.len() >= slots {
+            return Err(OpenFileError::Busy);
+        }
+        self.commands.open_files.push(path.into());
+        Ok(())
     }
 
     /// The size (dp) of `text` when laid out with `style`; 0 in both directions with an invalid font size (0, negative, NaN,

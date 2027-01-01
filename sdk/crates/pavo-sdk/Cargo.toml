@@ -30,10 +30,17 @@ single-instance = ["pavo-ui/single-instance"]
 notifications = ["pavo-ui/notifications"]
 # The icon in the system tray (`Ui::tray`, `UiCx::hide_to_tray`). Off by default, like in the engine.
 tray = ["pavo-ui/tray"]
+# Opening a file in the application of the system for it (`UiCx::open_with_default_app`). Off by default, because the engine
+# needs `unsafe` code for it on Windows. It adds no crate that is not in `Cargo.lock` already.
+open-file = ["pavo-ui/open-file"]
 
 [[example]]
 name = "notify"
 required-features = ["notifications"]
+
+[[example]]
+name = "open"
+required-features = ["open-file"]
 
 [[example]]
 name = "single"
@@ -45,3 +52,7 @@ required-features = ["tray"]
 
 [dependencies]
 pavo-ui = { workspace = true }
+
+[dev-dependencies]
+# Writes the pictures of the gallery with a palette (`tests/showcase.rs`). The engine locks the same version.
+png = "0.18.1"

@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -363,6 +363,18 @@ for dark in [false, true] {
 - Keep the colours opaque when you rely on these checks: they ignore the opacity of the colour behind.
 - One colour is rarely right for both themes. `#0B6E4F` is too dark for the dark one, as text on a surface and below the
   dark `on_primary`. Take a lighter one there, as above, or change `on_primary` too.
+
+### Lines between panes and scrollbars
+
+The line of a splitter and the thumb of a scrollbar take `colors.outline`, as the borders of fields, checkboxes and radio
+buttons do. To change the lines and keep the borders, set their own colours, which are experimental:
+
+```rust,ignore
+theme.colors.divider = Some(hex(0xDDDDDD));
+theme.colors.scrollbar = Some(hex(0x8A8A8A));
+```
+
+Both show where to drag, so keep them at 3:1 against the backgrounds where you can; `contrast_checks` does not look at them.
 
 ### Rows under the pointer
 
@@ -1143,6 +1155,99 @@ complete example with its test.
 - Choosing a folder, several files and a place to save was tried on one Windows 11 machine. Cancelling was not tried by hand,
   and nothing was tried on Linux or macOS.
 
+### Opening a file in another application
+
+Your application shows pictures and text, and the user picks a film. This is experimental and behind a Cargo feature that is off by
+default. It is not in a release yet:
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", features = ["open-file"] }
+```
+
+`cx.open_with_default_app(path)` opens the file as if the user had opened it in the file manager.
+
+**Opening a program runs it.** On Windows that is so for `.exe`, `.bat`, `.cmd`, `.msi`, `.lnk`, `.js` and many more, and other systems have
+such kinds too. Pavo does not look at the kind of the file, so your application decides:
+
+- Keep a list of the kinds that you **allow**, as below. A list of dangerous kinds is never complete.
+- Never pass a path that you cannot trust, such as one from a document, a message, an archive or the network. The list does not
+  make such a file safe: Windows goes by the extension, but Linux desktops also look at the content, and a `film.mp4` that
+  holds something else can open in another application than a player.
+
+```rust
+# #[cfg(feature = "open-file")]
+# mod open {
+use std::path::{Path, PathBuf};
+
+use pavo::app::{EventFlow, OpenFileError, PlatformEvent, UiCx};
+use pavo::prelude::*;
+
+fn may_open(path: &Path) -> bool {
+    let kind = path.extension().and_then(|kind| kind.to_str());
+    kind.is_some_and(|kind| ["mp4", "mp3", "pdf"].contains(&kind.to_ascii_lowercase().as_str()))
+}
+
+struct Viewer {
+    file: PathBuf,
+    status: String,
+}
+
+#[derive(Clone)]
+struct Open;
+
+impl Ui for Viewer {
+    type Msg = Open;
+
+    fn update(&mut self, _: Open) {} // handled in `on_message`
+
+    fn on_message(&mut self, _: Open, cx: &mut UiCx<'_>) {
+        if !may_open(&self.file) {
+            self.status = "This kind of file is not opened".to_owned();
+        } else if let Err(error) = cx.open_with_default_app(&self.file) {
+            self.status = error.to_string();
+        }
+    }
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+        let PlatformEvent::FileOpened { result, .. } = event else {
+            return EventFlow::Continue;
+        };
+        self.status = match result {
+            Ok(()) => String::new(),
+            Err(OpenFileError::NoApplication) => "Install an application for it first".to_owned(),
+            Err(error) => error.to_string(),
+        };
+        cx.request_redraw();
+        EventFlow::Handled
+    }
+
+    fn view(&self) -> Element<Open> {
+        column([
+            button("Open in the default application", Open),
+            label(self.status.clone()),
+        ])
+    }
+}
+# }
+```
+
+- **Every call that returns `Ok` is answered once**, with the same path. `Ok` in the answer means that the system took the file, not
+  that the other application can show it. If your application closes before the answer, the file may not open.
+- A call that returns an error gets no event: `Unsupported` where there is no such service, `Busy` while eight files are being opened.
+- The path must be that of an existing file. An address such as `https://...` is `NotFound`, and a folder is refused. There is no way
+  to pass arguments.
+- The window never waits, even when the system asks the user something.
+- Windows can ask the user which application to use when it does not know the kind, and that counts as opened. Linux needs the program
+  `xdg-open`, which every usual desktop has, and refuses a path with a line break or a backslash.
+  Windows refuses a file or a folder whose name ends in a dot or a space.
+- In a test, look at `host().opened_files()` and answer with `ui.send(PlatformEvent::FileOpened { path, result })`.
+  `Harness::refuse_open_file` is a system that cannot do it.
+- By hand, on one Windows 11 machine, a text file, a PDF and a file with an unknown ending were handed to the system.
+  Nothing real was opened on Linux or macOS.
+
+The example [`open`](../crates/pavo-sdk/examples/open.rs) is complete.
+
 ### Asking for attention
 
 A long task is done and the user is in another application: `cx.window_command(WindowCommand::RequestAttention)`, with
@@ -1157,7 +1262,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1188,6 +1293,19 @@ Msg::StartedAgain(launch) => {
 ```
 
 - Load files in the message of `on_start`, not before `run`: a second copy would load them for nothing.
+- When the state itself is slow to build, take the claim first with `InstanceClaim::claim`, and give it to
+  `single_instance_claimed`. A later start waits for the window for 10 seconds at most, so what comes between the claim and
+  `run` has to be shorter than that:
+
+  ```rust,ignore
+  let Some(claim) = InstanceClaim::claim("org.example.Viewer")? else {
+      return Ok(()); // the running copy has the arguments
+  };
+  let viewer = Viewer::load();
+  Application::new("Viewer", viewer)
+      .single_instance_claimed(claim, Msg::StartedAgain)
+      .run()
+  ```
 - The arguments of the first start do not arrive as a message. Read them in `main`, with `Launch::of_this_process()`.
 - The second process waits until the first one has the message. After 10 seconds it gives up, and `run` returns
   `Error::SingleInstance`: the first copy may hang.
@@ -1208,7 +1326,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the
@@ -1284,6 +1402,8 @@ fn application(icon: DecodedImage) -> Application<Backup> {
   opens the hidden window. A start that comes while the user quits is not lost: it opens a window of its own.
 - A hidden window draws nothing. Timers and threads still wake the application, and the icon follows the state.
 - To show whether the window can hide, take the status with `TrayIcon::on_status`. The example `tray` does.
+- Offer a button that hides the window only where `UiCx::can_hide_window` is `true` (experimental) and the icon is shown.
+  The first is `false` with Wayland.
 - An icon that cannot be shown is reported to `Application::on_error`, once.
 - When Explorer ends on Windows, nobody tells the application. A hidden window then waits until Explorer runs again.
 - A test has a tray of its own: `Harness::set_tray_shown(true)` first, then `activate_tray()`, `choose_tray("pause")` and
@@ -1369,6 +1489,123 @@ impl Ui for Export {
 
 The example [`notify`](../crates/pavo-sdk/examples/notify.rs) is complete.
 
+### A 3D model
+
+This is experimental. A model is a mesh, which your application creates, keeps and destroys like a texture, and the painter
+of a `Canvas` puts it into a scene with a camera and a light:
+
+```rust
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+use pavo::app::{EngineError, EventFlow, PlatformEvent, UiCx};
+use pavo::drawing::{Camera3d, DisplayList, Light3d, MeshData, MeshHandle, Object3d, Scene3dPrimitive};
+use pavo::prelude::*;
+use pavo::testing::Harness;
+use pavo::theme::Color;
+use pavo::widgets::Canvas;
+
+#[derive(Clone)]
+enum Msg {
+    Load,
+    Turn,
+}
+
+#[derive(Default)]
+struct Viewer {
+    mesh: Option<MeshHandle>,
+    angle: f32,
+}
+
+/// A pyramid without a floor: the corners and normals of its sides, and three numbers of corners for each triangle.
+fn pyramid() -> Result<MeshData, EngineError> {
+    let (mut corners, mut normals) = (vec![], vec![]);
+    for (x, z) in [(0.0, 1.0), (1.0, 0.0), (0.0, -1.0), (-1.0, 0.0)] {
+        corners.extend([[x - z, -1.0, z + x], [x + z, -1.0, z - x], [0.0, 1.0, 0.0]]);
+        normals.extend([[x, 0.5, z]; 3]);
+    }
+    MeshData::new(corners, normals, (0..12).collect())
+}
+
+impl Viewer {
+    fn load(&mut self, cx: &mut UiCx<'_>) {
+        // A real application shows the error.
+        self.mesh = pyramid().and_then(|data| cx.create_mesh(&data)).ok();
+    }
+}
+
+impl Ui for Viewer {
+    type Msg = Msg;
+
+    fn update(&mut self, msg: Msg) {
+        if let Msg::Turn = msg {
+            self.angle += 0.3;
+        }
+    }
+
+    fn on_message(&mut self, msg: Msg, cx: &mut UiCx<'_>) {
+        match msg {
+            Msg::Load => self.load(cx), // the message of `Application::on_start`
+            msg => self.update(msg),
+        }
+    }
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+        // The window has a new GPU device, and the old mesh is gone.
+        if let PlatformEvent::GpuRestored = event {
+            self.load(cx);
+        }
+        EventFlow::Continue
+    }
+
+    fn view(&self) -> Element<Msg> {
+        let (mesh, angle) = (self.mesh, self.angle);
+        let mut key = DefaultHasher::new();
+        (mesh, angle.to_bits()).hash(&mut key);
+        let canvas = Canvas::new(move |canvas| {
+            let mut list = DisplayList::new();
+            let eye = [4.0 * angle.sin(), 1.5, 4.0 * angle.cos()];
+            let camera = Camera3d::new(eye, [0.0; 3], [0.0, 1.0, 0.0], 0.8, 0.1, 100.0);
+            if let (Some(mesh), Ok(camera)) = (mesh, camera) {
+                let object = Object3d::new(mesh, Color::rgb(0.9, 0.5, 0.2));
+                let light = Light3d::new(eye, 0.8, 0.2);
+                list.push_scene3d(Scene3dPrimitive::new(canvas.rect, camera, light, [object]));
+            }
+            list
+        });
+        column([
+            Element::canvas(canvas.paint_key(key.finish())).fill(),
+            button("Turn", Msg::Turn).with_key("turn"),
+        ])
+        .fill()
+    }
+}
+
+// The test, with a GPU that gives out handles and draws nothing:
+let mut ui = Harness::builder(Viewer::default(), Size::new(320.0, 240.0)).simulated_gpu(true).start();
+ui.post([Msg::Load]);
+let old = ui.app().mesh;
+ui.lose_gpu().restore_gpu();
+assert!(ui.app().mesh.is_some() && ui.app().mesh != old);
+assert_eq!(ui.host().live_meshes(), 1);
+```
+
+- **Put the handle and the camera into `paint_key`.** The painter runs again only when the key changes. After
+  `GpuRestored` the handle is all that is new, and without it in the key the canvas keeps the scene with the dead mesh.
+- **After `GpuRestored` create every mesh and every texture again.** Keep what they are made from, or build it again as above;
+  a clone of a `MeshData` shares its numbers. Between the loss and this event, creating fails with `EngineError::DeviceLost`. A
+  frame follows by itself. A dead mesh is left out of the picture without an error or an event; only `mesh_draws_skipped` of
+  `cx.diagnostics()` counts it.
+- A mesh does not change. For another model, create the new one and call `cx.destroy_mesh` with the old one: dropping the
+  handle gives nothing back. After that call `cx.request_redraw()` if no message of a widget brought you there.
+- `cx.mesh_status` says whether the GPU took the mesh. In a window the answer is there when `create_mesh` returns; no event
+  brings it.
+- For a picture on the model, give each corner its place in the picture with `MeshData::with_uvs`, and the object a texture
+  with `Object3d::with_texture(ObjectTexture::new(texture))`.
+- The edges are jagged without `Application::msaa(Msaa::Auto)`.
+- Pavo reads no model files. Build a large `MeshData` on a thread and wake the application with `cx.proxy()`.
+- The example [`model`](../crates/pavo-sdk/examples/model.rs) has a picture on the model, the mouse and the wheel. All of this
+  was tested with a software renderer and a simulated loss, not in a real window or on a real GPU.
+
 ## Test your application
 
 `pavo::testing` runs an application without a window, a GPU or fonts, so its tests run with `cargo test` on any machine.
@@ -1436,6 +1673,9 @@ In your project the lines below `// The test:` go into a function with `#[test]`
   `ui.ui_app().last_error()` that no view was rejected.
 - Every character has the same width, so positions that depend on text differ from those in a window. `cx.proxy()` is
   `None`: test the function that takes the result of a thread, not the thread.
+- Creating a texture or a mesh fails, because a harness has no GPU. `Harness::builder(app, size).simulated_gpu(true).start()`
+  has one that gives out handles and draws nothing, and `ui.lose_gpu().restore_gpu()` plays its loss, as in
+  [A 3D model](#a-3d-model).
 - Look in the picture for a text or a colour, and do not compare all of it: the form of `dump_display_list` can change.
 
 This part of the SDK is experimental.

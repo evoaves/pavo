@@ -17,11 +17,15 @@ use crate::gpu::{
     AdmitItem, FramePlan, PassWork, PlanFault, RETRY_AFTER_FRAMES, SceneCounters, TargetFormat,
     TargetRef,
 };
+use crate::graphics::image::DecodedImage;
 use crate::graphics::msaa::Msaa;
 use crate::graphics::path_ref::Mode;
 use crate::graphics::scene3d::tests::cube;
-use crate::graphics::scene3d::{Camera3d, Light3d, MeshHandle, Object3d, Scene3dPrimitive};
-use crate::graphics::scene3d_ref::tests::{Case, TARGET, cases};
+use crate::graphics::scene3d::{
+    Camera3d, Light3d, MeshHandle, Object3d, ObjectTexture, Scene3dPrimitive, TextureWrap,
+};
+use crate::graphics::scene3d_ref::tests::{Case, TARGET, cases, textured_cases, with_quad_uvs};
+use crate::graphics::texture::{ImageSampling, TextureHandle};
 use crate::profile::{DirectReason, ProfileLevel, SceneTargetState};
 use crate::resource::ResourceBudget;
 
@@ -102,8 +106,19 @@ fn scene_of(r: &mut OffscreenRenderer, case: &Case, rect: Rect) -> Scene3dPrimit
     let objects: Vec<_> = case
         .objects
         .iter()
-        .map(|&(mesh, model, color)| {
-            Object3d::new(handles[mesh], srgb(color)).with_transform(model.to_cols_array_2d())
+        .enumerate()
+        .map(|(i, &(mesh, model, color))| {
+            let object =
+                Object3d::new(handles[mesh], srgb(color)).with_transform(model.to_cols_array_2d());
+            let Some(picture) = case.picture(i) else {
+                return object;
+            };
+            let texture = ObjectTexture::new(r.create_texture(&picture.image).unwrap());
+            object.with_texture(
+                texture
+                    .with_sampling(picture.sampling)
+                    .with_wrap(picture.wrap),
+            )
         })
         .collect();
     let light = Light3d::new(
@@ -217,7 +232,7 @@ fn a_cell_inside_a_2d_frame_matches_the_cpu_reference() {
             return;
         };
         let mut compared = 0;
-        for case in &mut cases() {
+        for case in cases().iter_mut().chain(&mut textured_cases()) {
             case.clear[3] = 1.0;
             let scene = scene_of(&mut r, case, cell_rect());
             let mut list = DisplayList::new();
@@ -237,7 +252,7 @@ fn a_cell_inside_a_2d_frame_matches_the_cpu_reference() {
             assert!(result.failures.is_empty(), "{}: {result:?}", case.name);
             compared += 1;
         }
-        assert_eq!(compared, 6);
+        assert_eq!(compared, 10);
     }
 }
 
@@ -843,6 +858,50 @@ fn neighbours_that_share_a_mesh_are_one_draw() {
     }
 }
 
+/// Ảnh một màu xám, 4×4.
+fn gray(r: &mut OffscreenRenderer, value: u8) -> TextureHandle {
+    let texels = [value, value, value, 255].repeat(16);
+    let image = DecodedImage::from_rgba8(4, 4, texels).unwrap();
+    r.create_texture(&image).unwrap()
+}
+
+/// Gộp lệnh vẽ của vật có ảnh: cùng lưới, cùng ảnh, cùng cách đọc mới là một lệnh; khác một thứ thì tách, và không vật nào đổi
+/// chỗ. Ảnh đúng như khi mỗi vật một lưới.
+#[test]
+fn neighbours_that_share_a_mesh_and_a_picture_are_one_draw() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let config = auto().with_profile_level(ProfileLevel::Counters);
+    let Some(mut r) = renderer(config) else {
+        return;
+    };
+    let shape = with_quad_uvs(&cube(1.0), 0.0, 1.0);
+    let mesh = r.create_mesh(&shape).unwrap();
+    let [a, b] = [200, 90].map(|value| ObjectTexture::new(gray(&mut r, value)));
+    let nearest = a.with_sampling(ImageSampling::Nearest);
+    let clamped = a.with_wrap(TextureWrap::Clamp);
+    for (pictures, draws) in [
+        ([Some(a); 5], 1),
+        ([Some(a), Some(a), Some(b), Some(b), Some(a)], 3),
+        ([None, None, Some(a), None, None], 3),
+        ([Some(a), Some(nearest), Some(clamped), Some(a), Some(a)], 4),
+    ] {
+        let row = |meshes: [MeshHandle; 5]| {
+            let objects = (0..).zip(meshes).zip(pictures);
+            let objects = objects.map(|((i, mesh), picture)| {
+                let object = row_object(mesh, i);
+                picture.map_or(object, |picture| object.with_texture(picture))
+            });
+            objects.collect()
+        };
+        let shared = draw_objects(&mut r, row([mesh; 5]));
+        let own = [(); 5].map(|()| r.create_mesh(&shape).unwrap());
+        let own = draw_objects(&mut r, row(own));
+        assert_eq!((shared.1, shared.2), (draws, 0), "{pictures:?}");
+        assert_eq!((own.1, own.2), (5, 0), "{pictures:?}");
+        assert!(shared.0.rgba == own.0.rgba, "{pictures:?}: ảnh khác");
+    }
+}
+
 /// Vật bị bỏ không cắt nhóm: các vật còn lại ở hai bên nó vẫn là một lệnh vẽ, và nó vẫn được đếm.
 #[test]
 fn a_skipped_object_does_not_split_the_draw() {
@@ -1065,13 +1124,20 @@ fn a_failed_attachment_makes_the_cell_wait_at_one_sample() {
 #[test]
 fn a_broken_3d_pipeline_is_not_kept() {
     let _watchdog = crate::gpu::test_watchdog();
-    for (config, samples) in [(OffscreenConfig::new(), 1), (auto(), 4)] {
+    let configs = [(OffscreenConfig::new(), 1), (auto(), 4)];
+    let cases = configs.map(|(config, samples)| [false, true].map(|t| (config, samples, t)));
+    for (config, samples, textured) in cases.into_iter().flatten() {
         let (Some(mut healthy), Some(mut r)) = (renderer(config), renderer(config)) else {
             return;
         };
         let list_for = |r: &mut OffscreenRenderer| {
-            let mesh = r.create_mesh(&cube(1.0)).unwrap();
-            sandwich(Some(small_scene(mesh, cell_rect(), 0.3)))
+            let mesh = r.create_mesh(&with_quad_uvs(&cube(1.0), 0.0, 1.0)).unwrap();
+            let mut scene = small_scene(mesh, cell_rect(), 0.3);
+            if textured {
+                let picture = ObjectTexture::new(gray(r, 200));
+                scene.objects = [scene.objects[0].with_texture(picture)].into();
+            }
+            sandwich(Some(scene))
         };
         let list = list_for(&mut healthy);
         let reference = render(&mut healthy, &list);
@@ -1117,6 +1183,15 @@ fn a_frame_without_3d_uses_nothing_of_3d() {
         let mesh = r.create_mesh(&cube(1.0)).unwrap();
         render(&mut r, &sandwich(Some(small_scene(mesh, cell_rect(), 0.3))));
         assert!(r.gpu.scene3d_used() && depth(r.gpu.last_plan.as_ref().unwrap()));
+        // Cảnh không có ảnh không tạo gì cho vật có ảnh (QĐ-16).
+        assert!(!r.gpu.scene3d_textures_used(), "{msaa:?}");
+        let mesh = with_quad_uvs(&cube(1.0), 0.0, 1.0);
+        let mesh = r.create_mesh(&mesh).unwrap();
+        let mut scene = small_scene(mesh, cell_rect(), 0.3);
+        let picture = ObjectTexture::new(gray(&mut r, 128));
+        scene.objects = [scene.objects[0].with_texture(picture)].into();
+        render(&mut r, &sandwich(Some(scene)));
+        assert!(r.gpu.scene3d_textures_used(), "{msaa:?}");
         assert_eq!(render(&mut r, &list).rgba, image.rgba);
         assert_eq!(r.gpu.last_plan.as_ref(), Some(&plan), "{msaa:?}");
     }

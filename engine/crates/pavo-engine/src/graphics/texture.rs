@@ -81,6 +81,11 @@ impl TextureHandle {
     pub(crate) const fn from_raw(raw: RawHandle) -> Self {
         Self(raw)
     }
+
+    /// Tay cầm thô, cho kho giả (`graphics/simulated.rs`).
+    pub(crate) const fn raw(self) -> RawHandle {
+        self.0
+    }
 }
 
 #[cfg(test)]
@@ -172,6 +177,28 @@ pub struct PixelRegion {
     pub width: u32,
     /// Height.
     pub height: u32,
+}
+
+/// How a texture is sampled when an image is drawn ([`ImagePrimitive::with_sampling`]) or put on a 3D object
+/// ([`ObjectTexture::with_sampling`]).
+///
+/// ```
+/// use pavo_engine::display_list::ImageSampling;
+///
+/// assert_eq!(ImageSampling::default(), ImageSampling::Linear);
+/// ```
+///
+/// [`ImagePrimitive::with_sampling`]: crate::display_list::ImagePrimitive::with_sampling
+/// [`ObjectTexture::with_sampling`]: crate::graphics::ObjectTexture::with_sampling
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ImageSampling {
+    /// Bilinear interpolation between the four nearest texels.
+    #[default]
+    Linear,
+    /// Takes exactly one texel, without interpolation. In a 2D image, a pixel centre that falls exactly on the border of two
+    /// texels takes the texel to the right, below.
+    Nearest,
 }
 
 /// Số thao tác tối đa của **một** texture được chờ kết quả GPU cùng lúc. Đạt trần ⇒ cập nhật bị từ

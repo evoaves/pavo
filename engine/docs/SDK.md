@@ -1,6 +1,6 @@
 # Hướng dẫn dùng SDK: pavo-engine
 
-Tài liệu cho người dùng crate `pavo-engine` (`1.6.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
+Tài liệu cho người dùng crate `pavo-engine` (`1.7.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
 Tên mục trong tài liệu này khớp mã trong `crates/pavo-engine/src`. Rustdoc đầy đủ: `cargo doc -p pavo-engine --no-deps --open`. Bản đồ module: [`CODEMAP.md`](CODEMAP.md).
 
 Khối mã có dòng `use pavo_engine::...` biên dịch được khi chép vào một dự án; khối có `?` mà không có `fn` thì đặt trong một hàm trả `Result<(), pavo_engine::Error>`. Khối không có dòng đó là đoạn trích, chỉ để đọc.
@@ -100,6 +100,7 @@ Phương thức của `Context`:
 | `request_clipboard_files()` | **Experimental.** Như trên, cho danh sách tệp đã chép trong trình quản lý tệp; kết quả đến bằng `PlatformEvent::ClipboardFiles`. |
 | `request_clipboard_image(limits)` | **Experimental**, Windows, Linux và macOS. Xin ảnh trên clipboard; ảnh đến SAU bằng `PlatformEvent::ClipboardImage`, vì được giải mã ở luồng khác. Xem "Clipboard" dưới. |
 | `open_file_dialog(dialog)` | **Experimental**, cần Cargo feature `file-dialog`. Mở hộp thoại chọn tệp của hệ điều hành; `true` thì có đúng một `PlatformEvent::FileDialogClosed` theo sau. Xem "Hộp thoại chọn tệp" dưới. |
+| `open_with_default_app(path)` | **Experimental**, cần Cargo feature `open-file`. Mở một tệp bằng ứng dụng mặc định của hệ điều hành; `Ok` thì có đúng một `PlatformEvent::FileOpened` theo sau. **Tệp chương trình sẽ được chạy.** Xem "Mở tệp bằng ứng dụng mặc định" dưới. |
 | `accessibility_active()` | **Experimental.** Có trình đọc màn hình (hay chương trình UI Automation khác) đã hỏi cửa sổ này chưa. Chưa thì đừng dựng cây. Xem "Trợ năng" dưới. |
 | `set_accessibility_tree(tree)` | **Experimental.** Đưa cây trợ năng, thay cả cây trước; lệnh hoãn, lần gọi cuối thắng; `Err(InvalidAccessibilityTree)` ngay nếu cây sai và cây cũ giữ nguyên; chưa bật thì bỏ qua và trả `Ok`. |
 | `measure_text(text, &style)` | Kích thước (dp) của chữ khi dàn theo `style`. |
@@ -403,6 +404,29 @@ PlatformEvent::FileDialogClosed(Err(error)) => { /* không mở được: báo n
 - Headless, web, Android, iOS: `open_file_dialog` trả `false`. Kịch bản headless chứa được `FileDialogClosed`, để thử cách ứng dụng xử lý câu trả lời.
 - Đã chạy bằng script trên Windows 11. Trước bản 1.3.0 đã thử tay trên một máy Windows 11: chọn thư mục, chọn nhiều tệp, chọn chỗ lưu; chưa bấm Huỷ bằng tay. Chưa thử trên Linux và macOS. Các bước: [`CHECK-DESKTOP.md`](CHECK-DESKTOP.md).
 
+### Mở tệp bằng ứng dụng mặc định (Experimental)
+
+Bật Cargo feature `open-file` (tắt mặc định, không thêm gói nào).
+
+> **Mở một chương trình là chạy nó.** Trên Windows lời gọi này chạy `.exe`, `.bat`, `.cmd`, `.msi`, `.lnk`, `.js` và mọi loại mà bấm đúp chạy được; hệ khác cũng có những loại như vậy. Engine **không** lọc loại tệp. Ứng dụng phải tự quyết loại nào được mở, bằng danh sách đuôi **được phép** (danh sách đuôi cấm không bao giờ đủ), và không đưa vào đường dẫn không tin được: từ tài liệu, tin nhắn, tệp nén hay mạng. Đuôi được phép **không** làm tệp lạ thành an toàn: Windows xét đuôi, còn desktop Linux xét cả nội dung, nên `film.mp4` có thể mở bằng thứ không phải trình phát.
+
+```rust
+// Trong `App::event` (đầy đủ ở doctest của `Context::open_with_default_app`).
+if may_open(&path) && let Err(error) = ctx.open_with_default_app(&path) { /* Unsupported hay Busy; không có sự kiện */ }
+// Sau đó, đúng một lần cho mỗi lời gọi trả `Ok`:
+PlatformEvent::FileOpened { result: Ok(()), .. } => { /* hệ thống đã nhận tệp */ }
+PlatformEvent::FileOpened { result: Err(OpenFileError::NoApplication), .. } => { /* chưa cài ứng dụng nào cho loại này */ }
+PlatformEvent::FileOpened { path, result: Err(error) } => { /* NotFound, Failed(lý do) */ }
+```
+
+- Chỉ nhận đường dẫn của một tệp đang có. URL bị coi là tên tệp nên ra `NotFound`; thư mục bị từ chối; không có tham số.
+- Không chặn vòng lặp. Tối đa tám tệp đang mở cùng lúc, quá thì `Busy`. Thoát trước khi có câu trả lời thì tệp có thể không mở.
+- `Ok` là hệ thống đã nhận, không phải ứng dụng kia đã hiện được tệp.
+- Windows: `ShellExecuteExW`. Không biết loại tệp thì Windows có thể tự hỏi người dùng, và đó cũng là `Ok`. Nhận đường dẫn dài và dạng `\\?\`, trừ tên mà shell hiểu thành tên khác (tệp hay thư mục kết thúc bằng dấu chấm hoặc dấu cách, tên thiết bị ở dạng `\\?\`): `Failed`. Ứng dụng được mở có đọc nổi đường dẫn dài không là việc của nó.
+- Linux: `xdg-open`; không có nó thì `Unsupported`. Nó còn chạy sau 5 giây thì coi là đã mở. Đường dẫn có ký tự xuống dòng hay dấu `\`: `Failed`, vì `xdg-open` có thể hiểu thành tệp khác. macOS: `/usr/bin/open`.
+- Headless, web, Android, iOS: `Unsupported`. Kịch bản headless chứa được `FileOpened`.
+- **Mức đã kiểm:** test tự động với hệ thống giả; mã Windows mới được biên dịch, mã riêng của macOS thì chưa. Chưa mở ứng dụng thật nào. Các bước: [`CHECK-OPEN-FILE.md`](CHECK-OPEN-FILE.md).
+
 ### Chỉ một bản chạy (Experimental)
 
 Bật Cargo feature `single-instance` (tắt mặc định, không thêm gói nào). `claim` gọi trước khi mở cửa sổ:
@@ -584,7 +608,14 @@ PlatformEvent::Resized { .. } => {
 
 Hẹn lỗi (`Error::Budget`) khi tràn `Instant` hoặc quá nhiều hẹn đang chờ.
 
-**Giải mã ảnh ở luồng nền.** `create_texture` nhân alpha và ghi dữ liệu trên luồng gọi, và giải mã PNG còn lâu hơn. Để luồng UI không khựng: luồng nền giải mã rồi gửi `DecodedImage` qua kênh và gọi `wake()`; ứng dụng nhận `Woken` thì lấy hết ảnh trong kênh (nhiều `wake` gộp thành một `Woken`) và tạo texture. Kết quả GPU tới sau bằng `TextureStatus`. Nguồn: doctest của `Proxy::wake`:
+**Ảnh JPEG (Experimental).** `decode_jpeg(&data, &limits)` trả `DecodedImage` như `decode_png`, cùng `DecodeLimits`.
+
+- Đọc được: baseline, extended và progressive, mã Huffman, 8 bit; xám hoặc YCbCr, tỷ lệ lấy mẫu 1, 2 hoặc 4 mỗi chiều (4:4:4, 4:2:2, 4:2:0, 4:4:0, 4:1:1). CMYK, RGB không đổi màu, mã số học, 12 bit, lossless và hierarchical trả `Error::Image` nêu lý do. Bỏ qua hồ sơ màu.
+- `decode_jpeg` giữ điểm ảnh như trong tệp và bỏ qua hướng EXIF. Ảnh chụp để cho người xem thì dùng `decode_jpeg_upright`: ảnh được xoay hay lật theo EXIF, và rộng, cao là của ảnh đã xoay.
+- Ảnh progressive cần giữ hệ số của cả ảnh tới lượt quét cuối: thêm 3 byte mỗi điểm ảnh với 4:2:0, 6 byte với 4:4:4. Phần này tính chung với ảnh ra vào `max_decoded_bytes`, nên cùng một giới hạn thì ảnh progressive lớn nhất đọc được nhỏ hơn.
+- Tệp hỏng hay bị cắt là lỗi, không trả ảnh dở dang. Tối đa 100 lượt quét.
+
+**Giải mã ảnh ở luồng nền.** `create_texture` nhân alpha và ghi dữ liệu trên luồng gọi, và giải mã PNG hay JPEG còn lâu hơn. Để luồng UI không khựng: luồng nền giải mã rồi gửi `DecodedImage` qua kênh và gọi `wake()`; ứng dụng nhận `Woken` thì lấy hết ảnh trong kênh (nhiều `wake` gộp thành một `Woken`) và tạo texture. Kết quả GPU tới sau bằng `TextureStatus`. Nguồn: doctest của `Proxy::wake`:
 
 ```rust
 use std::sync::mpsc::{Receiver, channel};
@@ -939,7 +970,7 @@ Ví dụ chạy được: `map_quads` (100.000 lô, dịch, phóng, xoay, tô m�
 `Primitive::Scene3d` vẽ một cảnh lưới tam giác vào một ô chữ nhật của khung 2D. **Mới đo thời gian trên một GPU thật (RTX 5060, Vulkan): 1.000 vật khoảng 0,7 ms mỗi khung, 10.000 vật khoảng 5,1 ms (đo khi mỗi vật còn là một lệnh vẽ, chưa đo lại). Ảnh và bộ nhớ mới kiểm trên bộ vẽ phần mềm, cửa sổ thật chưa kiểm, và trên web mới biên dịch.** API là Experimental. Kiểu nằm ở `pavo_engine::graphics`.
 
 ```rust,no_run
-use pavo_engine::display_list::{DisplayList, Primitive};
+use pavo_engine::display_list::DisplayList;
 use pavo_engine::geometry::{Color, Point, Rect, Size};
 use pavo_engine::graphics::{Camera3d, Light3d, MeshData, Object3d, Scene3dPrimitive};
 use pavo_engine::offscreen::{OffscreenConfig, OffscreenRenderer};
@@ -960,20 +991,28 @@ let scene = Scene3dPrimitive::new(cell, camera, light, [Object3d::new(mesh, Colo
     .with_background(Color::rgb(0.1, 0.1, 0.15));
 
 let mut list = DisplayList::new();
-list.push(Primitive::Scene3d(scene));
+list.push_scene3d(scene);
 # Ok::<(), pavo_engine::Error>(())
 ```
 
 - **Lưới.** `create_mesh(&MeshData)`, `destroy_mesh(mesh)`, `mesh_status(mesh)` có ở `Context` và `OffscreenRenderer`. Dữ liệu sai thì `MeshData::new` trả `Error::InvalidScene`; tối đa 4.194.304 đỉnh và chừng đó tam giác mỗi lưới. Lưới bất biến: muốn đổi hình thì tạo lưới mới rồi huỷ lưới cũ. `MeshHandle` là `Copy`, thả tay cầm không huỷ gì.
 - **Trạng thái.** Lưới `Pending` vẫn vẽ được. Trên desktop `create_mesh` trả về là biết ngay `Ready` hay `Failed(MeshFailure)`; trên web là `Pending` cho tới khi trình duyệt trả lời, sau khi `event` đã trả về (mới kiểm bằng giả lập trên native). Không cần đợi `Ready` rồi mới vẽ. Không có sự kiện nào báo trạng thái lưới.
-- **Toạ độ.** Thuận tay phải, Y hướng lên. `fov_y` là góc mở dọc, tính bằng radian. `Object3d::with_transform` nhận ma trận 4×4 **theo cột** (`transform[3]` là phép dời), hàng cuối phải là (0, 0, 0, 1). Mỗi vật một màu, luôn đục.
+- **Toạ độ.** Thuận tay phải, Y hướng lên. `fov_y` là góc mở dọc, tính bằng radian. `Object3d::with_transform` nhận ma trận 4×4 **theo cột** (`transform[3]` là phép dời), hàng cuối phải là (0, 0, 0, 1). Mỗi vật một màu, có thể thêm một ảnh, luôn đục.
+- **Ảnh trên vật.** Mỗi đỉnh cần một toạ độ ảnh: `MeshData::new(…)?.with_uvs(uvs)?`, (0, 0) là góc trên-trái của ảnh như glTF. Vật nhận ảnh bằng `Object3d::with_texture(ObjectTexture::new(texture))`, `texture` là texture của chính bộ vẽ (mục 5, "Texture của ứng dụng").
+  - Màu vật nhân vào ảnh, trong màu tuyến tính: màu trắng thì thấy nguyên ảnh. Chỗ ảnh trong suốt hiện màu vật.
+  - `ObjectTexture::with_sampling` chọn `Linear` (mặc định) hoặc `Nearest`; `with_wrap` chọn `TextureWrap::Repeat` (mặc định) hoặc `Clamp` cho phần ngoài `[0, 1]`, chung cho cả hai chiều.
+  - Không có mipmap. Ảnh thu nhỏ được lấy tới 4 mẫu mỗi chiều: đủ tới 8 texel mỗi pixel, xa hơn thì có thể lấp lánh khi xoay. Mô hình luôn nhỏ trên màn hình thì nên dùng ảnh nhỏ. Thời gian GPU của việc này chưa đo.
+  - Lưới không có toạ độ ảnh, hay texture đã huỷ, hỏng, của bộ vẽ khác: vật bị bỏ và đếm ở `Diagnostics::mesh_draws_skipped`, không tự lùi về màu.
+  - Toạ độ ảnh tốn 8 byte mỗi đỉnh, tính vào ngân sách như lưới. `update_texture` làm vẽ lại đúng các ô có vật mang ảnh đó.
 - **Đèn.** Một đèn hướng và ánh sáng nền. `diffuse` hay `ambient` âm hoặc không hữu hạn tính là 0.
 - **Thứ tự.** Ô nằm trên nội dung 2D vẽ trước nó và dưới nội dung vẽ sau. Trong ô, vật che nhau theo độ sâu. Nền ô mặc định trong suốt.
-- **Nhiều vật.** Các vật đứng liền nhau trong danh sách và dùng chung một `MeshHandle` được vẽ bằng một lệnh, mỗi vật vẫn có ma trận và màu riêng. Engine không đổi thứ tự vật để gộp, vì khi hai mặt trùng nhau tuyệt đối thì vật đứng trước thắng. Cảnh có nhiều vật thì xếp các vật cùng lưới cạnh nhau. `FrameStats::batches` cho biết số lệnh vẽ của khung.
+- **Nhiều vật.** Các vật đứng liền nhau trong danh sách và dùng chung một `MeshHandle` cùng một `ObjectTexture` (hoặc cùng không có ảnh) được vẽ bằng một lệnh, mỗi vật vẫn có ma trận và màu riêng. Engine không đổi thứ tự vật để gộp, vì khi hai mặt trùng nhau tuyệt đối thì vật đứng trước thắng (trừ khi một mặt có ảnh và một mặt không: khi đó không hứa mặt nào thắng). Cảnh có nhiều vật thì xếp các vật cùng lưới, cùng ảnh cạnh nhau. `FrameStats::batches` cho biết số lệnh vẽ của khung.
 - **Khử răng cưa.** Cạnh vật chỉ mịn ở `Msaa::X4` hoặc `Msaa::Auto` (4 mẫu mỗi ô); ở `Msaa::Off`, tức mặc định, cạnh có răng cưa. Mỗi pixel của ô tốn 36 byte ở 4 mẫu và 8 byte ở 1 mẫu.
 - **Thiếu ngân sách.** Từng ô tự hạ từ 4 xuống 1 mẫu (`Diagnostics::effects_degraded`), vẫn thiếu thì ô bị bỏ (`scenes_skipped`); phần 2D giữ nguyên. `scenes_skipped` không cộng vào `over_budget`. Vật có tay cầm lưới đã chết, lưới hỏng hay ma trận sai thì chỉ vật đó bị bỏ (`mesh_draws_skipped`).
-- **Mất GPU.** Mọi `MeshHandle` cũ thành `Error::InvalidHandle`. Ứng dụng tạo lại lưới từ `MeshData` khi nhận `GpuRestored` (mục 8).
-- **Không có:** đọc tệp mô hình (ví dụ `model_viewer` có bộ đọc `.glb` riêng), texture trên lưới, bóng đổ, vật trong suốt, hoạt hình xương, và tia chọn vật (ví dụ tự làm).
+- **Mất GPU.** Mọi `MeshHandle` và `TextureHandle` cũ thành `Error::InvalidHandle`. Ứng dụng tạo lại lưới từ `MeshData`, và ảnh trên vật, khi nhận `GpuRestored` (mục 8).
+- **Không có:** đọc tệp mô hình (ví dụ `model_viewer` có bộ đọc `.glb` riêng), mipmap, ảnh pháp tuyến hay ảnh nào khác ngoài ảnh màu, bóng đổ, vật trong suốt, hoạt hình xương, và tia chọn vật (ví dụ tự làm).
+
+**Kiểm không cần GPU:** `graphics::SimulatedGpu` (Experimental) cấp `TextureHandle` và `MeshHandle` theo luật của bộ vẽ (tay cầm chết, kích thước, `DeviceLost`) nhưng không vẽ gì. `lose()` rồi `restore()` giả lập mất GPU; `draws(&object)` cho biết bộ vẽ có vẽ vật đó không. Không có ngân sách và không có lỗi đến muộn. Dùng cho host giả của lớp trên; muốn kiểm cả chuỗi sự kiện và ảnh thì dùng `InputScript::with_gpu_loss` (mục 5).
 
 Ví dụ: `scene3d_headless` và `model_viewer` (mục 10).
 
@@ -1352,7 +1391,7 @@ Biến môi trường `WGPU_BACKEND` chọn backend đồ hoạ cho cửa sổ, 
 
 Danh sách ngắn cho người dùng nằm ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md), gồm bộ nhớ, trợ năng, 3D và nền tảng. Mục này ghi chi tiết kỹ thuật và mức đã kiểm.
 
-- Ảnh: chỉ vẽ được texture của chính bộ vẽ đó (mục 5). Vẽ ảnh bằng texture tạo từ `Context` (cửa sổ, headless) đi cùng đường vẽ với `OffscreenRenderer`; ví dụ `image_window` đã kiểm tay trên Windows (2026-12-23), chưa có test tự động riêng. `graphics::image` chỉ giải mã PNG. Gradient tô được nền hình chữ nhật (mục 4, "Gradient") và path (mục 4, "Path"), chưa tô được chữ hay viền. Path tô gradient chưa kiểm ở 4 mẫu (`Msaa::X4`, `Msaa::Auto`; mục 4, "Path").
+- Ảnh: chỉ vẽ được texture của chính bộ vẽ đó (mục 5). Vẽ ảnh bằng texture tạo từ `Context` (cửa sổ, headless) đi cùng đường vẽ với `OffscreenRenderer`; ví dụ `image_window` đã kiểm tay trên Windows (2026-12-23), chưa có test tự động riêng. `graphics::image` giải mã PNG và JPEG (JPEG: **Experimental**, mục 3, "Ảnh JPEG"). Gradient tô được nền hình chữ nhật (mục 4, "Gradient") và path (mục 4, "Path"), chưa tô được chữ hay viền. Path tô gradient chưa kiểm ở 4 mẫu (`Msaa::X4`, `Msaa::Auto`; mục 4, "Path").
 - Nét path kiểu `Round` (lyon 1.0.23): lưới nét không trùng hoàn toàn với hình học lý tưởng (mọi điểm cách đường tâm ≤ nửa bề rộng `h`). Chỗ uốn gấp bên trong đường cong nay được nối tròn thật khi nối kiểu miter của lyon thò ra quá 0,25 px, nên phần thừa ở đó không quá 0,25 px (trước đây tới 0,414 × `h`, đo được 4,46 px với nét rộng 48 px); path mà các chỗ nối thêm làm vượt trần công thì giữ lưới cũ. Còn lại: ở chỗ nối gắt có cạnh kề ngắn, lưới phủ thừa tới khoảng 1,5 px hoặc phủ thiếu tới 0,65 px trên các ca đo (cũng có ở nối `Bevel` và `Miter`). Độ lệch tỉ lệ theo bề rộng nét.
 - Mức đã kiểm (xem [`research/core-acceptance-status.md`](research/core-acceptance-status.md), [`research/e3-runtime.md`](research/e3-runtime.md), [`research/stress-long-run.md`](research/stress-long-run.md)): cửa sổ thật mới kiểm trên một máy Windows 11 (RTX 5060); kiểm tay ngày 2026-12-23 và 2026-12-24 đạt đóng, đổi cỡ (kể cả kéo mép), thu nhỏ, tỷ lệ 100/125/150/200 %. Chưa gây được mất surface hay device thật. Các lượt này đều chạy trên bản phát triển, chưa làm lại trên 1.0.0. Linux: CI (lavapipe, đường headless/offscreen) và một lượt cửa sổ 90 giây trên màn hình ảo (Xvfb), chưa mở cửa sổ trên màn hình thật. macOS chưa kiểm. GPU Intel/AMD chưa kiểm trên Windows; trên Linux, bộ test đạt trên một card AMD RX 580 (không cửa sổ).
 - Cửa sổ thật không chạy được trên CI: `runtime_window`, `runtime_animation`, `clipboard_probe`, `desktop_check`, `texture_window`, `image_window` chỉ được biên dịch ở đó; kiểm tay trên máy có màn hình.
@@ -1374,7 +1413,7 @@ Việc dưới đây cần người ngồi trước máy có màn hình; test t�
   4. Đổi cỡ cửa sổ, phóng to, thu nhỏ rồi mở lại, kéo sang màn hình khác tỷ lệ: mô hình không méo, bấm chọn vẫn trúng.
   5. Để yên 10 giây: mức GPU của tiến trình trong Task Manager về 0 %.
   6. Chạy với `-- --msaa off`: cạnh vật có răng cưa, mọi thứ khác như trên.
-  7. Mở một tệp thật: `-- đường/dẫn/mô_hình.glb`. Màu và hướng khớp với một trình xem glTF khác (ví dụ chỉ đọc màu, không đọc texture). Tệp hỏng: in lý do rồi thoát, không panic.
+  7. Mở một tệp thật: `-- đường/dẫn/mô_hình.glb`. Màu và hướng khớp với một trình xem glTF khác (ví dụ đọc màu và ảnh màu PNG nằm trong tệp; ảnh JPEG thì vật hiện màu và console có một dòng báo). Mô hình có ảnh: ảnh đúng chiều, không lấp lánh khi xoay chậm. Tệp hỏng: in lý do rồi thoát, không panic.
 
 - **Profiler trên cửa sổ thật**, Windows 11 + RTX 5060: `cargo run --release -p pavo-engine --example frame_report -- window --seconds 10 --level gpu`. Đã chạy một lượt mỗi kiểu (cửa sổ ở trên cùng; thu nhỏ 3 s giữa chừng), kết quả ở `docs/research/r0-profile.md` mục 5.1: có mẫu GPU, `không ghép được 0`, `id thiếu 0`, thu nhỏ cho một `SkippedHidden` mà id không nhảy cóc. Còn chưa kiểm: lỗi surface `Lost`/`Outdated` thật, nguyên nhân mất 23–25 % mẫu GPU, nhịp khung khác nhau giữa hai lượt, phạm vi mà timestamp GPU bao trùm, nhiều màn hình và tần số quét khác. Kiểm tay ngày 2026-12-24: lượt 30 s có che và thu nhỏ đạt, 2666 lần thử đều `Presented`, 2665 mẫu GPU, không ghép được 0.
 
@@ -1449,12 +1488,13 @@ Việc dưới đây cần người ngồi trước máy có màn hình; test t�
 |---|---|---|
 | `runtime_headless` | `cargo run -p pavo-engine --example runtime_headless -- --software --check` | Ô vuông dịch bằng thời gian ảo; 62 khung; `--check` so với ảnh dựng trực tiếp; `--out <thư mục>` ghi PNG. Chạy trên CI (lavapipe). |
 | `scene3d_headless` | `cargo run -p pavo-engine --example scene3d_headless -- --software --check --out <thư mục>` | Ô 3D với mô hình tự dựng, ghi `scene3d.png`; `--check` so với ảnh dựng trực tiếp và kiểm không vật nào bị bỏ. Không cần cửa sổ. |
-| `model_viewer` | `cargo run --release -p pavo-engine --example model_viewer -- [tệp.glb]` | Xem mô hình 3D: xoay, dời, phóng, bấm chọn; không có tệp thì xem mô hình tự dựng. Bước kiểm tay ở mục 9. `-- --check --software` chạy cùng ứng dụng bằng kịch bản chuột, không cần màn hình. |
+| `model_viewer` | `cargo run --release -p pavo-engine --example model_viewer -- [tệp.glb]` | Xem mô hình 3D, kể cả ảnh màu PNG nằm trong tệp: xoay, dời, phóng, bấm chọn; không có tệp thì xem mô hình tự dựng. Bước kiểm tay ở mục 9. `-- --check --software` chạy cùng ứng dụng bằng kịch bản chuột, không cần màn hình. |
 | `runtime_window` | `cargo run -p pavo-engine --example runtime_window` | Cửa sổ, luồng nền `wake` mỗi 500 ms, hẹn khung; nhấn phím đổi tiêu đề (`set_title`, chữ Việt). Cần màn hình; CI chỉ biên dịch. |
 | `custom_frame` | `cargo run -p pavo-engine --example custom_frame` | Cửa sổ không khung: thanh tiêu đề và ba nút tự vẽ, kéo, nhấp đúp, menu, đổi cỡ ở mép; `-- --system` để so với khung gốc, `-- --fixed` để kiểm cửa sổ không đổi cỡ. Cần màn hình; CI chỉ biên dịch. |
 | `window_material` | `cargo run -p pavo-engine --example window_material` | Nền Mica của Windows 11, chữ và hình bán trong suốt trên đó; `-- --acrylic`, `--none` để so với cửa sổ thường, `--custom` để tự vẽ thanh tiêu đề, `--seconds N` để tự đóng; `S` bật/tắt nền đặc. Cần màn hình; CI chỉ biên dịch. |
 | `runtime_animation` | `cargo run -p pavo-engine --example runtime_animation` | Animation `OnDemand` 3 giây rồi dừng hẹn khung. Cần màn hình; CI chỉ biên dịch. |
 | `desktop_check` | `cargo run -p pavo-engine --features file-dialog --example desktop_check` | Kiểm tay hộp thoại chọn tệp và dán ảnh; tự đóng sau 120 giây. Các bước: [`CHECK-DESKTOP.md`](CHECK-DESKTOP.md). |
+| `open_file` | `cargo run -p pavo-engine --features open-file --example open_file -- "film.mp4"` | Kiểm tay việc mở tệp bằng ứng dụng mặc định: mở **mọi** tệp được nêu (chương trình sẽ chạy), in câu trả lời rồi tự đóng; `--stay` để giữ cửa sổ. Các bước: [`CHECK-OPEN-FILE.md`](CHECK-OPEN-FILE.md). |
 | `clipboard_probe` | `cargo run -p pavo-engine --example clipboard_probe` | Kiểm tay clipboard: `C` chép chuỗi Việt NFD, `L` chép 10 MiB, `V`/nhả chuột giữa dán (in độ dài, thời gian, kết quả so khớp; KHÔNG in nội dung, trừ khi chạy với `--hex` hoặc `PAVO_PROBE_HEX=1` thì in thêm hex 64 byte đầu, tức nội dung clipboard), `T` đọc từ hẹn giờ (phải `NotAllowed`), `W` ghi từ hẹn giờ 8 s (chuyển focus trước khi đến hạn: clipboard không đổi). Cần màn hình; CI chỉ biên dịch. |
 | `tray` | `cargo run -p pavo-engine --features tray --example tray` | Kiểm tay icon khay, tiến trình không cửa sổ: tooltip đổi mỗi giây, menu có dấu chọn, `Open` chạy `runtime_window` (chỉ một cửa sổ); `-- --window` để chạy cùng một cửa sổ. Cần khay thật; CI chỉ biên dịch. |
 | `notify` | `cargo run -p pavo-engine --features notifications --example notify` | Kiểm tay thông báo, tiến trình không cửa sổ: gửi ba cái, in kết quả và cú bấm. Cần desktop thật; CI chỉ biên dịch. |

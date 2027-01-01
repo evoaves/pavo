@@ -21,6 +21,8 @@
 //! | `focus_ring` | (follows `primary`) | focus ring, ≥ 3:1 on every background it sits on |
 //! | `selection` | `secondaryContainer` | text selection background |
 //! | `scrim` | `scrim` | dimmed background of overlays (modals), has alpha |
+//! | `divider` | (follows `outline`) | line of a splitter at rest; `None` unless the theme sets it |
+//! | `scrollbar` | (follows `outline`) | thumb of a scrollbar at rest; `None` unless the theme sets it |
 //!
 //! DTCG names are the path `color.<token>` (for example `color.surface-variant`); Rust names stay `snake_case`.
 //! Sizes (`ControlTokens`) correspond to the `dimension.*` group, text to `typography.*`, the shadows of `ElevationTokens`
@@ -122,6 +124,15 @@ pub struct ColorTokens {
     pub selection: Color,
     /// Dimmed background of overlays (modals). Has alpha (black), unlike all other tokens.
     pub scrim: Color,
+    /// The line of a splitter at rest, in split panes and docks. `None`, the default of the built-in themes, draws it
+    /// in `outline`. A hovered or dragged splitter is drawn in `primary`, and one on a `Primary` or `Selection` ground
+    /// in the color of text on that ground, whatever is set here. The line shows where to drag: keep it at 3:1 against
+    /// the grounds (WCAG 1.4.11). [`ColorTokens::contrast_checks`] does not check it.
+    pub divider: Option<Color>,
+    /// The thumb of a scrollbar while it is not pressed. `None`, the default of the built-in themes, draws it in
+    /// `outline`; a pressed thumb is drawn in `text_secondary`. Keep it at 3:1 against the grounds (WCAG 1.4.11).
+    /// [`ColorTokens::contrast_checks`] does not check it.
+    pub scrollbar: Option<Color>,
 }
 
 /// Experimental: Color role names used with [`ColorTokens::role`].
@@ -238,7 +249,8 @@ impl ColorTokens {
 
     /// Experimental: Every color token with its name, including tokens added later (`surface_variant`, `success`,
     /// `warning`, `outline`, `selection`, `scrim`). Unlike `all()` (a fixed array, kept so as not to break the API):
-    /// this list will grow further. `scrim` is the only token with alpha. Excludes `state_layers`.
+    /// this list will grow further. `scrim` is the only built-in token with alpha. Excludes `state_layers`. `divider` and
+    /// `scrollbar` are in the list only when they are set.
     pub fn named(&self) -> Vec<(&'static str, Color)> {
         let mut v = self.all().to_vec();
         v.extend([
@@ -249,6 +261,8 @@ impl ColorTokens {
             ("selection", self.selection),
             ("scrim", self.scrim),
         ]);
+        v.extend(self.divider.map(|color| ("divider", color)));
+        v.extend(self.scrollbar.map(|color| ("scrollbar", color)));
         v
     }
 
@@ -761,6 +775,8 @@ impl Theme {
                 outline: hex(0x767676),
                 selection: hex(0xBBD6FB),
                 scrim: Color::new(0.0, 0.0, 0.0, 0.32),
+                divider: None,
+                scrollbar: None,
             },
             ElevationTokens::built_in(
                 [
@@ -804,6 +820,8 @@ impl Theme {
                 outline: hex(0x7A7A7A),
                 selection: hex(0x264F78),
                 scrim: Color::new(0.0, 0.0, 0.0, 0.48),
+                divider: None,
+                scrollbar: None,
             },
             ElevationTokens::built_in(
                 [

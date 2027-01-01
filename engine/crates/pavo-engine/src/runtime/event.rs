@@ -17,6 +17,8 @@ use crate::runtime::frame::FrameOutcome;
 use crate::runtime::input::{
     ButtonState, Key, Modifiers, PhysicalKey, PinchPhase, PointerButton, ScrollDelta,
 };
+#[cfg(feature = "open-file")]
+use crate::runtime::open_file::OpenFileError;
 use crate::runtime::scheduler::TimerId;
 use crate::runtime::window::{SystemTheme, WindowFrame, WindowMaterial};
 
@@ -451,6 +453,8 @@ impl WindowConfig {
 ///         PlatformEvent::ClipboardImage(_) => {}
 /// #       #[cfg(feature = "file-dialog")]
 ///         PlatformEvent::FileDialogClosed(_) => {}
+/// #       #[cfg(feature = "open-file")]
+///         PlatformEvent::FileOpened { .. } => {}
 ///         PlatformEvent::MaximizedChanged(_) => {}
 ///         PlatformEvent::TextureStatus { .. } => {}
 ///         PlatformEvent::GpuRestored => {}
@@ -978,6 +982,15 @@ pub enum PlatformEvent {
     /// never sends it, but a script can contain it. `Debug` prints the paths: do not log the event.
     #[cfg(feature = "file-dialog")]
     FileDialogClosed(Result<Vec<PathBuf>, FileDialogError>),
+    /// **Experimental.** Answer to [`Context::open_with_default_app`]: whether the system took the file. Headless never sends it, but
+    /// a script can contain it. `Debug` prints the path: do not log the event.
+    #[cfg(feature = "open-file")]
+    FileOpened {
+        /// The path exactly as it was given in the request.
+        path: PathBuf,
+        /// `Ok`: the system accepted the file. That is no promise that the other application shows it.
+        result: Result<(), OpenFileError>,
+    },
     /// The window has just been maximized (`true`) or has left the maximized state (`false`). **Experimental.**
     ///
     /// A window counts as `false` when it opens; the event is only sent when the value changes, right before the

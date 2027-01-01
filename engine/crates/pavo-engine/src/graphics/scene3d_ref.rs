@@ -17,26 +17,76 @@
 //!
 //! Mọi pixel khác phải nằm trong khoảng [tối nhất, sáng nhất] nới [`COLOR_TOLERANCE`] mỗi kênh cho mỗi lần làm tròn 8 bit:
 //! một lần, hoặc hai lần (lưu mẫu, rồi resolve) ở pixel có mẫu khác nhau. Hai đầu của khoảng là màu ở mẫu tối nhất và sáng
-//! nhất mà tam giác phủ trong pixel, vì ở 4 mẫu phần cứng tự chọn điểm tính màu trong phần bị phủ (`centroid`). Màu là màu
-//! vật nhân một hệ số, nên hai đầu đúng cho cả ba kênh. Ở 1 mẫu khoảng này là một điểm.
+//! nhất mà tam giác phủ trong pixel, lấy riêng từng kênh, vì ở 4 mẫu phần cứng tự chọn điểm tính màu trong phần bị phủ
+//! (`centroid`). Ở 1 mẫu khoảng này là một điểm.
+//!
+//! # Ảnh trên vật
+//! [`Picture`] lấy một mẫu ở mỗi điểm tính màu, nên chỉ đúng với GPU nơi một pixel phủ tới 2 texel mỗi chiều (QĐ-15, QĐ-18).
 //!
 //! Luật có hai điểm rút ra từ lần chạy GPU đầu tiên: hệ số hai lần làm tròn, và khoảng
 //! áp dụng cho cả pixel phủ kín.
 
 use std::collections::BTreeSet;
 
-use glam::{DMat3, DMat4, DVec3, DVec4, Mat4, Vec3};
+use glam::{DMat3, DMat4, DVec2, DVec3, DVec4, Mat4, Vec2, Vec3};
 
+use super::image::DecodedImage;
 use super::path_ref::{Mode, NODES, Raster, Round, Target, blend, edge_function, resolve};
-use super::scene3d::{Camera, Light, MeshData, usable_model};
+use super::scene3d::{Camera, Light, MeshData, TextureWrap, usable_model};
+use super::texture::{ImageSampling, premultiply_texel, srgb_to_linear};
 
 pub(crate) mod tests;
 
-/// Một vật: lưới, ma trận đặt vào cảnh, màu tuyến tính đặc.
+/// Một vật: lưới, ma trận đặt vào cảnh, màu tuyến tính đặc, ảnh trên bề mặt.
 pub(crate) struct Object<'a> {
     pub(crate) mesh: &'a MeshData,
     pub(crate) model: Mat4,
     pub(crate) color: [f64; 3],
+    pub(crate) picture: Option<&'a Picture>,
+}
+
+/// Ảnh trên bề mặt và cách đọc nó.
+pub(crate) struct Picture {
+    pub(crate) image: DecodedImage,
+    pub(crate) sampling: ImageSampling,
+    pub(crate) wrap: TextureWrap,
+}
+
+impl Picture {
+    /// Hệ số nhân vào màu vật ở `uv` (QĐ-14): ảnh đã nhân alpha đặt trên nền trắng, tuyến tính.
+    pub(crate) fn at(&self, uv: DVec2) -> DVec3 {
+        let size = DVec2::new(self.image.width().into(), self.image.height().into());
+        let at = uv * size;
+        match self.sampling {
+            ImageSampling::Nearest => self.texel(at.floor()),
+            ImageSampling::Linear => {
+                let corner = (at - 0.5).floor();
+                let part = at - 0.5 - corner;
+                let row = |y: f64| {
+                    let [left, right] = [0.0, 1.0].map(|x| self.texel(corner + DVec2::new(x, y)));
+                    left.lerp(right, part.x)
+                };
+                row(0.0).lerp(row(1.0), part.y)
+            }
+        }
+    }
+
+    /// Hệ số của texel `at`, sau khi lặp hay kẹp.
+    fn texel(&self, at: DVec2) -> DVec3 {
+        let wrapped = |at: f64, size: u32| {
+            let size = f64::from(size);
+            match self.wrap {
+                TextureWrap::Repeat => at.rem_euclid(size) as usize,
+                TextureWrap::Clamp => at.clamp(0.0, size - 1.0) as usize,
+            }
+        };
+        let (width, height) = (self.image.width(), self.image.height());
+        let index = wrapped(at.y, height) * width as usize + wrapped(at.x, width);
+        // Đúng byte mà kho texture ghi lên GPU.
+        let stored = premultiply_texel(self.image.rgba().as_chunks::<4>().0[index]);
+        let rest = 1.0 - f64::from(stored[3]) / 255.0;
+        DVec3::from_array([0, 1, 2].map(|c| srgb_to_linear(f64::from(stored[c]) / 255.0) + rest))
+    }
 }
 
 /// Lệch tối đa mỗi kênh cho một lần làm tròn 8 bit (ADR 0020 QĐ-9).
@@ -185,16 +235,17 @@ fn render_variant(
         if variant.nearer == Some(i) {
             faces.nearer = DEPTH_SLACK;
         }
-        faces.draw(&mut image, mode, object.color, light, variant.shade);
+        faces.draw(&mut image, mode, object, light, variant.shade);
     }
     image
 }
 
-/// Đỉnh trong không gian clip cùng pháp tuyến trong không gian cảnh; cả hai tuyến tính khi cắt.
+/// Đỉnh trong không gian clip, pháp tuyến trong không gian cảnh và toạ độ ảnh; cả ba tuyến tính khi cắt.
 #[derive(Clone, Copy)]
 struct Vertex {
     clip: DVec4,
     normal: DVec3,
+    uv: DVec2,
 }
 
 /// Cắt đa giác lồi theo mặt gần, mặt xa và dải bảo vệ `|x|, |y| ≤ GUARD × w` (đủ xa đích để không đổi mép thấy được).
@@ -226,6 +277,7 @@ fn clip(polygon: Vec<Vertex>) -> Vec<Vertex> {
                 out.push(Vertex {
                     clip: from.clip + (to.clip - from.clip) * t,
                     normal: from.normal + (to.normal - from.normal) * t,
+                    uv: from.uv + (to.uv - from.uv) * t,
                 });
             }
         }
@@ -273,9 +325,11 @@ impl Faces {
             };
             let corner = |k: usize| {
                 let n = Vec3::from(object.mesh.normals()[triangle[k] as usize]);
+                let uv = object.mesh.uvs().map(|uvs| uvs[triangle[k] as usize]);
                 Vertex {
                     clip: to_clip * local[k].extend(1.0),
                     normal: (normals * n.as_dvec3()).normalize_or_zero() * side,
+                    uv: Vec2::from(uv.unwrap_or_default()).as_dvec2(),
                 }
             };
             let polygon = clip(vec![corner(0), corner(1), corner(2)]);
@@ -302,7 +356,18 @@ impl Faces {
         }
     }
 
-    fn draw(&self, image: &mut Image, mode: Mode, color: [f64; 3], light: &Light, shade: ShadeAt) {
+    fn draw(
+        &self,
+        image: &mut Image,
+        mode: Mode,
+        object: &Object<'_>,
+        light: &Light,
+        shade: ShadeAt,
+    ) {
+        let paint = |t: usize, p: [i64; 2]| {
+            let picture = object.picture.map(|picture| picture.at(self.uv(t, p)));
+            DVec3::from(object.color) * picture.unwrap_or(DVec3::ONE) * self.shade(t, p, light)
+        };
         let mut centres = BTreeSet::new();
         self.raster.for_each_cover(Mode::Aliased, |t, x, y, _| {
             centres.insert((t, x, y));
@@ -326,17 +391,17 @@ impl Faces {
                 let n = group.len() as i64;
                 [0, 1].map(|axis| group.iter().map(|g| at(g.3)[axis]).sum::<i64>() / n)
             };
-            let mut k = self.shade(t, shade_at, light);
+            let mut color = paint(t, shade_at);
             if shade != ShadeAt::Standard && mode.count() > 1 {
                 for g in group {
-                    let other = self.shade(t, at(g.3), light);
-                    k = match shade {
-                        ShadeAt::Dimmest => k.min(other),
-                        _ => k.max(other),
+                    let other = paint(t, at(g.3));
+                    color = match shade {
+                        ShadeAt::Dimmest => color.min(other),
+                        _ => color.max(other),
                     };
                 }
             }
-            let color = [color[0] * k, color[1] * k, color[2] * k, 1.0];
+            let color = color.extend(1.0).to_array();
             for &(_, _, _, s) in group {
                 let depth = self.depth(t, at(s)) + self.nearer;
                 let i = image.at(x, y, s);
@@ -360,6 +425,13 @@ impl Faces {
         let v = &self.vertices[3 * t..3 * t + 3];
         let z = |k: usize| v[k].clip.z / v[k].clip.w;
         self.weights(t, p).dot(DVec3::new(z(0), z(1), z(2)))
+    }
+
+    /// Toạ độ ảnh của tam giác `t` ở điểm `p`, nội suy theo phối cảnh.
+    fn uv(&self, t: usize, p: [i64; 2]) -> DVec2 {
+        let v = &self.vertices[3 * t..3 * t + 3];
+        let w = self.weights(t, p) / DVec3::new(v[0].clip.w, v[1].clip.w, v[2].clip.w);
+        (v[0].uv * w.x + v[1].uv * w.y + v[2].uv * w.z) / w.element_sum()
     }
 
     /// Hệ số ánh sáng của tam giác `t` ở điểm `p`.

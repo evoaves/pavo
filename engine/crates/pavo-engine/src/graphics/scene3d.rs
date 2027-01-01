@@ -14,6 +14,7 @@ use glam::{DMat4, DVec3, DVec4, Mat4, Vec3, Vec4};
 
 use crate::error::Error;
 use crate::geometry::{Color, Rect};
+use crate::graphics::texture::{ImageSampling, TextureHandle};
 use crate::resource::table::RawHandle;
 
 #[cfg(test)]
@@ -29,6 +30,8 @@ pub(crate) const MAX_COORD: f32 = 1.0e9;
 pub(crate) const VERTEX_BYTES: u64 = 24;
 /// Byte GPU của một chỉ số `u32`.
 pub(crate) const INDEX_BYTES: u64 = 4;
+/// Byte GPU của toạ độ ảnh của một đỉnh, ở buffer riêng (ADR 0020 QĐ-11).
+pub(crate) const UV_BYTES: u64 = 8;
 
 /// Lý do một lưới bị từ chối. Bản công khai là chuỗi trong [`Error::InvalidScene`] (ADR 0020 QĐ-7).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +52,10 @@ pub(crate) enum MeshError {
     BadNormal { vertex: usize },
     /// Chỉ số thứ `at` trỏ ra ngoài mảng đỉnh.
     IndexOutOfRange { at: usize, index: u32 },
+    /// Số toạ độ ảnh khác số đỉnh.
+    UvCount { positions: usize, uvs: usize },
+    /// Toạ độ ảnh của đỉnh có số không hữu hạn hoặc vượt [`MAX_COORD`].
+    BadUv { vertex: usize },
 }
 
 impl From<MeshError> for Error {
@@ -84,6 +91,12 @@ impl fmt::Display for MeshError {
             }
             Self::IndexOutOfRange { at, index } => {
                 write!(f, "mesh index {index} at {at} is out of range")
+            }
+            Self::UvCount { positions, uvs } => {
+                write!(f, "mesh has {positions} positions but {uvs} uvs")
+            }
+            Self::BadUv { vertex } => {
+                write!(f, "mesh uv {vertex} is not finite or exceeds {MAX_COORD:e}")
             }
         }
     }
@@ -121,7 +134,11 @@ pub(crate) struct Aabb {
 // `PartialEq` chỉ có trong test: chữ ký đã duyệt không hứa phép so.
 #[derive(Debug, Clone)]
 #[cfg_attr(test, derive(PartialEq))]
-pub struct MeshData(Arc<MeshInner>);
+pub struct MeshData {
+    inner: Arc<MeshInner>,
+    /// Toạ độ ảnh theo đỉnh. Đứng riêng để thêm vào mà không phải chép phần đã kiểm.
+    uvs: Option<Arc<Vec<[f32; 2]>>>,
+}
 
 #[derive(Debug)]
 #[cfg_attr(test, derive(PartialEq))]
@@ -178,26 +195,77 @@ impl MeshData {
                 index: indices[at],
             });
         }
-        Ok(Self(Arc::new(MeshInner {
+        let inner = Arc::new(MeshInner {
             positions,
             normals,
             indices,
-        })))
+        });
+        Ok(Self { inner, uvs: None })
+    }
+
+    /// Adds texture coordinates, one pair per vertex, replacing any set before. Only an object with a texture
+    /// ([`Object3d::with_texture`]) uses them, and it needs them.
+    ///
+    /// (0, 0) is the **top left** corner of the image and (1, 1) the bottom right one, as in glTF. Values outside that range
+    /// are allowed: [`TextureWrap`] says what they show. Keep them near 0, because an `f32` has few digits left for the
+    /// position inside the image when the value is large. They add 8 bytes per vertex on the GPU.
+    ///
+    /// ```
+    /// use pavo_engine::graphics::MeshData;
+    ///
+    /// let corners = vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]];
+    /// let mesh = MeshData::new(corners, vec![[0.0, 0.0, 1.0]; 3], vec![0, 1, 2])?;
+    /// assert!(mesh.clone().with_uvs(vec![[0.0, 1.0], [1.0, 1.0], [0.0, 0.0]]).is_ok());
+    /// // One pair per vertex: two pairs do not fit three vertices.
+    /// assert!(mesh.with_uvs(vec![[0.0, 1.0], [1.0, 1.0]]).is_err());
+    /// # Ok::<(), pavo_engine::Error>(())
+    /// ```
+    ///
+    /// # Errors
+    /// [`Error::InvalidScene`] when there are more or fewer pairs than vertices, or a value is not finite or is larger than
+    /// 1e9 in absolute value.
+    pub fn with_uvs(self, uvs: Vec<[f32; 2]>) -> Result<Self, Error> {
+        Ok(self.checked_uvs(uvs)?)
+    }
+
+    /// Như [`Self::with_uvs`], với lý do từ chối còn ở dạng kiểu.
+    pub(crate) fn checked_uvs(self, uvs: Vec<[f32; 2]>) -> Result<Self, MeshError> {
+        let positions = self.positions().len();
+        if uvs.len() != positions {
+            return Err(MeshError::UvCount {
+                positions,
+                uvs: uvs.len(),
+            });
+        }
+        // NaN không qua được phép so.
+        let usable = |uv: &[f32; 2]| uv.iter().all(|c| c.abs() <= MAX_COORD);
+        if let Some(vertex) = uvs.iter().position(|uv| !usable(uv)) {
+            return Err(MeshError::BadUv { vertex });
+        }
+        Ok(Self {
+            uvs: Some(Arc::new(uvs)),
+            ..self
+        })
     }
 
     /// Vị trí các đỉnh.
     pub(crate) fn positions(&self) -> &[[f32; 3]] {
-        &self.0.positions
+        &self.inner.positions
     }
 
     /// Pháp tuyến đơn vị của các đỉnh.
     pub(crate) fn normals(&self) -> &[[f32; 3]] {
-        &self.0.normals
+        &self.inner.normals
     }
 
     /// Các tam giác, theo chỉ số đỉnh.
     pub(crate) fn triangles(&self) -> &[[u32; 3]] {
-        self.0.indices.as_chunks::<3>().0
+        self.inner.indices.as_chunks::<3>().0
+    }
+
+    /// Toạ độ ảnh của các đỉnh, nếu có.
+    pub(crate) fn uvs(&self) -> Option<&[[f32; 2]]> {
+        self.uvs.as_ref().map(|uvs| uvs.as_slice())
     }
 
     /// Hộp bao của mọi đỉnh, kể cả đỉnh không tam giác nào dùng.
@@ -207,16 +275,18 @@ impl MeshData {
             min: Vec3::INFINITY,
             max: Vec3::NEG_INFINITY,
         };
-        let points = self.0.positions.iter().map(|&p| Vec3::from(p));
+        let points = self.positions().iter().map(|&p| Vec3::from(p));
         points.fold(start, |b, p| Aabb {
             min: b.min.min(p),
             max: b.max.max(p),
         })
     }
 
-    /// Byte GPU của buffer đỉnh và buffer chỉ số.
+    /// Byte GPU của mọi buffer: đỉnh, chỉ số, và toạ độ ảnh nếu có.
     pub(crate) fn gpu_bytes(&self) -> u64 {
-        self.0.positions.len() as u64 * VERTEX_BYTES + self.0.indices.len() as u64 * INDEX_BYTES
+        self.positions().len() as u64 * VERTEX_BYTES
+            + self.inner.indices.len() as u64 * INDEX_BYTES
+            + self.uvs().map_or(0, |uvs| uvs.len() as u64 * UV_BYTES)
     }
 }
 
@@ -697,7 +767,79 @@ impl Light3d {
     }
 }
 
-/// **Experimental.** One object of a scene: a mesh, where to put it, and one opaque color.
+/// **Experimental.** What a texture shows where the coordinates of a mesh leave the range from 0 to 1, in both directions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum TextureWrap {
+    /// The image repeats, as is the default in glTF. With [`ImageSampling::Linear`] its opposite edges blend into each
+    /// other.
+    #[default]
+    Repeat,
+    /// The texels at the edge go on.
+    Clamp,
+}
+
+/// **Experimental.** The image on the surface of an [`Object3d`]: a texture of the application and how to read it.
+///
+/// The texture comes from `create_texture` of the same renderer, like the texture of a 2D image. Where a pixel covers more
+/// than 2 texels, up to 4 samples in each direction are averaged, enough for 8 texels per pixel; there are no mipmaps, so a
+/// larger image seen from far away, or a pattern that changes at every texel, can still flicker while it moves.
+///
+/// ```no_run
+/// use pavo_engine::geometry::Color;
+/// use pavo_engine::graphics::image::{DecodeLimits, decode_png};
+/// use pavo_engine::graphics::{MeshData, Object3d, ObjectTexture, TextureWrap};
+/// use pavo_engine::offscreen::{OffscreenConfig, OffscreenRenderer};
+///
+/// let mut renderer = OffscreenRenderer::new(OffscreenConfig::new())?;
+/// let png = std::fs::read("wood.png").expect("a PNG file");
+/// let wood = renderer.create_texture(&decode_png(&png, &DecodeLimits::default())?)?;
+/// let corners = vec![[-1.0, -1.0, 0.0], [1.0, -1.0, 0.0], [0.0, 1.0, 0.0]];
+/// let mesh = MeshData::new(corners, vec![[0.0, 0.0, 1.0]; 3], vec![0, 1, 2])?
+///     .with_uvs(vec![[0.0, 1.0], [1.0, 1.0], [0.5, 0.0]])?;
+/// // White shows the image as it is; another color tints it.
+/// let object = Object3d::new(renderer.create_mesh(&mesh)?, Color::WHITE)
+///     .with_texture(ObjectTexture::new(wood).with_wrap(TextureWrap::Clamp));
+/// # let _ = object;
+/// # Ok::<(), pavo_engine::Error>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ObjectTexture {
+    /// The texture.
+    pub texture: TextureHandle,
+    /// How it is sampled.
+    pub sampling: ImageSampling,
+    /// What lies outside the image.
+    pub wrap: TextureWrap,
+}
+
+impl ObjectTexture {
+    /// `texture`, sampled with [`ImageSampling::Linear`] and repeated.
+    pub const fn new(texture: TextureHandle) -> Self {
+        Self {
+            texture,
+            sampling: ImageSampling::Linear,
+            wrap: TextureWrap::Repeat,
+        }
+    }
+
+    /// Sets how the texture is sampled.
+    #[must_use]
+    pub const fn with_sampling(mut self, sampling: ImageSampling) -> Self {
+        self.sampling = sampling;
+        self
+    }
+
+    /// Sets what lies outside the image.
+    #[must_use]
+    pub const fn with_wrap(mut self, wrap: TextureWrap) -> Self {
+        self.wrap = wrap;
+        self
+    }
+}
+
+/// **Experimental.** One object of a scene: a mesh, where to put it, one opaque color, and possibly an image on it.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct Object3d {
@@ -712,15 +854,31 @@ pub struct Object3d {
     pub transform: [[f32; 4]; 4],
     /// Color of the object. Alpha is ignored: objects are always opaque.
     pub color: Color,
+    /// The image on the surface, `None` for the plain color. It is multiplied by [`color`](Self::color) in linear color, so
+    /// white shows the image as it is. The object stays opaque: where the image is transparent, its plain color shows.
+    ///
+    /// The mesh must have texture coordinates ([`MeshData::with_uvs`]). Without them, or with a texture that is destroyed,
+    /// failed or from another renderer, the object is skipped and counted like one with a dead mesh.
+    pub texture: Option<ObjectTexture>,
 }
 
 impl Object3d {
-    /// An object of color `color`, placed by the identity matrix.
+    /// An object of color `color` without an image, placed by the identity matrix.
     pub fn new(mesh: MeshHandle, color: Color) -> Self {
         Self {
             mesh,
             transform: Mat4::IDENTITY.to_cols_array_2d(),
             color,
+            texture: None,
+        }
+    }
+
+    /// Puts an image on the object, replacing the current one.
+    #[must_use]
+    pub fn with_texture(self, texture: ObjectTexture) -> Self {
+        Self {
+            texture: Some(texture),
+            ..self
         }
     }
 
@@ -731,7 +889,6 @@ impl Object3d {
     }
 
     /// Ma trận đặt vật cho bộ vẽ; `None`: không dùng được, bỏ vật và đếm.
-    #[cfg(test)]
     pub(crate) fn model(&self) -> Option<Mat4> {
         Some(Mat4::from_cols_array_2d(&self.transform)).filter(usable_model)
     }
@@ -744,8 +901,9 @@ impl Object3d {
 /// each other by depth and not by their order in the list; only where two surfaces coincide exactly does the earlier
 /// object win. Cloning is cheap: the list of objects is shared.
 ///
-/// Neighbors in the list that use the same mesh are drawn with one draw call. Objects are never reordered to make that
-/// happen, so a scene with many objects should keep those that share a mesh next to each other.
+/// Neighbors in the list that use the same mesh and the same [`ObjectTexture`] (or none) are drawn with one draw call.
+/// Objects are never reordered to make that happen, so a scene with many objects should keep those that share both next to
+/// each other. Of two surfaces that coincide exactly, one with an image and one without, either can win.
 ///
 /// Whether the cell gets 4 samples or 1 follows [`Msaa`](crate::graphics::msaa::Msaa) and the budget, for each cell on its
 /// own. A cell that has no room at 4 samples is drawn at 1 and counted in

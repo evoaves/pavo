@@ -10,7 +10,7 @@ Where it sits:
 
 ## Status
 
-Version `1.6.0` (tag `v1.6.0`), on pavo-engine `1.6.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.7.0` (tag `v1.7.0`), on pavo-engine `1.7.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 
@@ -39,11 +39,13 @@ The Cargo feature `file-dialog`, off by default, adds `UiCx::open_file_dialog`: 
 
 The Cargo feature `tray`, off by default, adds an icon in the system tray, described by `Ui::tray`, and `UiCx::hide_to_tray`, which hides the window while the desktop shows the icon. The window opens by itself when the icon goes away. See the module `pavo_ui::tray` for what works on which system. Not checked with a real tray.
 
+The Cargo feature `open-file`, off by default, adds `UiCx::open_with_default_app`: it opens an existing file in the application that the system uses for it. Opening a program runs it, and Pavo does not look at the kind of the file, so the application needs a list of the kinds that it opens. Not checked with a real application.
+
 The Cargo feature `notifications`, off by default, adds `UiCx::notify`, which sends a notification of the system, and `Ui::on_notification`, which hears what became of it. Windows and Linux only; see the module `pavo_ui::notifications`. Not checked with a real notification.
 
 `WindowConfig::with_material` shows Mica or Acrylic of Windows 11 behind the view: the background of the theme is then left out, and surfaces are painted as usual. The background stays when the theme does not have the light or dark mode of the system, because the material follows the system. Not checked in a real window.
 
-Reach the engine through `pavo_ui::engine` instead of adding pavo-engine as a second dependency. Quads, 3D scenes and profiling are not there; if you add pavo-engine for them, it must come from the same copy, or Cargo builds two engines whose types do not match.
+Reach the engine through `pavo_ui::engine` instead of adding pavo-engine as a second dependency. Quads and profiling are not there; if you add pavo-engine for them, it must come from the same copy, or Cargo builds two engines whose types do not match.
 
 ## A first look
 
@@ -160,7 +162,7 @@ The crate is `crates/pavo-ui`. Everything below is in the code at the current co
 
 The `testing` module is how the crate tests itself, and it is public:
 
-- `FakeHost` stands in for the window and the engine, with a clipboard in memory that follows the engine's rule (reading only during a key or mouse button event); `Harness` runs a whole application on it with virtual time (`click`, `press`, `type_text`, `scroll_at`, `advance`, `put_clipboard`, `put_clipboard_files`, `put_clipboard_image`, ...), measuring text with `FixedAdvanceMeasure`, so no fonts and no GPU are needed.
+- `FakeHost` stands in for the window and the engine, with a clipboard in memory that follows the engine's rule (reading only during a key or mouse button event); `Harness` runs a whole application on it with virtual time (`click`, `press`, `type_text`, `scroll_at`, `advance`, `put_clipboard`, `put_clipboard_files`, `put_clipboard_image`, ...), measuring text with `FixedAdvanceMeasure`, so no fonts and no GPU are needed. Textures and 3D meshes are refused unless `Harness::builder(..).simulated_gpu(true)` turns on a GPU that only gives out handles; `lose_gpu` and `restore_gpu` then play the loss of a real one.
 - `dump_display_list` turns a frame into text, and `assert_golden` compares it with a file under `tests/golden/` (rewrite the files with `PAVO_UI_UPDATE_GOLDEN=1`).
 - `audit_targets` and `audit_text_sizes` check minimum hit targets and text sizes.
 - `run_scripted` runs an application on the engine's real headless runtime with scripted input; it measures text with system fonts.

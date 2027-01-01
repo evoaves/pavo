@@ -72,6 +72,7 @@ fn grid(mesh: MeshHandle, count: usize) -> Vec<SceneObject> {
         mesh,
         model: Mat4::from_translation(place(i)) * Mat4::from_scale(Vec3::splat(step / 4.0)),
         color: RED,
+        texture: None,
     });
     objects.collect()
 }
@@ -115,9 +116,11 @@ fn frame(rig: &mut Rig, size: (u32, u32), objects: &[SceneObject]) -> (u64, Time
         pool: &rig.pool,
         plan: &plan,
         meshes: &rig.meshes,
+        textures: &rig.textures,
         timestamps: None,
     };
-    rig.pass.ensure(&rig.device, 4);
+    let layout = rig.textures.bind_layout();
+    rig.pass.ensure(&rig.device, layout, 4, objects);
     let encoded = rig
         .pass
         .encode(&mut encoder, &frame, &plan.passes()[0], &scene);
@@ -204,6 +207,7 @@ fn scene3d_frame_times() {
         mesh: largest,
         model: Mat4::IDENTITY,
         color: RED,
+        texture: None,
     }]);
 
     let mut cpu: [Vec<f64>; LABELS] = Default::default();

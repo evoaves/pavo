@@ -4,7 +4,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use pavo_ui::app::UiCx;
 use pavo_ui::components::Element;
@@ -14,7 +14,7 @@ use pavo_ui::runtime::Ui;
 
 use super::single_example;
 use super::support::{Form, Msg, Stage, form, texts};
-use crate::app::{Application, Error};
+use crate::app::{Application, Error, InstanceClaim};
 
 fn single(id: &str) -> Application<Form> {
     form().single_instance(id, |_| Msg::Save)
@@ -115,4 +115,61 @@ fn a_start_that_waits_when_the_application_ends_is_not_lost() {
     let answers = later.map(|start| start.join().unwrap().expect("an answer"));
     let forwarded = |answer: &&Claim| matches!(answer, Claim::Forwarded);
     assert_eq!(answers.iter().filter(forwarded).count(), 1);
+}
+
+#[test]
+fn a_claim_taken_before_run_gets_the_later_starts() {
+    let id = format!("pavo.sdk.early.{}", std::process::id());
+    let held = InstanceClaim::claim(id.clone())
+        .unwrap()
+        .expect("no other copy");
+    // The application is built after the claim, and does not look for a copy a second time.
+    let application = form().single_instance_claimed(held, |_| Msg::Save);
+    let mut stage = Stage::of(application.claim().unwrap().expect("the claim is held"));
+    stage.open();
+    let later = thread::spawn(move || claim(&id, &Launch::new(["a.txt"], "")));
+    let patience = Instant::now() + Duration::from_secs(10);
+    while !later.is_finished() && Instant::now() < patience {
+        stage.send(PlatformEvent::Woken);
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert!(matches!(later.join().unwrap(), Ok(Claim::Forwarded)));
+}
+
+#[test]
+fn a_claim_before_run_tells_the_second_copy_to_end() {
+    assert!(matches!(
+        InstanceClaim::answered(Ok(Claim::Forwarded)),
+        Ok(None)
+    ));
+}
+
+#[test]
+fn a_claim_before_run_fails_as_run_does() {
+    let reason = InstanceError::InvalidId("two words".to_owned());
+    let ended = InstanceClaim::claim("two words");
+    assert_eq!(ended.err(), Some(Error::SingleInstance(reason)));
+    for reason in [InstanceError::NoAnswer, InstanceError::TooLarge] {
+        let ended = InstanceClaim::answered(Err(reason.clone()));
+        assert_eq!(ended.err(), Some(Error::SingleInstance(reason)));
+    }
+}
+
+#[test]
+fn a_system_that_cannot_tell_is_reported_by_run_after_an_early_claim() {
+    let reports = Rc::new(RefCell::new(Vec::new()));
+    let log = Rc::clone(&reports);
+    let reason = InstanceError::Unavailable("no directory".to_owned());
+    let held = InstanceClaim::answered(Err(reason))
+        .unwrap()
+        .expect("the application runs");
+    let application = form()
+        .single_instance_claimed(held, |_| Msg::Save)
+        .on_error(move |error| log.borrow_mut().push(error.clone()));
+    let application = application.claim().unwrap().expect("the application runs");
+    assert_eq!(
+        texts(&reports),
+        ["cannot look for another running copy: no directory"]
+    );
+    Stage::of(application).open();
 }

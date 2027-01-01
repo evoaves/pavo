@@ -24,6 +24,7 @@ Các ADR cũ được viết khi engine và UI còn là hai repo riêng; nay c�
 | 0026 | Hộp thoại chọn tệp và dán ảnh từ clipboard | Chấp nhận, API Experimental (2026-12-28) | [0026-file-dialog-clipboard-image.md](0026-file-dialog-clipboard-image.md) |
 | 0027 | Chỉ một bản chạy | Chấp nhận, API Experimental (2026-12-31) | [0027-single-instance.md](0027-single-instance.md) |
 | 0028 | Thông báo của hệ điều hành | Chấp nhận, API Experimental (2027-01-01) | [0028-notifications.md](0028-notifications.md) |
+| 0029 | Mở tệp bằng ứng dụng mặc định của hệ điều hành | Chấp nhận, API Experimental (2027-01-01) | [0029-open-file.md](0029-open-file.md) |
 
 ## Được tham chiếu nhưng chưa có văn bản trong repo này
 

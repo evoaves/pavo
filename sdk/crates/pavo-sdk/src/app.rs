@@ -14,7 +14,8 @@
 //! [`UiCx::proxy`], which arrives as [`PlatformEvent::Woken`]. [`UiCx::request_clipboard_text`] is answered with
 //! [`PlatformEvent::ClipboardText`]; [`UiCx::request_clipboard_files`] and [`UiCx::request_clipboard_image`], both
 //! experimental, with [`PlatformEvent::ClipboardFiles`] and [`PlatformEvent::ClipboardImage`]. With the Cargo feature
-//! `file-dialog`, `UiCx::open_file_dialog` is answered with `PlatformEvent::FileDialogClosed`. None of these events draws a frame: call [`UiCx::request_redraw`] when the state
+//! `file-dialog`, `UiCx::open_file_dialog` is answered with `PlatformEvent::FileDialogClosed`. With `open-file`,
+//! `UiCx::open_with_default_app` is answered with `PlatformEvent::FileOpened`. None of these events draws a frame: call [`UiCx::request_redraw`] when the state
 //! changed. The example `todo` does all of it.
 //!
 //! An application that draws its own title bar opens its window with [`Application::frame`].
@@ -27,7 +28,8 @@
 //! is in another application.
 //!
 //! With the Cargo feature `single-instance`, experimental, `Application::single_instance` keeps the application to one running
-//! copy: a second start sends its arguments to the first one as a message.
+//! copy: a second start sends its arguments to the first one as a message. `InstanceClaim` asks that before the
+//! application does slow work.
 //!
 //! An application that asks before it closes sends [`WindowCommand::Raise`] with the question, because a minimized window
 //! draws nothing: see [`Application::on_close`].
@@ -51,15 +53,18 @@
 //! the user by other means. [`Application::on_error`] hears of the loss of the device, and of this event as
 //! [`Error::GpuUnavailable`]. It is not the last word: a window that is focused or shown again gets one more attempt,
 //! and [`PlatformEvent::GpuRestored`] can still arrive, for `on_platform_event` only. Only windows recover; the engine
-//! tested this with a simulated loss only.
+//! tested this with a simulated loss only. The meshes of 3D models are lost and created again in the same way, see
+//! [`drawing`](crate::drawing#3d-scenes).
 
 mod application;
 mod error;
 #[cfg(test)]
 mod tests;
 
-// The facade, and the one error type of the SDK. Both are defined here, not upstream.
+// The facade, its claim of the one running copy, and the one error type of the SDK. Defined here, not upstream.
 pub use application::Application;
+#[cfg(feature = "single-instance")]
+pub use application::InstanceClaim;
 pub use error::Error;
 
 // The contract every application implements.
@@ -176,6 +181,18 @@ pub use pavo_ui::engine::file_dialog::FileDialog;
 #[doc(inline)]
 pub use pavo_ui::engine::file_dialog::FileDialogError;
 
+/// **Experimental.** Why a file was not opened in another application: what [`UiCx::open_with_default_app`] returns and
+/// [`PlatformEvent::FileOpened`] holds. It is `non_exhaustive`, so a `match` needs an arm for other reasons. Needs the Cargo
+/// feature `open-file`.
+///
+/// **Opening a program runs it**, and Pavo does not look at the kind of the file. See [`UiCx::open_with_default_app`] for what your
+/// application must check first, and the example `open`.
+// An application tells "no application for this kind" from "the file is gone" by it. Defined by the engine, reached through
+// pavo-ui.
+#[cfg(feature = "open-file")]
+#[doc(inline)]
+pub use pavo_ui::engine::open_file::OpenFileError;
+
 /// **Experimental.** Why the application could not be kept to one copy: what [`Error::SingleInstance`] holds. It is
 /// `non_exhaustive`, so a `match` needs an arm for other reasons. Needs the Cargo feature `single-instance`.
 // An application tells "the other copy hangs" from a mistake in the id by it. Defined by the engine, reached through pavo-ui.
@@ -272,6 +289,12 @@ pub use pavo_ui::engine::graphics::texture::TextureHandle;
 pub use pavo_ui::engine::graphics::image::DecodeLimits;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::image::decode_png;
+// The same from a JPEG file, for a photo or the picture of a model. Experimental. The second one also turns the picture as
+// its EXIF orientation says.
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::image::decode_jpeg;
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::image::decode_jpeg_upright;
 
 // What `PlatformEvent::TextureStatus` holds: the answer of the GPU, and why it failed. Defined by the engine, reached
 // through pavo-ui.

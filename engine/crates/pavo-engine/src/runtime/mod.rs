@@ -14,6 +14,8 @@ pub mod frame;
 pub(crate) mod gpu_recovery;
 pub mod input;
 pub mod loop_state;
+#[cfg(feature = "open-file")]
+pub mod open_file;
 pub(crate) mod resources;
 pub mod scheduler;
 pub(crate) mod title;

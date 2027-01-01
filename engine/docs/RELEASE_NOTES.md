@@ -1,6 +1,16 @@
-# Pavo Engine `1.6.0` (phát hành 2027-01-01): giới hạn đã biết
+# Pavo Engine `1.7.0` (phát hành 2027-01-01): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.7.0 (2027-01-01)
+
+API chỉ thêm.
+
+- **Đọc ảnh JPEG** (Experimental): `graphics::image::decode_jpeg` và `decode_jpeg_upright` (xoay theo hướng EXIF), cùng `DecodeLimits` với `decode_png`. Baseline, extended và progressive, 8 bit, xám hoặc YCbCr, lấy mẫu 4:4:4, 4:2:2, 4:2:0, 4:4:0, 4:1:1, có restart marker. Bộ giải mã do engine tự viết: không thêm gói nào, không `unsafe`. Ảnh 2048 × 2048, trung vị, một luồng, Xeon E5-2699 v3: 4:2:0 baseline 53 ms, progressive 70 ms; 4:4:4 baseline 54 ms, progressive 94 ms. **Còn lại:** CMYK, RGB không đổi màu, mã số học, 12 bit, lossless, hierarchical bị từ chối bằng lỗi nêu lý do; bỏ qua hồ sơ màu; ảnh progressive cần thêm 3 tới 6 byte mỗi điểm ảnh, tính vào `max_decoded_bytes`; tệp hỏng là lỗi, không có ảnh dở dang. **Mức đã kiểm:** test tự động so với libjpeg-turbo trên 17 ảnh nhỏ tự tạo (lệch tối đa 3/255), tệp cắt ở mọi vị trí, tệp hỏng ngẫu nhiên; chưa thử tay trong ứng dụng, chưa thử với ảnh từ máy ảnh hay điện thoại thật.
+- **Ảnh trên vật 3D** (Experimental): `MeshData::with_uvs` thêm toạ độ ảnh, `Object3d::with_texture` đặt một texture của ứng dụng lên vật (`ObjectTexture`, `TextureWrap`). Ảnh nhân với màu vật; vật luôn đục. Vật không có ảnh vẽ như trước. Vật có ảnh mà lưới thiếu toạ độ, hay texture đã huỷ hoặc hỏng, bị bỏ và đếm ở `Diagnostics::mesh_draws_skipped`. Ví dụ `model_viewer` đọc ảnh màu PNG nằm trong tệp `.glb`; ảnh JPEG thì vật hiện màu và có một dòng báo. Không thêm gói nào. **Còn lại:** không có mipmap (ảnh lớn nhìn xa có thể lấp lánh), không lặp kiểu gương. **Mức đã kiểm:** test tự động trên bộ vẽ phần mềm, so với bộ vẽ chuẩn ở CPU; với ảnh PNG đã thử tay trong cửa sổ thật trên một máy Windows 11; chưa chạy trên trình duyệt.
+- **Mở tệp bằng ứng dụng mặc định** (Experimental), sau cờ `open-file`, tắt mặc định: `Context::open_with_default_app(path)` và `PlatformEvent::FileOpened`, lỗi là `open_file::OpenFileError`. Chỉ nhận đường dẫn của tệp đang có; không URL, không tham số; không chặn vòng lặp. Windows dùng `ShellExecuteExW`, Linux dùng `xdg-open`, macOS dùng `open`; nơi khác trả `Unsupported`. **Engine không lọc loại tệp: trên Windows lời gọi này chạy `.exe`, `.bat`, `.lnk`...**, nên ứng dụng phải có danh sách loại được mở và không đưa vào đường dẫn không tin được. Không thêm gói nào; trên Windows cờ này thêm một module `unsafe`. **Mức đã kiểm:** test tự động với hệ thống giả; trên một máy Windows 11 đã mở tay tệp chữ và PDF, tệp không tồn tại báo lỗi, tệp đuôi lạ được Windows nhận; Linux chỉ thử với chương trình giả, mã macOS mới được biên dịch ([`CHECK-OPEN-FILE.md`](CHECK-OPEN-FILE.md)).
+- **`DisplayList::push_scene3d`** (Experimental): thêm một ô 3D, như `push(Primitive::Scene3d(..))`.
+- **`graphics::SimulatedGpu`** (Experimental): cấp tay cầm texture và lưới theo luật của bộ vẽ thật nhưng không vẽ gì, để lớp UI và ứng dụng kiểm việc tạo, huỷ và tạo lại tài nguyên mà không cần GPU. `lose` và `restore` giả lập mất GPU; `draws` cho biết một vật có được vẽ không. **Còn lại:** không có ngân sách, không có lỗi đến muộn, mọi lưới là `Ready`.
 
 ## 1.6.0 (2027-01-01)
 
@@ -192,7 +202,7 @@ Soát ngày 2026-12-28 trên một Radeon RX 580 (Linux, driver RADV của Mesa 
 - **Nhóm tứ giác:** mỗi cạnh có viền trên cả chiều dài hoặc không có. Cạnh chỉ chung một phần thì tách hình ở chỗ đó.
 - **3D nhiều vật:** chỉ các vật đứng liền nhau và chung lưới mới gộp thành một lệnh vẽ; các vật xen kẽ nhiều lưới thì không. Thời gian khung sau khi gộp chưa đo.
 - Clip chữ nhật có cạnh cứng. Clip bo góc lồng nhiều nhất 4 lớp, và có thể lộ màu bên dưới ở mép, dày khoảng 1 pixel; chưa thử trên cửa sổ thật.
-- Giải mã ảnh chỉ có PNG. Texture chỉ dùng được với bộ vẽ đã tạo ra nó.
+- Giải mã ảnh chỉ có PNG và, từ 1.7.0, JPEG (thử nghiệm). Texture chỉ dùng được với bộ vẽ đã tạo ra nó.
 - Vài hệ thống Linux có bề mặt cửa sổ kiểu `PostMultiplied`: khi khung liên tiếp vượt ngân sách bộ nhớ, chế độ `Continuous` ngừng tự vẽ và ứng dụng phải tự xin khung. Chưa thử trên máy thật.
 
 ## Chữ

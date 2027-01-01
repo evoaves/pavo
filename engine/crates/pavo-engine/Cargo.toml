@@ -41,6 +41,16 @@ single-instance = [
     "windows-sys/Win32_System_RemoteDesktop",
     "windows-sys/Win32_System_Threading",
 ]
+# Mở tệp bằng ứng dụng mặc định của hệ điều hành (ADR 0029). Tắt mặc định vì trên Windows nó cần `unsafe`; không thêm gói nào vào
+# `Cargo.lock`.
+open-file = [
+    "dep:windows-sys",
+    # Linux: dừng cả nhóm của một tiến trình con bị treo.
+    "rustix?/process",
+    "windows-sys/Win32_System_Com",
+    "windows-sys/Win32_System_Registry",
+    "windows-sys/Win32_UI_Shell_Common",
+]
 
 [[example]]
 name = "tray"
@@ -49,6 +59,11 @@ required-features = ["tray"]
 [[example]]
 name = "notify"
 required-features = ["notifications"]
+
+# Ví dụ kiểm tay (`docs/CHECK-OPEN-FILE.md`).
+[[example]]
+name = "open_file"
+required-features = ["open-file"]
 
 # Ví dụ kiểm tay (`docs/CHECK-DESKTOP.md`).
 [[example]]
@@ -94,8 +109,9 @@ rustix = { version = "1.1", default-features = false, features = ["std", "proces
 clipboard-win = "5.5"
 # Hỏi số bản dựng bằng hàm WinRT an toàn (ADR 0025 QĐ-5). Phải là bản mà wgpu đã kéo, để `Cargo.lock` không có hai bản.
 windows = { version = "0.62", default-features = false, features = ["System_Profile"] }
-# Khay trên Windows (cờ `tray`) và một bản chạy (cờ `single-instance`): chỉ là khai báo hàm Win32, dùng trong hai tệp `win32.rs`
-# của `platform/tray/windows` (ADR 0024 QĐ-1) và `platform/instance/windows` (ADR 0027 QĐ-4). Giữ 0.61: cùng bản
+# Khay trên Windows (cờ `tray`), một bản chạy (cờ `single-instance`) và mở tệp (cờ `open-file`): chỉ là khai báo hàm Win32, dùng trong
+# ba tệp `win32.rs` của `platform/tray/windows` (ADR 0024 QĐ-1), `platform/instance/windows` (ADR 0027 QĐ-4) và
+# `platform/open_file/windows` (ADR 0029 QĐ-5). Giữ 0.61: cùng bản
 # mà `arboard` đã kéo, nên không thêm crate nào.
 windows-sys = { version = "0.61", optional = true, features = [
     "Win32_Foundation",

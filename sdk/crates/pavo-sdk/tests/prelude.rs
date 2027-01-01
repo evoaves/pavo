@@ -252,6 +252,26 @@ fn drawing_names_are_the_upstream_items() {
         |x| x;
 }
 
+/// The names to show a 3D model with.
+#[test]
+fn scene_names_are_the_upstream_items() {
+    use engine::graphics;
+    use pavo::drawing;
+
+    let _: fn(drawing::MeshData) -> graphics::MeshData = |x| x;
+    let _: fn(drawing::MeshHandle) -> graphics::MeshHandle = |x| x;
+    let _: fn(drawing::MeshStatus) -> graphics::MeshStatus = |x| x;
+    let _: fn(drawing::MeshFailure) -> graphics::MeshFailure = |x| x;
+    let _: fn(drawing::Camera3d) -> graphics::Camera3d = |x| x;
+    let _: fn(drawing::Light3d) -> graphics::Light3d = |x| x;
+    let _: fn(drawing::Object3d) -> graphics::Object3d = |x| x;
+    let _: fn(drawing::ObjectTexture) -> graphics::ObjectTexture = |x| x;
+    let _: fn(drawing::TextureWrap) -> graphics::TextureWrap = |x| x;
+    let _: fn(drawing::Scene3dPrimitive) -> graphics::Scene3dPrimitive = |x| x;
+    let _: fn(&mut drawing::DisplayList, drawing::Scene3dPrimitive) =
+        drawing::DisplayList::push_scene3d;
+}
+
 /// The names for `Element::rich_text`.
 #[test]
 fn rich_text_names_are_the_upstream_items() {
@@ -416,6 +436,17 @@ fn file_dialog_names_are_the_upstream_items() {
     let _: fn(app::FileDialogError) -> engine::file_dialog::FileDialogError = |x| x;
 }
 
+/// The names behind the feature `open-file`.
+#[cfg(feature = "open-file")]
+#[test]
+fn open_file_names_are_the_upstream_items() {
+    use pavo::app;
+
+    let _: fn(app::OpenFileError) -> engine::open_file::OpenFileError = |x| x;
+    let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> Result<(), app::OpenFileError> =
+        |cx| cx.open_with_default_app("film.mp4");
+}
+
 /// The names behind the feature `notifications`.
 #[cfg(feature = "notifications")]
 #[test]
@@ -463,6 +494,10 @@ fn checkbox_and_image_names_are_the_upstream_items() {
     let _: fn(app::DecodeLimits) -> engine::graphics::image::DecodeLimits = |x| x;
     let _: fn(&[u8], &app::DecodeLimits) -> Result<app::DecodedImage, engine::Error> =
         app::decode_png;
+    let _: fn(&[u8], &app::DecodeLimits) -> Result<app::DecodedImage, engine::Error> =
+        app::decode_jpeg;
+    let _: fn(&[u8], &app::DecodeLimits) -> Result<app::DecodedImage, engine::Error> =
+        app::decode_jpeg_upright;
     let _: fn(app::TextureHandle) -> engine::graphics::texture::TextureHandle = |x| x;
     let _: fn(app::TextureStatus) -> engine::graphics::texture::TextureStatus = |x| x;
     let _: fn(app::TextureFailure) -> engine::graphics::texture::TextureFailure = |x| x;
@@ -486,7 +521,7 @@ fn the_error_of_the_sdk_holds_the_upstream_errors() {
 /// The error of the texture calls has a name, so that an application can tell their failures apart.
 #[test]
 fn an_application_can_tell_texture_failures_apart() {
-    use pavo::app::{DecodeLimits, DecodedImage, EngineError, UiCx, decode_png};
+    use pavo::app::{DecodeLimits, DecodedImage, EngineError, UiCx, decode_jpeg, decode_png};
 
     fn explain(error: &EngineError) -> &'static str {
         match error {
@@ -508,6 +543,8 @@ fn an_application_can_tell_texture_failures_apart() {
 
     let not_a_png = decode_png(b"not a PNG", &DecodeLimits::default()).unwrap_err();
     assert_eq!(explain(&not_a_png), "file");
+    let not_a_jpeg = decode_jpeg(b"not a JPEG", &DecodeLimits::default()).unwrap_err();
+    assert_eq!(explain(&not_a_jpeg), "file");
     let too_few_pixels = DecodedImage::from_rgba8(2, 2, vec![0; 4]).unwrap_err();
     assert_eq!(explain(&too_few_pixels), "size");
 }

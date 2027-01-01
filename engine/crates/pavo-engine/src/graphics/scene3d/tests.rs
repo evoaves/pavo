@@ -126,6 +126,44 @@ fn mesh_rejects_unusable_numbers() {
 }
 
 #[test]
+fn mesh_uvs_are_kept_counted_and_leave_the_mesh_alone() {
+    let (p, n, i) = triangle();
+    let plain = MeshData::new(p.clone(), n, i).unwrap();
+    assert_eq!(plain.uvs(), None);
+    let uvs = vec![[0.0, 1.0], [-3.5, MAX_COORD], [0.25, -MAX_COORD]];
+    let mesh = plain.clone().with_uvs(uvs.clone()).unwrap();
+    assert_eq!(mesh.uvs(), Some(&uvs[..]));
+    assert_eq!(mesh.positions(), p);
+    assert_eq!(mesh.gpu_bytes(), plain.gpu_bytes() + 3 * 8);
+    // Đặt lần nữa là thay, không cộng thêm.
+    let again = mesh.with_uvs(vec![[0.5; 2]; 3]).unwrap();
+    assert_eq!(again.uvs(), Some(&[[0.5; 2]; 3][..]));
+    assert_eq!(again.gpu_bytes(), plain.gpu_bytes() + 3 * 8);
+}
+
+#[test]
+fn mesh_rejects_unusable_uvs() {
+    let (p, n, i) = triangle();
+    let mesh = MeshData::new(p, n, i).unwrap();
+    for uvs in [0, 2, 4] {
+        assert_eq!(
+            mesh.clone().checked_uvs(vec![[0.0; 2]; uvs]),
+            Err(MeshError::UvCount { positions: 3, uvs })
+        );
+    }
+    for bad in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, MAX_COORD * 1.01] {
+        for axis in [0, 1] {
+            let mut uvs = vec![[0.0; 2]; 3];
+            uvs[2][axis] = bad;
+            assert_eq!(
+                mesh.clone().checked_uvs(uvs),
+                Err(MeshError::BadUv { vertex: 2 })
+            );
+        }
+    }
+}
+
+#[test]
 fn mesh_count_limits_are_inclusive() {
     let (v, t) = (MAX_MESH_VERTICES, MAX_MESH_TRIANGLES);
     assert_eq!(check_counts(v, v, 3 * t), Ok(()));

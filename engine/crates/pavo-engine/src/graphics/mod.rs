@@ -14,8 +14,13 @@ pub mod texture;
 // Ô 3D (ADR 0020). Module để riêng tư: phần thuần CPU của bộ vẽ cũng nằm trong đó.
 pub(crate) mod scene3d;
 pub use scene3d::{
-    Camera3d, Light3d, MeshData, MeshFailure, MeshHandle, MeshStatus, Object3d, Scene3dPrimitive,
+    Camera3d, Light3d, MeshData, MeshFailure, MeshHandle, MeshStatus, Object3d, ObjectTexture,
+    Scene3dPrimitive, TextureWrap,
 };
+
+// Kho texture và lưới giả cho test của bên dùng engine (`FakeHost` của pavo-ui).
+mod simulated;
+pub use simulated::SimulatedGpu;
 
 #[cfg(test)]
 pub(crate) mod backdrop_ref;

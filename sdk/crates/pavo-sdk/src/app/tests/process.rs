@@ -234,11 +234,14 @@ fn start_a_second_copy() {
     assert_eq!(ended, Ok(()));
 }
 
-/// This process is the first copy, on the event loop of the engine and without a window. The second one is a process of its
-/// own, which calls `Application::run` like an application does. Skipped without system fonts.
+/// Runs `first`, which has the claim, on the event loop of the engine and without a window, until the launch of `second`
+/// arrives. The test `name` started that process. Skipped without system fonts.
 #[cfg(feature = "single-instance")]
-#[test]
-fn a_second_process_sends_its_arguments_and_ends_without_a_window() {
+fn receive_the_second_copy(
+    name: &str,
+    first: crate::app::Application<super::support::Editor>,
+    second: TestProcess,
+) {
     use pavo_ui::engine::geometry::Size;
     use pavo_ui::engine::headless::{self, HeadlessConfig};
     use pavo_ui::engine::platform::{App, Context};
@@ -262,17 +265,8 @@ fn a_second_process_sends_its_arguments_and_ends_without_a_window() {
         }
     }
 
-    if in_child(start_a_second_copy) {
-        return;
-    }
-    let first = single(std::process::id())
-        .claim()
-        .expect("an answer")
-        .expect("no other copy");
     let (_, mut runner) = parts(first);
     runner.ui = runner.ui.with_draw(false);
-    let name = "a_second_process_sends_its_arguments_and_ends_without_a_window";
-    let second = TestProcess::start(name, Stdio::piped());
     let mut received = Vec::new();
     let config = HeadlessConfig::new(Size::new(200.0, 100.0)).with_duration(Some(CHILD_LIMIT));
     let app = UntilStartedAgain {
@@ -290,6 +284,97 @@ fn a_second_process_sends_its_arguments_and_ends_without_a_window() {
     let test = format!("app::tests::process::{name}");
     let arguments = format!("{:?}", ["--exact", &test, &marker, "--nocapture"]);
     assert_eq!(received, [Order::Start, Order::Text(arguments)]);
+}
+
+/// The second copy is a process of its own, which calls `Application::run` like an application does.
+#[cfg(feature = "single-instance")]
+#[test]
+fn a_second_process_sends_its_arguments_and_ends_without_a_window() {
+    if in_child(start_a_second_copy) {
+        return;
+    }
+    let first = single(std::process::id())
+        .claim()
+        .expect("an answer")
+        .expect("no other copy");
+    let name = "a_second_process_sends_its_arguments_and_ends_without_a_window";
+    let second = TestProcess::start(name, Stdio::piped());
+    receive_the_second_copy(name, first, second);
+}
+
+/// The id of the tests with an early claim. A child gets the id of its parent from its marker.
+#[cfg(feature = "single-instance")]
+fn early_id(test: &str) -> String {
+    let parent = std::env::args().find_map(|argument| argument.strip_prefix(CHILD)?.parse().ok());
+    format!("pavo.sdk.{test}.{}", parent.unwrap_or(std::process::id()))
+}
+
+/// The second copy starts while the first one still does its slow work between the claim and `run`.
+#[cfg(feature = "single-instance")]
+#[test]
+fn a_second_process_waits_for_the_slow_work_after_an_early_claim() {
+    use super::support::{Order, editor};
+    use crate::app::InstanceClaim;
+
+    let second_copy = || {
+        let claim = InstanceClaim::claim(early_id("slow")).expect("an answer");
+        assert!(claim.is_none(), "the first copy runs");
+    };
+    if in_child(second_copy) {
+        return;
+    }
+    let claim = InstanceClaim::claim(early_id("slow"))
+        .expect("an answer")
+        .expect("no other copy");
+    let name = "a_second_process_waits_for_the_slow_work_after_an_early_claim";
+    let mut second = TestProcess::start(name, Stdio::piped());
+    thread::sleep(Duration::from_secs(1));
+    let state = second.child.try_wait().expect("the state of the child");
+    assert_eq!(state, None, "nobody took the launch yet");
+    let first = editor()
+        .on_start(Order::Start)
+        .single_instance_claimed(claim, |launch| {
+            Order::Text(format!("{:?}", launch.arguments()))
+        })
+        .claim()
+        .expect("an answer")
+        .expect("the claim is held");
+    receive_the_second_copy(name, first, second);
+}
+
+/// A first copy that fails in its slow work never calls `run`, and does not even drop the claim.
+#[cfg(feature = "single-instance")]
+#[test]
+fn a_process_that_ends_between_the_claim_and_run_does_not_stand_in_the_way() {
+    use crate::app::InstanceClaim;
+
+    fn note() -> std::path::PathBuf {
+        std::env::temp_dir().join(early_id("unused"))
+    }
+    let first_copy = || {
+        let claim = InstanceClaim::claim(early_id("unused")).expect("an answer");
+        std::mem::forget(claim.expect("no other copy"));
+        std::fs::write(note(), "").expect("a note for the parent");
+        // The parent asks now, and nobody answers it.
+        thread::sleep(Duration::from_secs(1));
+    };
+    if in_child(first_copy) {
+        return;
+    }
+    let name = "a_process_that_ends_between_the_claim_and_run_does_not_stand_in_the_way";
+    let first = TestProcess::start(name, Stdio::piped());
+    let deadline = Instant::now() + CHILD_LIMIT;
+    while !note().exists() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(5));
+    }
+    std::fs::remove_file(note()).expect("the first copy has the claim");
+    let claim = InstanceClaim::claim(early_id("unused")).expect("an answer");
+    assert!(claim.is_some(), "this process is the first copy now");
+    first.finish(CHILD_LIMIT).expect("the first copy ends");
+    // A claim that is dropped without `run` frees the place as well.
+    drop(claim);
+    let again = InstanceClaim::claim(early_id("unused")).expect("an answer");
+    assert!(again.is_some());
 }
 
 /// A windowed program may have no usable standard error.

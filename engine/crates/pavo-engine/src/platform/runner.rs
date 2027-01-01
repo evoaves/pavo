@@ -542,6 +542,10 @@ impl<A: App> Runner<A> {
         {
             ctx.dialog_ready = self.background.dialog_ready();
         }
+        #[cfg(feature = "open-file")]
+        {
+            ctx.open_slots = self.background.open_slots();
+        }
         ctx.resources = self.state.as_mut().map(|gfx| gfx.gpu.resources());
         // Ghi/đọc clipboard ngay sau `event`; kết quả đọc (nếu có) phát sau (xem `dispatch_follow_ups`).
         // App đã thoát từ trước: dừng, không vẽ (lần thử khung vừa mở, nếu có, bị bỏ).
@@ -557,6 +561,13 @@ impl<A: App> Runner<A> {
         };
         if let Some(image) = image {
             self.background.decode(image);
+        }
+        // Trước mọi lối ra sớm: lời xin đã nhận phải có câu trả lời. App đã `exit` thì không mở gì nữa.
+        #[cfg(feature = "open-file")]
+        if !commands.exit {
+            for path in std::mem::take(&mut commands.open_files) {
+                self.background.open_file(path);
+            }
         }
         let render = settle(is_redraw_event, &mut commands);
         self.loop_state.app_released(&commands);

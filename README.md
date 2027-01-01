@@ -2,7 +2,54 @@
 
 A native graphics and application stack in Rust: a GPU engine, a declarative UI framework and an SDK for building applications, in one repository. It is built on [wgpu](https://wgpu.rs), [winit](https://github.com/rust-windowing/winit) and [cosmic-text](https://github.com/pop-os/cosmic-text).
 
-Version 1.6.0 is the latest release: notifications of the system behind a Cargo feature, a list of fonts for a font picker and faster large paths, tried in part on one Windows 11 machine. Version 1.5 added an icon in the system tray and one running copy to `pavo-ui` and the SDK, both behind Cargo features, and pasting images on Linux and macOS, tried in part on one Windows 11 machine. Version 1.4 added title bars that the application draws with less code, text shortened with "…", the size of a text and a choice of the keys that press a row. Parts of it were tried on Windows 11. Version 1.3 added rows and columns that act as one button, buttons with only an icon, and dragging an element. Their basic use with a mouse was tried on one Windows 11 machine. Version 1.2 added file dialogs, pasted files and images, and Mica and Acrylic to both. Version 1.1 added screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
+Version 1.7.0 is the latest release: JPEG images, 3D models in a `Canvas` and opening a file in the default application, tried in part on one Windows 11 machine. Version 1.6 added notifications of the system behind a Cargo feature, a list of fonts for a font picker and faster large paths, tried in part on one Windows 11 machine. Version 1.5 added an icon in the system tray and one running copy to `pavo-ui` and the SDK, both behind Cargo features, and pasting images on Linux and macOS, tried in part on one Windows 11 machine. Version 1.4 added title bars that the application draws with less code, text shortened with "…", the size of a text and a choice of the keys that press a row. Parts of it were tried on Windows 11. Version 1.3 added rows and columns that act as one button, buttons with only an icon, and dragging an element. Their basic use with a mouse was tried on one Windows 11 machine. Version 1.2 added file dialogs, pasted files and images, and Mica and Acrylic to both. Version 1.1 added screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
+
+## Gallery
+
+<table>
+<tr>
+<td width="50%" valign="top">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/gallery/workspace-dark.png">
+<img src="docs/gallery/workspace-light.png" alt="A code editor with a file tree, docked tabs of code with line numbers, and a log">
+</picture>
+<p>A developer workspace: file tree, docked tabs, code and log.</p>
+<code>cargo run -p pavo-sdk --example showcase_workspace</code>
+</td>
+<td width="50%" valign="top">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/gallery/dashboard-dark.png">
+<img src="docs/gallery/dashboard-light.png" alt="A dashboard with four figures, a line chart, capacity bars and a table of services">
+</picture>
+<p>A dashboard: figures, a chart drawn on a canvas, progress bars and a table.</p>
+<code>cargo run -p pavo-sdk --example showcase_dashboard</code>
+</td>
+</tr>
+<tr>
+<td width="50%" valign="top">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/gallery/settings-dark.png">
+<img src="docs/gallery/settings-light.png" alt="A settings screen with radio buttons, a select, sliders, switches and a preview">
+</picture>
+<p>Settings: sections, radio buttons, a select, sliders and switches.</p>
+<code>cargo run -p pavo-sdk --example showcase_settings</code>
+</td>
+<td width="50%" valign="top">
+<picture>
+<source media="(prefers-color-scheme: dark)" srcset="docs/gallery/messages-dark.png">
+<img src="docs/gallery/messages-light.png" alt="A messaging application with conversations, a thread and a field to write a message">
+</picture>
+<p>Messaging: conversations, a thread and a composer, with Vietnamese text.</p>
+<code>cargo run -p pavo-sdk --example showcase_messages</code>
+</td>
+</tr>
+</table>
+
+Run the commands in `sdk/`. The pictures are drawn by Pavo from the code of these examples, offscreen and with bundled fonts, so a window on your machine, which uses the fonts of your system, looks a little different. The code is in [`sdk/crates/pavo-sdk/examples/`](sdk/crates/pavo-sdk/examples/). To draw the pictures again (Linux with lavapipe), in `sdk/`:
+
+```sh
+SHOWCASE_OUT=$PWD/../docs/gallery cargo test -p pavo-sdk --test showcase --locked -- --ignored
+```
 
 ## Layout
 
@@ -22,11 +69,11 @@ Each directory is a Cargo workspace of its own, with its own `Cargo.lock`. There
 
 - Rectangles with rounded corners and borders, box shadows, linear and radial gradients.
 - Filled and stroked paths, optional 4x MSAA.
-- Text with shaping, bidirectional layout and font fallback; images from application textures (PNG decoding).
+- Text with shaping, bidirectional layout and font fallback; images from application textures (PNG and, experimental, JPEG decoding).
 - Zooming text and paths without laying out or tessellating again, experimental.
 - Basic 3D, experimental: meshes, a camera and a light.
 - Event-driven windows, offscreen rendering to images, headless runs for tests.
-- Clipboard text and, on Windows, Linux and macOS, pasting images; file dialogs behind a Cargo feature; file drag and drop, window options.
+- Clipboard text and, on Windows, Linux and macOS, pasting images; file dialogs and opening a file in the default application behind Cargo features; file drag and drop, window options.
 
 **UI**
 
@@ -34,7 +81,7 @@ Widgets: `button`, `canvas`, `checkbox`, `dock`, `icon_button`, `image`, `label`
 
 **SDK**
 
-A prelude, constructors and layout helpers, and an application facade: window, title, shortcuts, start and close, error reports, several screens, the system theme, copy and paste in text fields. Behind Cargo features and experimental: file dialogs, a tray icon, one running copy, and (unreleased) notifications of the system.
+A prelude, constructors and layout helpers, and an application facade: window, title, shortcuts, start and close, error reports, several screens, the system theme, copy and paste in text fields. Behind Cargo features and experimental: file dialogs, a tray icon, one running copy, notifications of the system, and opening a file in the default application.
 
 ## Requirements
 
@@ -63,7 +110,7 @@ Create a project with `cargo new` and add the SDK to its `Cargo.toml`. It brings
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.6.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.0" }
 ```
 
 ```rust

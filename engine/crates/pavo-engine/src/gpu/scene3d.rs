@@ -6,12 +6,14 @@
 //! - Ma trận vật nhân với ma trận camera bằng `f64` ở CPU, tích đổi sang `f32` (QĐ-9).
 //! - Dữ liệu từng vật là bản ghi [`RECORD_FLOATS`] số thực trong một buffer đỉnh bước theo instance, mỗi lần vẽ gắn một
 //!   đoạn của buffer: không cần bind group, không cần `first_instance`.
-//! - Các vật vẽ được đứng liền nhau và chung lưới là một lệnh vẽ. Vật không bao giờ đổi chỗ để gộp: của hai mặt trùng nhau,
+//! - Vật có ảnh (QĐ-16) đi pipeline riêng ([`Textured`]): thêm buffer toạ độ ảnh, nhóm 0 là ảnh, nhóm 1 là sampler. Pipeline
+//!   đó chỉ tạo khi có cảnh cần; vật không ảnh không đi qua nó.
+//! - Các vật vẽ được đứng liền nhau, chung lưới và chung ảnh là một lệnh vẽ. Vật không bao giờ đổi chỗ để gộp: của hai mặt trùng nhau,
 //!   vật đứng trước thắng.
 //! - Ngân sách (QĐ-6) xét hai bước: `SceneCell::hold` lúc dựng khung chỉ xin chỗ cho 1 mẫu, thiếu thì bỏ ô;
 //!   `SceneCell::raise` sau khi dựng xin nốt cho nhiều mẫu, thiếu thì ô vẽ 1 mẫu.
 //! - Buffer đó vượt `max_buffer_size` của device thì `SceneCell::check` từ chối cả ô, trước khi thả hay cấp target nào.
-//! - Vật có ma trận không dùng được, hay lưới không vẽ được, bị bỏ và đếm; phần còn lại vẫn vẽ (QĐ-7).
+//! - Vật có ma trận không dùng được, lưới không vẽ được, hay ảnh không đặt lên được, bị bỏ và đếm; phần còn lại vẫn vẽ (QĐ-7).
 //!
 //! Nối vào khung ở `gpu/draw/scene3d.rs`.
 
@@ -19,12 +21,15 @@ use std::time::Duration;
 
 use glam::{DMat3, DMat4, Mat4};
 
-use crate::graphics::scene3d::{Camera, Light, MeshHandle, VERTEX_BYTES, usable_model};
+use crate::graphics::scene3d::{
+    Camera, Light, MeshHandle, ObjectTexture, TextureWrap, UV_BYTES, VERTEX_BYTES, usable_model,
+};
+use crate::graphics::texture::ImageSampling;
 use crate::resource::{Accounting, BYTES_PER_QUAD, Demand};
 use crate::time::Instant;
 
 use super::meshes::{GpuMesh, MeshStore};
-use super::pipeline::{PerSamples, multisample, pipeline_layout};
+use super::pipeline::{PerSamples, image_sampler_layout, multisample, pipeline_layout};
 #[cfg(test)]
 use super::plan::{DeclareError, LayerIndex, NodeKind, TreeNode};
 use super::plan::{FramePlan, Load, PassDesc, Scene3dSlots, Store, TargetRef};
@@ -33,16 +38,18 @@ use super::targets::TargetPool;
 #[cfg(test)]
 use super::targets::book::MSAA_SAMPLES;
 use super::targets::book::{FramePins, PoolBook, PoolSlot, Quota, TargetDesc, TargetKind};
+use super::textures::TextureStore;
 
 #[cfg(test)]
 mod tests;
 
-/// Một vật của cảnh: lưới, ma trận đặt vào cảnh, màu tuyến tính đặc.
+/// Một vật của cảnh: lưới, ma trận đặt vào cảnh, màu tuyến tính đặc, và ảnh nhân với màu đó nếu có.
 #[derive(Clone, Copy)]
 pub(super) struct SceneObject {
     pub(super) mesh: MeshHandle,
     pub(super) model: Mat4,
     pub(super) color: [f64; 3],
+    pub(super) texture: Option<ObjectTexture>,
 }
 
 /// Một cảnh.
@@ -73,13 +80,14 @@ pub(super) struct SceneFrame<'a> {
     pub(super) pool: &'a TargetPool,
     pub(super) plan: &'a FramePlan,
     pub(super) meshes: &'a MeshStore,
+    pub(super) textures: &'a TextureStore,
     pub(super) timestamps: Option<wgpu::RenderPassTimestampWrites<'a>>,
 }
 
 /// Kết quả ghi một pass 3D.
 #[derive(Debug)]
 pub(super) struct Encoded {
-    /// Lệnh vẽ: mỗi nhóm vật liền nhau chung lưới một lệnh.
+    /// Lệnh vẽ: mỗi nhóm vật liền nhau chung lưới và chung ảnh một lệnh.
     pub(super) draws: u64,
     /// Vật bị bỏ (QĐ-7).
     pub(super) skipped: u64,
@@ -278,6 +286,83 @@ fn record(view_proj: &DMat4, object: &SceneObject, light: &Light) -> Option<[f32
 pub(super) struct ScenePass {
     format: wgpu::TextureFormat,
     pipelines: PerSamples<wgpu::RenderPipeline>,
+    /// `None`: chưa cảnh nào có vật mang ảnh.
+    textured: Option<Textured>,
+}
+
+/// Phần riêng của vật có ảnh.
+struct Textured {
+    sampler_layout: wgpu::BindGroupLayout,
+    /// Bind group nhóm 1 cho mỗi cách đọc ảnh, theo [`sampler_index`].
+    samplers: [wgpu::BindGroup; 4],
+    pipelines: PerSamples<wgpu::RenderPipeline>,
+}
+
+/// Chỗ của một cách đọc ảnh trong [`Textured::samplers`].
+fn sampler_index(image: &ObjectTexture) -> usize {
+    let filter = match image.sampling {
+        ImageSampling::Linear => 0,
+        ImageSampling::Nearest => 1,
+    };
+    let wrap = match image.wrap {
+        TextureWrap::Repeat => 0,
+        TextureWrap::Clamp => 2,
+    };
+    filter + wrap
+}
+
+impl Textured {
+    fn new(device: &wgpu::Device) -> Self {
+        let sampler_layout = image_sampler_layout(device);
+        // Thứ tự của `sampler_index`.
+        let samplers = [
+            (wgpu::FilterMode::Linear, wgpu::AddressMode::Repeat),
+            (wgpu::FilterMode::Nearest, wgpu::AddressMode::Repeat),
+            (wgpu::FilterMode::Linear, wgpu::AddressMode::ClampToEdge),
+            (wgpu::FilterMode::Nearest, wgpu::AddressMode::ClampToEdge),
+        ]
+        .map(|(filter, address)| {
+            let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+                label: Some("scene3d image"),
+                address_mode_u: address,
+                address_mode_v: address,
+                mag_filter: filter,
+                min_filter: filter,
+                ..Default::default()
+            });
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("scene3d image"),
+                layout: &sampler_layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Sampler(&sampler),
+                }],
+            })
+        });
+        Self {
+            sampler_layout,
+            samplers,
+            pipelines: PerSamples::default(),
+        }
+    }
+}
+
+/// Các vật liền nhau của một lệnh vẽ.
+struct Run<'a> {
+    mesh: MeshHandle,
+    texture: Option<ObjectTexture>,
+    gpu: &'a GpuMesh,
+    count: u32,
+}
+
+/// Lưới của `object` nếu lưới vẽ được, và ảnh của vật, nếu có, đặt lên lưới đó được (QĐ-12).
+fn drawable<'a>(frame: &SceneFrame<'a>, object: &SceneObject) -> Option<&'a GpuMesh> {
+    let mesh = frame.meshes.drawable(object.mesh)?;
+    if let Some(image) = &object.texture {
+        mesh.uvs()?;
+        frame.textures.drawable(image.texture)?;
+    }
+    Some(mesh)
 }
 
 impl ScenePass {
@@ -286,27 +371,51 @@ impl ScenePass {
         Self {
             format,
             pipelines: PerSamples::default(),
+            textured: None,
         }
     }
 
-    /// Đã tạo biến thể nào của pipeline chưa.
+    /// Đã tạo pipeline nào chưa.
     #[cfg(test)]
     pub(super) fn has_pipeline(&self) -> bool {
-        [1, MSAA_SAMPLES]
-            .into_iter()
-            .any(|samples| self.pipelines.get(samples).is_some())
+        let any = |of: &PerSamples<_>| [1, MSAA_SAMPLES].iter().any(|&s| of.get(s).is_some());
+        any(&self.pipelines) || self.has_textured_pipeline()
     }
 
-    /// Tạo pipeline `samples` mẫu nếu chưa có; gọi trước [`ScenePass::encode`].
-    pub(super) fn ensure(&mut self, device: &wgpu::Device, samples: u32) {
+    /// Đã tạo gì cho vật có ảnh chưa.
+    #[cfg(test)]
+    pub(super) fn has_textured_pipeline(&self) -> bool {
+        self.textured.is_some()
+    }
+
+    /// Tạo các pipeline `samples` mẫu mà `objects` cần và chưa có; gọi trước [`ScenePass::encode`] với cùng các vật.
+    /// `texture_layout`: layout nhóm 0, của kho texture.
+    pub(super) fn ensure(
+        &mut self,
+        device: &wgpu::Device,
+        texture_layout: &wgpu::BindGroupLayout,
+        samples: u32,
+        objects: &[SceneObject],
+    ) {
         let format = self.format;
-        self.pipelines
-            .ensure(samples, |samples| create_pipeline(device, format, samples));
+        if objects.iter().any(|object| object.texture.is_none()) {
+            self.pipelines.ensure(samples, |samples| {
+                create_pipeline(device, format, samples, None)
+            });
+        }
+        if objects.iter().any(|object| object.texture.is_some()) {
+            let textured = self.textured.get_or_insert_with(|| Textured::new(device));
+            let groups = [texture_layout, &textured.sampler_layout];
+            textured.pipelines.ensure(samples, |samples| {
+                create_pipeline(device, format, samples, Some(groups))
+            });
+        }
     }
 
-    /// Lượt vẽ vừa gặp lỗi GPU: pipeline tạo trong lượt có thể hỏng, lần vẽ sau tạo lại.
+    /// Lượt vẽ vừa gặp lỗi GPU: pipeline và sampler tạo trong lượt có thể hỏng, lần vẽ sau tạo lại.
     pub(super) fn distrust(&mut self) {
         self.pipelines = PerSamples::default();
+        self.textured = None;
     }
 
     /// Ghi `pass` (pass 3D của `frame.plan`) vào `encoder`.
@@ -341,16 +450,22 @@ impl ScenePass {
         };
 
         let mut records = Vec::new();
-        // Lưới và số vật của từng lệnh vẽ, theo thứ tự bản ghi.
-        let mut runs: Vec<(MeshHandle, &GpuMesh, u32)> = Vec::new();
+        // Theo thứ tự bản ghi.
+        let mut runs: Vec<Run<'_>> = Vec::new();
         let mut drawn = 0;
         if let Some(view_proj) = scene.camera.view_proj(target.size) {
             for object in scene.objects {
-                let mesh = frame.meshes.drawable(object.mesh);
-                if let Some((mesh, record)) = mesh.zip(record(&view_proj, object, scene.light)) {
+                let mesh = drawable(frame, object);
+                if let Some((gpu, record)) = mesh.zip(record(&view_proj, object, scene.light)) {
+                    let (mesh, texture) = (object.mesh, object.texture);
                     match runs.last_mut() {
-                        Some((last, _, count)) if *last == object.mesh => *count += 1,
-                        _ => runs.push((object.mesh, mesh, 1)),
+                        Some(run) if (run.mesh, run.texture) == (mesh, texture) => run.count += 1,
+                        _ => runs.push(Run {
+                            mesh,
+                            texture,
+                            gpu,
+                            count: 1,
+                        }),
                     }
                     drawn += 1;
                     records.extend(record.iter().flat_map(|v| v.to_le_bytes()));
@@ -386,10 +501,17 @@ impl ScenePass {
         if runs.is_empty() {
             return nothing;
         }
-        let Some(pipeline) = self.pipelines.get(target.samples) else {
+        let plain = self.pipelines.get(target.samples);
+        let textured = self.textured.as_ref();
+        let textured = textured.and_then(|t| Some((t.pipelines.get(target.samples)?, &t.samplers)));
+        let ready = |run: &Run<'_>| match run.texture {
+            None => plain.is_some(),
+            Some(_) => textured.is_some(),
+        };
+        if !runs.iter().all(ready) {
             debug_assert!(false, "chưa gọi ScenePass::ensure({})", target.samples);
             return nothing;
-        };
+        }
         let started = Instant::now();
         let instances = frame.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("scene3d objects"),
@@ -399,15 +521,35 @@ impl ScenePass {
         });
         frame.queue.write_buffer(&instances, 0, &records);
         let upload = started.elapsed();
-        render.set_pipeline(pipeline);
         let draws = runs.len() as u64;
         let mut at = 0;
-        for (_, mesh, count) in runs {
-            let end = at + u64::from(count) * RECORD_BYTES;
-            render.set_vertex_buffer(0, mesh.vertices().slice(..));
+        // Ảnh của lệnh vẽ trước (`Some(None)`: vật không ảnh): chỉ gắn lại thứ đã đổi.
+        let mut bound: Option<Option<ObjectTexture>> = None;
+        for run in runs {
+            if bound != Some(run.texture) {
+                match (&run.texture, plain, textured) {
+                    (None, Some(pipeline), _) => render.set_pipeline(pipeline),
+                    (Some(image), _, Some((pipeline, samplers))) => {
+                        if !matches!(bound, Some(Some(_))) {
+                            render.set_pipeline(pipeline);
+                        }
+                        let found = frame.textures.bind(&mut render, image.texture);
+                        debug_assert!(found, "ảnh đã qua `drawable`");
+                        render.set_bind_group(1, &samplers[sampler_index(image)], &[]);
+                    }
+                    // Đã chặn ở `ready`.
+                    _ => {}
+                }
+                bound = Some(run.texture);
+            }
+            let end = at + u64::from(run.count) * RECORD_BYTES;
+            render.set_vertex_buffer(0, run.gpu.vertices().slice(..));
             render.set_vertex_buffer(1, instances.slice(at..end));
-            render.set_index_buffer(mesh.indices().slice(..), wgpu::IndexFormat::Uint32);
-            render.draw_indexed(0..mesh.index_count(), 0, 0..count);
+            if let (Some(_), Some(uvs)) = (run.texture, run.gpu.uvs()) {
+                render.set_vertex_buffer(2, uvs.slice(..));
+            }
+            render.set_index_buffer(run.gpu.indices().slice(..), wgpu::IndexFormat::Uint32);
+            render.draw_indexed(0..run.gpu.index_count(), 0, 0..run.count);
             at = end;
         }
         Encoded {
@@ -420,11 +562,13 @@ impl ScenePass {
     }
 }
 
-/// Pipeline vẽ cả hai mặt (QĐ-2), depth đảo `Depth32Float` so `Greater` (QĐ-3), không blend.
+/// Pipeline vẽ cả hai mặt (QĐ-2), depth đảo `Depth32Float` so `Greater` (QĐ-3), không blend. `textured`: layout của nhóm ảnh và
+/// nhóm sampler, cho vật có ảnh.
 fn create_pipeline(
     device: &wgpu::Device,
     format: wgpu::TextureFormat,
     samples: u32,
+    textured: Option<[&wgpu::BindGroupLayout; 2]>,
 ) -> wgpu::RenderPipeline {
     // Lỗi tiêm: 3 mẫu không hợp lệ.
     #[cfg(test)]
@@ -437,36 +581,50 @@ fn create_pipeline(
         label: Some("scene3d"),
         source: wgpu::ShaderSource::Wgsl(include_str!("scene3d.wgsl").into()),
     });
-    let layout = pipeline_layout(device, "scene3d", &[], None);
+    let (label, vertex_entry, fragment_entry) = match textured {
+        None => ("scene3d", "vs_scene3d", "fs_scene3d"),
+        Some(_) => ("scene3d textured", "vs_textured", "fs_textured"),
+    };
+    let groups = textured.as_ref().map_or(&[][..], |groups| groups);
+    let layout = pipeline_layout(device, label, groups, None);
     let vertex = wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
     let instance = wgpu::vertex_attr_array![
         2 => Float32x4, 3 => Float32x4, 4 => Float32x4, 5 => Float32x4,
         6 => Float32x4, 7 => Float32x4, 8 => Float32x4,
         9 => Float32x4, 10 => Float32x4,
     ];
+    let uv = wgpu::vertex_attr_array![11 => Float32x2];
+    let mut buffers = vec![
+        Some(wgpu::VertexBufferLayout {
+            array_stride: VERTEX_BYTES,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &vertex,
+        }),
+        Some(wgpu::VertexBufferLayout {
+            array_stride: RECORD_BYTES,
+            step_mode: wgpu::VertexStepMode::Instance,
+            attributes: &instance,
+        }),
+    ];
+    if textured.is_some() {
+        buffers.push(Some(wgpu::VertexBufferLayout {
+            array_stride: UV_BYTES,
+            step_mode: wgpu::VertexStepMode::Vertex,
+            attributes: &uv,
+        }));
+    }
     device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-        label: Some("scene3d"),
+        label: Some(label),
         layout: Some(&layout),
         vertex: wgpu::VertexState {
             module: &shader,
-            entry_point: Some("vs_scene3d"),
+            entry_point: Some(vertex_entry),
             compilation_options: Default::default(),
-            buffers: &[
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: VERTEX_BYTES,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &vertex,
-                }),
-                Some(wgpu::VertexBufferLayout {
-                    array_stride: RECORD_BYTES,
-                    step_mode: wgpu::VertexStepMode::Instance,
-                    attributes: &instance,
-                }),
-            ],
+            buffers: &buffers,
         },
         fragment: Some(wgpu::FragmentState {
             module: &shader,
-            entry_point: Some("fs_scene3d"),
+            entry_point: Some(fragment_entry),
             compilation_options: Default::default(),
             targets: &[Some(format.into())],
         }),

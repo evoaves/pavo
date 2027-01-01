@@ -2,17 +2,20 @@
 
 use std::sync::Arc;
 
-use glam::{Mat4, Vec3};
+use glam::{DVec2, DVec3, Mat4, Vec3};
 
 use super::*;
 use crate::gpu::plan::{PlanEnv, PlanPath};
 use crate::gpu::scope::with_frame_scopes;
 use crate::gpu::targets::book::TargetUsage;
 use crate::gpu::targets::output_format;
+use crate::graphics::image::DecodedImage;
 use crate::graphics::path_ref::Mode;
 use crate::graphics::scene3d::tests::cube;
 use crate::graphics::scene3d::{MeshData, MeshStatus};
-use crate::graphics::scene3d_ref::tests::{Case, TARGET, cases};
+use crate::graphics::scene3d_ref::Picture;
+use crate::graphics::scene3d_ref::tests::{Case, TARGET, cases, textured_cases, with_quad_uvs};
+use crate::graphics::texture::{TextureHandle, linear_to_srgb};
 use crate::resource::{GpuHealth, ResourceBudget};
 use crate::time::Instant;
 
@@ -27,6 +30,7 @@ struct Rig {
     queue: wgpu::Queue,
     pool: TargetPool,
     meshes: MeshStore,
+    textures: TextureStore,
     pass: ScenePass,
 }
 
@@ -50,9 +54,12 @@ impl Rig {
 
     fn on(device: wgpu::Device, queue: wgpu::Queue) -> Self {
         let output = output_format(FORMAT).unwrap();
+        let health = Arc::new(GpuHealth::default());
+        let max_dimension = device.limits().max_texture_dimension_2d;
         Self {
             pool: TargetPool::new(&device, FORMAT, output, Default::default()),
-            meshes: MeshStore::new(&device, Arc::new(GpuHealth::default())),
+            meshes: MeshStore::new(&device, Arc::clone(&health)),
+            textures: TextureStore::new(&device, max_dimension, health),
             pass: ScenePass::new(FORMAT),
             device,
             queue,
@@ -63,6 +70,13 @@ impl Rig {
         let budget = ResourceBudget::default();
         self.meshes
             .create(&self.device, &self.queue, budget, mesh)
+            .unwrap()
+    }
+
+    fn texture(&mut self, image: &DecodedImage) -> TextureHandle {
+        let budget = ResourceBudget::default();
+        self.textures
+            .create(&self.device, &self.queue, budget, image)
             .unwrap()
     }
 
@@ -113,9 +127,12 @@ impl Rig {
             pool: &self.pool,
             plan: &plan,
             meshes: &self.meshes,
+            textures: &self.textures,
             timestamps: None,
         };
-        self.pass.ensure(&self.device, samples);
+        let layout = self.textures.bind_layout();
+        self.pass
+            .ensure(&self.device, layout, samples, scene.objects);
         let encoded = self
             .pass
             .encode(&mut encoder, &frame, &plan.passes()[0], scene);
@@ -176,13 +193,26 @@ fn samples_of(mode: Mode) -> u32 {
 
 fn draw_case(rig: &mut Rig, case: &Case, mode: Mode) -> Drawn {
     let handles: Vec<_> = case.meshes.iter().map(|m| rig.mesh(m)).collect();
+    let pictures: Vec<_> = (0..case.objects.len())
+        .map(|i| {
+            let picture = case.picture(i)?;
+            let texture = ObjectTexture::new(rig.texture(&picture.image));
+            Some(
+                texture
+                    .with_sampling(picture.sampling)
+                    .with_wrap(picture.wrap),
+            )
+        })
+        .collect();
     let objects: Vec<_> = case
         .objects
         .iter()
-        .map(|&(mesh, model, color)| SceneObject {
+        .zip(pictures)
+        .map(|(&(mesh, model, color), texture)| SceneObject {
             mesh: handles[mesh],
             model,
             color,
+            texture,
         })
         .collect();
     let scene = Scene {
@@ -198,7 +228,7 @@ fn the_gpu_draws_what_the_cpu_reference_draws() {
     let _gpu = crate::gpu::test_gpu();
     let Some(mut rig) = Rig::new() else { return };
     let mut wrong = Vec::new();
-    for case in cases() {
+    for case in cases().into_iter().chain(textured_cases()) {
         for mode in Mode::ALL {
             let drawn = draw_case(&mut rig, &case, mode);
             assert_eq!(drawn.skipped, 0);
@@ -244,7 +274,12 @@ fn of_two_coincident_objects_the_first_wins_everywhere() {
     let Some(mut rig) = Rig::new() else { return };
     let mesh = rig.mesh(&cube(1.0));
     let model = Mat4::from_rotation_y(0.5) * Mat4::from_rotation_x(0.3);
-    let object = |color| SceneObject { mesh, model, color };
+    let object = |color| SceneObject {
+        mesh,
+        model,
+        color,
+        texture: None,
+    };
     for samples in [1, 4] {
         for (first, second, channel) in [(RED, GREEN, 0), (GREEN, RED, 1)] {
             let drawn = draw_flat(&mut rig, samples, &[object(first), object(second)]);
@@ -269,6 +304,7 @@ fn unusable_objects_are_skipped_and_counted_and_the_rest_is_drawn() {
         mesh,
         model: Mat4::IDENTITY,
         color: GREEN,
+        texture: None,
     };
     let mut projective = Mat4::IDENTITY;
     projective.x_axis.w = 0.1;
@@ -294,6 +330,154 @@ fn unusable_objects_are_skipped_and_counted_and_the_rest_is_drawn() {
     assert_eq!((mixed.skipped, alone.skipped), (4, 0));
     assert!(mixed.pixels == alone.pixels);
     assert!(alone.pixels.contains(&[0, 255, 0, 255]));
+}
+
+/// Ảnh `side`×`side` là bàn cờ trắng đen, ô `square` texel.
+fn checkers(side: u32, square: u32) -> DecodedImage {
+    let texels = (0..side).flat_map(|y| (0..side).map(move |x| (x, y)));
+    let texels = texels.flat_map(|(x, y)| {
+        let white = (x / square + y / square).is_multiple_of(2);
+        let value = if white { 255 } else { 0 };
+        [value, value, value, 255]
+    });
+    DecodedImage::from_rgba8(side, side, texels.collect()).unwrap()
+}
+
+/// QĐ-15: bàn cờ ô 2 texel, 6,8 texel mỗi pixel, ra xám gần đều. Một mẫu mỗi pixel thì ra từ đen tới trắng.
+#[test]
+fn a_picture_seen_from_far_away_is_averaged() {
+    let _gpu = crate::gpu::test_gpu();
+    let Some(mut rig) = Rig::new() else { return };
+    let mesh = rig.mesh(&with_quad_uvs(&cube(1.0), 0.0, 1.0));
+    let texture = ObjectTexture::new(rig.texture(&checkers(256, 2)));
+    let object = SceneObject {
+        mesh,
+        model: Mat4::IDENTITY,
+        color: [1.0; 3],
+        texture: Some(texture),
+    };
+    for samples in [1, 4] {
+        let drawn = draw_flat(&mut rig, samples, &[object]);
+        // Mặt trước của khối phủ 37,8 pixel quanh tâm đích.
+        for y in 8..40 {
+            for x in 16..48 {
+                let pixel = drawn.pixels[(y * SIZE.0 + x) as usize];
+                // Xám tuyến tính 0,5 là 188.
+                let gray = pixel[..3].iter().all(|c| c.abs_diff(188) <= 12);
+                assert!(gray, "{samples} mẫu ({x}, {y}): {pixel:?}");
+            }
+        }
+    }
+}
+
+/// QĐ-15, từng pixel: số mẫu tính riêng cho mỗi chiều, và các mẫu rải đều quanh tâm pixel. Tường nhìn thẳng nên bước uv là hằng
+/// số, mọi phần cứng tính đạo hàm như nhau.
+#[test]
+fn a_shrunk_picture_averages_evenly_spaced_samples_around_the_pixel() {
+    let _gpu = crate::gpu::test_gpu();
+    let Some(mut rig) = Rig::new() else { return };
+    const SIDE: u32 = 64;
+    // Mỗi kênh là sóng tam giác chu kỳ 16 texel: dời mẫu một texel đổi 15 mã.
+    let wave = |v: u32| (110 + 15 * (v % 16).min(16 - v % 16)) as u8;
+    let texels = (0..SIDE).flat_map(|y| (0..SIDE).map(move |x| (x, y)));
+    let texels = texels.flat_map(|(x, y)| [wave(x), wave(y), wave(x + y), 255]);
+    let picture = Picture {
+        image: DecodedImage::from_rgba8(SIDE, SIDE, texels.collect()).unwrap(),
+        sampling: ImageSampling::Linear,
+        wrap: TextureWrap::Repeat,
+    };
+    let texture = ObjectTexture::new(rig.texture(&picture.image));
+    // `draw_flat`: camera cách tường 4, góc mở 0,8.
+    let pixel = 8.0 * 0.4_f64.tan() / f64::from(SIZE.1);
+    let centre = DVec2::new(f64::from(SIZE.0), f64::from(SIZE.1)) / 2.0;
+    // Bước sang pixel phải và pixel dưới, tính bằng texel, cùng số mẫu của mỗi chiều.
+    for (right, down, taps) in [
+        ([7.6, 0.5], [-0.3, 1.5], [4, 1]),
+        ([1.5, -0.3], [0.5, 7.6], [1, 4]),
+        ([2.0, 2.2], [-3.9, 3.6], [2, 3]),
+        ([14.0, 1.0], [0.4, 11.0], [4, 4]),
+    ] {
+        let (right, down) = (DVec2::from_array(right), DVec2::from_array(down));
+        let uv = |p: DVec2| (right * p.x + down * p.y) / f64::from(SIDE);
+        let corners = [[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0_f32]];
+        let uvs = corners.map(|[x, y]| {
+            let at = DVec2::new(f64::from(x), -f64::from(y)) / pixel + centre;
+            uv(at).as_vec2().to_array()
+        });
+        let positions = corners.map(|[x, y]| [x, y, 0.0]).to_vec();
+        let mesh = MeshData::new(positions, vec![[0.0, 0.0, 1.0]; 4], vec![0, 1, 2, 0, 2, 3]);
+        let mesh = mesh.unwrap().with_uvs(uvs.to_vec()).unwrap();
+        let object = SceneObject {
+            mesh: rig.mesh(&mesh),
+            model: Mat4::IDENTITY,
+            color: [1.0; 3],
+            texture: Some(texture),
+        };
+        for samples in [1, 4] {
+            let drawn = draw_flat(&mut rig, samples, &[object]);
+            // Tường phủ 28 pixel quanh tâm đích.
+            for (x, y) in (12..36).flat_map(|y| (20..44).map(move |x| (x, y))) {
+                // Cạnh chung của hai tam giác: ở 4 mẫu, `centroid` dời điểm lấy về phần mỗi tam giác phủ.
+                if x + y + 1 == (SIZE.0 + SIZE.1) / 2 {
+                    continue;
+                }
+                let at = DVec2::new(f64::from(x) + 0.5, f64::from(y) + 0.5);
+                let spread = |i: u32, n: u32| (f64::from(i) + 0.5) / f64::from(n) - 0.5;
+                let mut sum = DVec3::ZERO;
+                for (i, j) in (0..taps[1]).flat_map(|j| (0..taps[0]).map(move |i| (i, j))) {
+                    let step = DVec2::new(spread(i, taps[0]), spread(j, taps[1]));
+                    sum += picture.at(uv(at + step));
+                }
+                let mean = (sum / f64::from(taps[0] * taps[1])).to_array();
+                let want = mean.map(|c| (linear_to_srgb(c) * 255.0).round() as u8);
+                let got = drawn.pixels[(y * SIZE.0 + x) as usize];
+                let close = want.iter().zip(got).all(|(w, g)| w.abs_diff(g) <= 2);
+                assert!(
+                    close,
+                    "{taps:?} {samples} mẫu ({x}, {y}): {got:?} khác {want:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Vật có ảnh mà lưới không có toạ độ ảnh, hay ảnh đã huỷ, của kho khác: bỏ và đếm. Vật không ảnh và vật có ảnh tốt vẫn vẽ.
+#[test]
+fn objects_whose_picture_cannot_be_drawn_are_skipped_and_counted() {
+    let _gpu = crate::gpu::test_gpu();
+    let Some(mut rig) = Rig::new() else { return };
+    let plain = rig.mesh(&cube(0.5));
+    let mapped = rig.mesh(&with_quad_uvs(&cube(0.5), 0.0, 1.0));
+    let image = checkers(4, 4);
+    let [good, dead] = [(); 2].map(|()| rig.texture(&image));
+    rig.textures.destroy(dead).unwrap();
+    let health = Arc::new(GpuHealth::default());
+    let mut other = TextureStore::new(&rig.device, 64, health);
+    let budget = ResourceBudget::default();
+    let foreign = other
+        .create(&rig.device, &rig.queue, budget, &image)
+        .unwrap();
+    let object = |mesh, x: f32, texture: Option<TextureHandle>| SceneObject {
+        mesh,
+        model: Mat4::from_translation(Vec3::X * x),
+        color: GREEN,
+        texture: texture.map(ObjectTexture::new),
+    };
+    // Lưới có toạ độ mà vật không có ảnh thì vẽ màu đặc.
+    let drawable = [object(mapped, -1.0, None), object(mapped, 1.0, Some(good))];
+    let mut all = vec![
+        object(plain, 0.0, Some(good)),
+        object(mapped, 0.0, Some(dead)),
+        object(mapped, 0.0, Some(foreign)),
+    ];
+    all.splice(1..1, drawable);
+    for samples in [1, 4] {
+        let mixed = draw_flat(&mut rig, samples, &all);
+        let alone = draw_flat(&mut rig, samples, &drawable);
+        assert_eq!((mixed.skipped, alone.skipped), (3, 0), "{samples} mẫu");
+        assert!(mixed.pixels == alone.pixels, "{samples} mẫu");
+        assert!(alone.pixels.contains(&[0, 255, 0, 255]));
+    }
 }
 
 #[test]
@@ -358,6 +542,7 @@ fn a_scene_whose_records_exceed_the_device_buffer_limit_is_refused_before_the_gp
         mesh: rig.mesh(&cube(1.0)),
         model: Mat4::IDENTITY,
         color: GREEN,
+        texture: None,
     };
     let full = draw_flat(&mut rig, 1, &[object; 455]);
     assert_eq!(full.skipped, 0);
@@ -415,6 +600,7 @@ fn the_largest_mesh_can_be_created_and_drawn() {
         mesh: handle,
         model: Mat4::IDENTITY,
         color: RED,
+        texture: None,
     };
     let drawn = draw_flat(&mut rig, 4, &[object]);
     let covered = drawn.pixels.iter().filter(|p| p[0] == 255).count();

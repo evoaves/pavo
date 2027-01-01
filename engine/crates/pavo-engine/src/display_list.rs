@@ -36,6 +36,8 @@ use crate::graphics::quads::QuadGroupPrimitive;
 use crate::graphics::texture::{PixelRegion, TextureHandle};
 use crate::text::{Span, TextLayoutError, TextStyle};
 
+pub use crate::graphics::texture::ImageSampling;
+
 pub(crate) mod layer;
 #[cfg(test)]
 mod layer_tests;
@@ -834,24 +836,6 @@ impl PartialEq for SegmentPrimitive {
     }
 }
 
-/// How a texture is sampled when an image is drawn ([`ImagePrimitive::with_sampling`]).
-///
-/// ```
-/// use pavo_engine::display_list::ImageSampling;
-///
-/// assert_eq!(ImageSampling::default(), ImageSampling::Linear);
-/// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[non_exhaustive]
-pub enum ImageSampling {
-    /// Bilinear interpolation between the four nearest texels.
-    #[default]
-    Linear,
-    /// Takes exactly one texel, without interpolation. A pixel centre that falls exactly on the border of two texels takes the
-    /// texel to the right, below.
-    Nearest,
-}
-
 /// An image: draws a texture of the application (or a region of it) into `rect` (dp), scaled to fit.
 ///
 /// The target follows the pixel grid like [`ViewportPrimitive`]: the origin is rounded, the size is rounded up; image
@@ -1324,6 +1308,12 @@ impl DisplayList {
     /// Adds a viewport on top.
     pub fn push_viewport(&mut self, viewport: ViewportPrimitive) {
         self.push(Primitive::Viewport(viewport));
+    }
+
+    /// **Experimental.** Adds a 3D scene on top: what is already in the list lies under its cell. The same as
+    /// [`push`](Self::push) with [`Primitive::Scene3d`].
+    pub fn push_scene3d(&mut self, scene: crate::graphics::Scene3dPrimitive) {
+        self.push(Primitive::Scene3d(scene));
     }
 
     /// Adds a clip group on top.

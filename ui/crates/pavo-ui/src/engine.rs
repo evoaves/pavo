@@ -1,7 +1,8 @@
 //! The items of pavo-engine that an application needs, under the paths they have there.
 //!
 //! Every item is named here, so an addition to pavo-engine is not an addition to pavo-ui. What is missing is missing on
-//! purpose: quads and 3D scenes, which need the `Context` of the engine, profiling, and the index functions for text.
+//! purpose: quads, which need the `Context` of the engine, profiling, the index functions for text, and the simulated GPU,
+//! which [`FakeHost`](crate::testing::FakeHost) has inside.
 
 pub use pavo_engine::{Diagnostics, Error, FrameOutcome, RetryReason};
 
@@ -34,13 +35,24 @@ pub mod file_dialog {
     pub use pavo_engine::file_dialog::{FileDialog, FileDialogError};
 }
 
+/// Opening a file in the application that the system uses for it. Needs the Cargo feature `open-file`.
+#[cfg(feature = "open-file")]
+pub mod open_file {
+    pub use pavo_engine::open_file::OpenFileError;
+}
+
 /// Points, sizes and colours.
 pub mod geometry {
     pub use pavo_engine::geometry::{Color, EdgeInsets, Point, Rect, Size, Zoom};
 }
 
-/// Images, textures, paths and paints.
+/// Images, textures, paths, paints and 3D scenes.
 pub mod graphics {
+    pub use pavo_engine::graphics::{
+        Camera3d, Light3d, MeshData, MeshFailure, MeshHandle, MeshStatus, Object3d, ObjectTexture,
+        Scene3dPrimitive, TextureWrap,
+    };
+
     /// Shadows of a box.
     pub mod effect {
         pub use pavo_engine::graphics::effect::BoxShadow;
@@ -54,9 +66,11 @@ pub mod graphics {
         };
     }
 
-    /// Images in memory, and the PNG decoder.
+    /// Images in memory, and the PNG and JPEG decoders.
     pub mod image {
-        pub use pavo_engine::graphics::image::{DecodeLimits, DecodedImage, decode_png};
+        pub use pavo_engine::graphics::image::{
+            DecodeLimits, DecodedImage, decode_jpeg, decode_jpeg_upright, decode_png,
+        };
     }
 
     /// Samples for each pixel.

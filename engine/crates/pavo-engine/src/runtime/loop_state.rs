@@ -491,6 +491,9 @@ pub(crate) struct Commands {
     /// Hộp thoại phải mở sau sự kiện này (`Context::open_file_dialog`).
     #[cfg(feature = "file-dialog")]
     pub(crate) file_dialog: Option<crate::runtime::file_dialog::FileDialog>,
+    /// Các tệp phải mở bằng ứng dụng khác sau sự kiện này (`Context::open_with_default_app`).
+    #[cfg(feature = "open-file")]
+    pub(crate) open_files: Vec<std::path::PathBuf>,
     /// Lệnh cửa sổ (`Context::window_command`, lần gọi cuối thắng).
     pub(crate) window: Option<WindowCommand>,
     /// Cây trợ năng mới (`Context::set_accessibility_tree`, lần gọi cuối thắng), đã kiểm. `Debug` không in nội dung.

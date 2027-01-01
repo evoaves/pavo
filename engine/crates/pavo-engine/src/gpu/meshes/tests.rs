@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::graphics::scene3d::tests::cube;
+use crate::graphics::scene3d_ref::tests::with_quad_uvs;
 
 /// Byte của `cube`: 24 đỉnh × 24 byte và 36 chỉ số × 4 byte.
 const CUBE_BYTES: u64 = 24 * 24 + 36 * 4;
@@ -104,6 +105,35 @@ fn a_mesh_is_counted_from_creation_until_the_gpu_is_done_with_it() {
         .unwrap();
     rig.store.drain_progress();
     assert_eq!(rig.store.bytes(), 0);
+}
+
+/// Toạ độ ảnh ở buffer riêng, 8 byte một đỉnh, tính vào ngân sách tới từng byte và trả lại khi huỷ.
+#[test]
+fn texture_coordinates_have_their_own_buffer_inside_the_budget() {
+    let _gpu = crate::gpu::test_gpu();
+    let Some(mut rig) = Rig::new() else { return };
+    let plain = rig.create(1 << 20, &cube(1.0)).unwrap();
+    assert!(rig.store.drawable(plain).unwrap().uvs().is_none());
+    let mesh = with_quad_uvs(&cube(1.0), 0.0, 1.0);
+    let bytes = CUBE_BYTES + 24 * 8;
+    assert!(matches!(
+        rig.create(CUBE_BYTES + bytes - 1, &mesh),
+        Err(Error::Budget(_))
+    ));
+    let textured = rig.create(CUBE_BYTES + bytes, &mesh).unwrap();
+    assert_eq!(rig.store.bytes(), CUBE_BYTES + bytes);
+    let gpu = rig.store.drawable(textured).expect("vẽ được");
+    assert_eq!(gpu.uvs().map(wgpu::Buffer::size), Some(24 * 8));
+    assert_eq!((gpu.vertices().size(), gpu.indices().size()), (576, 144));
+
+    rig.store.destroy(textured).unwrap();
+    rig.queue.submit([]);
+    rig.store.note_submit(&rig.queue);
+    rig.device
+        .poll(wgpu::PollType::wait_indefinitely())
+        .unwrap();
+    rig.store.drain_progress();
+    assert_eq!(rig.store.bytes(), CUBE_BYTES);
 }
 
 #[test]

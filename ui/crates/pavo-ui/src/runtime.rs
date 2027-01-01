@@ -558,8 +558,8 @@ pub trait Ui {
     /// (paste, or cut's confirmation read: the UI handles the field's part). An answer arriving after another event
     /// (a late-answering host), or that nobody in the UI requested (the app called the host itself), is dropped: it
     /// does not come here. `ClipboardFiles` and `ClipboardImage` (`UiCx::request_clipboard_files`,
-    /// `UiCx::request_clipboard_image`) always come here, and so does `FileDialogClosed` (`UiCx::open_file_dialog`, Cargo
-    /// feature `file-dialog`). The app applies updates to its own state; after this call
+    /// `UiCx::request_clipboard_image`) always come here, and so do `FileDialogClosed` (`UiCx::open_file_dialog`, Cargo
+    /// feature `file-dialog`) and `FileOpened` (`UiCx::open_with_default_app`, Cargo feature `open-file`). The app applies updates to its own state; after this call
     /// `view` will be rebuilt at the next frame, but the app must schedule the frame ITSELF (`cx.request_redraw` or
     /// `cx.request_redraw_after` to coalesce frames): `Woken` does not request a frame by itself.
     fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {

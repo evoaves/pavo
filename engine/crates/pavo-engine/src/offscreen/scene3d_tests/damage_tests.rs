@@ -10,6 +10,8 @@ use super::*;
 use crate::damage::model::Rng;
 use crate::damage::quad_box;
 use crate::gpu::damage_tests::damage_mask;
+use crate::gpu::{Fault, FaultPoint, arm_fault};
+use crate::graphics::texture::{TextureFailure, TextureStatus};
 use crate::graphics::{MeshFailure, MeshStatus};
 use crate::profile::RenderPath;
 
@@ -735,6 +737,72 @@ fn a_mesh_that_changes_status_redraws_its_cell() {
         assert_eq!(before == now, same, "{case}");
         render(&mut r, &list);
         assert_damage(&r, &[], &case);
+        before = now;
+    }
+}
+
+/// Ảnh trên vật đổi nội dung, hỏng hay bị huỷ: hỏng đúng các ô có vật mang nó, kể cả trong nhánh dùng lại và trong viewport, chỉ
+/// một khung. Ảnh không vật nào mang thì không hỏng gì. Ảnh hỏng hay đã huỷ thì vật bị bỏ và đếm.
+#[test]
+fn a_changed_picture_damages_only_the_cells_that_show_it() {
+    let _watchdog = crate::gpu::test_watchdog();
+    let Some(mut r) = retaining() else {
+        return;
+    };
+    let mesh = with_quad_uvs(&cube(1.0), 0.0, 1.0);
+    let mesh = r.create_mesh(&mesh).unwrap();
+    let [a, b, unused] = [200, 120, 60].map(|value| gray(&mut r, value));
+    let scene = |texture, rect, turn| {
+        let mut scene = small_scene(mesh, rect, turn);
+        let picture = ObjectTexture::new(texture);
+        scene.objects = [scene.objects[0].with_texture(picture)].into();
+        scene3d(scene)
+    };
+    let inner = rect(5.0, 5.0, 40.0, 40.0);
+    let list = list_of([
+        Primitive::Rect(RectPrimitive::new(rect(0.0, 0.0, 200.0, 100.0), BACK)),
+        segment(1, list_of([scene(a, CELL_A, 0.3)])),
+        scene(b, CELL_B, 0.3),
+        viewport(BLOCK, list_of([scene(a, inner, 0.8)])),
+    ]);
+    render(&mut r, &list);
+    let mut before = render(&mut r, &list);
+    assert_damage(&r, &[], "không đổi");
+    let [cell_a, cell_b, block] = [CELL_A, CELL_B, BLOCK].map(|at| dirty(at, FRAME));
+    let dark = DecodedImage::from_rgba8(4, 4, [20, 20, 20, 255].repeat(16)).unwrap();
+    for (case, texture, change, want, skipped) in [
+        ("sửa ảnh không dùng", unused, 0, &[][..], 0),
+        ("huỷ ảnh không dùng", unused, 2, &[], 0),
+        ("sửa ảnh của hai ô", a, 0, &[cell_a, block], 0),
+        ("sửa hỏng ảnh của một ô", b, 1, &[cell_b], 1),
+        ("huỷ ảnh của hai ô", a, 2, &[cell_a, block], 3),
+    ] {
+        match change {
+            0 => r.update_texture(texture, (0, 0), &dark).unwrap(),
+            1 => {
+                arm_fault(FaultPoint::ApplyAfterWrite, Fault::OutOfMemory);
+                r.update_texture(texture, (0, 0), &dark).unwrap();
+            }
+            _ => r.destroy_texture(texture).unwrap(),
+        }
+        let now = render(&mut r, &list);
+        if change == 1 {
+            let failed = TextureStatus::Failed(TextureFailure::OutOfMemory);
+            assert_eq!(r.texture_status(texture), Ok(failed));
+        }
+        assert_damage(&r, want, case);
+        assert_patch(&r, &before, &now, case);
+        assert_eq!(before.rgba == now.rgba, want.is_empty(), "{case}");
+        // Khung toàn phần của bộ vẽ khác đếm mọi ô; ở đây chỉ đếm ô vừa vẽ lại.
+        assert!(r.gpu.scene_counts.objects_skipped <= skipped, "{case}");
+        assert_eq!(
+            r.gpu.scene_counts.objects_skipped > 0,
+            skipped > 0,
+            "{case}"
+        );
+        let again = render(&mut r, &list);
+        assert_damage(&r, &[], case);
+        assert_eq!(again.rgba, now.rgba, "{case}");
         before = now;
     }
 }
