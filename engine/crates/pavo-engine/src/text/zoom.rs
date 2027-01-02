@@ -1,8 +1,8 @@
 //! Đặt glyph của đoạn chữ có mức phóng (`geometry::Zoom`): bố cục ở cỡ gốc, ảnh glyph ở cỡ của `detail`, vị trí và cỡ trên
 //! màn theo `factor`.
 
-use cosmic_text::{CacheKey, SubpixelBin};
-
+use super::glyph::{GlyphKey, SubpixelBin};
+use super::outline::{Command, bounds};
 use super::{PlacedGlyph, TextSystem, color};
 use crate::geometry::{Color, Zoom};
 
@@ -23,7 +23,7 @@ const REACH_LIMIT: f64 = 1.0e9;
 pub(crate) struct ExactGlyph {
     pub(crate) color: Option<Color>,
     /// Khoá ở cỡ gốc; phần lẻ của vị trí bút không dùng.
-    pub(crate) key: CacheKey,
+    pub(crate) key: GlyphKey,
     pub(crate) x: f32,
     pub(crate) y: f32,
 }
@@ -99,14 +99,7 @@ impl ExactGlyph {
         if image_px >= WHOLE_PIXEL_PX {
             x = x.round();
         }
-        let CacheKey {
-            font_id,
-            glyph_id,
-            font_weight,
-            flags,
-            ..
-        } = self.key;
-        let (key, x, y) = CacheKey::new(font_id, glyph_id, image_px, (x, y), font_weight, flags);
+        let (key, x, y) = self.key.at(image_px, (x, y));
         let placed = PlacedGlyph {
             color: self.color,
             key,
@@ -118,7 +111,7 @@ impl ExactGlyph {
     }
 
     /// Chỗ của ảnh `key` (cùng glyph, cỡ bất kỳ) khi kéo giãn cho vừa mức phóng.
-    pub(crate) fn stretch_of(&self, key: &CacheKey, zoom: Zoom, origin: (f64, f64)) -> Stretch {
+    pub(crate) fn stretch_of(&self, key: &GlyphKey, zoom: Zoom, origin: (f64, f64)) -> Stretch {
         let by = self.stretch_by(f32::from_bits(key.font_size_bits), zoom);
         self.stretched(key, by, zoom, origin)
     }
@@ -128,7 +121,7 @@ impl ExactGlyph {
     }
 
     /// Vị trí bút chính xác, trừ phần lẻ đã dựng sẵn trong ảnh.
-    fn stretched(&self, key: &CacheKey, by: f64, zoom: Zoom, (ox, oy): (f64, f64)) -> Stretch {
+    fn stretched(&self, key: &GlyphKey, by: f64, zoom: Zoom, (ox, oy): (f64, f64)) -> Stretch {
         let at = |origin: f64, v: f32, bin: SubpixelBin| {
             origin + f64::from(v) * f64::from(zoom.factor()) - f64::from(bin.as_float()) * by
         };
@@ -141,8 +134,8 @@ impl ExactGlyph {
 }
 
 /// Khoá chung của mọi cỡ và mọi phần lẻ vị trí của cùng glyph.
-pub(crate) fn any_size(key: &CacheKey) -> CacheKey {
-    CacheKey {
+pub(crate) fn any_size(key: &GlyphKey) -> GlyphKey {
+    GlyphKey {
         font_size_bits: 0,
         x_bin: SubpixelBin::Zero,
         y_bin: SubpixelBin::Zero,
@@ -153,18 +146,16 @@ pub(crate) fn any_size(key: &CacheKey) -> CacheKey {
 impl TextSystem {
     /// Nét của glyph `key` như lúc rasterize (chưa dời theo phần lẻ của vị trí bút). `None` với font có glyph màu và glyph không
     /// đọc được.
-    pub(super) fn plain_outline(&mut self, key: CacheKey) -> Option<Box<[swash::zeno::Command]>> {
-        let font = self.fonts.get_font(key.font_id, key.font_weight)?;
-        let offset = font.as_swash().offset as usize;
+    pub(super) fn plain_outline(&mut self, key: GlyphKey) -> Option<Vec<Command>> {
+        let font = self.fonts.open(key.font_id, key.font_weight)?;
         let coloured = [b"COLR", b"CBDT", b"sbix", b"SVG "]
             .iter()
-            .any(|tag| color::table(font.data(), offset, tag).is_some());
+            .any(|tag| color::table(&font.data(), font.offset(), tag).is_some());
         if coloured {
             return None;
         }
         let key = self.admit_nesting(key)?;
-        self.swash
-            .get_outline_commands_uncached(&mut self.fonts, key)
+        self.fonts.outline(key)
     }
 
     /// Nét của glyph `key`, bút ở `(x, y)` và mỗi pixel ảnh rộng `by` pixel, chắc chắn nằm ngoài hộp `[x0, y0, x1, y1]`. Đo từ
@@ -172,11 +163,10 @@ impl TextSystem {
     /// không có glyph màu; `false` khi không biết.
     pub(crate) fn outline_misses(
         &mut self,
-        key: &CacheKey,
+        key: &GlyphKey,
         (x, y, by): (f64, f64, f64),
         view: [i64; 4],
     ) -> bool {
-        use swash::zeno::Command;
         let [x0, y0, x1, y1] = view.map(|v| v as f64);
         // Gần hết glyph nhìn thấy có bút trong hộp: khỏi đo.
         if x >= x0 && x <= x1 && y >= y0 && y <= y1 {
@@ -185,26 +175,13 @@ impl TextSystem {
         let Some(commands) = self.plain_outline(*key) else {
             return false;
         };
-        let mut found: Option<[f32; 4]> = None;
-        let mut add = |points: &[swash::zeno::Point]| {
-            for p in points {
-                let [l, b, r, t] = found.unwrap_or([p.x, p.y, p.x, p.y]);
-                found = Some([l.min(p.x), b.min(p.y), r.max(p.x), t.max(p.y)]);
-            }
-        };
-        for command in &commands {
-            match command {
-                Command::MoveTo(p) | Command::LineTo(p) => add(&[*p]),
-                Command::QuadTo(c, p) => add(&[*c, *p]),
-                Command::CurveTo(c, d, p) => add(&[*c, *d, *p]),
-                Command::Close => {}
-            }
+        if commands.is_empty() {
+            return false;
         }
+        let (min, max) = bounds(&commands);
         // Lề: phần lẻ vị trí và khử răng cưa ở pixel ảnh, phần nới của ảnh kéo giãn, rồi lề của damage ở pixel khung.
         let margin = 3.0 * by + 3.0;
-        found.is_some_and(|[l, b, r, t]| {
-            let [l, b, r, t] = [l, b, r, t].map(|v| f64::from(v) * by);
-            x + r + margin < x0 || x + l - margin > x1 || y - b + margin < y0 || y - t - margin > y1
-        })
+        let [l, b, r, t] = [min.x, min.y, max.x, max.y].map(|v| f64::from(v) * by);
+        x + r + margin < x0 || x + l - margin > x1 || y - b + margin < y0 || y - t - margin > y1
     }
 }

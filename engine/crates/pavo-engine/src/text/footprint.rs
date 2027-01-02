@@ -8,15 +8,10 @@
 //! (chỉ đọc được độ dài), nút cây của `AttrsList` (ước lượng), bộ nhớ bộ cấp phát giữ lại.
 
 use std::mem::size_of;
-use std::ops::Range;
 use std::sync::{Arc, OnceLock};
 
-use cosmic_text::{
-    AttrsOwned, Buffer, BufferLine, GlyphDecorationData, LayoutGlyph, LayoutLine, ShapeGlyph,
-    ShapeSpan, ShapeWord,
-};
-
 use super::caret::LineStops;
+use super::laid::Laid;
 use super::{PlacedGlyph, Span, TextLayout};
 
 /// Phụ phí mỗi khối cấp phát (đầu khối và căn lề 16 byte của bộ cấp phát thường gặp), byte. Là
@@ -26,11 +21,8 @@ pub(super) const ALLOC_OVERHEAD: usize = 16;
 /// Phần đầu của `Arc` (bộ đếm mạnh và yếu).
 const ARC_HEADER: usize = 2 * size_of::<usize>();
 
-/// Số mục tối đa một nút lá của `BTreeMap` (cây của `AttrsList`).
-const BTREE_NODE_ENTRIES: usize = 11;
-
 /// Byte của một khối `capacity` phần tử `T` trên heap (0 nếu không cấp phát).
-const fn heap<T>(capacity: usize) -> usize {
+pub(super) const fn heap<T>(capacity: usize) -> usize {
     if capacity == 0 || size_of::<T>() == 0 {
         0
     } else {
@@ -43,44 +35,10 @@ const fn arc(payload: usize) -> usize {
     ARC_HEADER + payload + ALLOC_OVERHEAD
 }
 
-/// Byte heap của một dòng của bộ đệm cosmic-text: chuỗi, thuộc tính, kết quả shape và dàn dòng.
-fn line_bytes(line: &BufferLine) -> usize {
-    // `String` của dòng: chỉ đọc được độ dài (cosmic-text dựng từ chuỗi vừa khít).
-    let mut total = heap::<u8>(line.text().len());
-    let attrs = line.attrs_list().spans_iter().count();
-    if attrs > 0 {
-        let per = size_of::<Range<usize>>() + size_of::<AttrsOwned>();
-        total += attrs * per + attrs.div_ceil(BTREE_NODE_ENTRIES) * (ALLOC_OVERHEAD + 2 * 8);
-    }
-    if let Some(shape) = line.shape_opt() {
-        total += heap::<ShapeSpan>(shape.spans.capacity());
-        for span in &shape.spans {
-            total += heap::<ShapeWord>(span.words.capacity());
-            total += heap::<(Range<usize>, GlyphDecorationData)>(span.decoration_spans.capacity());
-            for word in &span.words {
-                total += heap::<ShapeGlyph>(word.glyphs.capacity());
-            }
-        }
-    }
-    if let Some(layout) = line.layout_opt() {
-        total += heap::<LayoutLine>(layout.capacity());
-        for laid in layout {
-            total += heap::<LayoutGlyph>(laid.glyphs.capacity());
-        }
-    }
-    total
-}
-
-/// Byte của bộ đệm cosmic-text (kể cả `Arc` bọc nó).
-fn buffer_bytes(buffer: &Buffer) -> usize {
-    arc(size_of::<Buffer>())
-        + heap::<BufferLine>(buffer.lines.capacity())
-        + buffer.lines.iter().map(line_bytes).sum::<usize>()
-}
-
 /// Byte của phần bố cục có ngay khi shape xong (không gồm phần lười: glyph đã dàn, điểm dừng caret).
 pub(super) fn base_bytes(layout: &TextLayout) -> usize {
-    buffer_bytes(&layout.buffer)
+    arc(size_of::<Laid>())
+        + layout.laid.heap_bytes()
         + arc(layout.text.len())
         + arc(size_of::<OnceLock<Vec<LineStops>>>())
         + arc(layout.spans.len() * size_of::<Span>())

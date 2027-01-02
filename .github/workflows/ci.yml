@@ -75,6 +75,7 @@ jobs:
       - run: cargo clippy -p pavo-engine --all-targets --features file-dialog --locked -- -D warnings
       - run: cargo clippy -p pavo-engine --all-targets --features single-instance --locked -- -D warnings
       - run: cargo clippy -p pavo-engine --all-targets --features open-file --locked -- -D warnings
+      - run: cargo clippy -p pavo-engine --all-targets --features legacy-text --locked -- -D warnings
       - run: cargo check --workspace --locked
       - run: cargo test --workspace --locked
         if: runner.os != 'Windows'
@@ -402,7 +403,7 @@ jobs:
               echo "### Test lib trên $GPU_LABEL, phần $LIB_PART"
               echo "- qua: $lib_ok; #[ignore]: $lib_ign; theo --list: $want; SKIPPED: $lib_skipped; HANG: $lib_hang"
               echo '```'
-              { grep -aoE 'SKIPPED-CAPABILITY:.{0,300}|MEASURED: cửa sổ thật.{0,300}' lib-test.log || true; } | sort | uniq -c
+              { grep -aoE 'SKIPPED-CAPABILITY:.{0,300}|MEASURED: cửa sổ thật.{0,300}|REAL FONTS:.{0,300}' lib-test.log || true; } | sort | uniq -c
               echo '```'
             } | tee -a "$GITHUB_STEP_SUMMARY"
             [ "$lib_ok" -gt 0 ] || err "0 test lib chạy"
@@ -762,7 +763,7 @@ jobs:
           test ! -e Cargo.lock
           cargo build
 
-  # Mã riêng của macOS phải BIÊN DỊCH sạch ở cả ba phần, kể cả test. Chỉ `cargo check`: không chạy test, không mở cửa sổ.
+  # Mã riêng của macOS phải BIÊN DỊCH sạch ở cả ba phần, kể cả test. Chỉ chạy các test chữ với font thật; không mở cửa sổ.
   macos:
     name: ${{ matrix.part }} / macOS compile check
     runs-on: macos-latest
@@ -786,6 +787,20 @@ jobs:
       - run: cargo check --workspace --tests --target aarch64-apple-darwin --locked
       - if: matrix.part == 'engine'
         run: cargo check --workspace --tests --all-features --target aarch64-apple-darwin --locked
+      # Chữ nhiều hệ dàn và tô bằng font thật của máy macOS. Không cần GPU hay cửa sổ. Trên Windows và Linux, job engine-gpu chạy các test này.
+      - if: matrix.part == 'engine'
+        name: Chữ với font thật của macOS
+        shell: bash
+        run: |
+          cargo test -p pavo-engine --lib --locked --target aarch64-apple-darwin -- --nocapture real_fonts 2>&1 | tee real-fonts.log
+          {
+            echo "### Font thật của macOS"
+            echo '```'
+            { grep -aoE 'REAL FONTS:.{0,300}' real-fonts.log || true; } | sort -u
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # Bộ lọc không khớp test nào cũng xanh.
+          grep -qE '^test result: ok\. [1-9][0-9]* passed' real-fonts.log || { echo "::error::không có test font nào chạy"; exit 1; }
 
   # Giấy phép, crate bị cấm, lỗ hổng và nguồn của từng workspace (deny.toml nằm cạnh Cargo.toml của nó).
   deny:

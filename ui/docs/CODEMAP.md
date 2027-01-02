@@ -6,7 +6,7 @@ Pavo UI: public API and component library. Applications only need `cargo add pav
 
 ## Số liệu và giới hạn
 
-Số liệu: 31 module cấp cao, 135 tệp nguồn, 29 widget, 11 seam (trait), 605 `#[test]` trong `src/`, 119 tệp test tích hợp (2058 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
+Số liệu: 31 module cấp cao, 135 tệp nguồn, 29 widget, 11 seam (trait), 605 `#[test]` trong `src/`, 120 tệp test tích hợp (2064 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
 
 Giới hạn đã biết của bản đồ (đọc trước khi dựa vào nó):
 
@@ -463,6 +463,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `markdown.rs` (theo import; 15 test)
+  - `markdown_text.rs` (theo import; 6 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
   - `mesh_gpu.rs` (theo import; 1 test)
@@ -663,6 +664,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `markdown.rs` (theo import; 15 test)
+  - `markdown_text.rs` (theo import; 6 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
   - `mesh_gpu.rs` (theo import; 1 test)
@@ -1028,6 +1030,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `list_drag_contract.rs` (theo import; 7 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `markdown.rs` (theo import; 15 test)
+  - `markdown_text.rs` (theo import; 6 test)
   - `menu.rs` (theo import; 21 test)
   - `modal.rs` (theo import; 64 test)
   - `modal_key_scope.rs` (theo import; 16 test)
@@ -1260,6 +1263,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `markdown.rs` (theo import; 15 test)
+  - `markdown_text.rs` (theo import; 6 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
   - `mesh_gpu.rs` (theo import; 1 test)
@@ -1473,6 +1477,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `markdown.rs` (theo import; 15 test)
+  - `markdown_text.rs` (theo import; 6 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
   - `modal.rs` (theo import; 64 test)
@@ -1610,6 +1615,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `list.rs` (theo import; 53 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `markdown.rs` (theo import; 15 test)
+  - `markdown_text.rs` (theo import; 6 test)
   - `menu.rs` (theo import; 21 test)
   - `modal.rs` (theo import; 64 test)
   - `modal_scroll.rs` (theo import; 9 test)
@@ -1839,6 +1845,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `list_escape.rs` (theo import; 1 test)
   - `list_text_clip.rs` (theo import; 16 test)
   - `markdown.rs` (theo import; 15 test)
+  - `markdown_text.rs` (theo import; 6 test)
   - `menu.rs` (theo import; 21 test)
   - `mesh.rs` (theo import; 9 test)
   - `mesh_gpu.rs` (theo import; 1 test)
@@ -2078,6 +2085,7 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Test đơn vị trong module (`#[test]`): 16
 - Test tích hợp (`tests/`):
   - `markdown.rs` (theo tên; 15 test)
+  - `markdown_text.rs` (theo tên; 6 test)
   - `bench_markdown.rs` (theo import; 4 test)
   - `open_file.rs` (theo import; 6 test)
 

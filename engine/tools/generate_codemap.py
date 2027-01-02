@@ -138,7 +138,7 @@ def doc_summary(lines):
 # test `RealTree` giữ bảng khớp cây thật (không module chưa xếp, không tên thừa).
 MODULE_GROUPS = (
     ("Ứng dụng, vòng lặp và nền tảng", ("runtime", "platform", "headless", "time", "block_on", "accessibility")),
-    ("Mô tả cảnh (dữ liệu thuần, theo dp)", ("display_list", "geometry", "graphics", "text", "text_index")),
+    ("Mô tả cảnh (dữ liệu thuần, theo dp)", ("display_list", "geometry", "graphics", "text", "text_index", "unicode")),
     ("Vẽ (GPU, offscreen, damage phía CPU)", ("gpu", "offscreen", "damage")),
     ("Tài nguyên, bộ nhớ và chẩn đoán", ("resource", "memory", "profile", "error", "zlib")),
 )

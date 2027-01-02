@@ -6,7 +6,7 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.13.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.14.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
@@ -34,7 +34,7 @@ Add the SDK from the repository. It is the only dependency that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0" }
 ```
 
 The package is called `pavo-sdk`. The library inside it is called `pavo`, so that is the name you write in code:
@@ -796,9 +796,10 @@ fn name_field(name: &str) -> Element<String> {
 - **No one has listened to it with a real screen reader yet**, except to a trial version for a short time with Narrator. The
   [steps](../engine/docs/CHECK-ACCESSIBILITY.md) say what to try. On other systems a screen reader finds nothing.
 - Other programs of the user can read what a screen reader can read. A masked text field gives them dots only.
-- A program for Windows contains parts of AccessKit and Chromium, and a program for macOS with the feature `file-dialog`
-  contains `rfd`: ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md) with it. That file covers only those parts; the
-  notices of all other crates are yours to collect, on every system, for example with `cargo about`.
+- Every program contains data of Unicode and lists of fonts, a program for Windows also parts of AccessKit and Chromium, and a
+  program for macOS with the feature `file-dialog` also `rfd`: ship [`THIRD_PARTY_NOTICES.md`](../engine/THIRD_PARTY_NOTICES.md)
+  with it. That file covers only those parts; the notices of all other crates are yours to collect, on every system, for example
+  with `cargo about`.
 
 ## Fluent API
 

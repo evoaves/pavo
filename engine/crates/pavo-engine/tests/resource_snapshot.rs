@@ -2,7 +2,7 @@
 //! giữ nguyên). Kịch bản cố định trên adapter phần mềm; mọi số là bộ đếm xác định, không phải thời gian.
 //!
 //! Chữ dùng font NHÚNG [`MONO`], không dùng font hệ thống: số mục cache glyph phụ thuộc font (khoá cache
-//! của cosmic-text gồm font, glyph và ô dưới-pixel của vị trí). Trước đây cảnh dùng `TextSystem::new()`:
+//! gồm font, glyph và ô dưới-pixel của vị trí). Trước đây cảnh dùng `TextSystem::new()`:
 //! test đòi 10 mục (xanh trên CI) nhưng ra 9 trên máy chỉ có DejaVu Sans.
 
 mod common;
@@ -27,7 +27,7 @@ const TEXT: &str = "state test";
 /// Cỡ chữ (px, scale 1): advance = 600 / 1000 × 10 = 6 px, SỐ NGUYÊN.
 const TEXT_PX: f32 = 10.0;
 
-/// Số mục cache glyph của [`TEXT`], đếm tay. Khoá cache (cosmic-text `CacheKey`) là (font, glyph, cỡ,
+/// Số mục cache glyph của [`TEXT`], đếm tay. Khoá cache (`GlyphKey`) là (font, glyph, cỡ,
 /// ô dưới-pixel x, ô dưới-pixel y, ...). Mỗi ký tự là một glyph (không ghép, không tách); glyph thứ `i`
 /// ở x = 6·i px, số nguyên, và không có lệch `GPOS`, nên mọi glyph nằm ở ô dưới-pixel `Zero` theo cả x lẫn
 /// y; cùng font, cùng cỡ: khoá chỉ còn khác nhau theo glyph. 10 ký tự `s t a t e ␠ t e s t` chỉ có 5 ký

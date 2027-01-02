@@ -9,7 +9,7 @@ Tổng quan kiến trúc (viết tay: các tầng, hành trình một khung, vò
 ## Mục lục theo nhóm chức năng
 
 - Ứng dụng, vòng lặp và nền tảng: [`runtime`](#runtime), [`platform`](#platform), [`headless`](#headless), [`time`](#time), [`block_on`](#block_on), [`accessibility`](#accessibility)
-- Mô tả cảnh (dữ liệu thuần, theo dp): [`display_list`](#display_list), [`geometry`](#geometry), [`graphics`](#graphics), [`text`](#text), [`text_index`](#text_index)
+- Mô tả cảnh (dữ liệu thuần, theo dp): [`display_list`](#display_list), [`geometry`](#geometry), [`graphics`](#graphics), [`text`](#text), [`text_index`](#text_index), [`unicode`](#unicode)
 - Vẽ (GPU, offscreen, damage phía CPU): [`gpu`](#gpu), [`offscreen`](#offscreen), [`damage`](#damage)
 - Tài nguyên, bộ nhớ và chẩn đoán: [`resource`](#resource), [`memory`](#memory), [`profile`](#profile), [`error`](#error), [`zlib`](#zlib)
 - Shader: [Shader (WGSL)](#shader-wgsl) (20 tệp `.wgsl`)
@@ -59,6 +59,7 @@ Tra cứu theo tên (thứ tự chữ cái):
 - [`text`](#text): `pub mod`
 - [`text_index`](#text_index): `pub mod`
 - [`time`](#time): `pub mod`
+- [`unicode`](#unicode): `mod` (nội bộ)
 - [`zlib`](#zlib): `mod` (nội bộ)
 
 ## Thiếu tài liệu module
@@ -560,7 +561,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `FrameChecks` (`src/gpu/frame_check.rs:58`): `set_waker` L60, `waker` L64, `track` L70, `note_hard` L91, `collect` L103, `admit` L139, `ask_for_frame` L146, `take_awaited` L151, `next_report` L156, `take_unsettled` L161
   - `GroupTimes` (`src/gpu/frame_timer.rs:66`): `total_ns` L68
   - `FrameTimer` (`src/gpu/frame_timer.rs:117`): `new` L119, `begin` L163, `next_pass` L182, `mark` L203, `rewind` L216, `writes` L226, `finish_recording` L239, `encode_resolve` L258, `after_submit` L266, `release` L294, `take_untimed` L299, `in_flight` L304, `harvest` L313
-  - `GlyphImages` (`src/gpu/glyph_images.rs:41`): `new` L42, `attach` L57, `detach` L63, `begin_frame` L68, `end_frame` L74, `fit_memory` L82, `take` L88, `keep` L99
+  - `GlyphImages` (`src/gpu/glyph_images.rs:39`): `new` L40, `attach` L55, `detach` L61, `begin_frame` L66, `end_frame` L72, `fit_memory` L80, `take` L86, `keep` L97
   - `ImageState` (`src/gpu/image.rs:73`): `new` L75, `distrust` L84, `ensure_pipeline` L91, `pipeline` L111, `sampler_layout` L116, `sampler` L121
   - `ImageQuad` (`src/gpu/image.rs:139`): `visible` L141, `place` L147, `instance` L157
   - `Nesting` (`src/gpu/layer_bounds.rs:69`): `draws` L73
@@ -635,8 +636,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `PoolBook` (`src/gpu/targets/book.rs:623`): `new` L625, `detach` L648, `attach` L664, `begin_frame` L680, `acquire` L688, `claim` L703, `claims` L717, `settle_claims` L731, `hold_depth` L855, `unhold_depth` L877, `holds_depth` L893, `ensure_persistent` L922, `drop_persistent` L954, `persistent` L966, `release_idle` L972, `release_idle_msaa` L981, `unreserve_msaa` L990, `note_submit` L1008, `ledger` L1017, `ledger_mut` L1022, `idle_reclaimable` L1080, `end_frame` L1116, `fit_to_quota` L1159, `idle_deadline` L1187, `over_quota` L1192, `quota` L1200 (test-only), `held` L1206, `bytes` L1216, `bytes_of` L1221, `bytes_transient` L1229, `transient_bytes` L1235, `has_idle` L1245, `transient_count` L1253, `created` L1262, `viewport_created` L1267, `slot` L1272, `slot_count` L1277, `msaa_slots` L1283 (test-only), `slots_scanned` L1289 (test-only)
   - `Progress` (`src/gpu/targets/progress.rs:42`): `new` L43, `set_hook` L60, `cell` L66 (test-only), `issue` L71, `note_device_lost` L77, `watch` L96, `drain` L113, `gpu_idle` L125, `deadline` L133, `maintain_idle` L155
   - `PoolLedger` (`src/gpu/targets/shadow.rs:55`): `new` L56, `create` L65, `commit_created` L89, `retain` L106, `unretain` L112, `release` L125, `cancel` L147, `note_submit` L156, `compact` L168, `ledger` L172, `ledger_mut` L176, `assert_matches` L181
-  - `ShelfPacker` (`src/gpu/text_render.rs:79`): `new` L80, `allocate` L90 (test-only), `reset` L125
-  - `TextRenderer` (`src/gpu/text_render.rs:376`): `new` L377, `ensure_pipelines` L448, `color_atlas_bytes` L479, `color_bind_group` L487, `glyphs_dropped` L491, `glyphs_unsupported` L495, `texts_skipped` L499, `uploaded_bytes` L504, `set_counters` L508, `replay_mark` L516, `begin_replay` L584, `end_replay` L635, `atlas_use` L641 (test-only), `stale_glyphs` L649 (test-only), `cache_entries` L654, `reset_if_overflowed` L682, `shrinks_next` L724, `kept_text_overflowed` L737, `end_frame` L742, `distrust` L811, `overflowed` L818, `fill_atlas` L825 (test-only), `queue_text` L842
+  - `ShelfPacker` (`src/gpu/text_render.rs:77`): `new` L78, `allocate` L88 (test-only), `reset` L123
+  - `TextRenderer` (`src/gpu/text_render.rs:374`): `new` L375, `ensure_pipelines` L446, `color_atlas_bytes` L477, `color_bind_group` L485, `glyphs_dropped` L489, `glyphs_unsupported` L493, `texts_skipped` L497, `uploaded_bytes` L502, `set_counters` L506, `replay_mark` L514, `begin_replay` L582, `end_replay` L633, `atlas_use` L639 (test-only), `stale_glyphs` L647 (test-only), `cache_entries` L652, `reset_if_overflowed` L680, `shrinks_next` L722, `kept_text_overflowed` L735, `end_frame` L740, `distrust` L809, `overflowed` L816, `fill_atlas` L823 (test-only), `queue_text` L840
   - `TextureStore` (`src/gpu/textures.rs:101`): `new` L103, `set_waker` L121, `bytes` L127, `pending_release` L132, `live_bytes` L137, `max_dimension` L142, `device_lost` L147, `lost_message` L152, `simulate_device_lost` L157, `health` L163 (test-only), `swap_failures` L177, `create` L223, `create_blocking` L254, `note_submit` L304, `submit_release` L312, `poll_progress` L320, `drain_progress` L328, `reclaim` L335, `wait_gpu` L349, `helped_by_gpu_room` L363, `update` L413, `update_blocking` L475, `destroy` L508, `info` L535, `status` L543, `wait_submitted` L552, `settle` L563, `drawable` L608, `bind_layout` L617, `bind` L622, `withhold_results` L628 (test-only), `flush` L634, `take_damage` L648, `report_mark` L653, `has_turn_work` L658, `next_report` L663, `gpu_idle` L669, `upload_pending` L680 (test-only), `idle_count` L686 (test-only), `gpu_texture` L692 (test-only), `revision` L698 (test-only), `len` L703, `ledger` L709 (test-only), `observe` L715, `metadata_len` L731 (test-only)
   - `Observed` (`src/gpu/textures.rs:756`): `before_create` L758, `since` L765
   - `GpuTimer` (`src/gpu/timer.rs:72`): `new` L75, `reserve` L98, `distrust` L114, `next_pass` L121, `writes` L129, `rewind` L138, `resolve` L144, `collect` L169, `take_total_ns` L210
@@ -800,7 +801,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Default for ByTexture` (`src/graphics/texture.rs:256`): `default`
   - `Drop for AbandonOnUnwind` (`src/graphics/texture.rs:784`): `drop`
 - Phụ thuộc: `error`, `geometry`, `resource`, `zlib`
-- Được dùng bởi: `damage`, `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `runtime`
+- Được dùng bởi: `damage`, `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `runtime`, `text`
 - Test đơn vị trong module (`#[test]`): 467
 - Test tích hợp (`tests/`):
   - `api_hygiene.rs` (theo import; 18 test)
@@ -1173,7 +1174,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Drop for Ended` (`src/platform/web.rs:148`): `drop`
   - `Drop for WheelPosition` (`src/platform/web.rs:212`): `drop`
   - `FrameWindow for Window` (`src/platform/window_frame.rs:56`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `set_visible`, `is_visible`, `inner_size`, `show_menu`, `leave_modal`
-- Phụ thuộc: `accessibility`, `block_on`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
+- Phụ thuộc: `accessibility`, `block_on`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`, `unicode`
 - Được dùng bởi: (không module nào trong crate)
 - Test đơn vị trong module (`#[test]`): 716
 - Test tích hợp (`tests/`):
@@ -1339,7 +1340,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Shareable for T` (`src/runtime/resources.rs:22`): (không có `fn`)
   - `ResourceService for LostGpu` (`src/runtime/resources.rs:136`): `create_texture`, `update_texture`, `destroy_texture`, `texture_info`, `texture_status`, `max_texture_dimension`, `create_quads`, `update_quads`, `set_quad_colors`, `set_quad_edges`, `destroy_quads`, `quad_group_status`, `create_texture_blocking`, `update_texture_blocking`, `create_mesh`, `destroy_mesh`, `mesh_status`
   - `std::fmt::Debug for Proxy` (`src/runtime/scheduler.rs:240`): `fmt`
-- Phụ thuộc: `accessibility`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `text`, `time`
+- Phụ thuộc: `accessibility`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `text`, `time`, `unicode`
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`
 - Test đơn vị trong module (`#[test]`): 120
 - Test tích hợp (`tests/`):
@@ -1353,85 +1354,131 @@ Không thiếu `//!` trong các tệp được kiểm.
 ## text
 
 - Hiển thị: `pub mod`
-- Trách nhiệm: Text measuring and layout with cosmic-text. The types of cosmic-text do not leak outside this module and `render`.
+- Trách nhiệm: Text measuring, layout and glyph images. How text is laid out: `typeset` (ADR 0034).
 - Tệp:
   - `examples/term_grid_bench/workload.rs` (test-only): Tải giả lập lưới terminal cho `term_grid_bench`: chỉ dùng `std`, tất định (không ngẫu nhiên thật).
   - `src/text/bench_draw.rs` (test-only): Bench CPU của đường VẼ chữ (`spans_for_draw` + `layout_spans`, đúng như bộ vẽ GPU gọi) trên tải lưới terminal của ví dụ `term_grid_bench`, ở scale tuỳ ý (API công khai chỉ dàn ở scale 1).
   - `src/text/bench_first_use.rs` (test-only): Bench CPU: chi phí LẦN ĐẦU dùng từng độ đậm/kiểu nghiêng, có và không có ký tự phải lấy từ font dự phòng.
   - `src/text/cache.rs`: Bộ nhớ đệm các bố cục đã shape: LRU bảng băm (vùng chính) cộng vùng thử nhỏ cho chuỗi thấy lần đầu khi đã đầy; giới hạn tổng theo số mục và theo byte thật; tra cứu không cấp phát. Gắn sổ cái bộ nhớ (ADR 0017 QĐ-12) thì đặt trước byte trước khi lưu mục, tự đuổi LRU khi bị từ chối, và vẫn bị từ chối thì không lưu.
   - `src/text/cache_tests.rs` (test-only): Test bộ nhớ đệm layout: tương đương hành vi bản cũ (`Vec` tuyến tính), LRU, giới hạn byte, khoá, vùng thử và bộ lọc "đã thấy" chống chuỗi dùng một lần.
-  - `src/text/caret.rs`: Caret, hit test và vùng chọn tính từ glyph đã dàn của một `TextLayout` (cosmic-text không có caret theo affinity dùng được).
-  - `src/text/caret/direction_trial.rs` (test-only): Bản thử (chỉ test, không có API) cho `TextDirection` của ADR 0016 QĐ-15: ép hướng đoạn với cosmic-text 0.19 bằng LRM/RLM chèn vào BẢN SAO nội bộ của từng dòng cứng, rồi đưa bảng điểm dừng về chỉ số của chuỗi gốc. Con trỏ, `hit_test` và vùng chọn chạy bằng mã thật trên bảng đó.
-  - `src/text/color.rs`: Nhận biết glyph màu mà swash KHÔNG vẽ được: COLR v1 và SVG. Swash chỉ hỗ trợ COLR v0, CBDT/sbix (bitmap); với COLR v1/SVG nó trả ảnh mặt nạ của glyph nền (hoặc rỗng), tức là một hình đơn sắc sai, im lặng. Ta tự đọc hai bảng (chỉ đọc, kiểm biên, không `unsafe`) để biết glyph thuộc loại nào: COLR v1 vẽ bằng `colr.rs`, SVG bằng `svg.rs`.
-  - `src/text/colr.rs`: Vẽ glyph COLR v1 (cây paint: gradient, biến đổi, trộn lớp) thành ảnh RGBA8 đã nhân alpha, trên CPU. Swash chỉ vẽ COLR v0. Ở đây `skrifa` (cosmic-text re-export) đi cây paint, `zeno` (swash re-export) tô mặt nạ của từng hình.
+  - `src/text/caret.rs`: Caret, hit test và vùng chọn tính từ glyph đã dàn của một `TextLayout` (bộ dàn không có con trỏ).
+  - `src/text/caret/direction_trial.rs` (test-only): Bản thử (chỉ test, không có API) cho `TextDirection` của ADR 0016 QĐ-15: ép hướng đoạn bằng LRM/RLM chèn vào BẢN SAO nội bộ của từng dòng cứng, rồi đưa bảng điểm dừng về chỉ số của chuỗi gốc. Con trỏ, `hit_test` và vùng chọn chạy bằng mã thật trên bảng đó.
+  - `src/text/color.rs`: Đọc bảng của font, và nhận biết glyph màu COLR v1 (vẽ bằng `colr.rs`) và SVG (vẽ bằng `svg.rs`). Glyph nền của chúng là một hình đơn sắc sai hoặc rỗng, nên phải hỏi hai bảng đó trước khi dùng nét của glyph. COLR v0, CBDT và sbix: xem `draw.rs`.
+  - `src/text/colr.rs`: Vẽ glyph COLR v1 (cây paint: gradient, biến đổi, trộn lớp) thành ảnh RGBA8 đã nhân alpha, trên CPU. `skrifa` đi cây paint, `coverage.rs` tô mặt nạ của từng hình.
   - `src/text/colr/graph_tests.rs` (test-only): Test giới hạn của `colr.rs` trên cây paint dựng tay: bộ đi thử phải đi như `skrifa`, và công phải bị chặn. Kiểm bằng số bước và số đơn vị công, không bằng thời gian.
   - `src/text/colr/real_font_tests.rs` (test-only): Quét một font COLR v1 thật (không có trong repo). Đường dẫn font ở `PAVO_COLRV1_FONT`. `PAVO_COLRV1_OUT` (tuỳ chọn) là thư mục nhận ảnh PNG để so với một bộ vẽ khác. Chạy bản release, một luồng:
   - `src/text/colr/test_font.rs` (test-only): Dựng bảng COLR v1 tuỳ ý cho test, rồi ghép vào `PavoTestColrV1Paint.ttf`. Mọi offset trong bảng paint tính từ đầu paint chứa nó, nên một cây paint là một dãy byte ghép được; hai nhánh trỏ cùng một chỗ cho cây lớn theo cấp số nhân.
   - `src/text/colr/walk.rs`: Đi thử cây paint COLR v1 để đếm số bước mà `skrifa` 0.40 sẽ đi, TRƯỚC khi giao cây cho nó.
   - `src/text/colr_tests.rs` (test-only): Test glyph COLR v1 không có bản ghi v0 (cấu trúc của bản COLRv1 của Noto Color Emoji), vẽ bằng `colr.rs`. Font thử: `tests/fonts/synth_color_fonts.py`, mỗi ký tự một tính năng của cây paint.
-  - `src/text/fallback.rs`: Danh sách font dự phòng của app và bảng tên họ font dùng chung.
+  - `src/text/cosmic.rs`: Lớp ngăn với `cosmic-text` (ADR 0034): chỉ tệp này và các tệp trong `cosmic/` nêu tên thư viện đó, và chúng chỉ đưa ra kiểu của engine. `tools/check_boundaries.py` kiểm điều này.
+  - `src/text/cosmic/store_tests.rs` (test-only): So kho font của engine (`text/store.rs`) với kho của cosmic-text: cùng mặt font, cùng thông tin, cùng mặt font được chọn.
+  - `src/text/cosmic/styled.rs`: Font dự phòng cho chữ đậm và nghiêng khi dàn bằng `cosmic-text`: phải dàn thử, tìm cụm sai font, rồi dàn lại.
+  - `src/text/cosmic/tests.rs` (test-only): (test đơn vị)
+  - `src/text/coverage.rs`: Tô một hình thành độ phủ khử răng cưa: mỗi pixel là phần diện tích nằm trong hình.
+  - `src/text/coverage/tests.rs` (test-only): (test đơn vị)
+  - `src/text/draw.rs`: Vẽ ảnh của một glyph từ font: nét đơn sắc, các lớp màu COLR v0, và ảnh có sẵn (`strikes.rs`).
+  - `src/text/draw/tests.rs` (test-only): (test đơn vị)
+  - `src/text/draw/tests/pictures.rs` (test-only): Ảnh so bộ tô cũ và mới để người đọc xem: `INK_OUT=<thư mục>`, thêm `INK_FONTS=<thư mục có font của máy>` nếu muốn.
+  - `src/text/face.rs`: Kiểu của engine cho mặt font: mã, họ, độ giãn và thông tin đọc từ chính font.
+  - `src/text/fallback.rs`: Bảng tên họ font dùng chung của tiến trình, cho danh sách font dự phòng của app.
   - `src/text/families.rs`: Danh sách họ font mà hệ thống chữ đang thấy, và chọn lại một họ theo tên trong danh sách đó.
   - `src/text/families/tests.rs` (test-only): (test đơn vị)
   - `src/text/font.rs`: Nạp font, họ generic, cấu hình font và ngân sách byte font.
+  - `src/text/fonts.rs`: Kho font, font đã mở, bộ tô glyph và bộ dàn chữ của một [`TextSystem`](super::TextSystem).
   - `src/text/footprint.rs`: Kế toán bộ nhớ THẬT của một bố cục chữ (ADR 0017 QĐ-13): cộng dung lượng các vùng nhớ bố cục giữ, đọc từ chính dữ liệu (dung lượng `Vec` của dòng, glyph đã shape, glyph đã dàn, điểm dừng caret, độ dài chuỗi), cộng phần đầu `Arc` và một phụ phí cố định mỗi khối cấp phát.
   - `src/text/generation_tests.rs` (test-only): Test thế hệ chữ (`TextSystem::generation`): tăng đơn điệu, tăng đúng ở các điểm đổi font, không tăng khi chỉ đo/vẽ/đổi scale/đuổi cache, và đột biến (bỏ một điểm tăng) làm test đỏ.
+  - `src/text/glyph.rs`: Kiểu của engine cho glyph: khoá của ảnh glyph và glyph đã dàn. Không theo thư viện dàn chữ nào (ADR 0034).
   - `src/text/hidden.rs`: Chữ chắc chắn không thấy: bỏ cả đoạn trước khi dàn ([`TextSystem::text_misses`]), và biết hộp ảnh của một glyph mà không rasterize ([`TextSystem::image_box`]).
   - `src/text/hidden/tests.rs` (test-only): (test đơn vị)
+  - `src/text/laid.rs`: Đoạn chữ cần dàn ([`Source`]) và chữ đã dàn ([`Laid`]): kiểu chung của mọi bộ dàn chữ.
   - `src/text/layout.rs`: Bố cục chữ: span, lỗi, `TextLayout` và các đường đo/dàn (có bộ nhớ đệm).
   - `src/text/mod.rs`: (gốc module, mô tả ở trên)
-  - `src/text/nesting.rs`: Chặn glyph bắt bộ vẽ làm quá nhiều việc TRƯỚC khi giao cho swash: glyph ghép lồng nhau và chương trình con CFF lồng nhau.
-  - `src/text/nesting/cff.rs`: Đếm công của một charstring CFF hoặc CFF2 trước khi giao cho swash.
+  - `src/text/nesting.rs`: Chặn glyph bắt `skrifa` làm quá nhiều việc TRƯỚC khi lấy nét: glyph ghép lồng nhau và chương trình con CFF lồng nhau.
+  - `src/text/nesting/cff.rs`: Đếm công của một charstring CFF hoặc CFF2 trước khi lấy nét của nó.
   - `src/text/nesting/cff_tests.rs` (test-only): Test của `nesting/cff.rs`: font CFF và CFF2 bắt bộ vẽ làm quá nhiều việc phải bị từ chối, font thường thì không.
   - `src/text/nesting/fuzz_tests.rs` (test-only): Đối chiếu bộ đếm CFF với bộ vẽ thật trên font ngẫu nhiên có hạt giống.
   - `src/text/nesting/test_cff.rs` (test-only): Dựng bảng CFF và CFF2 nhỏ cho test, với charstring, chương trình con, Font DICT và vùng biến thiên tuỳ ý.
   - `src/text/nesting/test_font.rs` (test-only): Dựng font `glyf` nhỏ cho test: thay các bảng glyph của `PavoTestColrV0.ttf` bằng glyph dựng tay. Font gốc không có `fpgm`/`prep`, nên hinting mặc định là bộ tự động (nó vẽ thêm glyph mẫu của hệ chữ). [`Font::cff`] đổi nét sang CFF.
   - `src/text/nesting/tests.rs` (test-only): (test đơn vị)
-  - `src/text/raster.rs`: Glyph đã dàn và rasterize glyph (swash; COLR v1 ở `colr.rs`, SVG ở `svg.rs`).
+  - `src/text/old_ink.rs`: Bộ tô cũ (`swash` và `zeno`), chỉ cho feature `legacy-text` và làm mốc so trong test (ADR 0034). Chỉ tệp này được nêu hai thư viện đó.
+  - `src/text/outline.rs`: Nét của một hình: điểm, lệnh, hộp bao, và các hình cơ bản.
+  - `src/text/outline/tests.rs` (test-only): (test đơn vị)
+  - `src/text/parts.rs`: Phần của tệp font mà một mặt font, rồi từng glyph, cần tới. Font chữ Hán hay emoji nặng hàng chục MiB, gần hết là nét và ảnh của các glyph không bao giờ được vẽ.
+  - `src/text/parts/tests.rs` (test-only): (test đơn vị)
+  - `src/text/raster.rs`: Glyph đã dàn và rasterize glyph (`draw.rs`; COLR v1 ở `colr.rs`, SVG ở `svg.rs`).
+  - `src/text/real_fonts.rs` (test-only): Chữ dàn và tô bằng font THẬT của máy đang chạy test. CI chạy các test này trên Windows, macOS và Linux.
   - `src/text/report.rs`: Báo cáo glyph (thiếu/dự phòng) và bộ đếm của hệ thống chữ.
-  - `src/text/shaping.rs`: Shaping (cosmic-text): dựng `Buffer` từ văn bản, kiểu và span.
+  - `src/text/shaping.rs`: Dàn chữ: chọn face cho từng khoảng của văn bản theo kiểu và span, rồi giao cho `typeset` dàn.
   - `src/text/sharpness_probe.rs` (test-only): Tách các nguyên nhân làm chữ mềm ở tỉ lệ 100 %: trộn tuyến tính, phần lẻ của vị trí ngang, hinting. Mỗi lần chỉ đổi một thứ, bằng công tắc chỉ có trong test.
+  - `src/text/store.rs`: Kho font của engine (ADR 0034): tìm font của máy, đọc thông tin từng mặt font, chọn mặt font theo họ và kiểu, và đọc dữ liệu font khi cần.
+  - `src/text/store/bytes.rs`: Dữ liệu của một tệp font, đọc dần. Vùng nhớ dài bằng tệp và toàn số 0; phần nào được xin thì mới đọc vào đúng chỗ của nó, nên các bộ đọc font thấy tệp như đã đọc trọn. Ai cần byte nào phải xin trước ([`FontBytes::load`]).
+  - `src/text/store/bytes/tests.rs` (test-only): (test đơn vị)
+  - `src/text/store/facts.rs`: Các ký tự mà một mặt font có, và trục độ đậm của nó.
+  - `src/text/store/fontconfig.rs`: Đọc danh sách thư mục font trong cấu hình của fontconfig (Linux và các Unix khác).
+  - `src/text/store/places.rs`: Chỗ để tìm font của từng hệ điều hành. Là nơi duy nhất của kho font đọc biến môi trường.
+  - `src/text/store/sfnt.rs`: Đọc thông tin của các mặt font trong một tệp `.ttf`, `.otf`, `.ttc` hay `.otc`: tên, độ đậm, kiểu, độ giãn, đơn cách.
+  - `src/text/store/tests.rs` (test-only): (test đơn vị)
+  - `src/text/strikes.rs`: Ảnh glyph có sẵn trong font: bảng `sbix`, và cặp `CBLC`/`CBDT`. Ảnh gần cỡ nhất được co hay giãn cho vừa cỡ chữ.
+  - `src/text/strikes/tests.rs` (test-only): (test đơn vị)
+  - `src/text/stroke.rs`: Viền một đường: dựng hình có bề rộng quanh nó, theo đặc tả SVG 2 (mục 13.5).
+  - `src/text/stroke/tests.rs` (test-only): (test đơn vị)
   - `src/text/style.rs`: Kiểu chữ và quy đổi cỡ chữ (dp).
-  - `src/text/svg.rs`: Vẽ glyph SVG (bảng `SVG ` của OpenType) thành ảnh RGBA8 đã nhân alpha, trên CPU, bằng băng lệnh của `colr.rs` và mọi trần của nó. Swash không đọc bảng này.
+  - `src/text/svg.rs`: Vẽ glyph SVG (bảng `SVG ` của OpenType) thành ảnh RGBA8 đã nhân alpha, trên CPU, bằng băng lệnh của `colr.rs` và mọi trần của nó.
   - `src/text/svg/color.rs`: Màu của SVG: tên, `#rgb`, `rgb()`, `var(--colorN)`.
   - `src/text/svg/gzip_samples.rs` (test-only): Cùng một tài liệu SVG (mười thanh đỏ, `glyph1`) nén bằng zlib theo ba kiểu khối của DEFLATE.
   - `src/text/svg/inflate.rs`: Đọc khung gzip (RFC 1952) của tài liệu SVG trong font; phần nén do [`crate::zlib`] giải.
   - `src/text/svg/path.rs`: Các cú pháp số của SVG: dữ liệu đường (`d`), danh sách số, biến đổi. Sai cú pháp thì cả chuỗi bị từ chối.
   - `src/text/svg/tests.rs` (test-only): (test đơn vị)
   - `src/text/svg/xml.rs`: Đọc XML vừa đủ cho tài liệu SVG trong font: phần tử, thuộc tính, `id`. Chữ giữa các thẻ bị bỏ qua; thực thể (`&amp;`) giữ nguyên dạng viết. Tài liệu tự khai thực thể (`<!DOCTYPE ... [`) bị từ chối.
+  - `src/text/test_faces.rs` (test-only): Sửa thông tin mặt font trong kho, cho test: họ nhiều tên, họ lớn, mặt font thiếu hay trùng.
   - `src/text/tests.rs` (test-only): (test đơn vị)
+  - `src/text/typeset.rs`: Bộ dàn chữ của engine (ADR 0034, bước T2).
+  - `src/text/typeset/choose.rs`: Chọn font cho một khúc chữ.
+  - `src/text/typeset/cost.rs` (test-only): Đo giá của phần chữ: quét font của máy, những gì cửa sổ đầu tiên cần, và thời gian dàn.
+  - `src/text/typeset/platform.rs`: Họ font mà mỗi hệ điều hành thường có cho từng hệ chữ. Các danh sách lấy từ cosmic-text 0.19 (MIT hoặc Apache-2.0), thêm vài họ thay thế ở cuối danh sách của Windows và macOS.
+  - `src/text/typeset/rows.rs`: Xuống dòng theo bề rộng, thứ tự hiển thị, canh lề và vị trí của glyph.
+  - `src/text/typeset/shape.rs`: Gọi `harfrust` cho một khúc chữ cùng font, cùng hệ chữ, cùng hướng, và lấy cụm còn thiếu từ font dự phòng.
+  - `src/text/typeset/tests.rs` (test-only): (test đơn vị)
+  - `src/text/typeset/words.rs`: Chia một dòng cứng thành đoạn cùng hướng, từ, rồi khúc cùng kiểu và cùng hệ chữ.
   - `src/text/weight_tests.rs` (test-only): Đậm/nghiêng và họ font của span: chọn face theo `TextStyle` và span, face thiếu, font dự phòng, bộ nhớ đệm.
   - `src/text/zoom.rs`: Đặt glyph của đoạn chữ có mức phóng (`geometry::Zoom`): bố cục ở cỡ gốc, ảnh glyph ở cỡ của `detail`, vị trí và cỡ trên màn theo `factor`.
 - API (mục `pub` cấp tệp gốc `src/text/mod.rs`):
-  - struct: `TextSystem` [L58](../crates/pavo-engine/src/text/mod.rs#L58)
-  - `pub use`: `Affinity` [L30](../crates/pavo-engine/src/text/mod.rs#L30), `CaretPosition` [L30](../crates/pavo-engine/src/text/mod.rs#L30), `DEFAULT_MAX_FONT_BYTES` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontConfig` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontFace` [L32](../crates/pavo-engine/src/text/mod.rs#L32), `FontFamily` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontFamilyInfo` [L32](../crates/pavo-engine/src/text/mod.rs#L32), `FontId` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontMode` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `FontStyle` [L49](../crates/pavo-engine/src/text/mod.rs#L49), `FontWeight` [L49](../crates/pavo-engine/src/text/mod.rs#L49), `GlyphReport` [L48](../crates/pavo-engine/src/text/mod.rs#L48), `MAX_FONTS` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `MAX_FONT_DP` [L49](../crates/pavo-engine/src/text/mod.rs#L49), `Span` [L45](../crates/pavo-engine/src/text/mod.rs#L45), `TextAlign` [L49](../crates/pavo-engine/src/text/mod.rs#L49), `TextContrast` [L38](../crates/pavo-engine/src/text/mod.rs#L38), `TextLayout` [L45](../crates/pavo-engine/src/text/mod.rs#L45), `TextLayoutError` [L45](../crates/pavo-engine/src/text/mod.rs#L45), `TextStats` [L48](../crates/pavo-engine/src/text/mod.rs#L48), `TextStyle` [L49](../crates/pavo-engine/src/text/mod.rs#L49)
+  - struct: `TextSystem` [L73](../crates/pavo-engine/src/text/mod.rs#L73)
+  - `pub use`: `Affinity` [L43](../crates/pavo-engine/src/text/mod.rs#L43), `CaretPosition` [L43](../crates/pavo-engine/src/text/mod.rs#L43), `DEFAULT_MAX_FONT_BYTES` [L51](../crates/pavo-engine/src/text/mod.rs#L51), `FontConfig` [L51](../crates/pavo-engine/src/text/mod.rs#L51), `FontFace` [L45](../crates/pavo-engine/src/text/mod.rs#L45), `FontFamily` [L51](../crates/pavo-engine/src/text/mod.rs#L51), `FontFamilyInfo` [L45](../crates/pavo-engine/src/text/mod.rs#L45), `FontId` [L51](../crates/pavo-engine/src/text/mod.rs#L51), `FontMode` [L51](../crates/pavo-engine/src/text/mod.rs#L51), `FontStyle` [L64](../crates/pavo-engine/src/text/mod.rs#L64), `FontWeight` [L64](../crates/pavo-engine/src/text/mod.rs#L64), `GlyphReport` [L63](../crates/pavo-engine/src/text/mod.rs#L63), `MAX_FONTS` [L51](../crates/pavo-engine/src/text/mod.rs#L51), `MAX_FONT_DP` [L64](../crates/pavo-engine/src/text/mod.rs#L64), `Span` [L60](../crates/pavo-engine/src/text/mod.rs#L60), `TextAlign` [L64](../crates/pavo-engine/src/text/mod.rs#L64), `TextContrast` [L51](../crates/pavo-engine/src/text/mod.rs#L51), `TextLayout` [L60](../crates/pavo-engine/src/text/mod.rs#L60), `TextLayoutError` [L60](../crates/pavo-engine/src/text/mod.rs#L60), `TextStats` [L63](../crates/pavo-engine/src/text/mod.rs#L63), `TextStyle` [L64](../crates/pavo-engine/src/text/mod.rs#L64)
 - Phương thức (`impl Type`):
-  - `TextLayout` (`src/text/caret.rs:232`): `caret_rect` L319, `hit_test` L354, `selection_rects` L415
-  - `FontFamilyInfo` (`src/text/families.rs:30`): `new` L32
-  - `FontFace` (`src/text/families.rs:53`): `new` L55
-  - `TextSystem` (`src/text/families.rs:60`): `font_families` L71, `find_font` L107
-  - `FontConfig` (`src/text/font.rs:133`): `with_fallback` L136, `with_mode` L143, `with_contrast` L150
-  - `TextSystem` (`src/text/font.rs:296`): `load_font` L309, `system_font` L379, `is_monospace` L463, `font_by_name` L475, `set_generic` L509, `set_font_config` L545, `font_config` L579, `set_font_byte_budget` L585, `font_byte_budget` L597
+  - `TextLayout` (`src/text/caret.rs:230`): `caret_rect` L317, `hit_test` L352, `selection_rects` L413
+  - `FontFamilyInfo` (`src/text/families.rs:29`): `new` L31
+  - `FontFace` (`src/text/families.rs:52`): `new` L54
+  - `TextSystem` (`src/text/families.rs:59`): `font_families` L70, `find_font` L106
+  - `FontConfig` (`src/text/font.rs:132`): `with_fallback` L135, `with_mode` L142, `with_contrast` L149
+  - `TextSystem` (`src/text/font.rs:292`): `load_font` L305, `system_font` L372, `is_monospace` L455, `font_by_name` L467, `set_generic` L500, `set_font_config` L536, `font_config` L551, `set_font_byte_budget` L557, `font_byte_budget` L569
   - `Span` (`src/text/layout.rs:52`): `new` L54, `with_size` L67, `with_color` L74, `with_weight` L81, `with_style` L88, `with_family` L111
   - `TextLayout` (`src/text/layout.rs:197`): `glyph_report` L199, `size` L206, `line_count` L211, `line_baselines` L231
-  - `TextSystem` (`src/text/layout.rs:392`): `measure` L400, `layout_text` L598
-  - `TextSystem` (`src/text/mod.rs:100`): `new` L135, `deterministic` L165, `with_font_data` L181
+  - `TextSystem` (`src/text/layout.rs:392`): `measure` L400, `layout_text` L593
+  - `TextSystem` (`src/text/mod.rs:112`): `new` L147, `deterministic` L170, `with_font_data` L177
   - `TextSystem` (`src/text/report.rs:83`): `stats` L85, `validate` L96
-  - `TextStyle` (`src/text/style.rs:50`): `new` L52, `with_max_width` L65, `with_family` L72, `with_weight` L79, `with_style` L86, `with_align` L93, `wrapped` L102, `family` L110
-  - `FontWeight` (`src/text/style.rs:133`): `new` L159, `value` L170
+  - `TextStyle` (`src/text/style.rs:49`): `new` L51, `with_max_width` L64, `with_family` L71, `with_weight` L78, `with_style` L85, `with_align` L92, `wrapped` L101, `family` L109
+  - `FontWeight` (`src/text/style.rs:132`): `new` L158, `value` L169
 - `impl Trait for Type`:
   - `Hasher for FxHasher` (`src/text/cache.rs:70`): `write`, `write_u8`, `write_u32`, `write_u64`, `write_usize`, `finish`
   - `Hasher for PassThrough` (`src/text/cache.rs:111`): `write`, `write_u64`, `finish`
   - `Default for ScanResistantCache` (`src/text/cache.rs:672`): `default`
-  - `ColorPainter for Recorder` (`src/text/colr.rs:490`): `push_transform`, `pop_transform`, `push_clip_glyph`, `push_clip_box`, `pop_clip`, `fill`, `push_layer`, `pop_layer`
-  - `OutlinePen for PathPen` (`src/text/colr.rs:644`): `move_to`, `line_to`, `quad_to`, `curve_to`, `close`
-  - `Fallback for AppFallback` (`src/text/fallback.rs:22`): `common_fallback`, `forbidden_fallback`, `script_fallback`
+  - `ColorPainter for Recorder` (`src/text/colr.rs:506`): `push_transform`, `pop_transform`, `push_clip_glyph`, `push_clip_box`, `pop_clip`, `fill`, `push_layer`, `pop_layer`
+  - `OutlinePen for PathPen` (`src/text/colr.rs:660`): `move_to`, `line_to`, `quad_to`, `curve_to`, `close`
+  - `Fallback for AppFallback` (`src/text/cosmic.rs:68`): `common_fallback`, `forbidden_fallback`, `script_fallback`
+  - `OutlinePen for Commands` (`src/text/draw.rs:89`): `move_to`, `line_to`, `quad_to`, `curve_to`, `close`
   - `fmt::Display for TextLayoutError` (`src/text/layout.rs:144`): `fmt`
   - `std::error::Error for TextLayoutError` (`src/text/layout.rs:159`): (không có `fn`)
-  - `Default for Style` (`src/text/svg.rs:123`): `default`
-  - `PathBuilder for Outline` (`src/text/svg.rs:182`): `current_point`, `move_to`, `line_to`, `quad_to`, `curve_to`, `close`
-- Phụ thuộc: `error`, `geometry`, `memory`, `text_index`, `zlib`
+  - `zeno::PathBuilder for Bounded` (`src/text/old_ink.rs:270`): `current_point`, `move_to`, `line_to`, `quad_to`, `curve_to`, `close`
+  - `From<(f32, f32)> for Point` (`src/text/outline.rs:40`): `from`
+  - `Add for Point` (`src/text/outline.rs:46`): `add`
+  - `Sub for Point` (`src/text/outline.rs:53`): `sub`
+  - `Mul<f32> for Point` (`src/text/outline.rs:60`): `mul`
+  - `Deref for Bytes` (`src/text/store/bytes.rs:58`): `deref`
+  - `Default for Style` (`src/text/svg.rs:124`): `default`
+- Phụ thuộc: `error`, `geometry`, `graphics`, `memory`, `text_index`, `unicode`, `zlib`
 - Được dùng bởi: `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
-- Test đơn vị trong module (`#[test]`): 262
+- Test đơn vị trong module (`#[test]`): 361
 - Test tích hợp (`tests/`):
   - `text_align.rs` (theo tên; 10 test)
   - `text_bidi.rs` (theo tên; 15 test)
@@ -1469,12 +1516,12 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Trách nhiệm: Indices into a string: the UTF-8 byte offset is the standard index (the UI keeps the string); the functions here check character and grapheme boundaries (UAX #29) and convert between bytes, chars, graphemes and UTF-16.
 - Tệp: `src/text_index.rs`
 - API (mục `pub` cấp tệp gốc `src/text_index.rs`):
-  - enum: `Direction` [L41](../crates/pavo-engine/src/text_index.rs#L41), `TextIndexError` [L14](../crates/pavo-engine/src/text_index.rs#L14)
-  - fn: `byte_to_char` [L158](../crates/pavo-engine/src/text_index.rs#L158), `byte_to_grapheme` [L176](../crates/pavo-engine/src/text_index.rs#L176), `byte_to_utf16` [L194](../crates/pavo-engine/src/text_index.rs#L194), `char_to_byte` [L164](../crates/pavo-engine/src/text_index.rs#L164), `check_char_boundary` [L49](../crates/pavo-engine/src/text_index.rs#L49), `check_grapheme_boundary` [L60](../crates/pavo-engine/src/text_index.rs#L60), `grapheme_count` [L153](../crates/pavo-engine/src/text_index.rs#L153), `grapheme_to_byte` [L182](../crates/pavo-engine/src/text_index.rs#L182), `is_grapheme_boundary` [L78](../crates/pavo-engine/src/text_index.rs#L78), `next_grapheme` [L87](../crates/pavo-engine/src/text_index.rs#L87), `prev_grapheme` [L97](../crates/pavo-engine/src/text_index.rs#L97), `utf16_to_byte` [L200](../crates/pavo-engine/src/text_index.rs#L200), `word_boundary` [L111](../crates/pavo-engine/src/text_index.rs#L111), `words` [L131](../crates/pavo-engine/src/text_index.rs#L131)
+  - enum: `Direction` [L40](../crates/pavo-engine/src/text_index.rs#L40), `TextIndexError` [L13](../crates/pavo-engine/src/text_index.rs#L13)
+  - fn: `byte_to_char` [L154](../crates/pavo-engine/src/text_index.rs#L154), `byte_to_grapheme` [L172](../crates/pavo-engine/src/text_index.rs#L172), `byte_to_utf16` [L190](../crates/pavo-engine/src/text_index.rs#L190), `char_to_byte` [L160](../crates/pavo-engine/src/text_index.rs#L160), `check_char_boundary` [L48](../crates/pavo-engine/src/text_index.rs#L48), `check_grapheme_boundary` [L59](../crates/pavo-engine/src/text_index.rs#L59), `grapheme_count` [L149](../crates/pavo-engine/src/text_index.rs#L149), `grapheme_to_byte` [L178](../crates/pavo-engine/src/text_index.rs#L178), `is_grapheme_boundary` [L76](../crates/pavo-engine/src/text_index.rs#L76), `next_grapheme` [L85](../crates/pavo-engine/src/text_index.rs#L85), `prev_grapheme` [L94](../crates/pavo-engine/src/text_index.rs#L94), `utf16_to_byte` [L196](../crates/pavo-engine/src/text_index.rs#L196), `word_boundary` [L109](../crates/pavo-engine/src/text_index.rs#L109), `words` [L129](../crates/pavo-engine/src/text_index.rs#L129)
 - `impl Trait for Type`:
-  - `fmt::Display for TextIndexError` (`src/text_index.rs:26`): `fmt`
-  - `std::error::Error for TextIndexError` (`src/text_index.rs:37`): (không có `fn`)
-- Phụ thuộc: (không module nào trong crate)
+  - `fmt::Display for TextIndexError` (`src/text_index.rs:25`): `fmt`
+  - `std::error::Error for TextIndexError` (`src/text_index.rs:36`): (không có `fn`)
+- Phụ thuộc: `unicode`
 - Được dùng bởi: `text`
 - Test đơn vị trong module (`#[test]`): 3
 - Test tích hợp (`tests/`):
@@ -1504,6 +1551,32 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Phụ thuộc: (không module nào trong crate)
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
 - Test đơn vị trong module (`#[test]`): 4
+- Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
+
+## unicode
+
+- Hiển thị: `mod` (nội bộ)
+- Trách nhiệm: Thuật toán và bảng Unicode của engine: chữ hai chiều (UAX #9), chỗ được xuống dòng (UAX #14), hệ chữ (UAX #24), ký tự người đọc thấy và từ (UAX #29). ADR 0034, bước T3.
+- Tệp:
+  - `src/unicode.rs`: (gốc module, mô tả ở trên)
+  - `src/unicode/bidi.rs`: Thứ tự của chữ hai chiều (UAX #9): mức của từng ký tự trong một dòng cứng.
+  - `src/unicode/lines.rs`: Chỗ được xuống dòng (UAX #14, phiên bản 15.0.0).
+  - `src/unicode/segments.rs`: Ký tự người đọc thấy (grapheme mở rộng) và từ (UAX #29, phiên bản 18.0.0).
+  - `src/unicode/tables.rs`: Sinh bằng `tools/generate_unicode_tables.py`; không sửa tay.
+  - `src/unicode/tests.rs` (test-only): (test đơn vị)
+- API (mục `pub` cấp tệp gốc `src/unicode.rs`):
+  - struct: `Script` [L63](../crates/pavo-engine/src/unicode.rs#L63)
+  - fn: `decompose` [L38](../crates/pavo-engine/src/unicode.rs#L38)
+  - mod: `bidi` [L6](../crates/pavo-engine/src/unicode.rs#L6)
+  - `pub use`: `graphemes` [L14](../crates/pavo-engine/src/unicode.rs#L14), `line_breaks` [L13](../crates/pavo-engine/src/unicode.rs#L13), `words` [L14](../crates/pavo-engine/src/unicode.rs#L14)
+- Phương thức (`impl Type`):
+  - `Script` (`src/unicode.rs:65`): `of` L66
+  - `Level` (`src/unicode/bidi.rs:20`): `ltr` L21, `rtl` L25, `is_rtl` L29, `number` L33
+- `impl Trait for Type`:
+  - `Iterator for Parts` (`src/unicode/segments.rs:35`): `next`
+- Phụ thuộc: (không module nào trong crate)
+- Được dùng bởi: `platform`, `runtime`, `text`, `text_index`
+- Test đơn vị trong module (`#[test]`): 12
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
 
 ## zlib
@@ -1556,7 +1629,7 @@ Mọi tệp `.wgsl` dưới `src/`. Mô tả: đoạn đầu chú thích `//` đ
   - Dùng bởi (`include_str!`): `src/gpu/effect_draw.rs:29` `WGSL`; `src/gpu/compose.rs:23` `WGSL` (test-only); `src/gpu/pipeline.rs:425` `LAYER_WGSL` (test-only)
 - [`src/gpu/glyph_stretch.wgsl`](../crates/pavo-engine/src/gpu/glyph_stretch.wgsl): Lấy mẫu ảnh glyph kéo giãn (chữ có mức phóng), ghép trước `text.wgsl` và `text_color.wgsl` (`gpu/text_render.rs`). `rect`: vùng uv của quad, là ô của glyph trong atlas nới mỗi phía `max(texels, 1)` texel (`Stretch::pad`); `texels`: số texel mỗi pixel khung. Ngoài ô là trong suốt, nên glyph bên cạnh trong atlas không lẫn vào.
   - Điểm vào: (không có; chỉ được ghép vào module khác)
-  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:21` `TEXT_WGSL`; `src/gpu/text_render.rs:25` `TEXT_COLOR_WGSL`
+  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:19` `TEXT_WGSL`; `src/gpu/text_render.rs:23` `TEXT_COLOR_WGSL`
 - [`src/gpu/image.wgsl`](../crates/pavo-engine/src/gpu/image.wgsl): Quad ảnh của ứng dụng (`gpu/image.rs`). Mọi giá trị ở pixel vật lý hoặc texel; quad đã cắt theo clip trên CPU.
   - Điểm vào: `vs_image` (vertex, L31), `fs_image` (fragment, L45)
   - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:520`; `src/gpu/clip/pipelines/tests.rs:38` `clipped_sources_replace_exactly_one_entry` (test-only); `src/gpu/image/tests.rs:392` `the_shader_uses_the_same_nearest_bias` (test-only); `src/gpu/pipeline.rs:649` `image_fragment_reads_no_interpolated_varying` (test-only)
@@ -1589,10 +1662,10 @@ Mọi tệp `.wgsl` dưới `src/`. Mô tả: đoạn đầu chú thích `//` đ
   - Dùng bởi (`include_str!`): `src/gpu/pipeline.rs:340` `SHADOW_WGSL`; `src/gpu/pipeline.rs:672` `shadow_fragment_reads_no_interpolated_varying` (test-only); `src/gpu/shadow/tests.rs:972` `segment_count_is_the_smallest_that_meets_the_budget` (test-only)
 - [`src/gpu/text.wgsl`](../crates/pavo-engine/src/gpu/text.wgsl): Glyph: quad có mặt nạ alpha từ atlas R8. Mọi giá trị ở pixel vật lý.
   - Điểm vào: `vs_main` (vertex, L28), `fs_main` (fragment, L43)
-  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:22` `TEXT_WGSL`
+  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:20` `TEXT_WGSL`
 - [`src/gpu/text_color.wgsl`](../crates/pavo-engine/src/gpu/text_color.wgsl): Glyph màu: quad lấy mẫu atlas RGBA8 (đã nhân alpha TRONG sRGB mã hoá, KHÔNG phải định dạng *Srgb). Bỏ nhân (`rgb / a`, sRGB mã hoá) → giải mã sRGB → nhân alpha trong không gian tuyến tính: đầu ra premultiplied tuyến tính như mọi shader khác (blend premultiplied). `color.a` là độ mờ của màu chữ (rgb bị bỏ qua).
   - Điểm vào: `vs_main` (vertex, L30), `fs_main` (fragment, L50)
-  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:26` `TEXT_COLOR_WGSL`
+  - Dùng bởi (`include_str!`): `src/gpu/text_render.rs:24` `TEXT_COLOR_WGSL`
 - [`src/gpu/unpremultiply.wgsl`](../crates/pavo-engine/src/gpu/unpremultiply.wgsl): Pass cuối của bề mặt `PostMultiplied` (ADR 0015 QĐ-8): đọc khung premultiplied tuyến tính từ đích trung gian (cùng định dạng với bề mặt), chia RGB cho alpha TRONG không gian tuyến tính rồi ghi lên bề mặt; với định dạng *Srgb, `textureLoad` giải mã và phần cứng mã hoá sRGB khi ghi (sau phép chia). `α = 0` ⇒ RGB = 0.
   - Điểm vào: `vs_main` (vertex, L13), `fs_main` (fragment, L38), `fs_encoded` (fragment, L43)
   - Dùng bởi (`include_str!`): `src/gpu/unpremultiply.rs:108` `PostMultipliedOutput::new`
@@ -1601,4 +1674,4 @@ Mọi tệp `.wgsl` dưới `src/`. Mô tả: đoạn đầu chú thích `//` đ
 
 - `model_viewer.rs` (0 test)
 - `packaging.rs` (1 test)
-- `third_party_notices.rs` (2 test)
+- `third_party_notices.rs` (3 test)

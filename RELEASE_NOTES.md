@@ -1,10 +1,76 @@
 # Release notes
 
+## 1.14.0 (2027-01-02)
+
+The engine finds fonts, lays out text and draws letters with its own code. An application that compiles with 1.13.0 compiles with this version. **Look at the text of your application before you give it to users:**
+
+- **An earlier build of this code was tried by hand, briefly, on one Windows 11 computer.** The choice of fonts on Windows and macOS changed after that and was not tried by hand. Nobody who reads Arabic or Chinese has looked at the text. All other checks are automatic. Most of them ran on Linux only; a few draw text with the fonts that come with Windows and macOS, on machines of the continuous integration.
+- **Ship [`THIRD_PARTY_NOTICES.md`](engine/THIRD_PARTY_NOTICES.md) with every application, on every system.**
+- **If text looks wrong, the Cargo feature `legacy-text` of `pavo-engine` chooses the old way**, with `cosmic-text` and `swash`. An application that uses only the SDK turns it on by adding `pavo-engine` to its own dependencies, from the same repository and with the same tag, with `features = ["legacy-text"]`. Please report what you saw: the feature will be removed in a later version.
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0" }
+```
+
+### Changed
+
+- **The engine now draws the letters with its own code, and reads only the parts of a font file that it needs** (`pavo-engine`, and with it `pavo-ui` and the SDK), without `unsafe` and without a new crate. `swash`, `zeno`, `yazi`, and a second version of `skrifa`, `read-fonts` and `font-types` leave the `Cargo.lock` of an application. The API is the same. The place and the size of every letter image are the same as before. What is different:
+  - **The edges of letters change slightly.** Each pixel is now within 1/255 of the exact area that the letter covers; before, it was about 2.5/255 away on average in the letters that changed most. The exception is a pixel where two outlines of one letter overlap, which can be too dark, as before. Compared with before, the coverage of a pixel differs by at most 30/255, and that of about one inked pixel in a hundred by more than 8/255. Solid black in an emoji is now black; before, it was a very dark grey. Tests that compare pictures with text byte by byte need new pictures.
+  - **Emoji and icons in SVG fonts:** a sharp corner of a line is now pointed, up to `stroke-miterlimit`; before, every corner sharper than 90 degrees was cut off. The inside of a corner is no longer darker than the rest of a half-transparent line.
+  - **The first letter of a large font comes sooner, and large fonts take less memory**, one Linux computer, release build, with fonts made for the test: the first emoji of a 13 MB font takes 1.3 ms instead of 7.9 ms, the first Chinese letter of a 20 MB font 14.5 ms instead of 24.5 ms. With a Latin, a Chinese and an emoji font in use, the memory of the program itself is 2.2 MiB instead of 35 MiB.
+  - **This does not help every Chinese font.** When the font has no hinting program, which is common, all its outlines are still read: the first letter takes 25 ms as before, and the three fonts together take 22 MiB. The same holds for some variable fonts and for some fonts with PostScript outlines.
+  - On Windows, the engine reserves as much memory as the font file is large, although it fills only a part. The reserve counts toward the commit limit of the system. It is at most 256 MiB for the fonts that are kept.
+  - **Drawing a letter for the first time takes longer:** 1.1 to 2.2 times as long as before at 14 and 32 pixels, at most 13 µs more for one letter, and up to about 4 times at 120 pixels. Letters that are already in the cache cost nothing extra. Emoji stored as pictures are drawn faster than before.
+  - Laying out a new paragraph takes 2 to 10 % more time than with the changes below; Arabic is the slowest.
+  - **A font file that is replaced while the program runs** is read again. Letters that were already drawn can keep their old shape until the program is started again.
+  - In a font with PostScript outlines that is not complete, a letter with an accent can stay empty where it was drawn before. This was seen only in fonts made for the test.
+  - The feature `legacy-text` now also brings back the old drawing with `swash`, and reads whole font files.
+  - The comparison with the old drawing ran on Linux, with small fonts, fonts made for the test, and DejaVu. With the large fonts of Windows and macOS, the tests only check that letters are there and not empty, not that they look right.
+- **The engine now finds the fonts and lays out the text with its own code** (`pavo-engine`, and with it `pavo-ui` and the SDK), without `unsafe` and without a new crate. `cosmic-text` and `fontdb` are no longer in an application, and eleven packages leave the `Cargo.lock` of one: `cosmic-text`, `fontdb`, `ttf-parser`, `fontconfig-parser`, `roxmltree`, `rangemap`, `self_cell`, `linebender_resource_handle`, `tinyvec`, and a second version of `rustc-hash` and `smol_str`. Letters are still shaped by `harfrust`. The API is the same. Plain text in one font came out the same in every comparison, down to the position of each letter, the caret and the selection: Latin, Vietnamese, Greek, Cyrillic, Chinese, Japanese, Korean, Thai and Devanagari. These cases look different, and most of them were mistakes:
+  - **Arabic that is bold, or has another font, in a part of a word:** the two parts were drawn in the wrong order and no longer joined. Now they keep their order and stay joined.
+  - **Hebrew or Arabic in bold or italic when the font has no such letters:** a comma in the word could land on the wrong side. Now it stays in its place.
+  - **A box narrower than one word:** part of an Arabic word inside a line of Latin text could vanish, and an emoji made of several parts, or a Devanagari syllable, could be cut in two. Now a word is cut only between whole characters.
+  - **Line breaks where the direction of the text changes:** a bracket or a comma next to a Latin word in Arabic or Hebrew text could be left alone on the line before or after the word, as in `(README.md)`. Now it stays with its word, unless the word is wider than the line. Lines of such text can break in other places than before.
+  - **Several spaces at the end of a wrapped line**, after a word that runs against the direction of the line, could open a gap inside the line. Now they are at its end.
+  - **An invisible character that a monospace font does not have**, such as a zero-width space, could take the width of a letter. Now it takes none.
+  - **A word with letters of two scripts**, such as Latin next to Cyrillic, is laid out one script at a time, so the gap between them can change, mostly by a fraction of a pixel.
+  - **Fallback fonts:** the list that you set with `set_font_config` now comes before the list of the system for that script. For Chinese, Japanese and Korean, the language of the system is understood in all its forms, such as `ja-JP` or `zh-Hant`; before, only a few exact names were.
+  - **Windows and macOS: a second choice for Chinese and Japanese**, when the first font of the list is not installed: for example SimSun on Windows, and Hiragino Sans GB on macOS, which has PingFang only after it was downloaded. Before, any font with the letters could be taken.
+  - **macOS: `SansSerif`, `Serif` and `Monospace` are now San Francisco, Times New Roman and Menlo.** Before, they named fonts that macOS does not have, so the engine took one of its fallback fonts, also for serif text. Fonts whose outlines are only in a format of Apple (`hvgl`) are left out, because their letters would be empty.
+  - **Memory: the font files in use are now read into the memory of the program**, where they used to be mapped from the disk. The engine keeps at most 64 MiB of them. With a 1 MB Latin, a 20 MB Chinese and a 13 MB emoji font in use, the memory of the program itself grew from 8 to 35 MiB, while the mapped part fell from 85 to 5 MiB. With Latin text only, it grows by about 1 MiB. The change above lowers this again for most fonts.
+  - **Speed**, one Linux computer, release build: laying out text takes less time than before: 17 % less for a Vietnamese paragraph, 31 % less for Arabic, and 4 to 12 times less for text that needs several fonts. The first window finds 603 fonts in 8 ms (13 ms before). The first emoji took longer with this change alone, 8 ms instead of 1 ms, because its font file was read whole; see the change above. A laid out paragraph takes about a seventh of the memory, so the cache holds more of them.
+  - Fewer layouts are needed for bold and italic text that uses fallback fonts, so `TextStats::shapes` grows more slowly.
+  - A variable font without an `HVAR` table that carries very much data for one letter is now laid out with the widths of its normal weight. Before, such a font could slow the layout down without a limit.
+  - **If text looks wrong in your application**, the Cargo feature `legacy-text` of `pavo-engine`, off by default, brings `cosmic-text` back for the layout; please report what you saw. Fonts are found by the engine with it too. It is a temporary way out and will be removed in a later version.
+  - On Windows and macOS, tests of the continuous integration lay out and draw Latin, Vietnamese, Arabic, Hebrew and emoji with the fonts of the system, and Chinese, Japanese and Korean where the machine has a font for them. Android and iOS were not tried.
+- **The engine now has its own tables and rules of Unicode** (`pavo-engine`, and with it `pavo-ui` and the SDK) for the direction of text, line breaks, scripts, and the characters and words that a reader sees, without `unsafe` and without a new crate. `unicode-bidi`, `unicode-linebreak` and `unicode-script` leave the `Cargo.lock` of an application; `unicode-segmentation` stays there only because `winit` uses it on Windows. The API is the same, and so is the version of Unicode of each rule. What is different:
+  - **A line can now break before an opening bracket of East Asian text that follows a Latin letter or a digit**, as in `Pavo（引擎）` or `abc「你好」`. Before, the word moved to the next line together with the bracket. Such text can wrap in other places than before.
+  - Three cases that are hard to meet: a skin tone stays with a code that Unicode keeps free for a future emoji; codes without a character have the direction that Unicode gives them; and brackets after text between the control characters U+2066 to U+2069 follow the last letter before that text, as Unicode asks, where they could follow an earlier one.
+  - Speed and memory: laying out a paragraph takes between 6 % less and 1 % more time than with the changes above; memory is the same.
+  - The test files of Unicode for these rules pass, except 34 of the 7,654 cases for line breaks. Those use a variant for numbers that would allow a break inside `.5`; the engine keeps the standard rule, as before.
+  - **Every application must now ship [`THIRD_PARTY_NOTICES.md`](engine/THIRD_PARTY_NOTICES.md), on every system.** Before, it was needed only on Windows, and on macOS with the feature `file-dialog`. New in it are the licences of the Unicode data and of the lists of fonts, which are now in the source of the engine, so a tool such as `cargo about` does not find them.
+  - Tested only by automatic tests, on Linux.
+
+### Known limits
+
+- A paragraph of Arabic or Hebrew with links places its parts from left to right, and a selection cannot start on a link. Both were so in 1.12.0.
+- Drawing a letter for the first time takes longer than before.
+- A Chinese font without a hinting program is still read whole.
+- On Windows, the engine reserves more memory for fonts than before, up to 256 MiB of the commit limit.
+- Pictures of the kind `flip` in an `sbix` font are not drawn.
+- 34 of the 7,654 cases of the Unicode test for line breaks differ.
+- The limits of [1.13.0](#1130-2027-01-02) and before still apply, except where this version says otherwise.
+
 ## 1.13.0 (2027-01-02)
 
 A web link can be opened in the browser, an application can show the button that copies a text, and a frame of the interface takes less time. An application that compiles with 1.12.0 compiles with this version. **Opening a link was not tried with a real browser on any system.**
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -45,7 +111,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
 
 Text in Markdown can be shown, also while it is still arriving. An application that compiles with 1.11.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -76,7 +142,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
 
 A row of a `ListView`, a `VirtualList` or a `Table` can be dragged. An application that compiles with 1.10.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -99,7 +165,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
 
 File dialogs on Linux and Windows no longer use `rfd`: the engine opens them with its own code. An application that compiles with 1.9.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -130,7 +196,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
 
 Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -169,7 +235,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -200,7 +266,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -227,7 +293,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 
@@ -252,7 +318,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-8).
+What was not tried is under [Known limits](#known-limits-9).
 
 ### Use it
 
@@ -302,7 +368,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-9).
+What was not tried is under [Known limits](#known-limits-10).
 
 ### Use it
 
@@ -363,7 +429,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-10).
+What was not tried is under [Known limits](#known-limits-11).
 
 ### Use it
 
@@ -417,7 +483,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-11).
+What was not tried is under [Known limits](#known-limits-12).
 
 ### Use it
 
@@ -461,7 +527,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-12).
+What was not tried is under [Known limits](#known-limits-13).
 
 ### Use it
 

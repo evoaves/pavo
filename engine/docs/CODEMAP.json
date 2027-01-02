@@ -20,7 +20,8 @@
         "geometry",
         "graphics",
         "text",
-        "text_index"
+        "text_index",
+        "unicode"
       ],
       "title": "Mô tả cảnh (dữ liệu thuần, theo dp)"
     },
@@ -6556,53 +6557,53 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 41,
+          "line": 39,
           "methods": [
             {
               "class": "production",
-              "line": 42,
+              "line": 40,
               "name": "new",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 57,
+              "line": 55,
               "name": "attach",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 63,
+              "line": 61,
               "name": "detach",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 68,
+              "line": 66,
               "name": "begin_frame",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 74,
+              "line": 72,
               "name": "end_frame",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 82,
+              "line": 80,
               "name": "fit_memory",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 88,
+              "line": 86,
               "name": "take",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 99,
+              "line": 97,
               "name": "keep",
               "vis": "pub(super)"
             }
@@ -10456,23 +10457,23 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 79,
+          "line": 77,
           "methods": [
             {
               "class": "production",
-              "line": 80,
+              "line": 78,
               "name": "new",
               "vis": "pub(crate)"
             },
             {
               "class": "test-only",
-              "line": 90,
+              "line": 88,
               "name": "allocate",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 125,
+              "line": 123,
               "name": "reset",
               "vis": "pub(crate)"
             }
@@ -10484,143 +10485,143 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 376,
+          "line": 374,
           "methods": [
             {
               "class": "production",
-              "line": 377,
+              "line": 375,
               "name": "new",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 448,
+              "line": 446,
               "name": "ensure_pipelines",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 479,
+              "line": 477,
               "name": "color_atlas_bytes",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 487,
+              "line": 485,
               "name": "color_bind_group",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 491,
+              "line": 489,
               "name": "glyphs_dropped",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 495,
+              "line": 493,
               "name": "glyphs_unsupported",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 499,
+              "line": 497,
               "name": "texts_skipped",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 504,
+              "line": 502,
               "name": "uploaded_bytes",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 508,
+              "line": 506,
               "name": "set_counters",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 516,
+              "line": 514,
               "name": "replay_mark",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 584,
+              "line": 582,
               "name": "begin_replay",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 635,
+              "line": 633,
               "name": "end_replay",
               "vis": "pub(super)"
             },
             {
               "class": "test-only",
-              "line": 641,
+              "line": 639,
               "name": "atlas_use",
               "vis": "pub(crate)"
             },
             {
               "class": "test-only",
-              "line": 649,
+              "line": 647,
               "name": "stale_glyphs",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 654,
+              "line": 652,
               "name": "cache_entries",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 682,
+              "line": 680,
               "name": "reset_if_overflowed",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 724,
+              "line": 722,
               "name": "shrinks_next",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 737,
+              "line": 735,
               "name": "kept_text_overflowed",
               "vis": "pub(super)"
             },
             {
               "class": "production",
-              "line": 742,
+              "line": 740,
               "name": "end_frame",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 811,
+              "line": 809,
               "name": "distrust",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 818,
+              "line": 816,
               "name": "overflowed",
               "vis": "pub(crate)"
             },
             {
               "class": "test-only",
-              "line": 825,
+              "line": 823,
               "name": "fill_atlas",
               "vis": "pub(crate)"
             },
             {
               "class": "production",
-              "line": 842,
+              "line": 840,
               "name": "queue_text",
               "vis": "pub(crate)"
             }
@@ -13740,7 +13741,8 @@
         "headless",
         "offscreen",
         "platform",
-        "runtime"
+        "runtime",
+        "text"
       ],
       "visibility": "pub"
     },
@@ -15653,7 +15655,8 @@
         "resource",
         "runtime",
         "text",
-        "time"
+        "time",
+        "unicode"
       ],
       "doc": "The window and the event loop. Event-driven: it draws only when there is a `RedrawRequested`.",
       "doc_items": [],
@@ -19953,7 +19956,8 @@
         "profile",
         "resource",
         "text",
-        "time"
+        "time",
+        "unicode"
       ],
       "doc": "Runtime dùng chung cho mọi backend (cửa sổ winit, headless): hẹn giờ, vòng lặp, input. Không biết `winit`/`wgpu`. Đồng hồ và `Instant` nằm ở module lá `crate::time` (ADR 0018 QĐ-2) để `profile`, mà runtime dùng, cũng lấy được mà không tạo vòng phụ thuộc.",
       "doc_items": [],
@@ -21842,7 +21846,7 @@
         {
           "class": "production",
           "kind": "struct",
-          "line": 58,
+          "line": 73,
           "name": "TextSystem",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21850,7 +21854,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 30,
+          "line": 43,
           "name": "Affinity",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21858,7 +21862,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 30,
+          "line": 43,
           "name": "CaretPosition",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21866,7 +21870,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 38,
+          "line": 51,
           "name": "DEFAULT_MAX_FONT_BYTES",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21874,7 +21878,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 38,
+          "line": 51,
           "name": "FontConfig",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21882,7 +21886,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 32,
+          "line": 45,
           "name": "FontFace",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21890,7 +21894,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 38,
+          "line": 51,
           "name": "FontFamily",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21898,7 +21902,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 32,
+          "line": 45,
           "name": "FontFamilyInfo",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21906,7 +21910,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 38,
+          "line": 51,
           "name": "FontId",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21914,7 +21918,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 38,
+          "line": 51,
           "name": "FontMode",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21922,7 +21926,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 49,
+          "line": 64,
           "name": "FontStyle",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21930,7 +21934,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 49,
+          "line": 64,
           "name": "FontWeight",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21938,7 +21942,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 48,
+          "line": 63,
           "name": "GlyphReport",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21946,7 +21950,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 38,
+          "line": 51,
           "name": "MAX_FONTS",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21954,7 +21958,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 49,
+          "line": 64,
           "name": "MAX_FONT_DP",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21962,7 +21966,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 45,
+          "line": 60,
           "name": "Span",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21970,7 +21974,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 49,
+          "line": 64,
           "name": "TextAlign",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21978,7 +21982,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 38,
+          "line": 51,
           "name": "TextContrast",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21986,7 +21990,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 45,
+          "line": 60,
           "name": "TextLayout",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -21994,7 +21998,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 45,
+          "line": 60,
           "name": "TextLayoutError",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -22002,7 +22006,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 48,
+          "line": 63,
           "name": "TextStats",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -22010,7 +22014,7 @@
         {
           "class": "production",
           "kind": "use",
-          "line": 49,
+          "line": 64,
           "name": "TextStyle",
           "path": "src/text/mod.rs",
           "vis": "pub"
@@ -22019,11 +22023,13 @@
       "depends_on": [
         "error",
         "geometry",
+        "graphics",
         "memory",
         "text_index",
+        "unicode",
         "zlib"
       ],
-      "doc": "Text measuring and layout with cosmic-text. The types of cosmic-text do not leak outside this module and `render`.",
+      "doc": "Text measuring, layout and glyph images. How text is laid out: `typeset` (ADR 0034).",
       "doc_items": [],
       "file_groups": [],
       "files": [
@@ -22065,28 +22071,28 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Caret, hit test và vùng chọn tính từ glyph đã dàn của một `TextLayout` (cosmic-text không có caret theo affinity dùng được).",
+          "doc": "Caret, hit test và vùng chọn tính từ glyph đã dàn của một `TextLayout` (bộ dàn không có con trỏ).",
           "doc_items": [],
           "path": "src/text/caret.rs"
         },
         {
           "class": "test-only",
           "declared": true,
-          "doc": "Bản thử (chỉ test, không có API) cho `TextDirection` của ADR 0016 QĐ-15: ép hướng đoạn với cosmic-text 0.19 bằng LRM/RLM chèn vào BẢN SAO nội bộ của từng dòng cứng, rồi đưa bảng điểm dừng về chỉ số của chuỗi gốc. Con trỏ, `hit_test` và vùng chọn chạy bằng mã thật trên bảng đó.",
+          "doc": "Bản thử (chỉ test, không có API) cho `TextDirection` của ADR 0016 QĐ-15: ép hướng đoạn bằng LRM/RLM chèn vào BẢN SAO nội bộ của từng dòng cứng, rồi đưa bảng điểm dừng về chỉ số của chuỗi gốc. Con trỏ, `hit_test` và vùng chọn chạy bằng mã thật trên bảng đó.",
           "doc_items": [],
           "path": "src/text/caret/direction_trial.rs"
         },
         {
           "class": "production",
           "declared": true,
-          "doc": "Nhận biết glyph màu mà swash KHÔNG vẽ được: COLR v1 và SVG. Swash chỉ hỗ trợ COLR v0, CBDT/sbix (bitmap); với COLR v1/SVG nó trả ảnh mặt nạ của glyph nền (hoặc rỗng), tức là một hình đơn sắc sai, im lặng. Ta tự đọc hai bảng (chỉ đọc, kiểm biên, không `unsafe`) để biết glyph thuộc loại nào: COLR v1 vẽ bằng `colr.rs`, SVG bằng `svg.rs`.",
+          "doc": "Đọc bảng của font, và nhận biết glyph màu COLR v1 (vẽ bằng `colr.rs`) và SVG (vẽ bằng `svg.rs`). Glyph nền của chúng là một hình đơn sắc sai hoặc rỗng, nên phải hỏi hai bảng đó trước khi dùng nét của glyph. COLR v0, CBDT và sbix: xem `draw.rs`.",
           "doc_items": [],
           "path": "src/text/color.rs"
         },
         {
           "class": "production",
           "declared": true,
-          "doc": "Vẽ glyph COLR v1 (cây paint: gradient, biến đổi, trộn lớp) thành ảnh RGBA8 đã nhân alpha, trên CPU. Swash chỉ vẽ COLR v0. Ở đây `skrifa` (cosmic-text re-export) đi cây paint, `zeno` (swash re-export) tô mặt nạ của từng hình.",
+          "doc": "Vẽ glyph COLR v1 (cây paint: gradient, biến đổi, trộn lớp) thành ảnh RGBA8 đã nhân alpha, trên CPU. `skrifa` đi cây paint, `coverage.rs` tô mặt nạ của từng hình.",
           "doc_items": [],
           "path": "src/text/colr.rs"
         },
@@ -22128,7 +22134,77 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Danh sách font dự phòng của app và bảng tên họ font dùng chung.",
+          "doc": "Lớp ngăn với `cosmic-text` (ADR 0034): chỉ tệp này và các tệp trong `cosmic/` nêu tên thư viện đó, và chúng chỉ đưa ra kiểu của engine. `tools/check_boundaries.py` kiểm điều này.",
+          "doc_items": [],
+          "path": "src/text/cosmic.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "So kho font của engine (`text/store.rs`) với kho của cosmic-text: cùng mặt font, cùng thông tin, cùng mặt font được chọn.",
+          "doc_items": [],
+          "path": "src/text/cosmic/store_tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Font dự phòng cho chữ đậm và nghiêng khi dàn bằng `cosmic-text`: phải dàn thử, tìm cụm sai font, rồi dàn lại.",
+          "doc_items": [],
+          "path": "src/text/cosmic/styled.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Kiểu của engine phải cho đúng số của `cosmic-text`: cách gom vị trí bút, bit của cờ, danh sách font.",
+          "doc_items": [],
+          "path": "src/text/cosmic/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Tô một hình thành độ phủ khử răng cưa: mỗi pixel là phần diện tích nằm trong hình.",
+          "doc_items": [],
+          "path": "src/text/coverage.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "So độ phủ với tích phân tính thẳng bằng `f64`, mỗi pixel một phép tính riêng, trên đường cong chia rất mịn.",
+          "doc_items": [],
+          "path": "src/text/coverage/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Vẽ ảnh của một glyph từ font: nét đơn sắc, các lớp màu COLR v0, và ảnh có sẵn (`strikes.rs`).",
+          "doc_items": [],
+          "path": "src/text/draw.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "So ảnh glyph với bộ tô cũ theo dung sai của ADR 0034 mục 7, và font hỏng.",
+          "doc_items": [],
+          "path": "src/text/draw/tests.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Ảnh so bộ tô cũ và mới để người đọc xem: `INK_OUT=<thư mục>`, thêm `INK_FONTS=<thư mục có font của máy>` nếu muốn.",
+          "doc_items": [],
+          "path": "src/text/draw/tests/pictures.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Kiểu của engine cho mặt font: mã, họ, độ giãn và thông tin đọc từ chính font.",
+          "doc_items": [],
+          "path": "src/text/face.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Bảng tên họ font dùng chung của tiến trình, cho danh sách font dự phòng của app.",
           "doc_items": [],
           "path": "src/text/fallback.rs"
         },
@@ -22156,6 +22232,13 @@
         {
           "class": "production",
           "declared": true,
+          "doc": "Kho font, font đã mở, bộ tô glyph và bộ dàn chữ của một [`TextSystem`](super::TextSystem).",
+          "doc_items": [],
+          "path": "src/text/fonts.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
           "doc": "Kế toán bộ nhớ THẬT của một bố cục chữ (ADR 0017 QĐ-13): cộng dung lượng các vùng nhớ bố cục giữ, đọc từ chính dữ liệu (dung lượng `Vec` của dòng, glyph đã shape, glyph đã dàn, điểm dừng caret, độ dài chuỗi), cộng phần đầu `Arc` và một phụ phí cố định mỗi khối cấp phát.",
           "doc_items": [],
           "path": "src/text/footprint.rs"
@@ -22166,6 +22249,13 @@
           "doc": "Test thế hệ chữ (`TextSystem::generation`): tăng đơn điệu, tăng đúng ở các điểm đổi font, không tăng khi chỉ đo/vẽ/đổi scale/đuổi cache, và đột biến (bỏ một điểm tăng) làm test đỏ.",
           "doc_items": [],
           "path": "src/text/generation_tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Kiểu của engine cho glyph: khoá của ảnh glyph và glyph đã dàn. Không theo thư viện dàn chữ nào (ADR 0034).",
+          "doc_items": [],
+          "path": "src/text/glyph.rs"
         },
         {
           "class": "production",
@@ -22184,6 +22274,13 @@
         {
           "class": "production",
           "declared": true,
+          "doc": "Đoạn chữ cần dàn ([`Source`]) và chữ đã dàn ([`Laid`]): kiểu chung của mọi bộ dàn chữ.",
+          "doc_items": [],
+          "path": "src/text/laid.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
           "doc": "Bố cục chữ: span, lỗi, `TextLayout` và các đường đo/dàn (có bộ nhớ đệm).",
           "doc_items": [],
           "path": "src/text/layout.rs"
@@ -22191,21 +22288,21 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Text measuring and layout with cosmic-text. The types of cosmic-text do not leak outside this module and `render`.",
+          "doc": "Text measuring, layout and glyph images. How text is laid out: `typeset` (ADR 0034).",
           "doc_items": [],
           "path": "src/text/mod.rs"
         },
         {
           "class": "production",
           "declared": true,
-          "doc": "Chặn glyph bắt bộ vẽ làm quá nhiều việc TRƯỚC khi giao cho swash: glyph ghép lồng nhau và chương trình con CFF lồng nhau.",
+          "doc": "Chặn glyph bắt `skrifa` làm quá nhiều việc TRƯỚC khi lấy nét: glyph ghép lồng nhau và chương trình con CFF lồng nhau.",
           "doc_items": [],
           "path": "src/text/nesting.rs"
         },
         {
           "class": "production",
           "declared": true,
-          "doc": "Đếm công của một charstring CFF hoặc CFF2 trước khi giao cho swash.",
+          "doc": "Đếm công của một charstring CFF hoặc CFF2 trước khi lấy nét của nó.",
           "doc_items": [],
           "path": "src/text/nesting/cff.rs"
         },
@@ -22247,9 +22344,51 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Glyph đã dàn và rasterize glyph (swash; COLR v1 ở `colr.rs`, SVG ở `svg.rs`).",
+          "doc": "Bộ tô cũ (`swash` và `zeno`), chỉ cho feature `legacy-text` và làm mốc so trong test (ADR 0034). Chỉ tệp này được nêu hai thư viện đó.",
+          "doc_items": [],
+          "path": "src/text/old_ink.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Nét của một hình: điểm, lệnh, hộp bao, và các hình cơ bản.",
+          "doc_items": [],
+          "path": "src/text/outline.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "",
+          "doc_items": [],
+          "path": "src/text/outline/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Phần của tệp font mà một mặt font, rồi từng glyph, cần tới. Font chữ Hán hay emoji nặng hàng chục MiB, gần hết là nét và ảnh của các glyph không bao giờ được vẽ.",
+          "doc_items": [],
+          "path": "src/text/parts.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Đọc từng phần phải cho đúng kết quả của đọc trọn. Font của bộ test đều nhỏ nên được đặt vào kho bằng đường đọc từng phần.",
+          "doc_items": [],
+          "path": "src/text/parts/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Glyph đã dàn và rasterize glyph (`draw.rs`; COLR v1 ở `colr.rs`, SVG ở `svg.rs`).",
           "doc_items": [],
           "path": "src/text/raster.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Chữ dàn và tô bằng font THẬT của máy đang chạy test. CI chạy các test này trên Windows, macOS và Linux.",
+          "doc_items": [],
+          "path": "src/text/real_fonts.rs"
         },
         {
           "class": "production",
@@ -22261,7 +22400,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Shaping (cosmic-text): dựng `Buffer` từ văn bản, kiểu và span.",
+          "doc": "Dàn chữ: chọn face cho từng khoảng của văn bản theo kiểu và span, rồi giao cho `typeset` dàn.",
           "doc_items": [],
           "path": "src/text/shaping.rs"
         },
@@ -22275,6 +22414,90 @@
         {
           "class": "production",
           "declared": true,
+          "doc": "Kho font của engine (ADR 0034): tìm font của máy, đọc thông tin từng mặt font, chọn mặt font theo họ và kiểu, và đọc dữ liệu font khi cần.",
+          "doc_items": [],
+          "path": "src/text/store.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Dữ liệu của một tệp font, đọc dần. Vùng nhớ dài bằng tệp và toàn số 0; phần nào được xin thì mới đọc vào đúng chỗ của nó, nên các bộ đọc font thấy tệp như đã đọc trọn. Ai cần byte nào phải xin trước ([`FontBytes::load`]).",
+          "doc_items": [],
+          "path": "src/text/store/bytes.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "",
+          "doc_items": [],
+          "path": "src/text/store/bytes/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Các ký tự mà một mặt font có, và trục độ đậm của nó.",
+          "doc_items": [],
+          "path": "src/text/store/facts.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Đọc danh sách thư mục font trong cấu hình của fontconfig (Linux và các Unix khác).",
+          "doc_items": [],
+          "path": "src/text/store/fontconfig.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Chỗ để tìm font của từng hệ điều hành. Là nơi duy nhất của kho font đọc biến môi trường.",
+          "doc_items": [],
+          "path": "src/text/store/places.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Đọc thông tin của các mặt font trong một tệp `.ttf`, `.otf`, `.ttc` hay `.otc`: tên, độ đậm, kiểu, độ giãn, đơn cách.",
+          "doc_items": [],
+          "path": "src/text/store/sfnt.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Trần của bộ đọc, chỗ tìm font của từng hệ điều hành, và dữ liệu giữ trong bộ nhớ. So với kho của cosmic-text: `cosmic/store_tests.rs`.",
+          "doc_items": [],
+          "path": "src/text/store/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Ảnh glyph có sẵn trong font: bảng `sbix`, và cặp `CBLC`/`CBDT`. Ảnh gần cỡ nhất được co hay giãn cho vừa cỡ chữ.",
+          "doc_items": [],
+          "path": "src/text/strikes.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Font chỉ có thư mục bảng và các bảng ảnh, dựng cho từng dạng mục lục và dạng ảnh.",
+          "doc_items": [],
+          "path": "src/text/strikes/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Viền một đường: dựng hình có bề rộng quanh nó, theo đặc tả SVG 2 (mục 13.5).",
+          "doc_items": [],
+          "path": "src/text/stroke.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "So nét viền với định nghĩa của nó: với đầu tròn và chỗ nối tròn, một điểm thuộc nét khi cách đường không quá nửa bề rộng.",
+          "doc_items": [],
+          "path": "src/text/stroke/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
           "doc": "Kiểu chữ và quy đổi cỡ chữ (dp).",
           "doc_items": [],
           "path": "src/text/style.rs"
@@ -22282,7 +22505,7 @@
         {
           "class": "production",
           "declared": true,
-          "doc": "Vẽ glyph SVG (bảng `SVG ` của OpenType) thành ảnh RGBA8 đã nhân alpha, trên CPU, bằng băng lệnh của `colr.rs` và mọi trần của nó. Swash không đọc bảng này.",
+          "doc": "Vẽ glyph SVG (bảng `SVG ` của OpenType) thành ảnh RGBA8 đã nhân alpha, trên CPU, bằng băng lệnh của `colr.rs` và mọi trần của nó.",
           "doc_items": [],
           "path": "src/text/svg.rs"
         },
@@ -22331,9 +22554,72 @@
         {
           "class": "test-only",
           "declared": true,
+          "doc": "Sửa thông tin mặt font trong kho, cho test: họ nhiều tên, họ lớn, mặt font thiếu hay trùng.",
+          "doc_items": [],
+          "path": "src/text/test_faces.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
           "doc": "",
           "doc_items": [],
           "path": "src/text/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Bộ dàn chữ của engine (ADR 0034, bước T2).",
+          "doc_items": [],
+          "path": "src/text/typeset.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Chọn font cho một khúc chữ.",
+          "doc_items": [],
+          "path": "src/text/typeset/choose.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Đo giá của phần chữ: quét font của máy, những gì cửa sổ đầu tiên cần, và thời gian dàn.",
+          "doc_items": [],
+          "path": "src/text/typeset/cost.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Họ font mà mỗi hệ điều hành thường có cho từng hệ chữ. Các danh sách lấy từ cosmic-text 0.19 (MIT hoặc Apache-2.0), thêm vài họ thay thế ở cuối danh sách của Windows và macOS.",
+          "doc_items": [],
+          "path": "src/text/typeset/platform.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Xuống dòng theo bề rộng, thứ tự hiển thị, canh lề và vị trí của glyph.",
+          "doc_items": [],
+          "path": "src/text/typeset/rows.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Gọi `harfrust` cho một khúc chữ cùng font, cùng hệ chữ, cùng hướng, và lấy cụm còn thiếu từ font dự phòng.",
+          "doc_items": [],
+          "path": "src/text/typeset/shape.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "So bộ dàn của engine với `cosmic-text` trên cùng kho font: dòng, glyph, con trỏ và vùng chọn.",
+          "doc_items": [],
+          "path": "src/text/typeset/tests.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Chia một dòng cứng thành đoạn cùng hướng, từ, rồi khúc cùng kiểu và cùng hệ chữ.",
+          "doc_items": [],
+          "path": "src/text/typeset/words.rs"
         },
         {
           "class": "test-only",
@@ -22354,23 +22640,23 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 232,
+          "line": 230,
           "methods": [
             {
               "class": "production",
-              "line": 319,
+              "line": 317,
               "name": "caret_rect",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 354,
+              "line": 352,
               "name": "hit_test",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 415,
+              "line": 413,
               "name": "selection_rects",
               "vis": "pub"
             }
@@ -22382,11 +22668,11 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 30,
+          "line": 29,
           "methods": [
             {
               "class": "production",
-              "line": 32,
+              "line": 31,
               "name": "new",
               "vis": "pub"
             }
@@ -22398,11 +22684,11 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 53,
+          "line": 52,
           "methods": [
             {
               "class": "production",
-              "line": 55,
+              "line": 54,
               "name": "new",
               "vis": "pub"
             }
@@ -22414,17 +22700,17 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 60,
+          "line": 59,
           "methods": [
             {
               "class": "production",
-              "line": 71,
+              "line": 70,
               "name": "font_families",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 107,
+              "line": 106,
               "name": "find_font",
               "vis": "pub"
             }
@@ -22436,23 +22722,23 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 133,
+          "line": 132,
           "methods": [
             {
               "class": "production",
-              "line": 136,
+              "line": 135,
               "name": "with_fallback",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 143,
+              "line": 142,
               "name": "with_mode",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 150,
+              "line": 149,
               "name": "with_contrast",
               "vis": "pub"
             }
@@ -22464,59 +22750,59 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 296,
+          "line": 292,
           "methods": [
             {
               "class": "production",
-              "line": 309,
+              "line": 305,
               "name": "load_font",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 379,
+              "line": 372,
               "name": "system_font",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 463,
+              "line": 455,
               "name": "is_monospace",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 475,
+              "line": 467,
               "name": "font_by_name",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 509,
+              "line": 500,
               "name": "set_generic",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 545,
+              "line": 536,
               "name": "set_font_config",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 579,
+              "line": 551,
               "name": "font_config",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 585,
+              "line": 557,
               "name": "set_font_byte_budget",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 597,
+              "line": 569,
               "name": "font_byte_budget",
               "vis": "pub"
             }
@@ -22618,7 +22904,7 @@
             },
             {
               "class": "production",
-              "line": 598,
+              "line": 593,
               "name": "layout_text",
               "vis": "pub"
             }
@@ -22630,23 +22916,23 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 100,
+          "line": 112,
           "methods": [
             {
               "class": "production",
-              "line": 135,
+              "line": 147,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 165,
+              "line": 170,
               "name": "deterministic",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 181,
+              "line": 177,
               "name": "with_font_data",
               "vis": "pub"
             }
@@ -22680,53 +22966,53 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 50,
+          "line": 49,
           "methods": [
             {
               "class": "production",
-              "line": 52,
+              "line": 51,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 65,
+              "line": 64,
               "name": "with_max_width",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 72,
+              "line": 71,
               "name": "with_family",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 79,
+              "line": 78,
               "name": "with_weight",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 86,
+              "line": 85,
               "name": "with_style",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 93,
+              "line": 92,
               "name": "with_align",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 102,
+              "line": 101,
               "name": "wrapped",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 110,
+              "line": 109,
               "name": "family",
               "vis": "pub"
             }
@@ -22738,17 +23024,17 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 133,
+          "line": 132,
           "methods": [
             {
               "class": "production",
-              "line": 159,
+              "line": 158,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 170,
+              "line": 169,
               "name": "value",
               "vis": "pub"
             }
@@ -22850,53 +23136,53 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 490,
+          "line": 506,
           "methods": [
             {
               "class": "production",
-              "line": 491,
+              "line": 507,
               "name": "push_transform",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 498,
+              "line": 514,
               "name": "pop_transform",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 505,
+              "line": 521,
               "name": "push_clip_glyph",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 525,
+              "line": 541,
               "name": "push_clip_box",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 538,
+              "line": 554,
               "name": "pop_clip",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 545,
+              "line": 561,
               "name": "fill",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 559,
+              "line": 575,
               "name": "push_layer",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 566,
+              "line": 582,
               "name": "pop_layer",
               "vis": ""
             }
@@ -22908,35 +23194,35 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 644,
+          "line": 660,
           "methods": [
             {
               "class": "production",
-              "line": 645,
+              "line": 661,
               "name": "move_to",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 654,
+              "line": 670,
               "name": "line_to",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 659,
+              "line": 675,
               "name": "quad_to",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 665,
+              "line": 681,
               "name": "curve_to",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 672,
+              "line": 688,
               "name": "close",
               "vis": ""
             }
@@ -22948,30 +23234,70 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 22,
+          "line": 68,
           "methods": [
             {
               "class": "production",
-              "line": 23,
+              "line": 69,
               "name": "common_fallback",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 27,
+              "line": 73,
               "name": "forbidden_fallback",
               "vis": ""
             },
             {
               "class": "production",
-              "line": 31,
+              "line": 77,
               "name": "script_fallback",
               "vis": ""
             }
           ],
-          "path": "src/text/fallback.rs",
+          "path": "src/text/cosmic.rs",
           "trait": "Fallback",
           "type": "AppFallback"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 89,
+          "methods": [
+            {
+              "class": "production",
+              "line": 90,
+              "name": "move_to",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 93,
+              "name": "line_to",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 96,
+              "name": "quad_to",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 100,
+              "name": "curve_to",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 104,
+              "name": "close",
+              "vis": ""
+            }
+          ],
+          "path": "src/text/draw.rs",
+          "trait": "OutlinePen",
+          "type": "Commands"
         },
         {
           "class": "production",
@@ -23001,11 +23327,137 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 123,
+          "line": 270,
           "methods": [
             {
               "class": "production",
-              "line": 124,
+              "line": 271,
+              "name": "current_point",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 275,
+              "name": "move_to",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 279,
+              "name": "line_to",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 283,
+              "name": "quad_to",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 287,
+              "name": "curve_to",
+              "vis": ""
+            },
+            {
+              "class": "production",
+              "line": 300,
+              "name": "close",
+              "vis": ""
+            }
+          ],
+          "path": "src/text/old_ink.rs",
+          "trait": "zeno::PathBuilder",
+          "type": "Bounded"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 40,
+          "methods": [
+            {
+              "class": "production",
+              "line": 41,
+              "name": "from",
+              "vis": ""
+            }
+          ],
+          "path": "src/text/outline.rs",
+          "trait": "From<(f32, f32)>",
+          "type": "Point"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 46,
+          "methods": [
+            {
+              "class": "production",
+              "line": 48,
+              "name": "add",
+              "vis": ""
+            }
+          ],
+          "path": "src/text/outline.rs",
+          "trait": "Add",
+          "type": "Point"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 53,
+          "methods": [
+            {
+              "class": "production",
+              "line": 55,
+              "name": "sub",
+              "vis": ""
+            }
+          ],
+          "path": "src/text/outline.rs",
+          "trait": "Sub",
+          "type": "Point"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 60,
+          "methods": [
+            {
+              "class": "production",
+              "line": 62,
+              "name": "mul",
+              "vis": ""
+            }
+          ],
+          "path": "src/text/outline.rs",
+          "trait": "Mul<f32>",
+          "type": "Point"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 58,
+          "methods": [
+            {
+              "class": "production",
+              "line": 61,
+              "name": "deref",
+              "vis": ""
+            }
+          ],
+          "path": "src/text/store/bytes.rs",
+          "trait": "Deref",
+          "type": "Bytes"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 124,
+          "methods": [
+            {
+              "class": "production",
+              "line": 125,
               "name": "default",
               "vis": ""
             }
@@ -23013,52 +23465,6 @@
           "path": "src/text/svg.rs",
           "trait": "Default",
           "type": "Style"
-        },
-        {
-          "class": "production",
-          "impl": "trait",
-          "line": 182,
-          "methods": [
-            {
-              "class": "production",
-              "line": 183,
-              "name": "current_point",
-              "vis": ""
-            },
-            {
-              "class": "production",
-              "line": 187,
-              "name": "move_to",
-              "vis": ""
-            },
-            {
-              "class": "production",
-              "line": 191,
-              "name": "line_to",
-              "vis": ""
-            },
-            {
-              "class": "production",
-              "line": 195,
-              "name": "quad_to",
-              "vis": ""
-            },
-            {
-              "class": "production",
-              "line": 199,
-              "name": "curve_to",
-              "vis": ""
-            },
-            {
-              "class": "production",
-              "line": 212,
-              "name": "close",
-              "vis": ""
-            }
-          ],
-          "path": "src/text/svg.rs",
-          "trait": "PathBuilder",
-          "type": "Outline"
         }
       ],
       "name": "text",
@@ -23212,7 +23618,7 @@
             "tests": 22
           }
         ],
-        "unit": 262
+        "unit": 361
       },
       "used_by": [
         "display_list",
@@ -23230,7 +23636,7 @@
         {
           "class": "production",
           "kind": "enum",
-          "line": 41,
+          "line": 40,
           "name": "Direction",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23238,7 +23644,7 @@
         {
           "class": "production",
           "kind": "enum",
-          "line": 14,
+          "line": 13,
           "name": "TextIndexError",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23246,7 +23652,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 158,
+          "line": 154,
           "name": "byte_to_char",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23254,7 +23660,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 176,
+          "line": 172,
           "name": "byte_to_grapheme",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23262,7 +23668,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 194,
+          "line": 190,
           "name": "byte_to_utf16",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23270,7 +23676,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 164,
+          "line": 160,
           "name": "char_to_byte",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23278,7 +23684,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 49,
+          "line": 48,
           "name": "check_char_boundary",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23286,7 +23692,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 60,
+          "line": 59,
           "name": "check_grapheme_boundary",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23294,7 +23700,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 153,
+          "line": 149,
           "name": "grapheme_count",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23302,7 +23708,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 182,
+          "line": 178,
           "name": "grapheme_to_byte",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23310,7 +23716,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 78,
+          "line": 76,
           "name": "is_grapheme_boundary",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23318,7 +23724,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 87,
+          "line": 85,
           "name": "next_grapheme",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23326,7 +23732,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 97,
+          "line": 94,
           "name": "prev_grapheme",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23334,7 +23740,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 200,
+          "line": 196,
           "name": "utf16_to_byte",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23342,7 +23748,7 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 111,
+          "line": 109,
           "name": "word_boundary",
           "path": "src/text_index.rs",
           "vis": "pub"
@@ -23350,13 +23756,15 @@
         {
           "class": "production",
           "kind": "fn",
-          "line": 131,
+          "line": 129,
           "name": "words",
           "path": "src/text_index.rs",
           "vis": "pub"
         }
       ],
-      "depends_on": [],
+      "depends_on": [
+        "unicode"
+      ],
       "doc": "Indices into a string: the UTF-8 byte offset is the standard index (the UI keeps the string); the functions here check character and grapheme boundaries (UAX #29) and convert between bytes, chars, graphemes and UTF-16.",
       "doc_items": [],
       "file_groups": [],
@@ -23373,11 +23781,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 26,
+          "line": 25,
           "methods": [
             {
               "class": "production",
-              "line": 27,
+              "line": 26,
               "name": "fmt",
               "vis": ""
             }
@@ -23389,7 +23797,7 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 37,
+          "line": 36,
           "methods": [],
           "path": "src/text_index.rs",
           "trait": "std::error::Error",
@@ -23588,6 +23996,188 @@
         "runtime"
       ],
       "visibility": "pub"
+    },
+    {
+      "api": [
+        {
+          "class": "production",
+          "kind": "struct",
+          "line": 63,
+          "name": "Script",
+          "path": "src/unicode.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "fn",
+          "line": 38,
+          "name": "decompose",
+          "path": "src/unicode.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "mod",
+          "line": 6,
+          "name": "bidi",
+          "path": "src/unicode.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 14,
+          "name": "graphemes",
+          "path": "src/unicode.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 13,
+          "name": "line_breaks",
+          "path": "src/unicode.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "use",
+          "line": 14,
+          "name": "words",
+          "path": "src/unicode.rs",
+          "vis": "pub(crate)"
+        }
+      ],
+      "depends_on": [],
+      "doc": "Thuật toán và bảng Unicode của engine: chữ hai chiều (UAX #9), chỗ được xuống dòng (UAX #14), hệ chữ (UAX #24), ký tự người đọc thấy và từ (UAX #29). ADR 0034, bước T3.",
+      "doc_items": [],
+      "file_groups": [],
+      "files": [
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Thuật toán và bảng Unicode của engine: chữ hai chiều (UAX #9), chỗ được xuống dòng (UAX #14), hệ chữ (UAX #24), ký tự người đọc thấy và từ (UAX #29). ADR 0034, bước T3.",
+          "doc_items": [],
+          "path": "src/unicode.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Thứ tự của chữ hai chiều (UAX #9): mức của từng ký tự trong một dòng cứng.",
+          "doc_items": [],
+          "path": "src/unicode/bidi.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Chỗ được xuống dòng (UAX #14, phiên bản 15.0.0).",
+          "doc_items": [],
+          "path": "src/unicode/lines.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Ký tự người đọc thấy (grapheme mở rộng) và từ (UAX #29, phiên bản 18.0.0).",
+          "doc_items": [],
+          "path": "src/unicode/segments.rs"
+        },
+        {
+          "class": "production",
+          "declared": true,
+          "doc": "Sinh bằng `tools/generate_unicode_tables.py`; không sửa tay.",
+          "doc_items": [],
+          "path": "src/unicode/tables.rs"
+        },
+        {
+          "class": "test-only",
+          "declared": true,
+          "doc": "Tệp test của Unicode (`tests/unicode/`), và so với các thư viện mà phần này thay.",
+          "doc_items": [],
+          "path": "src/unicode/tests.rs"
+        }
+      ],
+      "methods": [
+        {
+          "class": "production",
+          "impl": "inherent",
+          "line": 65,
+          "methods": [
+            {
+              "class": "production",
+              "line": 66,
+              "name": "of",
+              "vis": "pub(crate)"
+            }
+          ],
+          "path": "src/unicode.rs",
+          "trait": null,
+          "type": "Script"
+        },
+        {
+          "class": "production",
+          "impl": "inherent",
+          "line": 20,
+          "methods": [
+            {
+              "class": "production",
+              "line": 21,
+              "name": "ltr",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 25,
+              "name": "rtl",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 29,
+              "name": "is_rtl",
+              "vis": "pub(crate)"
+            },
+            {
+              "class": "production",
+              "line": 33,
+              "name": "number",
+              "vis": "pub(crate)"
+            }
+          ],
+          "path": "src/unicode/bidi.rs",
+          "trait": null,
+          "type": "Level"
+        },
+        {
+          "class": "production",
+          "impl": "trait",
+          "line": 35,
+          "methods": [
+            {
+              "class": "production",
+              "line": 38,
+              "name": "next",
+              "vis": ""
+            }
+          ],
+          "path": "src/unicode/segments.rs",
+          "trait": "Iterator",
+          "type": "Parts"
+        }
+      ],
+      "name": "unicode",
+      "reexported_at_crate_root": [],
+      "root": "src/unicode.rs",
+      "tests": {
+        "integration": [],
+        "unit": 12
+      },
+      "used_by": [
+        "platform",
+        "runtime",
+        "text",
+        "text_index"
+      ],
+      "visibility": "private"
     },
     {
       "api": [
@@ -24126,14 +24716,14 @@
         {
           "class": "production",
           "item": "TEXT_WGSL",
-          "line": 21,
+          "line": 19,
           "module": "gpu",
           "path": "src/gpu/text_render.rs"
         },
         {
           "class": "production",
           "item": "TEXT_COLOR_WGSL",
-          "line": 25,
+          "line": 23,
           "module": "gpu",
           "path": "src/gpu/text_render.rs"
         }
@@ -24537,7 +25127,7 @@
         {
           "class": "production",
           "item": "TEXT_WGSL",
-          "line": 22,
+          "line": 20,
           "module": "gpu",
           "path": "src/gpu/text_render.rs"
         }
@@ -24562,7 +25152,7 @@
         {
           "class": "production",
           "item": "TEXT_COLOR_WGSL",
-          "line": 26,
+          "line": 24,
           "module": "gpu",
           "path": "src/gpu/text_render.rs"
         }
@@ -24599,7 +25189,7 @@
       ]
     }
   ],
-  "src_tests": 3405,
+  "src_tests": 3516,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",
@@ -24611,7 +25201,7 @@
     },
     {
       "file": "tests/third_party_notices.rs",
-      "tests": 2
+      "tests": 3
     }
   ]
 }

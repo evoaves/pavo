@@ -50,10 +50,7 @@ deny = [
 [advisories]
 # Also scan indirect dependencies, whatever the default of the installed cargo-deny version is.
 unmaintained = "all"
-ignore = [
-    # Same decision as pavo-ui and pavo-engine; review before 2027-03-10.
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser is unmaintained; only reached through pavo-engine -> cosmic-text -> fontdb" },
-]
+ignore = []
 
 [sources]
 unknown-registry = "deny"

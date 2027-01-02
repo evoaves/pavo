@@ -1,8 +1,7 @@
 //! BiDi (Auto) cho caret, hit_test và selection_rects, với font test Hebrew/Arabic (xem
 //! `tests/fonts/README.md`). Font nhúng, xác định, không GPU.
 //!
-//! Hướng `Ltr`/`Rtl` tường minh CHƯA hỗ trợ (cosmic-text không cho đặt mức đoạn; không dùng hack
-//! LRM/RLM): hướng đoạn luôn là `Auto`.
+//! Hướng `Ltr`/`Rtl` tường minh CHƯA hỗ trợ (không dùng hack LRM/RLM): hướng đoạn luôn là `Auto`.
 
 use pavo_engine::geometry::{Point, Rect};
 use pavo_engine::text::{Affinity, FontFamily, TextLayout, TextStyle, TextSystem};

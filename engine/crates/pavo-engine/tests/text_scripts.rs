@@ -185,7 +185,7 @@ fn selections_tile_the_text_and_hit_test_round_trips() {
 
 #[test]
 fn wrapped_thai_without_spaces_still_gives_consistent_geometry() {
-    // Thai không có dấu cách: xuống dòng do cosmic-text quyết định (không có từ điển ngắt từ trong
+    // Thai không có dấu cách: xuống dòng do bộ dàn quyết định (không có từ điển ngắt từ trong
     // test này); chỉ kiểm hình học nhất quán, không tuyên bố ngắt từ đúng.
     let text = "สวัสดีชาวโลกสวัสดีชาวโลกสวัสดีชาวโลก";
     let wrapped = TextStyle::new(24.0).with_max_width(120.0);

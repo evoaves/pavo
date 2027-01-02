@@ -87,7 +87,7 @@ fn uncovered_glyphs_are_counted_missing_not_dropped() {
 
 #[test]
 fn loaded_fonts_outside_the_list_are_last_resort_and_still_counted_as_fallback() {
-    // Giới hạn của cosmic-text: mọi font đã nạp là ứng viên cuối cùng sau danh sách của app. Chúng
+    // Mọi font đã nạp là ứng viên cuối cùng sau danh sách của app. Chúng
     // được báo là `fallback` (không phải `missing`), nên Strict vẫn từ chối.
     let mut f = fonts();
     let p = f.primary;

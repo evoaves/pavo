@@ -1,12 +1,11 @@
 //! Indices into a string: the UTF-8 byte offset is the standard index (the UI keeps the string); the functions here
 //! check character and grapheme boundaries (UAX #29) and convert between bytes, chars, graphemes and UTF-16.
 //!
-//! An invalid index is an ERROR ([`TextIndexError`]); it is not clamped silently and does not panic. No type of
-//! `unicode-segmentation` is exposed.
+//! An invalid index is an ERROR ([`TextIndexError`]); it is not clamped silently and does not panic.
 
 use std::fmt;
 
-use unicode_segmentation::UnicodeSegmentation;
+use crate::unicode::{self, graphemes};
 
 /// An invalid index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -63,8 +62,7 @@ pub fn check_grapheme_boundary(text: &str, index: usize) -> Result<(), TextIndex
         return Ok(());
     }
     let line = line_start(text, index);
-    let next = text[line..]
-        .grapheme_indices(true)
+    let next = graphemes(&text[line..])
         .map(|(start, _)| line + start)
         .find(|&start| start >= index);
     if next == Some(index) {
@@ -86,8 +84,7 @@ pub fn is_grapheme_boundary(text: &str, index: usize) -> Result<bool, TextIndexE
 /// The next grapheme boundary after `index`; `None` if `index == text.len()`. `index` must be a grapheme boundary.
 pub fn next_grapheme(text: &str, index: usize) -> Result<Option<usize>, TextIndexError> {
     check_grapheme_boundary(text, index)?;
-    Ok(text[index..]
-        .grapheme_indices(true)
+    Ok(graphemes(&text[index..])
         .nth(1)
         .map(|(offset, _)| index + offset)
         .or_else(|| (index < text.len()).then_some(text.len())))
@@ -96,10 +93,11 @@ pub fn next_grapheme(text: &str, index: usize) -> Result<Option<usize>, TextInde
 /// The grapheme boundary right before `index`; `None` if `index == 0`. `index` must be a grapheme boundary.
 pub fn prev_grapheme(text: &str, index: usize) -> Result<Option<usize>, TextIndexError> {
     check_grapheme_boundary(text, index)?;
-    Ok(text[..index]
-        .grapheme_indices(true)
-        .next_back()
-        .map(|(start, _)| start))
+    // Như `word_boundary`: dòng chứa ký tự ngay trước `index`.
+    let line = line_start(text, index.saturating_sub(1));
+    Ok(graphemes(&text[line..index])
+        .last()
+        .map(|(start, _)| line + start))
 }
 
 /// The next word boundary (UAX #29) in `direction`: `Forward` is the first boundary `> index` (or `text.len()`),
@@ -129,14 +127,12 @@ pub fn word_boundary(
 /// Every word of `text` (UAX #29) as its start and its characters, in one pass. Blanks and punctuation are words too. A start
 /// can lie inside a grapheme, for example before the Thai vowel U+0E33.
 pub fn words(text: &str) -> impl Iterator<Item = (usize, &str)> {
-    text.split_word_bound_indices()
+    unicode::words(text)
 }
 
 /// Đầu của mọi từ (UAX #29) từ `from`, là đầu một dòng ([`line_start`]).
 fn word_starts(text: &str, from: usize) -> impl Iterator<Item = usize> + '_ {
-    text[from..]
-        .split_word_bound_indices()
-        .map(move |(start, _)| from + start)
+    unicode::words(&text[from..]).map(move |(start, _)| from + start)
 }
 
 /// Chỗ ngay sau `\n` cuối cùng trong `end` byte đầu của `text`, hoặc 0. UAX #29 luôn ngắt sau `\n` (GB4, WB3a) và không luật
@@ -151,7 +147,7 @@ fn line_start(text: &str, end: usize) -> usize {
 
 /// The number of graphemes of `text`.
 pub fn grapheme_count(text: &str) -> usize {
-    text.graphemes(true).count()
+    graphemes(text).count()
 }
 
 /// Byte → char index. `byte` must be a character boundary.
@@ -175,7 +171,7 @@ pub fn char_to_byte(text: &str, char_index: usize) -> Result<usize, TextIndexErr
 /// Byte → grapheme index. `byte` must be a grapheme boundary.
 pub fn byte_to_grapheme(text: &str, byte: usize) -> Result<usize, TextIndexError> {
     check_grapheme_boundary(text, byte)?;
-    Ok(text[..byte].graphemes(true).count())
+    Ok(graphemes(&text[..byte]).count())
 }
 
 /// Grapheme index → byte. `grapheme_index` may equal the number of graphemes (the end of the string).
@@ -183,7 +179,7 @@ pub fn grapheme_to_byte(text: &str, grapheme_index: usize) -> Result<usize, Text
     if grapheme_index == 0 {
         return Ok(0);
     }
-    text.grapheme_indices(true)
+    graphemes(text)
         .map(|(i, _)| i)
         .chain(std::iter::once(text.len()))
         .nth(grapheme_index)
@@ -218,7 +214,7 @@ pub fn utf16_to_byte(text: &str, utf16: usize) -> Result<usize, TextIndexError> 
 /// Mọi ranh giới grapheme của `text` (gồm 0 và `text.len()`), theo thứ tự tăng. Dùng cho test.
 #[cfg(test)]
 pub(crate) fn grapheme_to_byte_all(text: &str) -> Vec<usize> {
-    text.grapheme_indices(true)
+    graphemes(text)
         .map(|(i, _)| i)
         .chain(std::iter::once(text.len()))
         .collect()
@@ -226,6 +222,8 @@ pub(crate) fn grapheme_to_byte_all(text: &str) -> Vec<usize> {
 
 #[cfg(test)]
 mod tests {
+    use unicode_segmentation::UnicodeSegmentation;
+
     use super::*;
     use crate::damage::model::Rng;
 
@@ -259,7 +257,7 @@ mod tests {
         assert_eq!(line_start("", 0), 0);
     }
 
-    /// Bản quét từ đầu chuỗi, làm chuẩn: cắt chuỗi ở đầu dòng không được đổi kết quả nào.
+    /// Bản quét từ đầu chuỗi bằng thư viện cũ, làm chuẩn: cắt chuỗi ở đầu dòng không được đổi kết quả nào.
     fn reference(text: &str, index: usize, direction: Direction) -> Result<usize, TextIndexError> {
         check_char_boundary(text, index)?;
         if index != text.len() && !text.grapheme_indices(true).any(|(at, _)| at == index) {
@@ -317,6 +315,10 @@ mod tests {
                 .map(|_| PIECES[rng.below(PIECES.len())])
                 .collect();
             for index in 0..=text.len() + 1 {
+                let starts = text.grapheme_indices(true).map(|(at, _)| at);
+                let before = starts.take_while(|at| *at < index).last();
+                let expected = check_grapheme_boundary(&text, index).map(|()| before);
+                assert_eq!(prev_grapheme(&text, index), expected, "{text:?} @{index}");
                 for direction in [Direction::Forward, Direction::Backward] {
                     assert_eq!(
                         word_boundary(&text, index, direction),

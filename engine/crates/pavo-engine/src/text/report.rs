@@ -1,7 +1,7 @@
 //! Báo cáo glyph (thiếu/dự phòng) và bộ đếm của hệ thống chữ.
 
-use cosmic_text::{Buffer, fontdb};
-
+use super::face::FaceId;
+use super::laid::Laid;
 use super::{FontMode, TextStyle, TextSystem};
 use crate::error::Error;
 
@@ -63,16 +63,16 @@ pub struct TextStats {
     pub shapes: u64,
 }
 
-/// Đếm glyph thiếu (`glyph_id == 0`) và glyph lấy từ font khác font yêu cầu. `metadata` của glyph là chỉ
+/// Đếm glyph thiếu (`glyph_id == 0`) và glyph lấy từ font khác font yêu cầu. `request` của glyph là chỉ
 /// số của font yêu cầu trong `primaries` (xem `shape_spans`).
-pub(super) fn report_of(buffer: &Buffer, primaries: &[Option<fontdb::ID>]) -> GlyphReport {
+pub(super) fn report_of(laid: &Laid, primaries: &[Option<FaceId>]) -> GlyphReport {
     let mut report = GlyphReport::default();
-    for run in buffer.layout_runs() {
-        for glyph in run.glyphs {
+    for line in laid.lines() {
+        for glyph in line.glyphs.iter() {
             report.glyphs += 1;
             if glyph.glyph_id == 0 {
                 report.missing += 1;
-            } else if primaries[glyph.metadata].is_some_and(|p| p != glyph.font_id) {
+            } else if primaries[glyph.request].is_some_and(|p| p != glyph.font_id) {
                 report.fallback += 1;
             }
         }
@@ -94,7 +94,7 @@ impl TextSystem {
     /// glyph or a glyph taken from another font. A system with no font at all returns `Error::Font` in both modes. Only
     /// after these checks of the font, an invalid font size (nothing can be laid out) returns an empty report.
     pub fn validate(&mut self, text: &str, style: &TextStyle) -> Result<GlyphReport, Error> {
-        if self.fonts.db().faces().next().is_none() {
+        if self.fonts.is_empty() {
             return Err(Error::Font("no fonts loaded".into()));
         }
         if self.primary_font(style.family).is_none() && self.config.mode == FontMode::Strict {
@@ -103,7 +103,7 @@ impl TextSystem {
         let Some(shaped) = self.shape_spans(text, style, &[], 1.0) else {
             return Ok(GlyphReport::default());
         };
-        let report = report_of(&shaped.buffer, &shaped.primaries);
+        let report = report_of(&shaped.laid, &shaped.primaries);
         if self.config.mode == FontMode::Strict && (report.missing > 0 || report.fallback > 0) {
             return Err(Error::Font(format!(
                 "strict font mode: {} missing and {} fallback glyph(s) of {}",

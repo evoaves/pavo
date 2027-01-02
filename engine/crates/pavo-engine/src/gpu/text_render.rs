@@ -3,8 +3,6 @@
 
 use std::collections::{HashMap, HashSet};
 
-use cosmic_text::CacheKey;
-
 use super::admit::{Admit, Item, SceneHolder};
 use super::glyph_images::GlyphImages;
 use super::instance::{linear_rgba, write_quad};
@@ -13,8 +11,8 @@ use crate::damage::{PixelBox, add_glyph_ink, quad_misses};
 use crate::display_list::TextPrimitive;
 use crate::geometry::Zoom;
 use crate::resource::{BYTES_PER_QUAD, Demand, FLOATS_PER_QUAD};
-use crate::text::{ExactGlyph, GlyphBitmap, ImageBox, PlacedGlyph, Raster, Stretch, any_size};
-use crate::text::{TextContrast, TextSystem};
+use crate::text::{ExactGlyph, GlyphBitmap, GlyphKey, ImageBox, PlacedGlyph, Raster, Stretch};
+use crate::text::{TextContrast, TextSystem, any_size};
 
 /// Shader chữ mặt nạ và chữ màu, kèm phần lấy mẫu ảnh kéo giãn.
 pub(super) const TEXT_WGSL: &str = concat!(
@@ -224,7 +222,7 @@ pub(super) fn glyph_quad(
 }
 
 /// Bút ở ngoài `view` hay cách mép trong không quá một em: glyph có thể nằm ngoài, đáng đo trước khi rasterize.
-fn near_edge(key: &CacheKey, (x, y): (i64, i64), [x0, y0, x1, y1]: [i64; 4]) -> bool {
+fn near_edge(key: &GlyphKey, (x, y): (i64, i64), [x0, y0, x1, y1]: [i64; 4]) -> bool {
     let em = f32::from_bits(key.font_size_bits).ceil() as i64;
     x - em < x0 || x + em > x1 || y - em < y0 || y + em > y1
 }
@@ -297,18 +295,18 @@ fn rows_for(size: u32, share: Option<u32>) -> u32 {
 /// Số mục tối đa của cache glyph trước khi bị xoá ở đầu khung kế tiếp.
 const MAX_CACHE_ENTRIES: usize = 4096;
 
-/// Glyph đã biết của một `TextSystem`. Id font trong `CacheKey` chỉ có nghĩa trong `TextSystem` cấp nó
+/// Glyph đã biết của một `TextSystem`. Id font trong `GlyphKey` chỉ có nghĩa trong `TextSystem` cấp nó
 /// (font đầu tiên của mọi hệ có cùng id), nên mỗi hệ có bảng riêng.
 #[derive(Default)]
 struct GlyphTable {
     /// `None` = glyph không có ảnh (khoảng trắng): nhớ để khỏi rasterize lại.
-    slots: HashMap<CacheKey, Cached>,
+    slots: HashMap<GlyphKey, Cached>,
     /// Khoá glyph không vẽ được đã biết (để khỏi đọc lại). KHÔNG xoá cùng `slots`: lý do nằm ở font và cỡ chữ, không ở chỗ
     /// còn lại của atlas, và khi atlas đầy thì `slots` bị xoá ở mọi khung. Dọn ở `TextRenderer::remember_unsupported`.
-    unsupported: HashSet<CacheKey>,
+    unsupported: HashSet<GlyphKey>,
     /// Ảnh của chữ có mức phóng không đủ chỗ dù atlas vừa xoá, nên glyph dùng ảnh nhỏ hơn; giá trị: ảnh màu. Nhớ để các
     /// khung sau không dựng lại ảnh đó rồi lại làm đầy atlas. Xoá cùng atlas của nó.
-    crowded: HashMap<CacheKey, bool>,
+    crowded: HashMap<GlyphKey, bool>,
 }
 
 pub(crate) struct TextRenderer {
@@ -348,7 +346,7 @@ pub(crate) struct TextRenderer {
     /// bị bỏ đã chèn vào cache, đã đưa ra khỏi cache ở [`TextRenderer::begin_replay`], kèm chỗ đã ghi texel. Lần phát lại
     /// đi đúng đường của `main` từ trạng thái lúc chụp; gặp lại một glyph ở đây thì không rasterize, và nếu được cấp
     /// đúng chỗ cũ thì không tải lại (texel còn nguyên, [`TextRenderer::slot`]).
-    stale: HashMap<CacheKey, Option<Slot>>,
+    stale: HashMap<GlyphKey, Option<Slot>>,
     /// Glyph không vẽ được từ khi tạo (atlas đầy hoặc cache đầy), để báo trong `Diagnostics`.
     glyphs_dropped: u64,
     /// Primitive chữ bỏ qua nguyên khối vì cache glyph đã đầy (không dàn chữ).
@@ -359,7 +357,7 @@ pub(crate) struct TextRenderer {
     glyphs_unsupported: u64,
     /// Khoá glyph màu bị từ chối vì atlas màu không vừa ngân sách: khung sau hỏi lại ngân sách TRƯỚC khi rasterize. Xoá
     /// khi tạo được atlas màu, cùng `slots`, và khi chữ đến từ `TextSystem` khác `refused_by`.
-    refused: HashSet<CacheKey>,
+    refused: HashSet<GlyphKey>,
     /// `TextSystem::identity` của các khoá trong `refused` (cùng khoá ở bộ font khác có thể là glyph khác).
     refused_by: (u64, u64),
     /// Ảnh glyph COLR v1 giữ lại trong lúc atlas không chứa hết một khung.
@@ -368,7 +366,7 @@ pub(crate) struct TextRenderer {
     keep_images: bool,
     /// Ảnh lớn nhất đang có của mỗi glyph ([`any_size`]), để chữ có mức phóng vẽ thay ảnh không nạp được. Chỉ dựng ở lần
     /// thiếu đầu tiên; bỏ khi chỗ trong atlas có thể đổi chủ.
-    older: Option<HashMap<CacheKey, (CacheKey, Cached)>>,
+    older: Option<HashMap<GlyphKey, (GlyphKey, Cached)>>,
     /// Khung này bắt đầu bằng lần chỉ xoá atlas màu: atlas mặt nạ và cache còn glyph của các khung trước.
     kept_text: bool,
 }
@@ -745,7 +743,7 @@ impl TextRenderer {
 
     /// Nhớ `key` của hệ chữ đang vẽ là không vẽ được. Trần tính chung mọi hệ; đầy thì quên phần của các hệ đang cất trước
     /// (gồm hệ đã thả, không bao giờ quay lại), và chỉ quên phần của hệ đang vẽ khi riêng nó đã đầy.
-    fn remember_unsupported(&mut self, key: CacheKey) {
+    fn remember_unsupported(&mut self, key: GlyphKey) {
         if self.table.unsupported.len() + self.parked_unsupported >= MAX_CACHE_ENTRIES {
             self.parked.retain(|_, table| {
                 table.unsupported = HashSet::new();
@@ -1125,7 +1123,7 @@ impl TextRenderer {
         zoom: Zoom,
         admit: &mut Admit<'_, S>,
         queued_bytes: u64,
-    ) -> Option<(CacheKey, Slot)> {
+    ) -> Option<(GlyphKey, Slot)> {
         let mut image_px = exact.image_px(zoom);
         // Số lần chia đôi cỡ ảnh, và riêng số lần vì hết chỗ.
         let (mut halvings, mut crowdings) = (0, 0);
@@ -1188,14 +1186,14 @@ impl TextRenderer {
     }
 
     /// Ảnh lớn nhất (mới nhất nếu cùng cỡ) của cùng glyph đã có trong atlas khi lần đầu cần tới trong khung.
-    fn older(&mut self, key: &CacheKey) -> Option<(CacheKey, Slot)> {
+    fn older(&mut self, key: &GlyphKey) -> Option<(GlyphKey, Slot)> {
         let slots = &self.table.slots;
         let older = self.older.get_or_insert_with(|| {
-            let rank = |key: &CacheKey, cached: &Cached| {
+            let rank = |key: &GlyphKey, cached: &Cached| {
                 // Cỡ dương hữu hạn: thứ tự của bit là thứ tự của số.
                 (key.font_size_bits, cached.order)
             };
-            let mut largest: HashMap<CacheKey, (CacheKey, Cached)> = HashMap::new();
+            let mut largest: HashMap<GlyphKey, (GlyphKey, Cached)> = HashMap::new();
             for (key, cached) in slots.iter().filter(|(_, cached)| cached.slot.is_some()) {
                 let best = largest.entry(any_size(key)).or_insert((*key, *cached));
                 if rank(key, cached) > rank(&best.0, &best.1) {
@@ -1216,7 +1214,7 @@ impl TextRenderer {
         queue: &wgpu::Queue,
         device: &wgpu::Device,
         system: &mut TextSystem,
-        key: CacheKey,
+        key: GlyphKey,
         admit: &mut Admit<'_, S>,
         queued_bytes: u64,
         share: Option<u32>,
@@ -1323,7 +1321,7 @@ impl TextRenderer {
         &mut self,
         queue: &wgpu::Queue,
         device: &wgpu::Device,
-        key: CacheKey,
+        key: GlyphKey,
         fonts: (u64, u64),
         bitmap: &GlyphBitmap,
         color: bool,
@@ -1438,7 +1436,7 @@ impl TextRenderer {
     }
 
     /// Chèn mục mới vào bảng của hệ chữ đang vẽ, thứ tự chèn = tổng số mục của mọi hệ (người gọi đã kiểm trần).
-    fn insert_slot(&mut self, key: CacheKey, slot: Option<Slot>) {
+    fn insert_slot(&mut self, key: GlyphKey, slot: Option<Slot>) {
         let order = self.cache_entries();
         self.table.slots.insert(key, Cached { slot, order });
     }

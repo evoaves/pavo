@@ -21,8 +21,6 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 use std::time::Instant;
 
-use cosmic_text::CacheKey;
-
 use crate::damage::merge::MergeConfig;
 use crate::damage::model::{Rng, Scene};
 use crate::damage::{
@@ -35,7 +33,7 @@ use crate::display_list::{
 };
 use crate::geometry::{Color, Point, Rect, Size};
 use crate::graphics::texture::TextureHandle;
-use crate::text::{Raster, TextAlign, TextStyle, TextSystem};
+use crate::text::{GlyphKey, Raster, TextAlign, TextStyle, TextSystem};
 
 use super::clip::PixelRect;
 use super::image::{ImageQuad, clamp_source};
@@ -104,7 +102,7 @@ const TEXTURE_SIZE: (u32, u32) = (8, 8);
 #[derive(Default)]
 pub(crate) struct Model {
     pub(crate) tracker: DamageTracker,
-    glyphs: HashMap<((u64, u64), CacheKey), Option<GlyphBox>>,
+    glyphs: HashMap<((u64, u64), GlyphKey), Option<GlyphBox>>,
     /// Nhánh được dùng lại, theo loại nội dung.
     pub(crate) reused: Reused,
     textures: HashMap<TextureHandle, Texture>,
@@ -256,7 +254,7 @@ struct Walk<'a> {
     reused: Option<&'a mut Reused>,
     text: Option<&'a mut TextSystem>,
     identity: Option<(u64, u64)>,
-    glyphs: &'a mut HashMap<((u64, u64), CacheKey), Option<GlyphBox>>,
+    glyphs: &'a mut HashMap<((u64, u64), GlyphKey), Option<GlyphBox>>,
     target: Target,
     covers: Option<&'a mut Vec<Cover>>,
     textures: &'a HashMap<TextureHandle, Texture>,

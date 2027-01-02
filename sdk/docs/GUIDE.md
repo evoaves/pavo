@@ -51,7 +51,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -1472,7 +1472,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1536,7 +1536,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the
@@ -1939,9 +1939,10 @@ Not tried on a machine without an adapter.
 
 Two more things before you hand the program to others:
 
-- **Ship the licence notices.** Put [`THIRD_PARTY_NOTICES.md`](../../engine/THIRD_PARTY_NOTICES.md) next to the program: it
-  covers the parts of AccessKit that come from Chromium, and `rfd`, which the feature `file-dialog` adds on macOS. The notices of all
-  other crates are not in it; collect them from your own `Cargo.lock`, for example with `cargo about`.
+- **Ship the licence notices.** Put [`THIRD_PARTY_NOTICES.md`](../../engine/THIRD_PARTY_NOTICES.md) next to the program, on
+  every system: it covers the Unicode data and the lists of fonts, which every program contains, the parts of AccessKit that come
+  from Chromium, and `rfd`, which the feature `file-dialog` adds on macOS. The notices of all other
+  crates are not in it; collect them from your own `Cargo.lock`, for example with `cargo about`.
 - **Keep the paths of your computer out of the program.** By default a release build contains the full paths of the files it was
   built from, often with your user name. In the `Cargo.toml` at the root of your workspace:
 

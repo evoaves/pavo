@@ -1,7 +1,9 @@
-//! Glyph đã dàn và rasterize glyph (swash; COLR v1 ở `colr.rs`, SVG ở `svg.rs`).
+//! Glyph đã dàn và rasterize glyph (`draw.rs`; COLR v1 ở `colr.rs`, SVG ở `svg.rs`).
 
-use cosmic_text::{CacheKey, CacheKeyFlags, fontdb};
-
+use super::draw::slant;
+use super::face::FaceId;
+use super::glyph::GlyphKey;
+use super::outline::PixelBox;
 use super::{TextSystem, color, colr, svg};
 use crate::geometry::Color;
 
@@ -10,7 +12,7 @@ use crate::geometry::Color;
 pub(crate) struct PlacedGlyph {
     /// Màu của span chứa glyph; `None` dùng màu của đoạn chữ.
     pub(crate) color: Option<Color>,
-    pub(crate) key: CacheKey,
+    pub(crate) key: GlyphKey,
     pub(crate) x: i32,
     pub(crate) y: i32,
 }
@@ -30,7 +32,7 @@ pub(crate) struct Reach {
 }
 
 /// Tầm của font hỏi gần nhất trong một đoạn chữ; `None` bên trong: font không cho biết.
-pub(crate) type LastReach = Option<(fontdb::ID, Option<Reach>)>;
+pub(crate) type LastReach = Option<(FaceId, Option<Reach>)>;
 
 /// Tầm theo hộp bao mọi glyph của bảng `head`. Chiều ngang lấy gấp đôi, vì trục độ đậm làm glyph rộng ra theo tỉ lệ và có
 /// chữ ghép rộng hàng chục em, cộng một phần tư chiều dọc cho nghiêng giả (tan 14° < 1/4).
@@ -57,6 +59,19 @@ pub(crate) struct GlyphBitmap {
     pub(crate) data: Vec<u8>,
 }
 
+impl GlyphBitmap {
+    pub(super) fn new(area: PixelBox, data: Vec<u8>) -> Self {
+        Self {
+            width: area.width,
+            height: area.height,
+            left: area.left,
+            top: area.top,
+            painted: false,
+            data,
+        }
+    }
+}
+
 /// Kết quả rasterize một glyph.
 pub(crate) enum Raster {
     Mask(GlyphBitmap),
@@ -69,18 +84,6 @@ pub(crate) enum Raster {
     Unsupported,
 }
 
-/// Ảnh màu từ nguồn `source` có cần nhân alpha không. `match` đủ mọi biến thể (không `_ =>`): thêm biến
-/// thể mới ở swash sẽ làm biên dịch lỗi để người sửa quyết định, thay vì sai alpha âm thầm.
-fn premultiply_needed(source: swash::scale::Source) -> bool {
-    use swash::scale::Source;
-    match source {
-        // COLR v0: swash trả sẵn ĐÃ nhân alpha.
-        Source::ColorOutline(_) => false,
-        // Bitmap (CBDT, sbix) và các nguồn còn lại: alpha thẳng.
-        Source::ColorBitmap(_) | Source::Bitmap(_) | Source::Outline => true,
-    }
-}
-
 impl TextSystem {
     /// Glyph `key` có vị trí bút ở `(x, y)` chắc chắn nằm hẳn ngoài hộp `[x0, y0, x1, y1]` (pixel, cùng hệ toạ độ), biết
     /// được mà KHÔNG rasterize: theo một chiều, cách hộp hơn tầm của font ([`font_box_reach`]) cộng [`FAR_EMS`]. Kết quả chỉ
@@ -90,7 +93,7 @@ impl TextSystem {
     #[inline]
     pub(crate) fn glyph_is_far(
         &mut self,
-        key: &CacheKey,
+        key: &GlyphKey,
         (x, y): (i64, i64),
         [x0, y0, x1, y1]: [i64; 4],
         last: &mut LastReach,
@@ -105,7 +108,7 @@ impl TextSystem {
                 .is_some_and(|reach| beyond(gap_x, reach.x) || beyond(gap_y, reach.y))
     }
 
-    fn font_reach(&mut self, key: &CacheKey, last: &mut LastReach) -> Option<Reach> {
+    fn font_reach(&mut self, key: &GlyphKey, last: &mut LastReach) -> Option<Reach> {
         if let Some((font, reach)) = *last
             && font == key.font_id
         {
@@ -113,43 +116,33 @@ impl TextSystem {
         }
         let reach = self
             .fonts
-            .get_font(key.font_id, key.font_weight)
-            .and_then(|font| {
-                let offset = font.as_swash().offset as usize;
-                font_box_reach(color::table(font.data(), offset, b"head")?)
-            });
+            .open(key.font_id, key.font_weight)
+            .and_then(|font| font_box_reach(color::table(&font.data(), font.offset(), b"head")?));
         *last = Some((key.font_id, reach));
         reach
     }
 
-    /// Glyph `key` thuộc định dạng màu mà swash không vẽ được (COLR v1, SVG): tự vẽ, hoặc báo
-    /// `Unsupported`. `None` với glyph khác. Với hai định dạng này swash trả hình đơn sắc của glyph
-    /// nền (hoặc rỗng) mà KHÔNG báo lỗi, nên phải tự đọc bảng.
-    fn rasterize_beyond_swash(&mut self, key: CacheKey) -> Option<Raster> {
-        let index = self.fonts.db().face(key.font_id)?.index;
-        let font = self.fonts.get_font(key.font_id, key.font_weight)?;
-        let (data, offset) = (font.data(), font.as_swash().offset as usize);
-        let table = |tag: &[u8; 4]| color::table(data, offset, tag);
-        // Cùng cỡ, độ lệch và góc nghiêng giả mà cosmic-text đưa cho swash.
+    /// Vẽ glyph `key` theo paint COLR v1 hay tài liệu SVG của nó, hoặc báo `Unsupported`. `None` với glyph khác.
+    fn rasterize_painted(&mut self, key: GlyphKey) -> Option<Raster> {
+        let index = self.fonts.face(key.font_id)?.index;
+        let font = self.fonts.open_glyph(&key)?;
+        let (data, offset) = (font.data(), font.offset());
+        let table = |tag: &[u8; 4]| color::table(&data, offset, tag);
         let placement = colr::Placement {
             size: f32::from_bits(key.font_size_bits),
-            weight: key.font_weight.0,
+            weight: key.font_weight,
             offset: (key.x_bin.as_float(), key.y_bin.as_float()),
-            skew: if key.flags.contains(CacheKeyFlags::FAKE_ITALIC) {
-                14.0_f32.to_radians().tan()
-            } else {
-                0.0
-            },
+            skew: slant(&key),
         };
         let painted = if table(b"COLR").is_some_and(|t| color::colr_v1_has_glyph(t, key.glyph_id)) {
             #[cfg(test)]
             {
                 self.colr_rendered += 1;
             }
-            colr::render(data, index, key.glyph_id, &placement)
+            colr::render(&data, index, key.glyph_id, &placement)
         } else {
             let document = color::svg_document(table(b"SVG ")?, key.glyph_id)?;
-            svg::render(data, index, key.glyph_id, document, &placement)
+            svg::render(&data, index, key.glyph_id, document, &placement)
         };
         Some(match painted {
             Some(bitmap) if bitmap.data.is_empty() => Raster::Empty,
@@ -160,7 +153,7 @@ impl TextSystem {
 
     /// Rasterize một glyph: ảnh mặt nạ, ảnh màu RGBA, rỗng (khoảng trắng...), hoặc glyph màu mà
     /// engine KHÔNG vẽ được (xem [`Raster::Unsupported`]). Glyph có cả lớp COLR v0 và paint v1 dùng lớp v0.
-    pub(crate) fn rasterize(&mut self, key: CacheKey) -> Raster {
+    pub(crate) fn rasterize(&mut self, key: GlyphKey) -> Raster {
         #[cfg(test)]
         {
             self.rasterized += 1;
@@ -168,53 +161,11 @@ impl TextSystem {
         let Some(key) = self.admit_nesting(key) else {
             return Raster::Unsupported;
         };
-        let image = self.swash.get_image_uncached(&mut self.fonts, key);
-        let colored = image
-            .as_ref()
-            .is_some_and(|i| i.content == cosmic_text::SwashContent::Color);
-        if !colored && let Some(raster) = self.rasterize_beyond_swash(key) {
+        let raster = self.fonts.image(key);
+        if matches!(raster, Raster::Color(_)) {
             return raster;
         }
-        let Some(image) = image else {
-            return Raster::Empty;
-        };
-        // Lấy quyền sở hữu buffer (không clone): chỉ cần các trường còn lại để dựng bitmap.
-        let cosmic_text::SwashImage {
-            source,
-            content,
-            placement,
-            data,
-        } = image;
-        let bitmap = |data: Vec<u8>| GlyphBitmap {
-            width: placement.width,
-            height: placement.height,
-            left: placement.left,
-            top: placement.top,
-            painted: false,
-            data,
-        };
-        let pixels = u64::from(placement.width) * u64::from(placement.height);
-        match content {
-            cosmic_text::SwashContent::Mask if data.is_empty() => Raster::Empty,
-            cosmic_text::SwashContent::Mask => Raster::Mask(bitmap(data)),
-            cosmic_text::SwashContent::Color if data.len() as u64 == pixels * 4 => {
-                let mut data = data;
-                // Swash (0.2) trả COLR v0 (`Source::ColorOutline`) ĐÃ nhân alpha, nhưng bitmap (CBDT,
-                // sbix: `Source::ColorBitmap`) với alpha thẳng; đưa về một quy ước (đã nhân alpha) để
-                // backend vẽ dùng một công thức trộn. Quyết định theo NGUỒN thực tế của glyph, không theo
-                // việc font có bảng COLR (font đa định dạng có cả hai).
-                if premultiply_needed(source) {
-                    for p in data.as_chunks_mut::<4>().0 {
-                        let a = u16::from(p[3]);
-                        for c in &mut p[..3] {
-                            *c = ((u16::from(*c) * a + 127) / 255) as u8;
-                        }
-                    }
-                }
-                Raster::Color(bitmap(data))
-            }
-            _ => Raster::Unsupported,
-        }
+        self.rasterize_painted(key).unwrap_or(raster)
     }
 }
 

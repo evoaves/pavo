@@ -1,12 +1,11 @@
-//! Caret, hit test và vùng chọn tính từ glyph đã dàn của một `TextLayout` (cosmic-text không có
-//! caret theo affinity dùng được).
+//! Caret, hit test và vùng chọn tính từ glyph đã dàn của một `TextLayout` (bộ dàn không có
+//! con trỏ).
 //!
 //! Chỉ số là UTF-8 byte của chuỗi dựng layout và PHẢI nằm trên ranh giới grapheme; chỉ số sai là
 //! lỗi (`TextIndexError`), không kẹp. Toạ độ là dp, gốc ở góc trên-trái hộp chữ.
 //!
-//! BiDi: hướng đoạn là `Auto` (ký tự mạnh đầu tiên, do `unicode-bidi` trong cosmic-text);
-//! hướng `Ltr`/`Rtl` tường minh chưa hỗ trợ (cosmic-text 0.19 không cho đặt mức đoạn, và không dùng
-//! hack chèn LRM/RLM). Mỗi điểm dừng caret có HAI vị trí hiển thị: cạnh cuối của glyph đứng trước
+//! BiDi: hướng đoạn là `Auto` (ký tự mạnh đầu tiên, do `crate::unicode::bidi`);
+//! hướng `Ltr`/`Rtl` tường minh chưa hỗ trợ (không dùng hack chèn LRM/RLM). Mỗi điểm dừng caret có HAI vị trí hiển thị: cạnh cuối của glyph đứng trước
 //! offset (`Upstream`) và cạnh đầu của glyph đứng sau (`Downstream`); chúng chỉ khác nhau ở ranh giới
 //! giữa hai đoạn khác hướng. `hit_test` trả đúng cặp (offset, affinity) của vị trí hiển thị gần nhất,
 //! và `selection_rects` ra nhiều đoạn khi vùng chọn logic bị tách trực quan.
@@ -14,12 +13,12 @@
 use std::collections::HashMap;
 use std::ops::Range;
 
-use cosmic_text::Align;
-use unicode_segmentation::UnicodeSegmentation;
-
-use super::TextLayout;
+use super::glyph::LaidGlyph;
+use super::laid::LaidLine;
+use super::{TextAlign, TextLayout};
 use crate::geometry::{Point, Rect, Size};
 use crate::text_index::{TextIndexError, check_grapheme_boundary};
+use crate::unicode::graphemes;
 
 /// Chooses one of the two visual positions of the same offset: the end of a soft-wrapped line or the start of
 /// the next line.
@@ -82,8 +81,8 @@ impl LineStops {
 }
 
 /// Cạnh đầu/cuối của một glyph theo hướng đọc.
-fn edges(glyph: &cosmic_text::LayoutGlyph) -> (f32, f32) {
-    if glyph.level.is_rtl() {
+fn edges(glyph: &LaidGlyph) -> (f32, f32) {
+    if glyph.rtl {
         (glyph.x + glyph.w, glyph.x)
     } else {
         (glyph.x, glyph.x + glyph.w)
@@ -129,7 +128,7 @@ impl Cluster {
 /// Chỉ mục cụm của một dòng để tra x theo offset trong O(1) (trước đây quét mọi glyph cho từng ranh
 /// giới: O(n²) với một dòng dài).
 struct RunIndex<'a> {
-    run: &'a cosmic_text::LayoutRun<'a>,
+    run: &'a LaidLine<'a>,
     clusters: Vec<Cluster>,
     /// offset -> cạnh đầu ngoài cùng của các cụm BẮT ĐẦU ở offset đó.
     by_start: HashMap<usize, f32>,
@@ -143,12 +142,11 @@ struct RunIndex<'a> {
 
 impl<'a> RunIndex<'a> {
     /// `boundaries`: ranh giới grapheme tương đối đoạn, đã sắp tăng dần. `empty_x`: xem trường cùng tên.
-    fn new(run: &'a cosmic_text::LayoutRun<'a>, boundaries: &[usize], empty_x: f32) -> Self {
+    fn new(run: &'a LaidLine<'a>, boundaries: &[usize], empty_x: f32) -> Self {
         let mut order: HashMap<(usize, usize), usize> = HashMap::new();
         let mut clusters: Vec<Cluster> = Vec::new();
-        for g in run.glyphs {
+        for g in run.glyphs.iter() {
             count_ops(1);
-            let rtl = g.level.is_rtl();
             match order.get(&(g.start, g.end)) {
                 Some(&i) => {
                     let c = &mut clusters[i];
@@ -162,7 +160,7 @@ impl<'a> RunIndex<'a> {
                         end: g.end,
                         left: g.x,
                         right: g.x + g.w,
-                        rtl,
+                        rtl: g.rtl,
                     });
                 }
             }
@@ -217,43 +215,43 @@ impl<'a> RunIndex<'a> {
             let c = &self.clusters[i];
             let (from, to) = (c.lead(), c.trail());
             let cluster = &self.run.text[c.start..c.end];
-            let total = cluster.graphemes(true).count().max(1);
-            let before = self.run.text[c.start..at].graphemes(true).count();
+            let total = graphemes(cluster).count().max(1);
+            let before = graphemes(&self.run.text[c.start..at]).count();
             return from + (to - from) * before as f32 / total as f32;
         }
         let glyphs = self.run.glyphs;
         match glyphs.first() {
-            Some(first) if at <= first.start => edges(first).0,
-            _ => glyphs.last().map_or(self.empty_x, |last| edges(last).1),
+            Some(first) if at <= first.start => edges(&first).0,
+            _ => glyphs.last().map_or(self.empty_x, |last| edges(&last).1),
         }
     }
 }
 
 impl TextLayout {
-    /// x (px) của con trỏ trên dòng cứng `line` khi nó trống: mép canh lề, coi dòng là LTR vì không có ký tự
+    /// x (px) của con trỏ trên một dòng cứng trống: mép canh lề, coi dòng là LTR vì không có ký tự
     /// để dò hướng. Không có bề rộng để canh (mọi dòng đều trống và không có `max_width`) thì là 0.
-    fn empty_line_x(&self, line: usize) -> f32 {
-        let width = self.buffer.size().0.unwrap_or(0.0);
-        match self.buffer.lines.get(line).and_then(|l| l.align()) {
-            Some(Align::Center) => width / 2.0,
-            Some(Align::Right | Align::End) => width,
-            _ => 0.0,
+    fn empty_line_x(&self) -> f32 {
+        let width = self.laid.box_width().unwrap_or(0.0);
+        match self.laid.align() {
+            TextAlign::Center => width / 2.0,
+            TextAlign::Right | TextAlign::End => width,
+            TextAlign::Start | TextAlign::Left => 0.0,
         }
     }
 
     pub(super) fn compute_lines(&self) -> Vec<LineStops> {
-        let boundaries: Vec<usize> = self
-            .text
-            .grapheme_indices(true)
+        let boundaries: Vec<usize> = graphemes(&self.text)
             .map(|(i, _)| i)
             .chain(std::iter::once(self.text.len()))
             .collect();
-        let runs: Vec<_> = self.buffer.layout_runs().collect();
+        let runs: Vec<_> = self.laid.lines().collect();
         let mut lines = Vec::with_capacity(runs.len());
         for (k, run) in runs.iter().enumerate() {
-            let line_start = self.line_starts.get(run.line_i).copied().unwrap_or(0);
-            let soft_start = k > 0 && runs[k - 1].line_i == run.line_i;
-            let soft_end = runs.get(k + 1).is_some_and(|n| n.line_i == run.line_i);
+            let line_start = self.line_starts.get(run.hard_line).copied().unwrap_or(0);
+            let soft_start = k > 0 && runs[k - 1].hard_line == run.hard_line;
+            let soft_end = runs
+                .get(k + 1)
+                .is_some_and(|n| n.hard_line == run.hard_line);
             let lo = if soft_start {
                 run.glyphs.iter().map(|g| g.start).min().unwrap_or(0)
             } else {
@@ -269,7 +267,7 @@ impl TextLayout {
             } else {
                 run.text.len()
             };
-            // cosmic-text bỏ glyph của các dấu cách ở chỗ xuống dòng mềm. Ranh giới nằm giữa chúng
+            // Bộ dàn bỏ glyph của dấu cách ở chỗ xuống dòng mềm. Ranh giới nằm giữa chúng
             // (trước đầu dòng dưới) thuộc dòng này và đứng ở cuối phần còn glyph.
             let next = runs
                 .get(k + 1)
@@ -286,7 +284,7 @@ impl TextLayout {
                 .iter()
                 .map(|&b| b - line_start)
                 .collect();
-            let index = RunIndex::new(run, &local, self.empty_line_x(run.line_i));
+            let index = RunIndex::new(run, &local, self.empty_line_x());
             let stops = boundaries[first..last]
                 .iter()
                 .map(|&b| {
@@ -299,8 +297,8 @@ impl TextLayout {
                 })
                 .collect();
             lines.push(LineStops {
-                top: run.line_top / self.scale,
-                height: run.line_height / self.scale,
+                top: run.top / self.scale,
+                height: run.height / self.scale,
                 stops,
                 soft_end,
             });

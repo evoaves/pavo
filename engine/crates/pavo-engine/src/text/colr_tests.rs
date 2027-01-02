@@ -116,7 +116,7 @@ fn layers_stack_in_order_and_follow_their_transform() {
     assert_eq!(at(&bitmap, 255, 255), RED);
 }
 
-/// Atlas màu không nhuộm theo màu chữ, nên màu "foreground" là xám cố định, như swash làm với COLR v0.
+/// Atlas màu không nhuộm theo màu chữ, nên màu "foreground" là xám cố định, ở cả COLR v0.
 #[test]
 fn the_foreground_colour_is_the_fixed_grey_of_the_v0_path() {
     assert_eq!(

@@ -237,7 +237,7 @@ fn check_golden(name: &str, scale: f32, scene: fn() -> DisplayList) {
 }
 
 /// Như `check_golden` nhưng có kích thước cảnh, dung sai và font riêng (cảnh có chữ).
-/// Golden chữ dùng chung `GOLDEN_TOLERANCE`: đo GPU thật vs WARP lệch 1/255 (xem docs).
+/// Golden chữ dùng `golden::TEXT_TOLERANCE`, mặc định cũng là 3: đo GPU thật vs WARP lệch 1/255 (xem docs).
 fn check_golden_with(
     name: &str,
     scale: f32,
@@ -583,7 +583,7 @@ fn check_text_golden(name: &str, scale: f32) {
         name,
         scale,
         TEXT_SCENE_SIZE,
-        GOLDEN_TOLERANCE,
+        golden::TEXT_TOLERANCE,
         Some(&mut text),
         text_scene,
     );
@@ -615,7 +615,7 @@ fn check_nfd_matches_nfc_golden(name: &str, scale: f32) {
         name,
         scale,
         TEXT_SCENE_SIZE,
-        GOLDEN_TOLERANCE,
+        golden::TEXT_TOLERANCE,
         Some(&mut text),
         text_scene_nfd,
     );

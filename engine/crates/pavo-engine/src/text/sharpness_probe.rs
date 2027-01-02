@@ -6,8 +6,7 @@
 
 use std::cell::Cell;
 
-use cosmic_text::{CacheKeyFlags, LayoutGlyph, PhysicalGlyph, SubpixelBin};
-
+use super::glyph::{GlyphFlags, LaidGlyph, SubpixelBin};
 use super::*;
 use crate::display_list::{DisplayList, TextPrimitive};
 use crate::geometry::{Color, Point, Size};
@@ -28,16 +27,19 @@ thread_local! {
 }
 
 /// Gọi ở `TextLayout::place_glyphs`: glyph như bộ vẽ sẽ nhận, sau khi đổi theo công tắc của luồng này.
-pub(super) fn adjust(glyph: &LayoutGlyph, mut physical: PhysicalGlyph) -> PhysicalGlyph {
+pub(super) fn adjust(
+    glyph: &LaidGlyph,
+    (mut key, mut x, y): (GlyphKey, i32, i32),
+) -> (GlyphKey, i32, i32) {
     match CHANGE.get() {
         Change::None => {}
         Change::WholePixel => {
-            physical.x = (glyph.x + glyph.font_size * glyph.x_offset).round() as i32;
-            physical.cache_key.x_bin = SubpixelBin::Zero;
+            x = (glyph.x + glyph.font_size * glyph.x_offset).round() as i32;
+            key.x_bin = SubpixelBin::Zero;
         }
-        Change::NoHinting => physical.cache_key.flags |= CacheKeyFlags::DISABLE_HINTING,
+        Change::NoHinting => key.flags = key.flags.with(GlyphFlags::DISABLE_HINTING),
     }
-    physical
+    (key, x, y)
 }
 
 fn draw(

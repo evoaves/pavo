@@ -1,4 +1,4 @@
-//! Bản thử (chỉ test, không có API) cho `TextDirection` của ADR 0016 QĐ-15: ép hướng đoạn với cosmic-text 0.19 bằng
+//! Bản thử (chỉ test, không có API) cho `TextDirection` của ADR 0016 QĐ-15: ép hướng đoạn bằng
 //! LRM/RLM chèn vào BẢN SAO nội bộ của từng dòng cứng, rồi đưa bảng điểm dừng về chỉ số của chuỗi gốc. Con trỏ,
 //! `hit_test` và vùng chọn chạy bằng mã thật trên bảng đó.
 
@@ -136,7 +136,7 @@ fn styles() -> Vec<TextStyle> {
     out
 }
 
-/// Ép đúng hướng mà cosmic-text tự dò thì KHÔNG được đổi gì: đây là phép so độc lập cho cách ánh xạ chỉ số.
+/// Ép đúng hướng mà bộ dàn tự dò thì KHÔNG được đổi gì: đây là phép so độc lập cho cách ánh xạ chỉ số.
 #[test]
 fn forcing_the_detected_direction_changes_nothing() {
     let ltr = [
@@ -243,7 +243,7 @@ fn every_caret_round_trips_when_the_direction_is_reversed() {
             for mark in [LTR, RTL] {
                 let what = format!("{text:?} {style:?} {mark:?}");
                 let l = forced(&mut system, text, &style, &[], mark);
-                for (line, run) in l.lines().iter().zip(l.buffer.layout_runs()) {
+                for (line, run) in l.lines().iter().zip(l.laid.lines()) {
                     assert_eq!(run.rtl, mark == RTL, "{what}");
                     let y = line.top + line.height / 2.0;
                     for stop in &line.stops {
@@ -300,7 +300,7 @@ fn a_mark_does_not_add_line_breaks_when_the_first_glyph_fits() {
     }
 }
 
-/// CHỖ HỞ đã biết: khung hẹp hơn chính glyph đầu thì cosmic-text để dấu đứng riêng, thành một dòng trống thừa.
+/// CHỖ HỞ đã biết: khung hẹp hơn chính glyph đầu thì bộ dàn để dấu đứng riêng, thành một dòng trống thừa.
 #[test]
 fn a_box_narrower_than_the_first_glyph_gains_an_empty_line() {
     let mut system = fonts(VIETNAMESE);

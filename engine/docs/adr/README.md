@@ -29,6 +29,7 @@ Các ADR cũ được viết khi engine và UI còn là hai repo riêng; nay c�
 | 0031 | Hộp thoại chọn tệp của Linux và Windows: portal và COM, `unsafe` trong một module mỗi hệ | Chấp nhận (2027-01-01) | [0031-own-file-dialog.md](0031-own-file-dialog.md) |
 | 0032 | Hiển thị Markdown trong `pavo-ui`: bộ đọc tự viết, app giữ kết quả đọc, liên kết là phần tử con của chữ | Chấp nhận (2027-01-02) | [0032-markdown.md](0032-markdown.md) |
 | 0033 | Mở liên kết `http`, `https` bằng trình duyệt, cùng đường với ADR 0029; nút chép | Chấp nhận, API Experimental (2027-01-02) | [0033-open-in-browser.md](0033-open-in-browser.md) |
+| 0034 | Phần chữ tự viết, từng lớp một (T0–T4) | Chấp nhận (2027-01-01); T0 tới T4 đã làm | [0034-text-layers.md](0034-text-layers.md) |
 
 ## Được tham chiếu nhưng chưa có văn bản trong repo này
 

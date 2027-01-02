@@ -1,7 +1,6 @@
-//! Chặn glyph bắt bộ vẽ làm quá nhiều việc TRƯỚC khi giao cho swash: glyph ghép lồng nhau và chương trình
-//! con CFF lồng nhau.
+//! Chặn glyph bắt `skrifa` làm quá nhiều việc TRƯỚC khi lấy nét: glyph ghép lồng nhau và chương trình con CFF lồng nhau.
 //!
-//! swash 0.2.10 vẽ nét bằng `skrifa` 0.44. Bản đó chỉ chặn độ sâu (32), và chỉ kiểm số điểm sau khi đã đi HẾT cây ghép, nên
+//! `skrifa` chỉ chặn độ sâu (32), và chỉ kiểm số điểm sau khi đã đi HẾT cây ghép, nên
 //! một font hơn một kilobyte có thể bắt nó đi 2^32 lượt mà không dừng giữa chừng được. Bộ đi ở đây đếm trước và bỏ cuộc ở
 //! [`MAX_STEPS`]. Nó đi mọi nhánh, kể cả sau chỗ hỏng, nên số lượt chỉ có thể bằng hoặc nhiều hơn của `skrifa`.
 //!
@@ -12,18 +11,22 @@
 //! Nét CFF và CFF2 không có glyph ghép mà có chương trình con gọi nhau; bộ đếm của chúng ở [`cff`].
 
 use std::collections::{HashMap, HashSet};
+use std::sync::{Arc, Weak};
 
-use cosmic_text::skrifa::raw::tables::glyf::{Glyf, Glyph};
-use cosmic_text::skrifa::raw::tables::gvar::Gvar;
-use cosmic_text::skrifa::raw::tables::layout::CoverageTable;
-use cosmic_text::skrifa::raw::tables::loca::Loca;
-use cosmic_text::skrifa::raw::{ReadError, TableProvider};
-use cosmic_text::skrifa::{FontRef, GlyphId, Tag};
-use cosmic_text::{CacheKey, CacheKeyFlags, Font, fontdb};
+use skrifa::raw::tables::glyf::{Glyf, Glyph};
+use skrifa::raw::tables::gvar::Gvar;
+use skrifa::raw::tables::layout::CoverageTable;
+use skrifa::raw::tables::loca::Loca;
+use skrifa::raw::{ReadError, TableProvider};
+use skrifa::{FontRef, GlyphId, Tag};
 
 use self::cff::{Cff, Reader};
 use super::TextSystem;
 use super::color::{u16_at, u32_at};
+use super::face::FaceId;
+use super::fonts::OpenFace;
+use super::glyph::{GlyphFlags, GlyphKey};
+use super::store::FontBytes;
 
 mod cff;
 
@@ -79,7 +82,7 @@ impl Work {
             points: MAX_POINTS,
             charstring: MAX_CHARSTRING,
             program: PROGRAM_STEPS,
-            reader: Reader::V41,
+            reader: reader(),
         }
     }
 
@@ -223,7 +226,7 @@ impl<'a> Outlines<'a> {
         let Some(contours) = u16_at(data, 0) else {
             return Ok(());
         };
-        // Glyph đơn đọc tay: `skrifa` 0.40 (dùng ở đây) coi glyph cụt là lỗi, bản 0.44 (swash dùng) thì đi tiếp.
+        // Glyph đơn đọc tay: `skrifa` 0.40 (dùng ở đây) coi glyph cụt là lỗi, bản 0.44 (bộ tô cũ dùng) thì đi tiếp.
         if contours.cast_signed() >= 0 {
             let contours = usize::from(contours);
             let last = 8 + 2 * contours;
@@ -281,8 +284,8 @@ impl<'a> Outlines<'a> {
     }
 }
 
-/// swash dùng bộ hinting tự động cho font `glyf` này? Cùng điều kiện với `skrifa`: có VARC, hoặc không có mã hinting nào.
-fn hinted_automatically(font: &FontRef<'_>) -> bool {
+/// Glyph được vẽ với bộ hinting tự động cho font `glyf` này? Cùng điều kiện với `skrifa`: có VARC, hoặc không có mã hinting nào.
+pub(super) fn hinted_automatically(font: &FontRef<'_>) -> bool {
     let has = |tag| font.data_for_tag(tag).is_some_and(|data| !data.is_empty());
     let programs = has(Tag::new(b"fpgm"))
         || has(Tag::new(b"prep"))
@@ -290,9 +293,13 @@ fn hinted_automatically(font: &FontRef<'_>) -> bool {
     !programs || font.data_for_tag(Tag::new(b"VARC")).is_some()
 }
 
-/// Glyph của các lớp COLR v0 của `glyph`, tìm đúng như swash: tìm nhị phân cả bảng thư mục lẫn bản ghi, và không
-/// dừng ở cuối bảng COLR.
-fn color_layers(data: &[u8], offset: usize, glyph: u16) -> Option<impl Iterator<Item = u16>> {
+/// Các lớp COLR v0 của `glyph`: glyph và chỉ số màu của từng lớp, `None` khi lớp nằm ngoài tệp. Tìm nhị phân cả bảng thư mục
+/// lẫn bản ghi, và không dừng ở cuối bảng COLR, như bộ tô cũ.
+pub(super) fn color_layers(
+    data: &[u8],
+    offset: usize,
+    glyph: u16,
+) -> Option<impl Iterator<Item = Option<(u16, u16)>>> {
     let search = |count: usize, key: u32, read: &dyn Fn(usize) -> Option<u32>| {
         let (mut low, mut high) = (0, count);
         while low < high {
@@ -318,36 +325,56 @@ fn color_layers(data: &[u8], offset: usize, glyph: u16) -> Option<impl Iterator<
     let first = usize::from(u16_at(records, 6 * record + 2)?);
     let count = usize::from(u16_at(records, 6 * record + 4)?);
     let layers = colr.get(u32_at(colr, 8)?..)?.get(4 * first..)?;
-    Some((0..count).map_while(move |i| u16_at(layers, 4 * i)))
+    let layer = move |i| Some((u16_at(layers, 4 * i)?, u16_at(layers, 4 * i + 2)?));
+    Some((0..count).map(layer))
 }
 
-/// Điều đã biết về các mặt font đã vẽ. Dữ liệu của một `fontdb::ID` không đổi, nên không bao giờ phải xoá.
+/// Bản `read-fonts` mà bộ tô đang dùng đọc nét CFF.
+fn reader() -> Reader {
+    #[cfg(any(test, feature = "legacy-text"))]
+    if super::old_ink::active() {
+        return Reader::V41;
+    }
+    Reader::V37
+}
+
+/// Điều đã biết về các mặt font đã vẽ; quên đi khi tệp của mặt font được đọc lại, vì nó có thể đã đổi.
 #[derive(Default)]
 pub(super) struct Nesting {
+    /// Lần đọc tệp mà các điều dưới đây nói tới.
+    files: HashMap<FaceId, Weak<FontBytes>>,
     /// Mặt font được dùng hinting hay không.
-    hinting: HashMap<fontdb::ID, bool>,
+    hinting: HashMap<FaceId, bool>,
     /// Glyph đã bị từ chối, để cỡ chữ khác không phải đi lại.
-    refused: HashSet<(fontdb::ID, u16)>,
+    refused: HashSet<(FaceId, u16)>,
 }
 
 impl Nesting {
-    /// Khoá để giao cho swash, hoặc `None` khi glyph vượt giới hạn. Khoá chỉ khác `key` (tắt hinting) khi dựng
+    /// Khoá để giao cho bộ tô, hoặc `None` khi glyph vượt giới hạn. Khoá chỉ khác `key` (tắt hinting) khi dựng
     /// hinting cho font có thể vượt giới hạn: bộ tự động có thể chọn đúng glyph vượt giới hạn làm mẫu, và font CFF phải
     /// đọc mọi Font DICT.
-    fn admit(&mut self, font: &Font, index: u32, mut key: CacheKey) -> Option<CacheKey> {
+    fn admit(&mut self, font: &OpenFace, index: u32, mut key: GlyphKey) -> Option<GlyphKey> {
+        let (id, file) = (key.font_id, font.file());
+        let known = self.files.get(&id).map(Weak::as_ptr);
+        if known != Some(Arc::as_ptr(file)) {
+            self.files.insert(id, Arc::downgrade(file));
+            self.hinting.remove(&id);
+            self.refused.retain(|(font, _)| *font != id);
+        }
         if self.refused.contains(&(key.font_id, key.glyph_id)) {
             return None;
         }
         let data = font.data();
-        let Ok(face) = FontRef::from_index(data, index) else {
+        let Ok(face) = FontRef::from_index(&data, index) else {
             return Some(key);
         };
         let Some(outlines) = Outlines::new(&face) else {
             return Some(key);
         };
         let mut work = Work::new();
-        let layers = color_layers(data, font.as_swash().offset as usize, key.glyph_id);
-        let fits = (layers.into_iter().flatten())
+        let layers = color_layers(&data, font.offset(), key.glyph_id);
+        let fits = (layers.into_iter().flatten().flatten())
+            .map(|(layer, _)| layer)
             .chain([key.glyph_id])
             .all(|id| outlines.spend(id.into(), &mut work).is_ok());
         if !fits {
@@ -363,17 +390,17 @@ impl Nesting {
                 && cff.all(Cff::hinting_within_limits)
         });
         if !hinting {
-            key.flags |= CacheKeyFlags::DISABLE_HINTING;
+            key.flags = key.flags.with(GlyphFlags::DISABLE_HINTING);
         }
         Some(key)
     }
 }
 
 impl TextSystem {
-    /// Như [`Nesting::admit`]; font không tìm thấy thì để swash trả lời.
-    pub(super) fn admit_nesting(&mut self, key: CacheKey) -> Option<CacheKey> {
-        let index = self.fonts.db().face(key.font_id).map(|face| face.index);
-        let font = self.fonts.get_font(key.font_id, key.font_weight);
+    /// Như [`Nesting::admit`]; font không tìm thấy thì để bộ tô trả lời.
+    pub(super) fn admit_nesting(&mut self, key: GlyphKey) -> Option<GlyphKey> {
+        let index = self.fonts.face(key.font_id).map(|face| face.index);
+        let font = self.fonts.open_glyph(&key);
         match index.zip(font) {
             Some((index, font)) => self.nesting.admit(&font, index, key),
             None => Some(key),

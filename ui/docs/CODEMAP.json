@@ -4181,6 +4181,11 @@
             "tests": 15
           },
           {
+            "file": "tests/markdown_text.rs",
+            "match": "import",
+            "tests": 6
+          },
+          {
             "file": "tests/menu.rs",
             "match": "import",
             "tests": 21
@@ -6251,6 +6256,11 @@
             "file": "tests/markdown.rs",
             "match": "import",
             "tests": 15
+          },
+          {
+            "file": "tests/markdown_text.rs",
+            "match": "import",
+            "tests": 6
           },
           {
             "file": "tests/menu.rs",
@@ -9135,6 +9145,11 @@
             "tests": 15
           },
           {
+            "file": "tests/markdown_text.rs",
+            "match": "import",
+            "tests": 6
+          },
+          {
             "file": "tests/menu.rs",
             "match": "import",
             "tests": 21
@@ -10787,6 +10802,11 @@
             "file": "tests/markdown.rs",
             "match": "import",
             "tests": 15
+          },
+          {
+            "file": "tests/markdown_text.rs",
+            "match": "import",
+            "tests": 6
           },
           {
             "file": "tests/menu.rs",
@@ -13123,6 +13143,11 @@
             "tests": 15
           },
           {
+            "file": "tests/markdown_text.rs",
+            "match": "import",
+            "tests": 6
+          },
+          {
             "file": "tests/menu.rs",
             "match": "import",
             "tests": 21
@@ -14265,6 +14290,11 @@
             "file": "tests/markdown.rs",
             "match": "import",
             "tests": 15
+          },
+          {
+            "file": "tests/markdown_text.rs",
+            "match": "import",
+            "tests": 6
           },
           {
             "file": "tests/menu.rs",
@@ -17006,6 +17036,11 @@
             "tests": 15
           },
           {
+            "file": "tests/markdown_text.rs",
+            "match": "import",
+            "tests": 6
+          },
+          {
             "file": "tests/menu.rs",
             "match": "import",
             "tests": 21
@@ -19134,6 +19169,11 @@
             "file": "tests/markdown.rs",
             "match": "name",
             "tests": 15
+          },
+          {
+            "file": "tests/markdown_text.rs",
+            "match": "name",
+            "tests": 6
           },
           {
             "file": "tests/bench_markdown.rs",

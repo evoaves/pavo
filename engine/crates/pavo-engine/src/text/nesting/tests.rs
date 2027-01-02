@@ -2,23 +2,30 @@
 
 use std::time::Duration;
 
-use cosmic_text::CacheKeyFlags;
-use cosmic_text::skrifa::{FontRef, GlyphId};
+use skrifa::{FontRef, GlyphId};
 
 use super::test_font::{BOX, Font, claims_points, color_table, composite, square, varc_table};
 use super::{MAX_DEPTH, MAX_STEPS, Outlines, Refused, Work};
 use crate::text::colr::test_font::{self as colr, Table};
-use crate::text::{Raster, TextStyle, TextSystem};
+use crate::text::glyph::GlyphFlags;
+use crate::text::{Raster, TextStyle, TextSystem, old_ink};
 
 /// Rộng hơn nhiều so với vài mili giây cần thật; mất bộ chặn thì các font dưới đây cần hàng giờ.
 const LIMIT: Duration = Duration::from_secs(20);
 
-/// `None` khi `work` không xong trong hạn.
+/// `None` khi `work` không xong trong hạn. Chạy với cùng bộ tô như luồng gọi.
 pub(super) fn within_limit<T: Send + 'static>(
     work: impl FnOnce() -> T + Send + 'static,
 ) -> Option<T> {
     let (send, receive) = std::sync::mpsc::channel();
-    std::thread::spawn(move || send.send(work()));
+    let old = old_ink::active();
+    std::thread::spawn(move || {
+        send.send(if old {
+            old_ink::with_old_ink(work)
+        } else {
+            work()
+        })
+    });
     receive.recv_timeout(LIMIT).ok()
 }
 
@@ -92,7 +99,7 @@ pub(super) fn painted(mut font: Font, clip: u16, clips: u8) -> Font {
     font.with_table(b"COLR", table.bytes())
 }
 
-/// COLR v1 lấy nét qua `skrifa`, không qua swash, nên phải tự đếm trước.
+/// COLR v1 lấy nét ngoài `draw.rs`, nên phải tự đếm trước.
 #[test]
 fn nested_clip_glyphs_of_a_colr_v1_paint_are_refused() {
     for leaf in [BOX, 0] {
@@ -145,7 +152,7 @@ fn a_varc_table_over_cff_outlines_turns_automatic_hinting_off() {
         let key = placed.iter().next().unwrap().key;
         let admitted = system.admit_nesting(key).unwrap();
         assert_eq!(
-            admitted.flags.contains(CacheKeyFlags::DISABLE_HINTING),
+            admitted.flags.contains(GlyphFlags::DISABLE_HINTING),
             disabled
         );
     }
@@ -235,7 +242,49 @@ fn a_refused_glyph_is_remembered_for_every_size() {
     assert_eq!(system.nesting.hinting.len(), 1);
 }
 
-/// Font thường tới swash với đúng khoá cũ (hinting giữ nguyên), nên ảnh không đổi.
+/// Tệp font đổi trên đĩa: những gì đã biết về tệp cũ không còn đúng, theo cả hai chiều.
+#[test]
+fn a_changed_file_is_judged_again() {
+    let key = |glyph_id: u16| crate::text::glyph::GlyphKey {
+        font_id: crate::text::face::FaceId(0),
+        glyph_id,
+        font_size_bits: 16_f32.to_bits(),
+        x_bin: crate::text::glyph::SubpixelBin::Zero,
+        y_bin: crate::text::glyph::SubpixelBin::Zero,
+        font_weight: 400,
+        flags: GlyphFlags::from_bits(0),
+    };
+    // Glyph `A` là `BOX + 32` ở cả hai font: lồng nhau ở font này, ô vuông ở font kia.
+    let tail = |font: Vec<u8>| [font, vec![0; 9000]].concat();
+    let nested = tail(Font::nested(32, 2, BOX).build());
+    let flat = Font {
+        glyphs: vec![square(&[]); usize::from(BOX) + 64],
+        ..Font::nested(0, 2, BOX)
+    };
+    let flat = tail(flat.build());
+    let folder = crate::text::store::tests::Folder::new("nesting-changed");
+    for (first, second, refused) in [(&nested, &flat, false), (&flat, &nested, true)] {
+        folder.write("font.ttf", first);
+        let mut fonts = crate::text::fonts::Fonts::empty();
+        fonts.store.read_in_parts();
+        fonts.store.load_dirs([folder.path().to_owned()]);
+        let mut system = TextSystem::from_fonts(fonts);
+        system.admit_nesting(key(BOX));
+        assert_eq!(system.admit_nesting(key(BOX + 32)).is_none(), !refused);
+        std::thread::sleep(Duration::from_millis(20));
+        let old = (system.fonts.store.data(crate::text::face::FaceId(0))).unwrap();
+        folder.write("font.ttf", second);
+        // Phần đuôi chưa ai đọc: đọc tới nó thì kho thấy tệp đã đổi.
+        let end = old.bytes().len();
+        assert!(!old.load(std::iter::once(end - 1..end)), "tệp đã đổi");
+        let admitted = system.admit_nesting(key(BOX + 32));
+        assert_eq!(admitted.is_none(), refused);
+        let hinted = Some(key(BOX));
+        assert_eq!(system.admit_nesting(key(BOX)) == hinted, !refused);
+    }
+}
+
+/// Font thường tới bộ tô với đúng khoá cũ (hinting giữ nguyên), nên ảnh không đổi.
 #[test]
 fn ordinary_fonts_keep_their_glyph_keys() {
     let fonts: [(&[u8], &str); 4] = [

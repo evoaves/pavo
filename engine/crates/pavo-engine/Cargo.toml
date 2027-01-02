@@ -58,6 +58,10 @@ open-file = [
     "windows-sys/Win32_UI_Shell_Common",
 ]
 
+# Lối thoát tạm: dàn chữ bằng `cosmic-text` và tô bằng `swash` như trước, thay cho mã của engine (ADR 0034 QĐ-5). Sẽ bị bỏ ở một bản sau; không thêm gói nào
+# vào `Cargo.lock`.
+legacy-text = ["dep:cosmic-text", "dep:swash", "dep:unicode-script"]
+
 [[example]]
 name = "tray"
 required-features = ["tray"]
@@ -77,16 +81,32 @@ name = "desktop_check"
 required-features = ["file-dialog"]
 
 [dependencies]
-cosmic-text = "0.19"
-# Trực tiếp chỉ để `match` kiểu thật trên `swash::scale::Source` (cosmic-text không re-export); cùng bản 0.2.x mà cosmic-text kéo.
-swash = { version = "0.2.6", default-features = false, features = ["render", "scale"] }
-unicode-script = "0.5"
-unicode-segmentation = "1.14"
+# Chỉ khi bật `legacy-text`. Chỉ `src/text/cosmic.rs` và `src/text/cosmic/` nêu tên (ADR 0034; `tools/check_boundaries.py` kiểm).
+cosmic-text = { version = "0.19", optional = true }
+# Dàn glyph theo bảng OpenType. Giữ 0.5 cho tới khi bỏ `legacy-text`: cosmic-text còn kéo bản này, nên bản mới hơn sẽ là gói thứ hai trong khoá.
+harfrust = "0.5.2"
+# Đọc bảng và nét của font. Cùng bản và cùng feature mà `harfrust` kéo: `autohint_shaping` phải tắt như nay, để nét không đổi.
+skrifa = { version = "0.40", default-features = false, features = ["std"] }
+# Chỉ khi bật `legacy-text`: bộ tô glyph trước. Chỉ `src/text/old_ink.rs` nêu tên (ADR 0034; `tools/check_boundaries.py` kiểm).
+swash = { version = "0.2.6", default-features = false, features = ["render", "scale", "std"], optional = true }
+# Ngôn ngữ của người dùng, để chọn kiểu chữ Hán.
+sys-locale = "0.3.2"
+# Chỉ khi bật `legacy-text`: tên hệ chữ trong một hàm mà `cosmic-text` gọi.
+unicode-script = { version = "0.5", optional = true }
 wgpu = "31.0.1"
 winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland"] }
 lyon_tessellation = "1"
 
 [dev-dependencies]
+# Mốc so của bộ dàn chữ (`src/text/cosmic`).
+cosmic-text = "0.19"
+# Mốc so của bộ tô glyph (`src/text/old_ink.rs`).
+swash = { version = "0.2.6", default-features = false, features = ["render", "scale", "std"] }
+# Mốc so của phần Unicode tự viết (`src/unicode`). Không vào sản phẩm.
+unicode-bidi = { version = "0.3.18", default-features = false, features = ["hardcoded-data"] }
+unicode-linebreak = "0.1.5"
+unicode-script = "0.5"
+unicode-segmentation = "1.14"
 # Đọc mô hình `.glb` của ví dụ `model_viewer`; engine không đọc tệp mô hình. Tắt `import`: nó kéo `image`, `base64`,
 # `urlencoding`; bộ đọc tự đọc dữ liệu từ khối BIN.
 gltf = { version = "1.4.1", default-features = false }

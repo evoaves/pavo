@@ -1,6 +1,6 @@
 //! Bản phát hành không được mang đường dẫn tuyệt đối của máy build.
 //!
-//! Test đọc tệp chạy của chính nó: tệp này liên kết engine, wgpu và cosmic-text, và dựng bằng profile `release` của
+//! Test đọc tệp chạy của chính nó: tệp này liên kết engine, wgpu và cosmic-text (mốc so, ADR 0034), và dựng bằng profile `release` của
 //! workspace. Bản debug không nằm trong phạm vi nên test bị bỏ qua ở đó. Chạy:
 //! `cargo test -p pavo-engine --release --test release_paths`.
 

@@ -7,12 +7,11 @@ use std::sync::mpsc::Receiver;
 #[cfg(any(windows, test))]
 use std::time::Duration;
 
-use unicode_segmentation::UnicodeSegmentation;
-
 #[cfg(any(windows, test))]
 use super::{Handler, Job, NotificationError, NotificationEvent};
 #[cfg(any(windows, test))]
 use crate::time::Instant;
+use crate::unicode::graphemes;
 
 /// Chữ của ứng dụng, an toàn để đưa cho hệ điều hành: bỏ ký tự điều khiển và khoảng trắng hai đầu, tối đa `limit` đơn vị UTF-16. Dài hơn thì
 /// cắt giữa hai ký tự người dùng thấy và thêm `…`. `lines`: giữ xuống dòng; không thì đổi thành dấu cách.
@@ -49,7 +48,8 @@ pub(in crate::platform) fn clean(text: &str, limit: usize, lines: bool) -> Strin
 /// Độ dài (byte) của các ký tự đầu mà người dùng thấy trọn, vừa trong `limit` đơn vị UTF-16.
 fn fitting(text: &str, limit: usize) -> usize {
     let mut units = 0;
-    let fits = text.graphemes(true).take_while(|part| {
+    let parts = graphemes(text).map(|(_, part)| part);
+    let fits = parts.take_while(|part| {
         units += part.encode_utf16().count();
         units <= limit
     });

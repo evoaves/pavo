@@ -1,10 +1,7 @@
-//! Text measuring and layout with cosmic-text. The types of cosmic-text do not leak outside this module and `render`.
+//! Text measuring, layout and glyph images. How text is laid out: `typeset` (ADR 0034).
 
 use std::collections::HashSet;
 use std::sync::atomic::Ordering;
-
-use cosmic_text::fontdb;
-use cosmic_text::{FontSystem, PlatformFallback, SwashCache};
 
 use crate::error::Error;
 use crate::memory::{CacheError, MemoryLedger};
@@ -13,30 +10,48 @@ mod cache;
 mod caret;
 mod color;
 mod colr;
+#[cfg(any(test, feature = "legacy-text"))]
+mod cosmic;
+mod coverage;
+mod draw;
+mod face;
 mod fallback;
 mod families;
 mod font;
+mod fonts;
 mod footprint;
+mod glyph;
 mod hidden;
+mod laid;
 mod layout;
 mod nesting;
+#[cfg(any(test, feature = "legacy-text"))]
+mod old_ink;
+mod outline;
+mod parts;
 mod raster;
 mod report;
 mod shaping;
+mod store;
+mod strikes;
+mod stroke;
 mod style;
 mod svg;
+mod typeset;
 mod zoom;
 use cache::ScanResistantCache;
 pub use caret::{Affinity, CaretPosition};
-use fallback::AppFallback;
+use face::FaceId;
 pub use families::{FontFace, FontFamilyInfo};
 use font::{
-    ANDROID_DEFAULT_GENERICS, IOS_DEFAULT_GENERICS, LoadedFont, NEXT_OWNER,
-    WINDOWS_DEFAULT_GENERICS, system_font_bytes,
+    ANDROID_DEFAULT_GENERICS, IOS_DEFAULT_GENERICS, LoadedFont, MAC_DEFAULT_GENERICS, NEXT_OWNER,
+    WINDOWS_DEFAULT_GENERICS,
 };
 pub use font::{
     DEFAULT_MAX_FONT_BYTES, FontConfig, FontFamily, FontId, FontMode, MAX_FONTS, TextContrast,
 };
+use fonts::Fonts;
+pub(crate) use glyph::GlyphKey;
 pub(crate) use hidden::ImageBox;
 #[cfg(test)]
 pub(crate) use hidden::hooks as hidden_hooks;
@@ -56,14 +71,13 @@ pub(crate) use zoom::{ExactGlyph, Stretch, any_size};
 /// blank and counted in `Diagnostics::glyphs_unsupported`, and so is a glyph built from so many nested components that reading it would not finish in a bounded time; no ordinary font has one. Normal text and
 /// monochrome emoji draw as usual.
 pub struct TextSystem {
-    fonts: FontSystem,
-    swash: SwashCache,
+    fonts: Fonts,
     nesting: nesting::Nesting,
     /// Số đo của face và hộp ảnh glyph, để bỏ chữ không thấy trước khi dàn hay rasterize.
     measured: hidden::Measured,
     loaded: Vec<LoadedFont>,
     /// Face do app nạp bằng `load_font` (không phải font hệ điều hành); `system_font` bỏ qua chúng.
-    app_faces: HashSet<fontdb::ID>,
+    app_faces: HashSet<FaceId>,
     /// Mã của hệ thống này, ghi vào mọi [`FontId`] nó cấp.
     owner: u64,
     config: FontConfig,
@@ -95,13 +109,10 @@ thread_local! {
     pub(super) static SUPPRESS_BUMP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-const LOCALE: &str = "en-US";
-
 impl TextSystem {
-    fn from_fonts(fonts: FontSystem) -> Self {
+    fn from_fonts(fonts: Fonts) -> Self {
         Self {
             fonts,
-            swash: SwashCache::new(),
             nesting: nesting::Nesting::default(),
             measured: hidden::Measured::default(),
             loaded: Vec::new(),
@@ -125,36 +136,30 @@ impl TextSystem {
 
     /// Loads the system fonts. It is an error if the system has no font. On Windows, the generic families are set to
     /// fonts that exist: `SansSerif` = Segoe UI, `Serif` = Times New Roman, `Monospace` = Cascadia Mono
-    /// (Consolas if it is missing); a family with no font keeps the default of cosmic-text. On Android,
+    /// (Consolas if it is missing); if that font is missing too, the family keeps the name `Open Sans`, `DejaVu Serif` or `Noto Sans Mono`. On Android,
     /// the fonts come from `/system/fonts`: `SansSerif` = Roboto, `Serif` = Noto Serif, `Monospace` = Droid
     /// Sans Mono, and a missing one is replaced by the closest font on the device. On iOS (NOT YET RUN on an iOS
     /// device), the fonts come from `/System/Library/Fonts`: `SansSerif` = Helvetica Neue, `Serif` = Times New Roman,
-    /// `Monospace` = Menlo, and a missing one is chosen as on Android. Other platforms keep the defaults of
-    /// cosmic-text. The layout result depends on the machine; use [`TextSystem::deterministic`] for
+    /// `Monospace` = Menlo, and a missing one is chosen as on Android. On macOS, `SansSerif` = San Francisco,
+    /// `Serif` = Times New Roman, `Monospace` = Menlo, and a missing one is chosen as on Android. Other platforms keep the three
+    /// names above. The layout result depends on the machine; use [`TextSystem::deterministic`] for
     /// golden and headless tests.
     pub fn new() -> Result<Self, Error> {
-        let mut fonts = FontSystem::new();
-        if cfg!(target_os = "android") {
-            // `fontdb` không có đường dẫn font cho Android.
-            fonts.db_mut().load_fonts_dir("/system/fonts");
-        }
-        if cfg!(target_os = "ios") {
-            // `fontdb` coi iOS như Linux (fontconfig, `/usr/share/fonts`). Quét đệ quy nên gồm cả
-            // các thư mục con (`Core`, `CoreAddition`, ...).
-            fonts.db_mut().load_fonts_dir("/System/Library/Fonts");
-        }
-        if fonts.db().faces().next().is_none() {
+        let fonts = Fonts::of_system();
+        if fonts.is_empty() {
             return Err(Error::Font("no system fonts found".into()));
         }
         let mut system = Self::from_fonts(fonts);
         system.has_system_fonts = true;
-        system.stats.system_font_bytes = system_font_bytes(system.fonts.db());
+        system.stats.system_font_bytes = system.fonts.store.source_bytes();
         if cfg!(windows) {
             system.apply_default_generics(WINDOWS_DEFAULT_GENERICS);
         } else if cfg!(target_os = "android") {
             system.apply_generics_with_fallback(ANDROID_DEFAULT_GENERICS);
         } else if cfg!(target_os = "ios") {
             system.apply_generics_with_fallback(IOS_DEFAULT_GENERICS);
+        } else if cfg!(target_os = "macos") {
+            system.apply_generics_with_fallback(MAC_DEFAULT_GENERICS);
         }
         Ok(system)
     }
@@ -163,16 +168,7 @@ impl TextSystem {
     /// with [`TextSystem::load_font`], and a fixed locale, so the result does not depend on the machine (golden and
     /// headless tests). At least one font must be loaded before text is laid out.
     pub fn deterministic() -> Self {
-        let fallback = AppFallback {
-            common: Vec::new(),
-            platform: PlatformFallback,
-        };
-        let db = fontdb::Database::new();
-        Self::from_fonts(FontSystem::new_with_locale_and_db_and_fallback(
-            LOCALE.into(),
-            db,
-            fallback,
-        ))
+        Self::from_fonts(Fonts::empty())
     }
 
     /// Uses only the font in `font_data` (TTF/OTF/TTC) and ignores the system fonts: layout and
@@ -193,7 +189,7 @@ impl TextSystem {
         self.generation
     }
 
-    /// Mã của hệ thống này, không hệ nào khác trong tiến trình có: id font (`fontdb::ID`) chỉ có nghĩa kèm
+    /// Mã của hệ thống này, không hệ nào khác trong tiến trình có: id font (`FaceId`) chỉ có nghĩa kèm
     /// mã này. Trong một hệ, id font không được dùng lại, nên không cần thế hệ chữ.
     pub(crate) fn owner(&self) -> u64 {
         self.owner
@@ -259,7 +255,6 @@ impl TextSystem {
             layout_cache_hits,
             // Giữ: font, cache bố cục (bố cục của lần dựng đầu được dùng lại), cấu hình, thế hệ chữ.
             fonts: _,
-            swash: _,
             nesting: _,
             measured: _,
             loaded: _,
@@ -333,7 +328,11 @@ mod colr_tests;
 #[cfg(test)]
 mod generation_tests;
 #[cfg(test)]
+mod real_fonts;
+#[cfg(test)]
 mod sharpness_probe;
+#[cfg(test)]
+mod test_faces;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

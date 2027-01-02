@@ -1,5 +1,5 @@
 //! Vẽ glyph SVG (bảng `SVG ` của OpenType) thành ảnh RGBA8 đã nhân alpha, trên CPU, bằng băng lệnh của `colr.rs` và mọi
-//! trần của nó. Swash không đọc bảng này.
+//! trần của nó.
 //!
 //! Vẽ được: hình cơ bản, `path`, `g`, `use`, tô và nét đặc hay gradient thẳng, tròn, `opacity`, `clip-path` một hình, màu
 //! của bảng CPAL, tài liệu nén gzip. Thứ khác có ảnh hưởng tới hình (chữ, ảnh, bộ lọc, mặt nạ, hoạ tiết, `<style>`, nét
@@ -8,23 +8,24 @@
 //! Toạ độ theo đặc tả OpenType: khung nhìn là ô 1 em có góc trên trái ở bút, trên đường cơ sở, y hướng xuống. Chỉ phần tử
 //! `glyphN` được vẽ, với kiểu và biến đổi của các phần tử chứa nó.
 
-use cosmic_text::skrifa::FontRef;
-use cosmic_text::skrifa::color::{CompositeMode, Extend, Transform};
 use lyon_tessellation::geom::{Box2D, CubicBezierSegment, Point, QuadraticBezierSegment, point};
-use swash::zeno::{self, Cap, Command, Fill, Join, PathBuilder, Stroke, Vector};
+use skrifa::FontRef;
+use skrifa::color::{CompositeMode, Extend, Transform};
 
 use super::colr::{
     self, FOREGROUND_COLOR, Geometry, MAX_COMMANDS, PathPen, Placement, Rgba, Shader, Tape,
     premultiply,
 };
+use super::outline::{Command, Point as Vertex, Rule, add_ellipse, add_rect, add_round_rect};
 use super::raster::GlyphBitmap;
+use super::stroke::{Cap, Join, Stroke, stroke};
 use color::{color, share};
 use xml::Document;
 
 mod color;
 mod inflate;
 mod path;
-mod xml;
+pub(super) mod xml;
 
 /// Trần độ dài của tài liệu, sau khi giải nén (byte): tài liệu được đọc lại cho mỗi glyph.
 const MAX_DOCUMENT: usize = 1 << 20;
@@ -35,7 +36,7 @@ const MAX_READ: usize = 4 * MAX_DOCUMENT;
 const NODE_READ: usize = 16;
 /// Trần số phần tử được đi qua khi vẽ một glyph: `use` lồng nhau lớn theo cấp số nhân.
 const MAX_STEPS: u32 = 1 << 14;
-/// Trần số lệnh được viền của một glyph: `zeno` nở mỗi lệnh thành tới 16 đoạn, mỗi đoạn đi hai phía và có chỗ nối, rồi
+/// Trần số lệnh được viền của một glyph: mỗi lệnh thành nhiều đoạn, mỗi đoạn đi hai phía và có chỗ nối, rồi
 /// mới bỏ đoạn quá ngắn. Hình không suy biến chạm trần của băng lệnh trước trần này.
 const MAX_STROKED: usize = 1 << 16;
 /// Trần số tầng phần tử lồng nhau, tính cả qua `use`.
@@ -109,8 +110,8 @@ struct Style<'a> {
     color: Rgba,
     fill: Paint<'a>,
     fill_opacity: f32,
-    fill_rule: Fill,
-    clip_rule: Fill,
+    fill_rule: Rule,
+    clip_rule: Rule,
     stroke: Paint<'a>,
     stroke_opacity: f32,
     stroke_width: f32,
@@ -126,8 +127,8 @@ impl Default for Style<'_> {
             color: FOREGROUND_COLOR,
             fill: Paint::Color([0.0, 0.0, 0.0, 1.0]),
             fill_opacity: 1.0,
-            fill_rule: Fill::NonZero,
-            clip_rule: Fill::NonZero,
+            fill_rule: Rule::NonZero,
+            clip_rule: Rule::NonZero,
             stroke: Paint::None,
             stroke_opacity: 1.0,
             stroke_width: 1.0,
@@ -161,57 +162,13 @@ struct Painter<'a> {
     stroked: usize,
 }
 
-/// Nét viền đang được dựng. Quá [`MAX_COMMANDS`] thì thôi giữ: băng lệnh không nhận nét dài như vậy.
-#[derive(Default)]
-struct Outline {
-    commands: Vec<Command>,
-    full: bool,
-}
-
-impl Outline {
-    fn add(&mut self, command: Command) -> &mut Self {
-        if self.commands.len() < MAX_COMMANDS {
-            self.commands.push(command);
-        } else {
-            self.full = true;
-        }
-        self
+/// Nét viền của `path`; `None` khi cần quá [`MAX_COMMANDS`] lệnh.
+fn stroked(path: &[Command], style: &Stroke) -> Option<Vec<Command>> {
+    #[cfg(any(test, feature = "legacy-text"))]
+    if super::old_ink::active() {
+        return super::old_ink::stroke(path, style, MAX_COMMANDS);
     }
-}
-
-impl PathBuilder for Outline {
-    fn current_point(&self) -> Vector {
-        self.commands.current_point()
-    }
-
-    fn move_to(&mut self, to: impl Into<Vector>) -> &mut Self {
-        self.add(Command::MoveTo(to.into()))
-    }
-
-    fn line_to(&mut self, to: impl Into<Vector>) -> &mut Self {
-        self.add(Command::LineTo(to.into()))
-    }
-
-    fn quad_to(&mut self, control: impl Into<Vector>, to: impl Into<Vector>) -> &mut Self {
-        self.add(Command::QuadTo(control.into(), to.into()))
-    }
-
-    fn curve_to(
-        &mut self,
-        control1: impl Into<Vector>,
-        control2: impl Into<Vector>,
-        to: impl Into<Vector>,
-    ) -> &mut Self {
-        self.add(Command::CurveTo(
-            control1.into(),
-            control2.into(),
-            to.into(),
-        ))
-    }
-
-    fn close(&mut self) -> &mut Self {
-        self.add(Command::Close)
-    }
+    stroke(path, style, MAX_COMMANDS)
 }
 
 /// Cặp `thuộc tính: giá trị` của `style="..."`.
@@ -244,10 +201,10 @@ fn length(value: &str, whole: f32) -> Option<f32> {
     Some(number * unit).filter(|n| n.is_finite())
 }
 
-fn rule(value: &str) -> Option<Fill> {
+fn rule(value: &str) -> Option<Rule> {
     match value {
-        "nonzero" => Some(Fill::NonZero),
-        "evenodd" => Some(Fill::EvenOdd),
+        "nonzero" => Some(Rule::NonZero),
+        "evenodd" => Some(Rule::EvenOdd),
         _ => None,
     }
 }
@@ -270,7 +227,7 @@ fn translation(dx: f32, dy: f32) -> Transform {
 
 /// Hộp bao khít của nét (không tính độ dày); `None` khi không có điểm nào.
 fn bounds(path: &[Command]) -> Option<Box2D<f32>> {
-    let at = |p: Vector| point(p.x, p.y);
+    let at = |p: Vertex| point(p.x, p.y);
     let mut from = Point::zero();
     let mut total: Option<Box2D<f32>> = None;
     for command in path {
@@ -576,9 +533,9 @@ impl<'a> Painter<'a> {
                 let (rx, ry) = (rx.or(ry).unwrap_or(0.0), ry.or(rx).unwrap_or(0.0));
                 if width > 0.0 && height > 0.0 {
                     if rx > 0.0 && ry > 0.0 {
-                        out.add_round_rect((left, top), width, height, rx, ry);
+                        add_round_rect(&mut out, (left, top), width, height, (rx, ry));
                     } else {
-                        out.add_rect((left, top), width, height);
+                        add_rect(&mut out, (left, top), width, height);
                     }
                 }
             }
@@ -586,18 +543,18 @@ impl<'a> Painter<'a> {
                 let (cx, cy) = (x("cx")?, y("cy")?);
                 let r = self.number(node, "r", self.diagonal())?;
                 if r > 0.0 {
-                    out.add_circle((cx, cy), r);
+                    add_ellipse(&mut out, (cx, cy), r, r);
                 }
             }
             "ellipse" => {
                 let (cx, cy, rx, ry) = (x("cx")?, y("cy")?, x("rx")?, y("ry")?);
                 if rx > 0.0 && ry > 0.0 {
-                    out.add_ellipse((cx, cy), rx, ry);
+                    add_ellipse(&mut out, (cx, cy), rx, ry);
                 }
             }
             "line" => {
-                out.move_to((x("x1")?, y("y1")?));
-                out.line_to((x("x2")?, y("y2")?));
+                out.push(Command::MoveTo(Vertex::new(x("x1")?, y("y1")?)));
+                out.push(Command::LineTo(Vertex::new(x("x2")?, y("y2")?)));
             }
             name @ ("polyline" | "polygon") => {
                 let points = path::numbers(self.document.attribute(node, "points").unwrap_or(""))?;
@@ -605,14 +562,15 @@ impl<'a> Painter<'a> {
                     return None;
                 };
                 for (i, &[x, y]) in pairs.iter().enumerate() {
-                    if i == 0 {
-                        out.move_to((x, y));
+                    let point = Vertex::new(x, y);
+                    out.push(if i == 0 {
+                        Command::MoveTo(point)
                     } else {
-                        out.line_to((x, y));
-                    }
+                        Command::LineTo(point)
+                    });
                 }
                 if name == "polygon" && !out.is_empty() {
-                    out.close();
+                    out.push(Command::Close);
                 }
             }
             _ => return None,
@@ -643,7 +601,7 @@ impl<'a> Painter<'a> {
         let Some(shader) = self.shader(style.stroke, alpha, style.color, shape, transform)? else {
             return Some(());
         };
-        // `zeno` chia đoạn cong theo dung sai tuyệt đối, nên dựng nét ở cỡ pixel rồi mới áp phần biến đổi còn lại.
+        // `stroke` chia đoạn cong theo dung sai tuyệt đối, nên dựng nét ở cỡ pixel rồi mới áp phần biến đổi còn lại.
         let k = (transform.xx * transform.yy - transform.xy * transform.yx)
             .abs()
             .sqrt();
@@ -655,21 +613,18 @@ impl<'a> Painter<'a> {
         if self.stroked > MAX_STROKED {
             return None;
         }
-        let grow = zeno::Transform::scale(k, k);
-        let grown: Vec<Command> = shape.iter().map(|c| c.transform(&grow)).collect();
-        let mut stroke = Stroke::new(width);
-        stroke
-            .cap(style.cap)
-            .join(style.join)
-            .miter_limit(style.miter_limit);
-        let mut outline = Outline::default();
-        let rule = zeno::apply(&grown, stroke, None, &mut outline);
-        if outline.full {
-            return None;
-        }
+        let grown: Vec<Command> = shape.iter().map(|c| c.map(|p| p * k)).collect();
+        let pen = Stroke {
+            width,
+            cap: style.cap,
+            join: style.join,
+            miter_limit: style.miter_limit,
+        };
+        // Băng lệnh không nhận nét dài hơn [`MAX_COMMANDS`].
+        let outline = stroked(&grown, &pen)?;
         let mut pen = PathPen::new(*transform * scale(k.recip(), k.recip()));
-        pen.extend(&outline.commands);
-        self.tape.clip(pen, rule);
+        pen.extend(&outline);
+        self.tape.clip(pen, Rule::NonZero);
         self.tape.fill(shader);
         self.tape.unclip();
         Some(())
@@ -875,4 +830,4 @@ impl<'a> Painter<'a> {
 #[cfg(test)]
 mod gzip_samples;
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

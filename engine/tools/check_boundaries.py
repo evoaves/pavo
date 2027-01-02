@@ -2,7 +2,7 @@
 """Kiểm tra ranh giới kiến trúc của pavo-engine.
 
 Bản của workspace `engine/`; workspace `ui/` có bản riêng (cùng cách chạy).
-Bảy kiểm tra:
+Tám kiểm tra:
   1. Engine không phụ thuộc crate Pavo nào (đặc biệt `pavo-ui`, `pavo-inspector`): phụ thuộc một chiều UI -> Engine.
   2. API riêng của OS (kể cả raw window handle và phần mở rộng theo nền tảng của winit) chỉ được dùng trong
      module `platform`; các module khác (render, geometry, input, ...) không dùng trực tiếp.
@@ -14,6 +14,8 @@ Bảy kiểm tra:
   6. Seam thời gian (ADR 0018 QĐ-2): `std::time::Instant` chỉ được nêu trong `src/time.rs`; mã khác (trừ test) lấy
      `crate::time::Instant` (xem `check_std_instant`).
   7. `unsafe` chỉ nằm trong sáu module (`UNSAFE_MODULES`): từ khoá, `allow(unsafe_code)` và cấu hình lint (xem `check_unsafe`).
+  8. Thư viện chữ cũ (`cosmic_text`, `swash`, `zeno`) chỉ được nêu trong lớp ngăn của nó (`TEXT_BARRIERS`, ADR 0034), kể cả trong
+     test, và lớp đó không đưa kiểu của thư viện ra dưới tên khác (xem `check_text_library`).
 
 Đồ thị module (kiểm tra 3 và 5) lấy từ `tools/rust_scan.py`; `tools/generate_codemap.py` dùng chung bộ quét nhưng ở
 chế độ thường, nên CODEMAP có thể ít cạnh hơn đồ thị bảo thủ ở đây (xem dưới). Cây module
@@ -896,6 +898,54 @@ def check_workspace_unsafe(metadata):
     return errors
 
 
+# Lớp ngăn với thư viện chữ cũ (ADR 0034 QĐ-1, QĐ-5): `<lớp ngăn>.rs` và mọi tệp trong thư mục cùng tên (tương đối thư mục crate).
+TEXT_BARRIERS = {
+    "cosmic_text": "src/text/cosmic",
+    "swash": "src/text/old_ink",
+    "zeno": "src/text/old_ink",
+}
+
+
+def check_text_library(crate_dir):
+    """Mỗi thư viện trong `TEXT_BARRIERS` chỉ được nêu trong lớp ngăn của nó. Quét mọi tệp `.rs` của crate (`src`, `tests`,
+    `examples`, ..), kể cả mã test, bỏ comment và chuỗi. Trong lớp ngăn, `pub use` hay `pub type` (với mọi phạm vi) nêu thẳng
+    thư viện cũng là lỗi: nó cho phần còn lại dùng kiểu đó mà không nêu tên thư viện.
+    Giới hạn: không thấy kiểu của thư viện trong chữ ký hay trường của mục thuộc lớp ngăn, hay đưa ra qua một tên đã nhập."""
+    crate_dir = Path(crate_dir)
+    errors = []
+    for path in sorted(crate_dir.rglob("*.rs")):
+        rel = path.relative_to(crate_dir).as_posix()
+        text = rs.mask(rs.read_source(path))
+        at = lambda pos: f"{path.as_posix()}:{text.count(chr(10), 0, pos) + 1}"
+        for library, barrier in TEXT_BARRIERS.items():
+            if rel != f"{barrier}.rs" and not rel.startswith(f"{barrier}/"):
+                for m in re.finditer(rf"\b{library}\b", text):
+                    errors.append(
+                        f"{at(m.start())}: `{library}` chỉ được nêu trong `{barrier}.rs` và `{barrier}/` (ADR 0034): "
+                        "dùng kiểu của engine"
+                    )
+                continue
+            shown = [st.start for st in rs.use_statements(text) if st.vis and any(n == library for n, _pos in st.idents)]
+            alias = rf"\bpub\b(?:\s*\([^)]*\))?\s+type\b[^;]*\b{library}\b"
+            shown += [m.start() for m in re.finditer(alias, text)]
+            for pos in sorted(shown):
+                errors.append(f"{at(pos)}: lớp ngăn không được đưa kiểu của `{library}` ra ngoài (ADR 0034)")
+    return errors
+
+
+def check_workspace_text_library(metadata):
+    """`check_text_library`, và các thư viện đó không được khai dưới tên khác trong `Cargo.toml` của engine."""
+    errors = []
+    for pkg in metadata["packages"]:
+        if pkg["name"] != ENGINE:
+            continue
+        errors += check_text_library(Path(pkg["manifest_path"]).parent)
+        for dep in pkg["dependencies"]:
+            if dep["name"].replace("-", "_") in TEXT_BARRIERS and dep.get("rename"):
+                errors.append(f"`{dep['name']}` không được đổi tên thành `{dep['rename']}`: kiểm tra theo tên sẽ bỏ sót (ADR 0034)")
+    return errors
+
+
 def check_workspace_modules(metadata, today=None, allow=None):
     errors = []
     for pkg in metadata["packages"]:
@@ -936,7 +986,7 @@ def main(argv=None):
         print(f"Không thấy crate `{ENGINE}` trong workspace tại {args.root}: sai --root?", file=sys.stderr)
         return 2
     errors = check_crate_dag(metadata) + check_workspace_os_api(metadata) + check_workspace_modules(metadata, allow=[] if args.no_cycle_allow else None)
-    errors += check_workspace_unsafe(metadata)
+    errors += check_workspace_unsafe(metadata) + check_workspace_text_library(metadata)
     if errors:
         print("Vi phạm ranh giới kiến trúc:")
         for e in errors:

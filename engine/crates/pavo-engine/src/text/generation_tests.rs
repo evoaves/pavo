@@ -368,12 +368,11 @@ fn make_ttc(fonts: &[&[u8]]) -> Vec<u8> {
 }
 
 /// Face mà từng glyph của `text` thực sự dùng (họ `family`).
-fn used_faces(system: &mut TextSystem, text: &str, family: FontFamily) -> Vec<fontdb::ID> {
+fn used_faces(system: &mut TextSystem, text: &str, family: FontFamily) -> Vec<FaceId> {
     let style = TextStyle::new(16.0).with_family(family);
-    let buffer = system.shape(text, &style, 1.0).expect("dàn được");
-    buffer
-        .layout_runs()
-        .flat_map(|run| run.glyphs.iter().map(|g| g.font_id).collect::<Vec<_>>())
+    let laid = system.shape(text, &style, 1.0).expect("dàn được");
+    laid.lines()
+        .flat_map(|line| line.glyphs.iter().map(|g| g.font_id))
         .collect()
 }
 
@@ -386,7 +385,7 @@ fn loading_a_multi_face_collection_bumps_once_and_every_face_is_usable() {
     // `PRIMARY` phủ a-m, `ONE` phủ n-z (xem PROBES): glyph `n` chỉ có ở face thứ hai.
     let ttc = make_ttc(&[PRIMARY, ONE]);
     let mut system = system();
-    let known: HashSet<fontdb::ID> = system.fonts.db().faces().map(|f| f.id).collect();
+    let known: HashSet<FaceId> = system.fonts.faces().map(|f| f.id).collect();
     system.measure("abc", &TextStyle::new(16.0));
     assert_eq!(system.cache.len(), 1);
     let before = system.generation();
@@ -397,9 +396,8 @@ fn loading_a_multi_face_collection_bumps_once_and_every_face_is_usable() {
         "một lần nạp TTC tăng một lần, không phải một lần mỗi face"
     );
     assert_eq!(system.cache.len(), 0, "nạp font xoá cache");
-    let added: Vec<fontdb::ID> = system
+    let added: Vec<FaceId> = system
         .fonts
-        .db()
         .faces()
         .map(|f| f.id)
         .filter(|face| !known.contains(face))
@@ -412,7 +410,7 @@ fn loading_a_multi_face_collection_bumps_once_and_every_face_is_usable() {
     // Face thứ hai dùng được thật: hệ thống chỉ có TTC (không có BASE phủ `n` làm dự phòng), glyph chỉ có
     // ở face thứ hai phải dàn bằng đúng face đó.
     let mut only = TextSystem::with_font_data(make_ttc(&[PRIMARY, ONE])).unwrap();
-    let faces: Vec<fontdb::ID> = only.fonts.db().faces().map(|f| f.id).collect();
+    let faces: Vec<FaceId> = only.fonts.faces().map(|f| f.id).collect();
     assert_eq!(faces.len(), 2);
     let family = FontFamily::Font(only.mint(0));
     let first = only.loaded[0].id;
@@ -436,7 +434,7 @@ fn loading_past_max_fonts_fails_without_changing_any_state() {
     assert_eq!(system.loaded.len(), MAX_FONTS);
     system.measure("abc", &TextStyle::new(16.0));
     assert_eq!(system.cache.len(), 1);
-    let faces = system.fonts.db().faces().count();
+    let faces = system.fonts.faces().count();
     let snapshot = (
         system.generation(),
         system.loaded.len(),
@@ -453,7 +451,7 @@ fn loading_past_max_fonts_fails_without_changing_any_state() {
             "phải là lỗi Budget vượt MAX_FONTS: {err:?}"
         );
     }
-    assert_eq!(system.fonts.db().faces().count(), faces, "không face mới");
+    assert_eq!(system.fonts.faces().count(), faces, "không face mới");
     assert_eq!(
         snapshot,
         (

@@ -22,8 +22,6 @@ const LATIN: &[u8] = include_bytes!("fonts/BeVietnamPro-Regular.ttf");
 const WHITE: Color = Color::rgb(1.0, 1.0, 1.0);
 const BOX: &str = "\u{E000}";
 const MIB: u64 = 1 << 20;
-/// Dung sai mỗi kênh (/255) khi so golden: cùng giá trị với golden hiện có (`tests/offscreen.rs`).
-const GOLDEN_TOLERANCE: u8 = 3;
 
 fn scene(text: &str, size: f32, color: Color) -> DisplayList {
     let mut list = DisplayList::new();
@@ -574,7 +572,7 @@ fn check_golden(name: &str, scale: f32) {
         40.0,
         Color::BLACK,
     );
-    golden::check(&mut renderers, name, GOLDEN_TOLERANCE, |r| {
+    golden::check(&mut renderers, name, golden::TEXT_TOLERANCE, |r| {
         r.render(&list, SIZE, scale, WHITE, Some(&mut system))
     });
 }

@@ -1026,6 +1026,74 @@ class LayerRules(unittest.TestCase):
         self.assertEqual(cb.check_layers(src), [])
 
 
+class TextLibrary(unittest.TestCase):
+    def run_check(self, files):
+        with tempfile.TemporaryDirectory() as d:
+            write_tree(Path(d), files)
+            return cb.check_text_library(d)
+
+    def test_the_barrier_may_name_the_library(self):
+        files = {
+            "src/text/cosmic.rs": "use cosmic_text::{Font, fontdb};\npub(super) struct Open(Font);",
+            "src/text/cosmic/laid.rs": "use cosmic_text::Buffer;",
+            "src/text/cosmic/tests.rs": "fn f(k: cosmic_text::CacheKey) {}",
+            "src/text/mod.rs": "mod cosmic;\nuse cosmic::Open;\n// cosmic_text\n/// [`cosmic_text::Font`]\nconst S: &str = \"cosmic_text::Font\";",
+        }
+        self.assertEqual(self.run_check(files), [])
+
+    def test_every_other_file_is_refused_with_its_line(self):
+        for rel in (
+            "src/text/mod.rs", "src/text/cosmic_more.rs", "src/gpu/cosmic.rs", "src/gpu/text/cosmic/a.rs", "tests/a.rs",
+            "examples/a.rs",
+        ):
+            for code in (
+                "use cosmic_text::Font;", "use ::cosmic_text as ct;", "fn f(k: &cosmic_text::CacheKey) {}",
+                "extern crate cosmic_text;", "use {std::fmt, cosmic_text::fontdb};", "#[cfg(test)]\nmod t { use cosmic_text::Font; }",
+            ):
+                errs = self.run_check({rel: "\n" + code})
+                self.assertEqual(len(errs), 1, (rel, code, errs))
+                line = 3 if "cfg(test)" in code else 2
+                self.assertIn(f"{rel}:{line}:", errs[0])
+
+    def test_similar_names_are_not_the_library(self):
+        self.assertEqual(self.run_check({"src/a.rs": "use my_cosmic_text::A; use cosmic_text2::B; use super::cosmic::C;"}), [])
+
+    def test_the_barrier_must_not_pass_its_types_on(self):
+        for code in (
+            "pub(super) use cosmic_text::Font;", "pub use cosmic_text::fontdb::{self, ID};", "pub(crate) use {cosmic_text as ct};",
+            "pub(super) type Id = cosmic_text::fontdb::ID;", "pub(in crate::text) type M = Map<u8,\n cosmic_text::Font>;",
+        ):
+            errs = self.run_check({"src/text/cosmic/laid.rs": code})
+            self.assertEqual(len(errs), 1, (code, errs))
+            self.assertIn("laid.rs:1:", errs[0])
+        self.assertEqual(self.run_check({"src/text/cosmic.rs": "type Id = cosmic_text::fontdb::ID;"}), [])
+
+    def test_each_library_has_its_own_barrier(self):
+        ink = "use swash::zeno::{self, Mask};\nfn f(d: zeno::Command) -> swash::CacheKey {}"
+        self.assertEqual(self.run_check({"src/text/old_ink.rs": ink}), [])
+        for rel in ("src/text/cosmic.rs", "src/text/draw.rs", "src/text/draw/tests.rs", "tests/a.rs"):
+            errs = self.run_check({rel: ink})
+            self.assertEqual(len(errs), 4, rel)
+            self.assertIn("src/text/old_ink.rs", errs[0])
+        self.assertEqual(len(self.run_check({"src/text/old_ink.rs": "use cosmic_text::Font;"})), 1)
+        self.assertEqual(len(self.run_check({"src/text/old_ink.rs": "pub(super) use swash::scale::Render;"})), 1)
+        self.assertEqual(len(self.run_check({"src/text/old_ink.rs": "pub(super) type M = zeno::Mask;"})), 1)
+
+    def test_a_renamed_dependency_is_refused(self):
+        with tempfile.TemporaryDirectory() as d:
+            engine = pkg("pavo-engine", manifest=str(Path(d) / "Cargo.toml"))
+            engine["dependencies"] = [{"name": "cosmic-text", "rename": None}]
+            self.assertEqual(cb.check_workspace_text_library({"packages": [engine]}), [])
+            engine["dependencies"] = [{"name": "cosmic-text", "rename": "ct"}]
+            self.assertEqual(len(cb.check_workspace_text_library({"packages": [engine]})), 1)
+
+    def test_the_real_barrier_exists_and_the_tree_is_clean(self):
+        crate = Path(__file__).resolve().parents[1] / "crates/pavo-engine"
+        for library, barrier in cb.TEXT_BARRIERS.items():
+            self.assertIn(library, (crate / f"{barrier}.rs").read_text(encoding="utf-8"))
+        self.assertEqual(cb.check_text_library(crate), [])
+
+
 class StdInstant(unittest.TestCase):
     def check(self, files):
         with tempfile.TemporaryDirectory() as d:

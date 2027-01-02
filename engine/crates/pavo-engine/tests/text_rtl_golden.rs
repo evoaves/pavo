@@ -14,8 +14,6 @@ const ARABIC: &[u8] = include_bytes!("fonts/PavoTestArabic.ttf");
 const SCALES: [(f32, &str); 4] = [(1.0, "100"), (1.25, "125"), (1.5, "150"), (2.0, "200")];
 const SIZE: Size = Size::new(280.0, 80.0);
 const BACKGROUND: Color = Color::rgb(1.0, 1.0, 1.0);
-/// Dung sai mỗi kênh (/255): cùng giá trị với golden hiện có (`tests/offscreen.rs`).
-const GOLDEN_TOLERANCE: u8 = 3;
 
 /// Hai dòng: RTL thuần, và RTL lẫn số/Latin (thứ tự hiển thị đảo từng đoạn).
 fn scene(lines: [&str; 2]) -> DisplayList {
@@ -40,7 +38,7 @@ fn check(script: &str, font: &[u8], lines: [&str; 2]) {
     let list = scene(lines);
     for (scale, dpi) in SCALES {
         let name = format!("rtl_{script}_{dpi}.png");
-        golden::check(&mut renderers, &name, GOLDEN_TOLERANCE, |r| {
+        golden::check(&mut renderers, &name, golden::TEXT_TOLERANCE, |r| {
             r.render(&list, SIZE, scale, BACKGROUND, Some(&mut system))
         });
     }

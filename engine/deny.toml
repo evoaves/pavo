@@ -52,10 +52,11 @@ deny = [
 unmaintained = "all"
 ignore = [
     # ttf-parser 0.25.1 không còn được bảo trì (informational = "unmaintained", chưa có CVE, không có bản vá).
-    # Đường phụ thuộc duy nhất: pavo-engine -> cosmic-text 0.19.0 -> fontdb 0.23.0 -> ttf-parser 0.25.1; không tắt được bằng feature.
-    # Phạm vi: fontdb dùng ttf-parser để đọc bảng font khi nạp font hệ thống/font người dùng (đầu vào ngoài tin cậy một phần).
-    # Gỡ khi cosmic-text đang dùng không còn kéo ttf-parser: fontdb 0.24.0 đã bỏ nó, nhưng cosmic-text 0.19.0 (bản mới nhất khi kiểm ngày 2026-12-25) còn đòi fontdb ^0.23. Xem lại trước 2027-03-10.
-    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, chỉ qua cosmic-text -> fontdb; chờ bản cosmic-text dùng fontdb 0.24 trở lên" },
+    # Đường phụ thuộc duy nhất: pavo-engine -> cosmic-text 0.19.0 -> fontdb 0.23.0 -> ttf-parser 0.25.1. Từ ADR 0034 (bước T2), sản phẩm
+    # không biên dịch nó: cosmic-text chỉ có trong test và khi bật feature `legacy-text`.
+    # Phạm vi: fontdb dùng ttf-parser để đọc bảng font; với `legacy-text`, font vẫn được kho của engine đọc trước.
+    # Gỡ khi bỏ `legacy-text` và mốc so của test, hoặc khi cosmic-text không còn kéo ttf-parser: fontdb 0.24.0 đã bỏ nó, nhưng cosmic-text 0.19.0 (bản mới nhất khi kiểm ngày 2026-12-25) còn đòi fontdb ^0.23. Xem lại trước 2027-03-10.
+    { id = "RUSTSEC-2026-0192", reason = "ttf-parser unmaintained, chỉ qua cosmic-text -> fontdb: test và feature `legacy-text`, không có trong sản phẩm mặc định" },
 ]
 
 [sources]

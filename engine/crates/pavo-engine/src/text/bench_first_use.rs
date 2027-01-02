@@ -74,7 +74,7 @@ fn first_use_of_each_weight_and_style_bench() {
                         println!("SKIPPED: không dựng được font {source}");
                         return;
                     };
-                    faces = system.fonts.db().len();
+                    faces = system.fonts.faces().count();
                     let before = system.stats().shapes;
                     let t = Instant::now();
                     black_box(system.measure(first_text, &style));

@@ -71,7 +71,7 @@ fb.font["COLR"] = buildCOLR({"box": [("l1", 0), ("l2", 1)]}, version=0)
 fb.font["CPAL"] = buildCPAL([[(1, 0, 0, 1), (0, 0, 1, 1)]])
 fb.save("PavoTestColrV0.ttf")
 
-# COLR v1: PaintGlyph + PaintSolid (swash cannot render v1; the engine does).
+# COLR v1: PaintGlyph + PaintSolid.
 fb = base("PavoTestColrV1", layers)
 paint = {
     "Format": ot.PaintFormat.PaintGlyph,
@@ -108,8 +108,8 @@ fb.font["SVG "] = svg
 fb.save("PavoTestSvgRefused.ttf")
 
 # Multi-format: U+E000 is a COLR v0 glyph (opaque red box); U+E001 has NO COLR entry and is only an
-# sbix bitmap with 50% alpha straight red. Swash renders the first via ColorOutline (premultiplied)
-# and the second via ColorBitmap (straight alpha), although the font has a COLR table.
+# sbix bitmap with 50% alpha straight red. The first is drawn from its layers (premultiplied)
+# and the second from the image (straight alpha), although the font has a COLR table.
 glyphs = dict(layers)
 glyphs["bmp"] = sq(0, 0, 900, 900)
 fb = base("PavoTestMulti", glyphs, {0xE001: "bmp"})

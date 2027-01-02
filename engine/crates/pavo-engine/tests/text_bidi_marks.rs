@@ -1,6 +1,6 @@
 //! F3: dấu phụ (tashkeel Arabic, niqqud Hebrew) và ký tự điều khiển BiDi (LRE/RLE/LRO/RLO/PDF,
 //! LRI/RLI/FSI/PDI, LRM/RLM/ALM) với font test của repo (xem `tests/fonts/README.md`). Không GPU,
-//! không ảnh. Ghi HÀNH VI THẬT của cosmic-text 0.19 (qua `unicode-bidi`/`harfrust`) bằng số đo đã
+//! không ảnh. Ghi HÀNH VI THẬT của bộ dàn (qua `unicode-bidi`/`harfrust`) bằng số đo đã
 //! ghim: không panic, caret/`hit_test`/`selection_rects` hữu hạn và nằm trên ranh giới grapheme.
 //! Không có kết luận "đúng chính tả/đúng typographic" ở đây, chỉ "đúng thứ tự hiển thị Unicode".
 

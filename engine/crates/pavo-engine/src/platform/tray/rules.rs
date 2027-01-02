@@ -5,13 +5,12 @@ use std::collections::VecDeque;
 #[cfg(any(windows, target_os = "linux", test))]
 use std::time::Duration;
 
-#[cfg(any(windows, test))]
-use unicode_segmentation::UnicodeSegmentation;
-
 #[cfg(any(windows, target_os = "linux", test))]
 use super::{Item, TrayMenu};
 #[cfg(any(target_os = "linux", test))]
 use crate::time::Instant;
+#[cfg(any(windows, test))]
+use crate::unicode::graphemes;
 
 /// `text` không có ký tự NUL: Windows dừng đọc ở đó, D-Bus từ chối cả chuỗi.
 pub(super) fn without_nul(text: String) -> String {
@@ -45,7 +44,8 @@ pub(super) fn windows_tooltip(text: &str) -> &str {
         units += grapheme.encode_utf16().count();
         units <= MAX_UNITS
     };
-    let end = text.graphemes(true).take_while(fits).map(str::len).sum();
+    let parts = graphemes(text).map(|(_, part)| part);
+    let end = parts.take_while(fits).map(str::len).sum();
     &text[..end]
 }
 

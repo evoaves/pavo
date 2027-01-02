@@ -1,9 +1,7 @@
-//! Danh sách font dự phòng của app và bảng tên họ font dùng chung.
+//! Bảng tên họ font dùng chung của tiến trình, cho danh sách font dự phòng của app.
 
 use std::collections::HashSet;
 use std::sync::{Mutex, PoisonError};
-
-use cosmic_text::{Fallback, PlatformFallback};
 
 use crate::error::Error;
 
@@ -13,27 +11,7 @@ const MAX_INTERNED_NAMES: usize = 4096;
 /// Độ dài tối đa (byte) của một tên họ font được đưa vào danh sách dự phòng.
 const MAX_FAMILY_NAME: usize = 256;
 
-/// Danh sách dự phòng của app, rồi (nếu cho phép) của hệ điều hành.
-pub(super) struct AppFallback {
-    pub(super) common: Vec<&'static str>,
-    pub(super) platform: PlatformFallback,
-}
-
-impl Fallback for AppFallback {
-    fn common_fallback(&self) -> &[&'static str] {
-        &self.common
-    }
-
-    fn forbidden_fallback(&self) -> &[&'static str] {
-        self.platform.forbidden_fallback()
-    }
-
-    fn script_fallback(&self, script: unicode_script::Script, locale: &str) -> &[&'static str] {
-        self.platform.script_fallback(script, locale)
-    }
-}
-
-/// `Fallback` của cosmic-text cần `&'static str`, nên tên họ font phải được giữ suốt đời tiến
+/// Danh sách dự phòng giữ tên họ dạng `&'static str` (bộ dàn cũ của feature `legacy-text` cần vậy), nên tên phải sống suốt đời tiến
 /// trình. Bảng này có TRẦN cả số tên lẫn độ dài tên: bộ nhớ rò tối đa
 /// `MAX_INTERNED_NAMES * MAX_FAMILY_NAME` byte bất kể app nạp bao nhiêu tên font, thay vì tăng vô
 /// hạn theo tên do người dùng cấp. Mỗi tên chỉ cấp phát một lần.

@@ -7,8 +7,8 @@
 //! Chỗ khác duy nhất: gradient suy biến mà `skrifa` bỏ qua vẫn được tính là một lần tô, nên số bước ở đây chỉ có thể
 //! bằng hoặc lớn hơn.
 
-use cosmic_text::skrifa::GlyphId;
-use cosmic_text::skrifa::raw::tables::colr::{ClipBox, Colr, Paint};
+use skrifa::GlyphId;
+use skrifa::raw::tables::colr::{ClipBox, Colr, Paint};
 
 /// Trần số bước: mỗi nút paint một bước, mỗi mốc màu một bước, cây con đi hai lần thì tính hai lần. Bằng `MAX_NODES`
 /// của `skrifa` 0.50; lá cờ nhiều nút nhất của Noto Color Emoji có khoảng 6700 nút (ghi chú trong `skrifa` 0.50).
@@ -38,6 +38,8 @@ pub(super) struct Walk<'a> {
     /// Các `PaintGlyph` đang được đi lần thứ nhất: `skrifa` thử gộp "cắt theo hình rồi tô" thành một lệnh. `true` khi
     /// còn gộp được; `false` thì cây con phải đi lần thứ hai.
     merging: Vec<bool>,
+    /// Các glyph làm vùng cắt, có thể lặp lại.
+    pub(super) clips: Vec<u16>,
     /// Lệnh mà bộ vẽ nhận được, theo thứ tự: `c` mở vùng cắt, `f` tô, `l` mở lớp.
     #[cfg(test)]
     pub(super) calls: String,
@@ -68,6 +70,7 @@ impl<'a> Walk<'a> {
             delta,
             variation: MAX_VARIATION,
             merging: Vec::new(),
+            clips: Vec::new(),
             #[cfg(test)]
             calls: String::new(),
         }
@@ -191,6 +194,7 @@ impl<'a> Walk<'a> {
                 return self.var_gradient(p.color_line().ok()?.color_stops().len());
             }
             Paint::Glyph(p) => {
+                self.clips.push(p.glyph_id().to_u16());
                 let child = p.paint().ok()?;
                 self.merging.push(true);
                 self.paint(&child, depth + 1)?;

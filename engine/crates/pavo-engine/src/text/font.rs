@@ -3,11 +3,10 @@
 use std::collections::HashSet;
 use std::sync::atomic::AtomicU64;
 
-use cosmic_text::fontdb;
-use cosmic_text::{Fallback, Family, FontSystem, PlatformFallback, SwashCache};
-
-use super::fallback::{AppFallback, intern};
-use super::{FontStyle, FontWeight, LOCALE, TextSystem};
+use super::face::{Face, FaceId, FaceWidth, Family};
+use super::fallback::intern;
+use super::fonts::Fonts;
+use super::{FontStyle, FontWeight, TextSystem};
 use crate::error::Error;
 
 /// Default budget (bytes) for the fonts the application loads with `load_font`: 256 MiB.
@@ -36,9 +35,9 @@ pub(super) static NEXT_OWNER: AtomicU64 = AtomicU64::new(1);
 /// font, get its id with `system_font`, or load a font from memory with `load_font`.
 ///
 /// `Font(id)` chooses the font by the identity of the face of `id` when weight, style or stretch tells that face
-/// apart from the other faces of the same family. LIMIT: cosmic-text chooses a face by family and those
+/// apart from the other faces of the same family. LIMIT: a face is chosen by family and those
 /// attributes, not by id; the engine cannot tell apart two faces with the same family and all three attributes,
-/// and the font database decides which of the two lays out the text. [`TextSystem::validate`] and the fallback
+/// and the one that was loaded first lays out the text. [`TextSystem::validate`] and the fallback
 /// glyph counter follow the face actually used for layout, so glyphs drawn with the other face are not
 /// miscounted as fallback.
 ///
@@ -160,6 +159,20 @@ pub(super) const WINDOWS_DEFAULT_GENERICS: &[(FontFamily, &[&str])] = &[
     (FontFamily::Monospace, &["Cascadia Mono", "Consolas"]),
 ];
 
+/// Họ generic mặc định trên macOS. `.SF NS` là phông của hệ (San Francisco), đứng đầu danh sách chung của hệ này; thiếu hết ứng
+/// viên thì [`fallback_face`] chọn.
+pub(super) const MAC_DEFAULT_GENERICS: &[(FontFamily, &[&str])] = &[
+    (
+        FontFamily::SansSerif,
+        &[".SF NS", "Helvetica Neue", "Helvetica", "Arial"],
+    ),
+    (FontFamily::Serif, &["Times New Roman", "Times", "Georgia"]),
+    (
+        FontFamily::Monospace,
+        &["Menlo", "Monaco", "Courier New", "Courier"],
+    ),
+];
+
 /// Họ generic mặc định trên Android: mỗi generic lấy họ đầu tiên có thật. Hãng máy đổi
 /// được bộ font, nên thiếu hết ứng viên thì [`fallback_face`] chọn.
 pub(super) const ANDROID_DEFAULT_GENERICS: &[(FontFamily, &[&str])] = &[
@@ -192,27 +205,27 @@ pub(super) const IOS_DEFAULT_GENERICS: &[(FontFamily, &[&str])] = &[
 /// bằng dấu chấm, kiểu của Apple: San Francisco, LastResort).
 /// `covers(face, chữ)` cho biết face có đủ glyph không; chỉ được gọi tới face đầu tiên đạt.
 pub(super) fn fallback_face<'a>(
-    faces: impl Iterator<Item = &'a fontdb::FaceInfo>,
+    faces: impl Iterator<Item = Face<'a>>,
     generic: FontFamily,
-    covers: impl Fn(&fontdb::FaceInfo, &str) -> bool,
-) -> Option<&'a fontdb::FaceInfo> {
+    covers: impl Fn(&Face<'_>, &str) -> bool,
+) -> Option<Face<'a>> {
     let mono = generic == FontFamily::Monospace;
-    let named = |face: &fontdb::FaceInfo, part: &str| {
-        let name = face.families.first();
-        name.is_some_and(|(name, _)| name.contains(part))
+    let named = |face: &Face<'_>, part: &str| {
+        let name = face.family();
+        name.is_some_and(|name| name.contains(part))
     };
     let mut faces: Vec<_> = faces
         .filter(|face| face.monospaced == mono)
-        .filter(|face| !face.families.iter().any(|(name, _)| name.starts_with('.')))
+        .filter(|face| !face.families().any(|name| name.starts_with('.')))
         .filter(|face| generic != FontFamily::Serif || named(face, "Serif"))
         .collect();
     faces.sort_by_cached_key(|face| {
         (
             generic == FontFamily::SansSerif && !named(face, "Sans"),
-            face.style != fontdb::Style::Normal,
-            face.stretch != fontdb::Stretch::Normal,
-            face.weight.0.abs_diff(400),
-            face.families.first().map(|(name, _)| name.clone()),
+            face.style != FontStyle::Normal,
+            face.width != FaceWidth::NORMAL,
+            face.weight.abs_diff(400),
+            face.family(),
         )
     });
     // Font đơn cách thiếu dấu tiếng Việt vẫn hơn font không đơn cách: glyph thiếu lấy từ dự phòng.
@@ -220,31 +233,41 @@ pub(super) fn fallback_face<'a>(
     faces.into_iter().find(|face| covers(face, text))
 }
 
-/// Thuộc tính truyền cho cosmic-text để nó chọn đúng một face có thật của một họ.
+/// Kiểu của một face có thật, hay kiểu đã xin.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct FaceAttrs {
-    pub(super) weight: fontdb::Weight,
-    pub(super) style: fontdb::Style,
-    pub(super) stretch: fontdb::Stretch,
+    pub(super) weight: u16,
+    pub(super) style: FontStyle,
+    pub(super) width: FaceWidth,
     /// Face được chọn; `None` nếu họ không có face nào.
-    pub(super) face: Option<fontdb::ID>,
+    pub(super) face: Option<FaceId>,
 }
 
 impl FaceAttrs {
     /// Thuộc tính của chính `info` (thường, thẳng nếu không có), với `face` là face được chọn.
-    pub(super) fn of(info: Option<&fontdb::FaceInfo>, face: Option<fontdb::ID>) -> Self {
-        let default = fontdb::Query::default();
+    pub(super) fn of(info: Option<Face<'_>>, face: Option<FaceId>) -> Self {
         Self {
-            weight: info.map_or(default.weight, |f| f.weight),
-            style: info.map_or(default.style, |f| f.style),
-            stretch: info.map_or(default.stretch, |f| f.stretch),
+            weight: info.map_or(400, |f| f.weight),
+            style: info.map_or(FontStyle::Normal, |f| f.style),
+            width: info.map_or(FaceWidth::NORMAL, |f| f.width),
             face,
         }
+    }
+
+    /// Kiểu đã xin: độ đậm và kiểu nghiêng mặc định thì lấy theo `self`.
+    pub(super) fn asked_for(mut self, weight: FontWeight, style: FontStyle) -> Self {
+        if weight != FontWeight::NORMAL {
+            self.weight = weight.value();
+        }
+        if style != FontStyle::Normal {
+            self.style = style;
+        }
+        self
     }
 }
 
 pub(super) struct LoadedFont {
-    pub(super) id: fontdb::ID,
+    pub(super) id: FaceId,
     /// Tên họ dùng để dàn chữ và đặt họ generic (tên đầu tiên được ghi nhận).
     pub(super) family: String,
     /// Các tên họ khác của cùng face mà `system_font` đã tra thành công; `font_by_name` cũng khớp.
@@ -252,45 +275,18 @@ pub(super) struct LoadedFont {
 }
 
 /// Khoá để lấy face thường nhất của một họ (nhỏ nhất thắng): thẳng, độ giãn thường, weight gần 400.
-pub(super) fn plainness(face: &fontdb::FaceInfo) -> (bool, bool, u16) {
+pub(super) fn plainness(face: &Face<'_>) -> (bool, bool, u16) {
     (
-        face.style != fontdb::Style::Normal,
-        face.stretch != fontdb::Stretch::Normal,
-        face.weight.0.abs_diff(400),
+        face.style != FontStyle::Normal,
+        face.width != FaceWidth::NORMAL,
+        face.weight.abs_diff(400),
     )
 }
 
 /// Face `id` có glyph cho mọi ký tự của `text`.
-fn has_glyphs(db: &fontdb::Database, id: fontdb::ID, text: &str) -> bool {
-    db.with_face_data(id, |data, index| {
-        swash::FontRef::from_index(data, index as usize).is_some_and(|font| {
-            let charmap = font.charmap();
-            text.chars().all(|c| charmap.map(c) != 0)
-        })
-    })
-    .unwrap_or(false)
-}
-
-/// Ước lượng tổng byte font của `db`: kích thước tệp (mỗi đường dẫn một lần) hoặc dữ liệu nhị phân.
-pub(super) fn system_font_bytes(db: &fontdb::Database) -> u64 {
-    let mut paths = HashSet::new();
-    let mut total = 0u64;
-    for face in db.faces() {
-        match &face.source {
-            fontdb::Source::Binary(data) => total += data.as_ref().as_ref().len() as u64,
-            fontdb::Source::File(path) => {
-                if paths.insert(path.clone()) {
-                    total += std::fs::metadata(path).map_or(0, |m| m.len());
-                }
-            }
-            fontdb::Source::SharedFile(path, data) => {
-                if paths.insert(path.clone()) {
-                    total += data.as_ref().as_ref().len() as u64;
-                }
-            }
-        }
-    }
-    total
+fn has_glyphs(fonts: &Fonts, id: FaceId, text: &str) -> bool {
+    let facts = fonts.facts(id);
+    facts.is_some_and(|facts| text.chars().all(|c| facts.has(c)))
 }
 
 impl TextSystem {
@@ -318,22 +314,19 @@ impl TextSystem {
                 self.font_bytes, self.max_font_bytes
             )));
         }
-        let before: HashSet<fontdb::ID> = self.fonts.db().faces().map(|f| f.id).collect();
-        self.fonts.db_mut().load_font_data(font_data);
+        let before: HashSet<FaceId> = self.fonts.faces().map(|f| f.id).collect();
+        self.fonts.load_data(font_data);
         // Mọi face vừa thêm (kể cả các face sau của TTC) là của app, không phải của hệ điều hành:
         // `system_font` phải bỏ qua chúng dù trùng tên họ.
-        let added: Vec<&fontdb::FaceInfo> = self
+        let added: Vec<Face<'_>> = self
             .fonts
-            .db()
             .faces()
             .filter(|face| !before.contains(&face.id))
             .collect();
-        let new = added.first().and_then(|face| {
-            face.families
-                .first()
-                .map(|(name, _)| (face.id, name.clone()))
-        });
-        let added_ids: Vec<fontdb::ID> = added.iter().map(|face| face.id).collect();
+        let new = added
+            .first()
+            .and_then(|face| Some((face.id, face.family()?.to_owned())));
+        let added_ids: Vec<FaceId> = added.iter().map(|face| face.id).collect();
         let Some((id, family)) = new else {
             return Err(Error::Font("font data contains no usable face".into()));
         };
@@ -386,7 +379,7 @@ impl TextSystem {
 
     /// `FontId` của `face`, cấp mới nếu chưa có; `None` nếu phải cấp mới mà đã đủ [`MAX_FONTS`]. `family_name` là một
     /// tên họ của face đó.
-    pub(super) fn id_of_face(&mut self, face: fontdb::ID, family_name: &str) -> Option<FontId> {
+    pub(super) fn id_of_face(&mut self, face: FaceId, family_name: &str) -> Option<FontId> {
         if let Some(index) = self.loaded.iter().position(|f| f.id == face) {
             // Một face có thể mang nhiều tên họ: nhớ cả tên vừa tra để `font_by_name` khớp.
             let font = &mut self.loaded[index];
@@ -407,21 +400,20 @@ impl TextSystem {
     }
 
     /// Face HỆ ĐIỀU HÀNH thường nhất (weight 400, kiểu và độ giãn thường; gần nhất nếu họ không có
-    /// face đó) của họ `family_name`. Không dùng `fontdb::Database::query`: nó lọc theo tên họ trên
+    /// face đó) của họ `family_name`. Không dùng [`Fonts::query`]: nó lọc theo tên họ trên
     /// mọi face, kể cả font app nạp bằng `load_font` cùng tên, nên có thể trả nhầm font của app.
-    fn system_face(&self, family_name: &str) -> Option<fontdb::ID> {
+    fn system_face(&self, family_name: &str) -> Option<FaceId> {
         self.fonts
-            .db()
             .faces()
             .filter(|face| !self.app_faces.contains(&face.id))
-            .filter(|face| face.families.iter().any(|(name, _)| name == family_name))
-            .min_by_key(|face| plainness(face))
+            .filter(|face| face.families().any(|name| name == family_name))
+            .min_by_key(plainness)
             .map(|face| face.id)
     }
 
     /// Đặt họ generic mặc định theo bảng `defaults` (generic, danh sách họ ứng viên theo thứ tự ưu
     /// tiên): mỗi generic lấy họ hệ điều hành đầu tiên có trong cơ sở font, không có ứng viên nào thì
-    /// để nguyên mặc định của cosmic-text. Chỉ dùng ở [`TextSystem::new`] (QĐ-5 của ADR 0016).
+    /// để nguyên tên mặc định của kho font. Chỉ dùng ở [`TextSystem::new`] (QĐ-5 của ADR 0016).
     pub(super) fn apply_default_generics(&mut self, defaults: &[(FontFamily, &[&str])]) {
         for (generic, candidates) in defaults {
             if let Some(id) = candidates.iter().find_map(|name| self.system_font(name)) {
@@ -432,7 +424,7 @@ impl TextSystem {
 
     /// Đặt họ generic trên Android và iOS theo bảng `defaults` ([`ANDROID_DEFAULT_GENERICS`],
     /// [`IOS_DEFAULT_GENERICS`]); thiếu hết ứng viên thì theo [`fallback_face`], rồi tới font đã
-    /// chọn cho `SansSerif`. Không tìm được gì thì để nguyên mặc định của cosmic-text, không lỗi.
+    /// chọn cho `SansSerif`. Không tìm được gì thì để nguyên tên mặc định của kho font, không lỗi.
     pub(super) fn apply_generics_with_fallback(&mut self, defaults: &[(FontFamily, &[&str])]) {
         self.apply_default_generics(defaults);
         let generics = [
@@ -444,12 +436,12 @@ impl TextSystem {
             if self.generics[slot].is_some() {
                 continue;
             }
-            let db = self.fonts.db();
-            let name = fallback_face(db.faces(), generic, |face, text| {
-                has_glyphs(db, face.id, text)
+            let fonts = &self.fonts;
+            let name = fallback_face(fonts.faces(), generic, |face, text| {
+                has_glyphs(fonts, face.id, text)
             })
-            .and_then(|face| face.families.first())
-            .map(|(name, _)| name.clone());
+            .and_then(|face| face.family())
+            .map(str::to_owned);
             let font = name.and_then(|name| self.system_font(&name));
             if let Some(font) = font.or(self.generics[0]) {
                 self.assign_generic(generic, font);
@@ -462,7 +454,7 @@ impl TextSystem {
     /// information supplied by the font, not a check of glyph widths.
     pub fn is_monospace(&self, id: FontId) -> Option<bool> {
         let face = self.font(id)?.id;
-        self.fonts.db().face(face).map(|info| info.monospaced)
+        self.fonts.face(face).map(|info| info.monospaced)
     }
 
     /// The `FontId` of a loaded font (or one obtained with [`TextSystem::system_font`]) whose family name is `name`
@@ -504,8 +496,7 @@ impl TextSystem {
     /// Text is laid out with exactly the face of `font` when weight, style or stretch tells that face apart from the
     /// other faces of the same family (for example an application font of the same family as a system font, but
     /// bolder). The engine cannot tell apart two faces with the same family and all three of those attributes
-    /// (cosmic-text chooses a face by family and attributes, not by id): the font database decides which of the two
-    /// is used. This limit also applies to [`FontFamily::Font`].
+    /// (a face is chosen by family and attributes, not by id): the one that was loaded first is used. This limit also applies to [`FontFamily::Font`].
     pub fn set_generic(&mut self, family: FontFamily, font: FontId) -> Result<(), Error> {
         if self.font(font).is_none() {
             return Err(Error::Font("unknown font id".into()));
@@ -523,15 +514,15 @@ impl TextSystem {
         };
         let slot = match family {
             FontFamily::SansSerif => {
-                self.fonts.db_mut().set_sans_serif_family(name);
+                self.fonts.set_generic(Family::SansSerif, name);
                 0
             }
             FontFamily::Serif => {
-                self.fonts.db_mut().set_serif_family(name);
+                self.fonts.set_generic(Family::Serif, name);
                 1
             }
             FontFamily::Monospace => {
-                self.fonts.db_mut().set_monospace_family(name);
+                self.fonts.set_generic(Family::Monospace, name);
                 2
             }
             FontFamily::Font(_) => return,
@@ -550,26 +541,7 @@ impl TextSystem {
                 .ok_or_else(|| Error::Font("unknown font id in fallback list".into()))?;
             common.push(intern(&font.family)?);
         }
-        // Danh sách của hệ điều hành đứng sau danh sách của app.
-        common.extend_from_slice(PlatformFallback.common_fallback());
-        let placeholder = FontSystem::new_with_locale_and_db_and_fallback(
-            LOCALE.into(),
-            fontdb::Database::new(),
-            AppFallback {
-                common: Vec::new(),
-                platform: PlatformFallback,
-            },
-        );
-        let (locale, db) = std::mem::replace(&mut self.fonts, placeholder).into_locale_and_db();
-        self.fonts = FontSystem::new_with_locale_and_db_and_fallback(
-            locale,
-            db,
-            AppFallback {
-                common,
-                platform: PlatformFallback,
-            },
-        );
-        self.swash = SwashCache::new();
+        self.fonts.set_fallback(common);
         self.config = config;
         self.bump_generation();
         Ok(())
@@ -601,26 +573,19 @@ impl TextSystem {
     /// Face mà `family` ghim: font cụ thể, hoặc font đã gán cho họ generic bằng `set_generic`
     /// (`None` nếu generic chưa gán). Dùng để dàn chữ và báo cáo theo đúng face đó, không chỉ theo
     /// tên họ.
-    pub(super) fn pinned_face(&self, family: FontFamily) -> Option<&fontdb::FaceInfo> {
+    pub(super) fn pinned_face(&self, family: FontFamily) -> Option<Face<'_>> {
         let id = match family {
             FontFamily::Font(id) => Some(id),
             FontFamily::SansSerif => self.generics[0],
             FontFamily::Serif => self.generics[1],
             FontFamily::Monospace => self.generics[2],
         }?;
-        self.fonts.db().face(self.font(id)?.id)
+        self.fonts.face(self.font(id)?.id)
     }
 
-    /// Họ của cosmic-text ứng với `family`. Id lạ: sans-serif (chế độ `Strict` báo lỗi ở `validate`).
+    /// Họ để tìm face ứng với `family`. Id lạ: sans-serif (chế độ `Strict` báo lỗi ở `validate`).
     pub(super) fn family_of(&self, family: FontFamily) -> Family<'_> {
-        match family {
-            FontFamily::SansSerif => Family::SansSerif,
-            FontFamily::Serif => Family::Serif,
-            FontFamily::Monospace => Family::Monospace,
-            FontFamily::Font(id) => self
-                .font(id)
-                .map_or(Family::SansSerif, |f| Family::Name(&f.family)),
-        }
+        family_in(&self.loaded, self.owner, family)
     }
 
     /// Thuộc tính để dàn chữ của `family` theo độ đậm và kiểu nghiêng đã xin. Cả hai mặc định thì là
@@ -631,16 +596,13 @@ impl TextSystem {
         weight: FontWeight,
         style: FontStyle,
     ) -> FaceAttrs {
-        // Ghim đúng face đã gán/đã xin: cosmic-text chọn face theo họ và weight/kiểu/độ giãn nên
+        // Ghim đúng face đã gán/đã xin: face được chọn theo họ và weight/kiểu/độ giãn nên
         // truyền thuộc tính của chính face đó để hai face cùng họ không bị lẫn.
         let own = FaceAttrs::of(self.pinned_face(family), self.primary_font(family));
         self.nearest_face(self.family_of(family), own, weight, style)
     }
 
     /// Face của họ `family` gần nhất với độ đậm và kiểu nghiêng đã xin; giá trị mặc định lấy theo `own`.
-    ///
-    /// Phải tự tìm face có thật: khi không face nào có đúng độ đậm được truyền vào, cosmic-text bỏ qua
-    /// cả họ và lấy một họ khác có độ đậm đó.
     pub(super) fn nearest_face(
         &self,
         family: Family<'_>,
@@ -651,68 +613,32 @@ impl TextSystem {
         if weight == FontWeight::NORMAL && style == FontStyle::Normal {
             return own;
         }
-        let mut wanted = own;
-        if weight != FontWeight::NORMAL {
-            wanted.weight = fontdb::Weight(weight.value());
-        }
-        match style {
-            FontStyle::Normal => {}
-            FontStyle::Italic => wanted.style = fontdb::Style::Italic,
-            FontStyle::Oblique => wanted.style = fontdb::Style::Oblique,
-        }
-        let query = fontdb::Query {
-            families: &[family],
-            weight: wanted.weight,
-            stretch: wanted.stretch,
-            style: wanted.style,
-        };
-        let db = self.fonts.db();
-        if let Some(face) = db.query(&query).and_then(|id| db.face(id)) {
+        let mut wanted = own.asked_for(weight, style);
+        let fonts = &self.fonts;
+        if let Some(face) = fonts.query(family, &wanted).and_then(|id| fonts.face(id)) {
             wanted.face = Some(face.id);
             if face.weight != wanted.weight {
-                wanted.weight = self
-                    .on_weight_axis(face.id, wanted.weight)
-                    .unwrap_or(face.weight);
+                let facts = fonts.facts(face.id);
+                let axis = facts.and_then(|facts| facts.on_weight_axis(wanted.weight));
+                wanted.weight = axis.unwrap_or(face.weight);
             }
         }
         wanted
-    }
-
-    /// `weight` kẹp vào trục `wght` của face `id`; `None` nếu face không có trục đó.
-    fn on_weight_axis(&self, id: fontdb::ID, weight: fontdb::Weight) -> Option<fontdb::Weight> {
-        self.fonts
-            .db()
-            .with_face_data(id, |data, index| {
-                let axis = swash::FontRef::from_index(data, index as usize)?
-                    .variations()
-                    .find_by_tag(swash::tag_from_bytes(b"wght"))?;
-                let value = f32::from(weight.0).max(axis.min_value());
-                Some(fontdb::Weight(value.min(axis.max_value()) as u16))
-            })
-            .flatten()
     }
 
     /// Face font mà `family` yêu cầu ở độ đậm và kiểu nghiêng mặc định; `None` nếu không có (id lạ,
     /// hoặc generic chưa gán và không có font hệ thống phù hợp).
     ///
     /// Với `FontFamily::Font(id)` đây là face mà `shape_spans` thực sự chọn (cùng truy vấn: họ của
-    /// font cộng weight/kiểu/độ giãn của face), không phải `id` một cách máy móc: cosmic-text không
-    /// chọn face theo id, nên với hai face trùng cả họ lẫn ba thuộc tính đó thì báo cáo phải theo
+    /// font cộng weight/kiểu/độ giãn của face), không phải `id` một cách máy móc: face được chọn
+    /// theo họ và kiểu, nên với hai face trùng cả họ lẫn ba thuộc tính đó thì báo cáo phải theo
     /// face được dùng để dàn, nếu không glyph vẽ bằng face kia bị đếm nhầm là dự phòng.
-    pub(super) fn primary_font(&self, family: FontFamily) -> Option<fontdb::ID> {
+    pub(super) fn primary_font(&self, family: FontFamily) -> Option<FaceId> {
         let query = |f: Family<'_>| {
             // Cùng truy vấn với lúc dàn chữ (xem `shape_spans`): họ cộng thuộc tính của face đã
             // gán/đã xin, nên hai face cùng họ khác weight/kiểu/độ giãn được phân biệt.
-            let mut query = fontdb::Query {
-                families: &[f],
-                ..fontdb::Query::default()
-            };
-            if let Some(face) = self.pinned_face(family) {
-                query.weight = face.weight;
-                query.style = face.style;
-                query.stretch = face.stretch;
-            }
-            self.fonts.db().query(&query)
+            let like = FaceAttrs::of(self.pinned_face(family), None);
+            self.fonts.query(f, &like)
         };
         match family {
             FontFamily::Font(id) => {
@@ -721,5 +647,17 @@ impl TextSystem {
             }
             generic => query(self.family_of(generic)),
         }
+    }
+}
+
+/// [`TextSystem::family_of`], chỉ mượn danh sách font đã nạp.
+pub(super) fn family_in(loaded: &[LoadedFont], owner: u64, family: FontFamily) -> Family<'_> {
+    match family {
+        FontFamily::SansSerif => Family::SansSerif,
+        FontFamily::Serif => Family::Serif,
+        FontFamily::Monospace => Family::Monospace,
+        FontFamily::Font(id) => (loaded.get(id.index as usize))
+            .filter(|_| id.owner == owner)
+            .map_or(Family::SansSerif, |f| Family::Name(&f.family)),
     }
 }

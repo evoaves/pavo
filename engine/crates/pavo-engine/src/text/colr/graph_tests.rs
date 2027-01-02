@@ -312,7 +312,7 @@ fn too_much_work_is_refused() {
     };
     let scribble = |units: u64| Op::Clip {
         path: Vec::new(),
-        rule: Fill::NonZero,
+        rule: Rule::NonZero,
         length: (units / 9) as f32,
         area,
     };

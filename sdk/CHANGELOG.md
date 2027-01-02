@@ -2,6 +2,10 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.14.0 (2027-01-02)
+
+The text is found, laid out and drawn by the engine's own code: see the [release notes](../RELEASE_NOTES.md).
+
 ## 1.13.0 (2027-01-02)
 
 - **Opening a link in the browser**, experimental, behind the Cargo feature `open-file`: `UiCx::open_in_browser` opens a link that

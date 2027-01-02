@@ -1,18 +1,18 @@
 //! Đối chiếu bộ đếm CFF với bộ vẽ thật trên font ngẫu nhiên có hạt giống.
 //!
-//! Cùng một font vào bộ đếm, vào swash (`skrifa` 0.44) và vào `skrifa` 0.40 của COLR v1. Bộ đếm cho qua thì bộ vẽ phải xong
+//! Cùng một font vào bộ đếm, vào `skrifa` 0.40 mà engine dùng, và vào bộ tô cũ (`skrifa` 0.44). Bộ đếm cho qua thì bộ vẽ phải xong
 //! trong hạn. Bộ vẽ vẽ được mà bộ đếm từ chối khi còn nhiều phần công thì quy tắc ở đây lệch với `read-fonts`.
 
-use cosmic_text::skrifa::instance::{LocationRef, Size};
-use cosmic_text::skrifa::outline::{DrawSettings, OutlinePen};
-use cosmic_text::skrifa::{FontRef, GlyphId, MetadataProvider};
-use swash::scale::ScaleContext;
+use skrifa::instance::{LocationRef, Size};
+use skrifa::outline::{DrawSettings, HintingInstance, HintingOptions, OutlinePen};
+use skrifa::{FontRef, GlyphId, MetadataProvider};
 
 use super::cff::Cff as Counter;
 use super::test_cff::{CALL_GLOBAL, CALL_LOCAL, Cff, SQUARE};
 use super::test_font::{BOX, Font};
 use super::tests::within_limit;
-use super::{MAX_CHARSTRING, MAX_POINTS, Outlines, PaintWork, Work};
+use super::{MAX_CHARSTRING, MAX_POINTS, Outlines, PaintWork, Reader, Work};
+use crate::text::old_ink;
 
 const CASES: u64 = 3000;
 
@@ -135,61 +135,67 @@ impl OutlinePen for Points {
     fn close(&mut self) {}
 }
 
-/// swash vẽ được glyph 2?
-fn swash_draws(data: &[u8], hint: bool) -> bool {
-    let font = swash::FontRef::from_index(data, 0).unwrap();
-    let mut context = ScaleContext::new();
-    let mut scaler = context.builder(font).size(32.0).hint(hint).build();
-    scaler.scale_outline(2).is_some()
-}
-
-/// Số điểm mà `skrifa` 0.40 vẽ cho glyph 2.
-fn skrifa_points(data: &[u8]) -> Option<usize> {
-    let outline = FontRef::new(data)
-        .ok()?
-        .outline_glyphs()
-        .get(GlyphId::new(2))?;
+/// Số điểm mà `skrifa` 0.40 vẽ cho glyph 2; `hint`: có hinting, ở cỡ 32.
+fn skrifa_points(data: &[u8], hint: bool) -> Option<usize> {
+    let glyphs = FontRef::new(data).ok()?.outline_glyphs();
+    let outline = glyphs.get(GlyphId::new(2))?;
     let mut points = Points::default();
-    let settings = DrawSettings::unhinted(Size::unscaled(), LocationRef::default());
+    let location = LocationRef::default();
+    let options = HintingOptions::default();
+    let hinting = hint
+        .then(|| HintingInstance::new(&glyphs, Size::new(32.0), location, options).ok())
+        .flatten();
+    let settings = match &hinting {
+        Some(hinting) => DrawSettings::from(hinting),
+        None => DrawSettings::unhinted(Size::unscaled(), location),
+    };
     outline.draw(settings, &mut points).ok()?;
     Some(points.0)
 }
 
-/// Kết quả một font: `(swash được vẽ, skrifa 0.40 được vẽ)`; `Err` khi bộ đếm và bộ vẽ không khớp.
+/// Kết quả một font: `(bộ tô được vẽ, bộ tô cũ được vẽ, COLR v1 được vẽ)`; `Err` khi bộ đếm và bộ vẽ không khớp.
 ///
 /// `intact`: bảng CFF không bị sửa byte nào. Bảng hỏng thì hai bản `read-fonts` kiểm chặt lỏng khác nhau, nên chỉ xét hạn.
-fn compare(data: &[u8], intact: bool) -> Result<(bool, bool), &'static str> {
+fn compare(data: &[u8], intact: bool) -> Result<[bool; 3], &'static str> {
     let face = FontRef::new(data).unwrap();
     let outlines = Outlines::new(&face).unwrap();
     let id = GlyphId::new(2);
-    let mut work = Work::new();
-    let admitted = outlines.spend(id, &mut work).is_ok();
-    let plenty = work.charstring > MAX_CHARSTRING / 2 && work.points > MAX_POINTS / 2;
-    if admitted {
-        let hint = outlines
-            .cff
-            .iter()
-            .flatten()
-            .all(Counter::hinting_within_limits);
-        // Bộ đếm rộng hơn bộ vẽ là an toàn, nên chỉ cần việc vẽ xong trong hạn.
-        swash_draws(data, hint);
-    } else if intact && plenty && outlines.cff.iter().all(Option::is_some) {
-        // Bị từ chối vì hỏng chứ không vì đắt, nên việc vẽ phải dừng ở đúng chỗ đó.
-        if swash_draws(data, false) {
-            return Err("swash vẽ được glyph mà bộ đếm coi là hỏng");
+    let hint = outlines
+        .cff
+        .iter()
+        .flatten()
+        .all(Counter::hinting_within_limits);
+    let admits = |reader, draws: &dyn Fn(bool) -> bool| {
+        let mut work = Work {
+            reader,
+            ..Work::new()
+        };
+        let admitted = outlines.spend(id, &mut work).is_ok();
+        let plenty = work.charstring > MAX_CHARSTRING / 2 && work.points > MAX_POINTS / 2;
+        if admitted {
+            // Bộ đếm rộng hơn bộ vẽ là an toàn, nên chỉ cần việc vẽ xong trong hạn.
+            draws(hint);
+        } else if intact && plenty && outlines.cff.iter().all(Option::is_some) {
+            // Bị từ chối vì hỏng chứ không vì đắt, nên việc vẽ phải dừng ở đúng chỗ đó.
+            if draws(false) {
+                return Err("bộ tô vẽ được glyph mà bộ đếm coi là hỏng");
+            }
         }
-    }
+        Ok(admitted)
+    };
+    let new = admits(Reader::V37, &|hint| skrifa_points(data, hint).is_some())?;
+    let old = admits(Reader::V41, &|hint| old_ink::draws(data, 2, hint))?;
     let mut paint = PaintWork::new();
     let painted = paint.spend(&outlines, id).is_ok();
-    if painted && skrifa_points(data).is_some_and(|points| points > paint.used().1) {
+    if painted && skrifa_points(data, false).is_some_and(|points| points > paint.used().1) {
         return Err("skrifa 0.40 vẽ nhiều điểm hơn số đếm được");
     }
-    Ok((admitted, painted))
+    Ok([new, old, painted])
 }
 
 #[test]
 fn random_fonts_that_are_admitted_are_drawn_in_time() {
-    let mut admitted = [0, 0];
+    let mut admitted = [0; 3];
     let mut wrong = Vec::new();
     for seed in 0..CASES {
         let cff = Random(seed).cff();
@@ -206,9 +212,10 @@ fn random_fonts_that_are_admitted_are_drawn_in_time() {
         match within_limit(move || compare(&data, broken == 0)) {
             None => panic!("hạt giống {seed}: không xong trong hạn"),
             Some(Err(why)) => wrong.push((seed, why)),
-            Some(Ok((swash, skrifa))) => {
-                admitted[0] += u64::from(swash);
-                admitted[1] += u64::from(skrifa);
+            Some(Ok(drawn)) => {
+                for (count, drawn) in admitted.iter_mut().zip(drawn) {
+                    *count += u64::from(drawn);
+                }
             }
         }
     }

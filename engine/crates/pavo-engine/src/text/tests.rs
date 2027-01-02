@@ -188,10 +188,9 @@ const TEST_TWO: &[u8] = include_bytes!("../../tests/fonts/PavoTestFallbackTwo.tt
 
 /// Font (theo `FontId`) thực sự dùng cho từng glyph của `text`.
 fn fonts_used(system: &mut TextSystem, text: &str, style: &TextStyle) -> Vec<FontId> {
-    let buffer = system.shape(text, style, 1.0).expect("valid size");
-    buffer
-        .layout_runs()
-        .flat_map(|run| run.glyphs.iter().map(|g| g.font_id).collect::<Vec<_>>())
+    let laid = system.shape(text, style, 1.0).expect("valid size");
+    laid.lines()
+        .flat_map(|line| line.glyphs.iter().map(|g| g.font_id))
         .map(|id| {
             let i = system
                 .loaded
@@ -668,10 +667,10 @@ mod color_glyphs {
         bitmap.data.as_chunks::<4>().0.to_vec()
     }
 
-    /// Mọi nguồn màu đều ra RGBA8 ĐÃ NHÂN alpha (r, g, b <= a), kể cả CBDT (swash trả alpha thẳng) và
-    /// COLR v0 (swash trả sẵn nhân alpha): backend vẽ dùng một công thức trộn duy nhất.
+    /// Mọi nguồn màu đều ra RGBA8 ĐÃ NHÂN alpha (r, g, b <= a), kể cả CBDT và COLR v0: backend vẽ dùng một công thức trộn duy nhất.
     #[test]
     fn every_colour_source_is_premultiplied() {
+        let mut translucent = 0;
         for (font, text) in [
             (COLR_V0, BOX),
             (COLR_V1, BOX),
@@ -683,15 +682,14 @@ mod color_glyphs {
                 panic!("{text:?}: phải là ảnh màu");
             };
             let px = pixels(&bitmap);
-            assert!(
-                px.iter().any(|p| p[3] > 0 && p[3] < 255),
-                "cần pixel nửa trong suốt để kiểm"
-            );
+            translucent += usize::from(px.iter().any(|p| p[3] > 0 && p[3] < 255));
             assert!(
                 px.iter().all(|p| p[..3].iter().all(|c| *c <= p[3])),
                 "{text:?}"
             );
         }
+        // Ảnh của font sbix đặc và trùng lưới pixel.
+        assert_eq!(translucent, 4, "cần pixel nửa trong suốt để kiểm");
     }
 
     /// Font đa định dạng: có bảng COLR, nhưng U+E001 chỉ là bitmap sbix (alpha thẳng, đỏ 255 alpha 128).
@@ -757,7 +755,7 @@ mod color_glyphs {
         }
     }
 
-    /// SVG: swash chỉ trả hình đơn sắc của glyph nền (ở đây là hình vuông đặc 29x29). Phải vẽ tài liệu SVG (ô đỏ);
+    /// SVG: nét của glyph nền là một hình đơn sắc (ở đây là hình vuông đặc 29x29). Phải vẽ tài liệu SVG (ô đỏ);
     /// tài liệu có thứ engine không vẽ được (chữ) thì là "không hỗ trợ" để đếm, KHÔNG vẽ hình sai im lặng.
     #[test]
     fn an_svg_glyph_is_drawn_from_its_document_never_as_a_silent_mono_box() {
@@ -832,6 +830,8 @@ mod color_glyphs {
 
 /// Font hệ thống theo tên, `is_monospace`, và tự gán generic chỉ khi không có font hệ thống.
 pub(super) mod system_fonts {
+    use super::super::face::Face;
+    use super::super::test_faces::FaceRecord;
     use super::*;
 
     pub(in crate::text) const BEVIETNAM: &[u8] =
@@ -844,7 +844,7 @@ pub(super) mod system_fonts {
     pub(in crate::text) fn fake_system(fonts: &[&[u8]]) -> TextSystem {
         let mut system = TextSystem::deterministic();
         for font in fonts {
-            system.fonts.db_mut().load_font_data(font.to_vec());
+            system.fonts.load_data(font.to_vec());
         }
         system.has_system_fonts = true;
         system
@@ -937,9 +937,8 @@ pub(super) mod system_fonts {
         let mut system = fake_system(&[BEVIETNAM]);
         let system_face = system
             .fonts
-            .db()
             .faces()
-            .find(|f| f.families.iter().any(|(n, _)| n == BEVIETNAM_FAMILY))
+            .find(|f| f.families().any(|n| n == BEVIETNAM_FAMILY))
             .unwrap()
             .id;
         let app = system.load_font(BEVIETNAM.to_vec()).unwrap();
@@ -1014,18 +1013,8 @@ pub(super) mod system_fonts {
         );
     }
 
-    fn face(family: &str, weight: u16, monospaced: bool) -> fontdb::FaceInfo {
-        fontdb::FaceInfo {
-            id: fontdb::ID::dummy(),
-            source: fontdb::Source::Binary(std::sync::Arc::new(Vec::new())),
-            index: 0,
-            families: vec![(family.into(), fontdb::Language::English_UnitedStates)],
-            post_script_name: family.into(),
-            style: fontdb::Style::Normal,
-            weight: fontdb::Weight(weight),
-            stretch: fontdb::Stretch::Normal,
-            monospaced,
-        }
+    fn face(family: &str, weight: u16, monospaced: bool) -> FaceRecord {
+        FaceRecord::new(family, weight, monospaced)
     }
 
     /// Máy Android thiếu mọi họ ứng viên vẫn được font chữ thường, không phải font trang
@@ -1040,10 +1029,10 @@ pub(super) mod system_fonts {
             face("Vendor Sans", 400, false),
             face("Vendor Code", 400, true),
         ];
-        let covers = |f: &fontdb::FaceInfo, _: &str| f.families[0].0 != "Noto Sans Armenian";
-        let pick = |faces: &[fontdb::FaceInfo], generic| {
-            fallback_face(faces.iter(), generic, covers)
-                .map(|f| (f.families[0].0.clone(), f.weight.0))
+        let covers = |f: &Face<'_>, _: &str| f.family() != Some("Noto Sans Armenian");
+        let pick = |faces: &[FaceRecord], generic| {
+            fallback_face(faces.iter().map(FaceRecord::view), generic, covers)
+                .map(|f| (f.family().unwrap().to_owned(), f.weight))
         };
         let found = |name: &str| Some((name.to_owned(), 400));
         assert_eq!(pick(&faces, FontFamily::SansSerif), found("Vendor Sans"));
@@ -1067,8 +1056,9 @@ pub(super) mod system_fonts {
             face(".SF Mono", 400, true),
             face("Vendor Text", 400, false),
         ];
-        let pick = |faces: &[fontdb::FaceInfo], generic| {
-            fallback_face(faces.iter(), generic, |_, _| true).map(|f| f.families[0].0.clone())
+        let pick = |faces: &[FaceRecord], generic| {
+            fallback_face(faces.iter().map(FaceRecord::view), generic, |_, _| true)
+                .map(|f| f.family().unwrap().to_owned())
         };
         assert_eq!(
             pick(&faces, FontFamily::SansSerif),
@@ -1078,22 +1068,23 @@ pub(super) mod system_fonts {
     }
 
     #[test]
-    fn mobile_generics_fall_back_to_fonts_that_exist() {
-        use super::super::font::{ANDROID_DEFAULT_GENERICS, IOS_DEFAULT_GENERICS};
-        // Font thử không trùng họ ứng viên nào nên hai bảng cho cùng kết quả.
-        let mut ios = fake_system(&[MONO, BEVIETNAM]);
-        ios.apply_generics_with_fallback(IOS_DEFAULT_GENERICS);
-        let sans = ios.font_by_name(BEVIETNAM_FAMILY);
-        let mono = ios.font_by_name("PavoTestMono");
-        assert!(sans.is_some() && mono.is_some());
-        assert_eq!(ios.generics, [sans, sans, mono]);
-
-        let mut system = fake_system(&[MONO, BEVIETNAM]);
-        system.apply_generics_with_fallback(ANDROID_DEFAULT_GENERICS);
-        let sans = system.font_by_name(BEVIETNAM_FAMILY);
-        let mono = system.font_by_name("PavoTestMono");
-        assert!(sans.is_some() && mono.is_some());
-        assert_eq!(system.generics, [sans, sans, mono]);
+    fn mobile_and_mac_generics_fall_back_to_fonts_that_exist() {
+        use super::super::font::{
+            ANDROID_DEFAULT_GENERICS, IOS_DEFAULT_GENERICS, MAC_DEFAULT_GENERICS,
+        };
+        // Font thử không trùng họ ứng viên nào nên các bảng cho cùng kết quả.
+        for table in [
+            IOS_DEFAULT_GENERICS,
+            MAC_DEFAULT_GENERICS,
+            ANDROID_DEFAULT_GENERICS,
+        ] {
+            let mut system = fake_system(&[MONO, BEVIETNAM]);
+            system.apply_generics_with_fallback(table);
+            let sans = system.font_by_name(BEVIETNAM_FAMILY);
+            let mono = system.font_by_name("PavoTestMono");
+            assert!(sans.is_some() && mono.is_some());
+            assert_eq!(system.generics, [sans, sans, mono]);
+        }
 
         // Không có font đơn cách: dùng font sans.
         let mut system = fake_system(&[BEVIETNAM]);
@@ -1122,12 +1113,11 @@ pub(super) mod system_fonts {
     }
 
     /// Face mà từng glyph của `text` thực sự dùng khi dàn chữ.
-    fn shaped_faces(system: &mut TextSystem, text: &str, family: FontFamily) -> Vec<fontdb::ID> {
+    fn shaped_faces(system: &mut TextSystem, text: &str, family: FontFamily) -> Vec<FaceId> {
         let style = TextStyle::new(16.0).with_family(family);
-        let buffer = system.shape(text, &style, 1.0).expect("dàn được");
-        buffer
-            .layout_runs()
-            .flat_map(|run| run.glyphs.iter().map(|g| g.font_id).collect::<Vec<_>>())
+        let laid = system.shape(text, &style, 1.0).expect("dàn được");
+        laid.lines()
+            .flat_map(|line| line.glyphs.iter().map(|g| g.font_id))
             .collect()
     }
 
@@ -1142,8 +1132,8 @@ pub(super) mod system_fonts {
         let regular_face = system.font(regular).unwrap().id;
         let bold_face = system.font(bold).unwrap().id;
         assert_ne!(regular_face, bold_face);
-        assert_eq!(system.fonts.db().face(bold_face).unwrap().weight.0, 700);
-        assert_eq!(system.fonts.db().face(regular_face).unwrap().weight.0, 400);
+        assert_eq!(system.fonts.face(bold_face).unwrap().weight, 700);
+        assert_eq!(system.fonts.face(regular_face).unwrap().weight, 400);
 
         for (assigned, face) in [
             (bold, bold_face),
@@ -1172,19 +1162,9 @@ pub(super) mod system_fonts {
     #[test]
     fn one_face_with_two_family_names_is_found_by_either_name() {
         let mut system = fake_system(&[BEVIETNAM]);
-        let mut info = system
-            .fonts
-            .db()
-            .faces()
-            .find(|f| f.families.iter().any(|(n, _)| n == BEVIETNAM_FAMILY))
-            .unwrap()
-            .clone();
-        let language = info.families[0].1;
-        info.families = vec![
-            ("Pavo Alias One".to_owned(), language),
-            ("Pavo Alias Two".to_owned(), language),
-        ];
-        system.fonts.db_mut().push_face_info(info);
+        let mut info = system.fonts.first_record();
+        info.set_families(&["Pavo Alias One", "Pavo Alias Two"]);
+        system.fonts.push(info);
 
         assert_eq!(system.font_by_name("Pavo Alias Two"), None, "chưa xin id");
         let first = system.system_font("Pavo Alias One").unwrap();
@@ -1223,14 +1203,10 @@ pub(super) mod system_fonts {
     #[test]
     fn system_font_at_max_fonts_finds_a_known_face_by_another_family_name() {
         let mut system = fake_system(&[BEVIETNAM]);
-        let mut info = system.fonts.db().faces().next().unwrap().clone();
-        let filler_face = info.id;
-        let language = info.families[0].1;
-        info.families = vec![
-            ("Pavo Alias One".to_owned(), language),
-            ("Pavo Alias Two".to_owned(), language),
-        ];
-        system.fonts.db_mut().push_face_info(info);
+        let mut info = system.fonts.first_record();
+        let filler_face = info.view().id;
+        info.set_families(&["Pavo Alias One", "Pavo Alias Two"]);
+        system.fonts.push(info);
         let known = system.system_font("Pavo Alias One").unwrap();
         while system.loaded.len() < MAX_FONTS {
             system.loaded.push(LoadedFont {

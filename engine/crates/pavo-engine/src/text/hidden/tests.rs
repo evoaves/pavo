@@ -23,14 +23,10 @@ fn system(font: &[u8]) -> TextSystem {
 /// Ký tự (không điều khiển) mà font có, tối đa `most`, cách đều.
 fn letters(system: &mut TextSystem, most: usize) -> Vec<char> {
     let face = system.requested_face(FontFamily::SansSerif, FontWeight::NORMAL, FontStyle::Normal);
-    let font = system
-        .fonts
-        .get_font(face.face.unwrap(), face.weight)
-        .unwrap();
-    let charmap = font.as_swash().charmap();
+    let facts = system.fonts.facts(face.face.unwrap()).unwrap();
     let all: Vec<char> = (0x20..0x1_0000)
         .filter_map(char::from_u32)
-        .filter(|c| !c.is_control() && charmap.map(*c) != 0)
+        .filter(|c| !c.is_control() && facts.has(*c))
         .collect();
     let step = all.len().div_ceil(most);
     all.into_iter().step_by(step).collect()

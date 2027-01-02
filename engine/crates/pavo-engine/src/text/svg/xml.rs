@@ -15,10 +15,12 @@ struct Node<'a> {
     attributes: Range<usize>,
     /// Số byte của thẻ mở: tên và mọi thuộc tính.
     size: usize,
+    /// Phần sau thẻ mở; rỗng khi thẻ tự đóng.
+    content: &'a str,
 }
 
 /// Cây phần tử; phần tử là chỉ số, gốc là 0.
-pub(super) struct Document<'a> {
+pub(in crate::text) struct Document<'a> {
     nodes: Vec<Node<'a>>,
     attributes: Vec<(&'a str, &'a str)>,
     ids: HashMap<&'a str, usize>,
@@ -35,7 +37,7 @@ fn is_space(c: char) -> bool {
 
 impl<'a> Document<'a> {
     /// `None` khi XML hỏng, có nhiều gốc, hoặc quá nhiều phần tử.
-    pub(super) fn parse(text: &'a str) -> Option<Self> {
+    pub(in crate::text) fn parse(text: &'a str) -> Option<Self> {
         let mut document = Self {
             nodes: Vec::new(),
             attributes: Vec::new(),
@@ -79,6 +81,7 @@ impl<'a> Document<'a> {
                     next: None,
                     attributes,
                     size: tag.len() - rest.len(),
+                    content: if closed { "" } else { rest },
                 });
                 last_child.push(None);
                 if let Some(parent) = open {
@@ -131,9 +134,15 @@ impl<'a> Document<'a> {
     }
 
     /// Tên phần tử, bỏ tiền tố `svg:`. Phần tử của ngôn ngữ khác giữ tiền tố của nó.
-    pub(super) fn name(&self, node: usize) -> &'a str {
+    pub(in crate::text) fn name(&self, node: usize) -> &'a str {
         let name = self.nodes[node].name;
         name.strip_prefix("svg:").unwrap_or(name)
+    }
+
+    /// Chữ ngay sau thẻ mở, tới thẻ hay chú thích kế tiếp; thực thể giữ nguyên dạng viết.
+    pub(in crate::text) fn text(&self, node: usize) -> &'a str {
+        let content = self.nodes[node].content;
+        content.split('<').next().unwrap_or_default()
     }
 
     /// Số byte phải đọc để biết hết về phần tử (không kể con).
@@ -145,12 +154,15 @@ impl<'a> Document<'a> {
         &self.attributes[self.nodes[node].attributes.clone()]
     }
 
-    pub(super) fn attribute(&self, node: usize, name: &str) -> Option<&'a str> {
+    pub(in crate::text) fn attribute(&self, node: usize, name: &str) -> Option<&'a str> {
         let found = self.attributes(node).iter().find(|(key, _)| *key == name);
         found.map(|(_, value)| *value)
     }
 
-    pub(super) fn children(&self, node: usize) -> impl Iterator<Item = usize> + use<'_, 'a> {
+    pub(in crate::text) fn children(
+        &self,
+        node: usize,
+    ) -> impl Iterator<Item = usize> + use<'_, 'a> {
         std::iter::successors(self.nodes[node].first_child, |child| {
             self.nodes[*child].next
         })

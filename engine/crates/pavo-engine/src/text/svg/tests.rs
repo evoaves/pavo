@@ -9,7 +9,7 @@ const BASE: &[u8] = include_bytes!("../../../tests/fonts/PavoTestSvg.ttf");
 const SIZE: f32 = 100.0;
 
 /// `PavoTestSvg.ttf` với tài liệu `document` cho glyph 1.
-fn font(document: &[u8]) -> Vec<u8> {
+pub(in crate::text) fn font(document: &[u8]) -> Vec<u8> {
     let mut font = BASE.to_vec();
     font.resize(font.len().next_multiple_of(4), 0);
     let start = font.len();
@@ -547,7 +547,7 @@ fn every_clipped_element_pays_for_the_whole_clip_path() {
     assert!(refused(&document(200)));
 }
 
-/// `zeno` nở mỗi lệnh thành nhiều đoạn rồi mới bỏ đoạn quá ngắn: nét ra rỗng vẫn đã tốn công.
+/// Đoạn quá ngắn bị bỏ sau khi đã được xét: nét ra rỗng vẫn đã tốn công.
 #[test]
 fn stroked_commands_are_limited_even_when_they_leave_no_ink() {
     let document = |count: usize| {
@@ -560,19 +560,4 @@ fn stroked_commands_are_limited_even_when_they_leave_no_ink() {
     };
     assert!(!refused(&document(3)));
     assert!(refused(&document(20)));
-}
-
-/// Một nét có thể nở thành hàng triệu lệnh trước khi băng lệnh kịp đếm.
-#[test]
-fn a_stroke_outline_is_not_kept_past_the_limit() {
-    use swash::zeno::PathBuilder;
-    let limit = crate::text::colr::MAX_COMMANDS;
-    let mut outline = super::Outline::default();
-    for _ in 0..limit {
-        outline.line_to((1.0, 1.0));
-    }
-    assert!(!outline.full);
-    outline.line_to((1.0, 1.0)).close();
-    assert!(outline.full);
-    assert_eq!(outline.commands.len(), limit);
 }

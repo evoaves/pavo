@@ -5,9 +5,9 @@ use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
-use cosmic_text::{Buffer, LayoutRun, Metrics, fontdb};
-
 use super::cache::{LAYOUT_CACHE_MAX_TEXT, LayoutKey};
+use super::face::FaceId;
+use super::laid::{Laid, LaidLine};
 use super::report::{GlyphReport, report_of};
 use super::shaping::{Shaped, hard_lines};
 use super::style::{effective_size, line_height};
@@ -165,7 +165,7 @@ impl std::error::Error for TextLayoutError {}
 /// every `measure` or `layout_text` with the same text, style and spans.
 #[derive(Clone)]
 pub struct TextLayout {
-    pub(super) buffer: Arc<Buffer>,
+    pub(super) laid: Arc<Laid>,
     /// Chuỗi đã dựng layout (chỉ số caret/chọn tính trên chuỗi này).
     pub(super) text: Arc<str>,
     /// Chiều cao dòng (dp) của chuỗi rỗng.
@@ -272,18 +272,18 @@ impl TextLayout {
 
     fn place_glyphs(&self) -> Vec<PlacedGlyph> {
         let mut glyphs = Vec::with_capacity(self.report.glyphs);
-        for run in self.buffer.layout_runs() {
-            let baseline = run.line_y.round() as i32;
-            let line_start = self.line_starts.get(run.line_i).copied().unwrap_or(0);
-            for glyph in run.glyphs {
-                let physical = glyph.physical((0.0, 0.0), 1.0);
+        for line in self.laid.lines() {
+            let baseline = line.baseline.round() as i32;
+            let line_start = self.line_starts.get(line.hard_line).copied().unwrap_or(0);
+            for glyph in line.glyphs.iter() {
+                let (key, x, y) = glyph.on_pixels();
                 #[cfg(test)]
-                let physical = super::sharpness_probe::adjust(glyph, physical);
+                let (key, x, y) = super::sharpness_probe::adjust(&glyph, (key, x, y));
                 glyphs.push(PlacedGlyph {
                     color: self.color_at(line_start + glyph.start),
-                    key: physical.cache_key,
-                    x: physical.x,
-                    y: baseline + physical.y,
+                    key,
+                    x,
+                    y: baseline + y,
                 });
             }
         }
@@ -292,13 +292,13 @@ impl TextLayout {
 
     /// Như [`Self::place_glyphs`] nhưng giữ vị trí bút chính xác, cho đoạn chữ có mức phóng.
     pub(crate) fn exact_glyphs(&self) -> impl Iterator<Item = ExactGlyph> + '_ {
-        self.buffer.layout_runs().flat_map(move |run| {
-            let line_start = self.line_starts.get(run.line_i).copied().unwrap_or(0);
-            run.glyphs.iter().map(move |glyph| ExactGlyph {
+        self.laid.lines().flat_map(move |line| {
+            let line_start = self.line_starts.get(line.hard_line).copied().unwrap_or(0);
+            line.glyphs.iter().map(move |glyph| ExactGlyph {
                 color: self.color_at(line_start + glyph.start),
-                key: glyph.physical((0.0, 0.0), 1.0).cache_key,
+                key: glyph.on_pixels().0,
                 x: glyph.x + glyph.font_size * glyph.x_offset,
-                y: run.line_y + glyph.y - glyph.font_size * glyph.y_offset,
+                y: line.baseline + glyph.y - glyph.font_size * glyph.y_offset,
             })
         })
     }
@@ -422,9 +422,9 @@ impl TextSystem {
             .filter_map(|span| span.size.and_then(effective_size))
             .fold(effective_size(style.size)?, f32::max);
         let x = layout
-            .buffer
-            .layout_runs()
-            .flat_map(|run| run.glyphs)
+            .laid
+            .lines()
+            .flat_map(|line| line.glyphs.iter())
             .fold((0.0_f32, 0.0_f32), |(left, right), g| {
                 (left.min(g.x), right.max(g.x + g.w))
             });
@@ -520,21 +520,21 @@ impl TextSystem {
     ) -> Option<TextLayout> {
         #[cfg(test)]
         LONGEST_SHAPED.with(|longest| longest.set(longest.get().max(text.len())));
-        let Shaped { buffer, primaries } = self.shape_spans(text, style, spans, scale)?;
-        let report = report_of(&buffer, &primaries);
+        let Shaped { laid, primaries } = self.shape_spans(text, style, spans, scale)?;
+        let report = report_of(&laid, &primaries);
         let mut width = 0.0_f32;
         let mut lines = 0_usize;
         let mut runs_height = 0.0_f32;
         let mut baselines = Vec::new();
-        for run in buffer.layout_runs() {
-            let baseline = if run.glyphs.is_empty() {
-                self.blank_baseline(&buffer, &run, &primaries)
+        for line in laid.lines() {
+            let baseline = if line.glyphs.is_empty() {
+                self.blank_baseline(&laid, &line, &primaries)
             } else {
-                run.line_y
+                line.baseline
             };
             baselines.push(baseline / scale);
-            width = width.max(run.line_w);
-            runs_height += run.line_height;
+            width = width.max(line.width);
+            runs_height += line.height;
             lines += 1;
         }
         let base_line = line_height(effective_size(style.size).unwrap_or(0.0));
@@ -547,7 +547,7 @@ impl TextSystem {
         };
         let line_starts: Arc<[usize]> = hard_lines(text).iter().map(|line| line.start).collect();
         Some(TextLayout {
-            buffer: Arc::new(buffer),
+            laid: Arc::new(laid),
             text: text.into(),
             base_line,
             stops: Arc::new(OnceLock::new()),
@@ -563,29 +563,24 @@ impl TextSystem {
         })
     }
 
-    /// Baseline (px) của dòng trống `run`, như khi dòng đó có chữ của font và cỡ mà nó mang. cosmic-text tính
-    /// baseline từ glyph, nên ở dòng trống `line_y` của nó chỉ là giữa dòng.
+    /// Baseline (px) của dòng trống `line`, như khi dòng đó có chữ của font và cỡ mà nó mang. Bộ dàn tính
+    /// baseline từ glyph, nên ở dòng trống `baseline` của nó chỉ là giữa dòng.
     fn blank_baseline(
         &mut self,
-        buffer: &Buffer,
-        run: &LayoutRun,
-        primaries: &[Option<fontdb::ID>],
+        laid: &Laid,
+        line: &LaidLine<'_>,
+        primaries: &[Option<FaceId>],
     ) -> f32 {
-        let attrs = buffer.lines[run.line_i].attrs_list().defaults();
-        let px = attrs
-            .metrics_opt
-            .map_or(buffer.metrics(), Metrics::from)
-            .font_size;
+        let (request, weight, px) = laid.blank_look(line.hard_line);
         // Họ font không có face nào (generic chưa gán): lấy một face bất kỳ, vì chữ cũng sẽ dùng font dự phòng.
-        let face =
-            primaries[attrs.metadata].or_else(|| self.fonts.db().faces().next().map(|f| f.id));
-        let font = face.and_then(|id| self.fonts.get_font(id, attrs.weight));
+        let face = primaries[request].or_else(|| self.fonts.faces().next().map(|f| f.id));
+        let font = face.and_then(|id| self.fonts.open(id, weight));
         // Ascent cộng descent (âm), theo em: phần baseline nằm dưới giữa dòng là một nửa tổng này.
         let below_middle = font.map_or(0.0, |font| {
             let metrics = font.metrics();
             (metrics.ascent + metrics.descent) / f32::from(metrics.units_per_em)
         });
-        run.line_top + (run.line_height + below_middle * px) / 2.0
+        line.top + (line.height + below_middle * px) / 2.0
     }
 
     /// Builds the layout of `text` with `spans` (size, color, weight, italic style, font family by range) ONCE; the
@@ -602,7 +597,7 @@ impl TextSystem {
         spans: &[Span],
     ) -> Result<TextLayout, TextLayoutError> {
         let spans = checked_spans(text, spans)?;
-        if self.fonts.db().faces().next().is_none() {
+        if self.fonts.is_empty() {
             return Err(TextLayoutError::NoFonts);
         }
         let strict = self.config.mode == FontMode::Strict;

@@ -3,6 +3,8 @@
 
 use std::time::Instant;
 
+use super::super::face::FaceWidth;
+use super::super::test_faces::FaceRecord;
 use super::*;
 use crate::text::tests::system_fonts::{
     BEVIETNAM, BEVIETNAM_FAMILY, MONO, fake_system, with_weight,
@@ -19,27 +21,19 @@ fn names(system: &TextSystem) -> Vec<String> {
 }
 
 /// Face mà `name` chọn.
-fn face_of(system: &mut TextSystem, name: &str) -> fontdb::FaceInfo {
+fn face_of(system: &mut TextSystem, name: &str) -> FaceRecord {
     let id = system
         .find_font(name)
         .unwrap_or_else(|| panic!("không chọn được {name}"));
     let face = system.font(id).unwrap().id;
-    system.fonts.db().face(face).unwrap().clone()
+    system.fonts.record(face)
 }
 
 /// Thêm một face hệ thống với thông tin đã sửa, dữ liệu là của Be Vietnam Pro.
-fn push_face(system: &mut TextSystem, change: impl FnOnce(&mut fontdb::FaceInfo)) {
-    let mut info = system.fonts.db().faces().next().unwrap().clone();
+fn push_face(system: &mut TextSystem, change: impl FnOnce(&mut FaceRecord)) {
+    let mut info = system.fonts.first_record();
     change(&mut info);
-    system.fonts.db_mut().push_face_info(info);
-}
-
-fn named(names: &[&str]) -> Vec<(String, fontdb::Language)> {
-    let language = fontdb::Language::English_UnitedStates;
-    names
-        .iter()
-        .map(|name| ((*name).to_owned(), language))
-        .collect()
+    system.fonts.push(info);
 }
 
 /// Gộp các tệp TTF thành một TTC.
@@ -106,8 +100,8 @@ fn a_listed_name_chooses_its_font() {
     for family in system.font_families() {
         let id = system.find_font(&family.name).expect("có trong danh sách");
         assert_eq!(
-            face_of(&mut system, &family.name).families[0].0,
-            family.name
+            face_of(&mut system, &family.name).view().family(),
+            Some(family.name.as_str())
         );
         assert_eq!(system.is_monospace(id), Some(family.monospace));
         assert_eq!(system.find_font(&family.name), Some(id), "id ổn định");
@@ -141,13 +135,13 @@ fn faces_are_sorted_without_duplicates() {
     let bold = with_weight(BEVIETNAM, 700);
     let mut system = fake_system(&[&bold, BEVIETNAM, BEVIETNAM]);
     push_face(&mut system, |face| {
-        face.weight = fontdb::Weight(300);
-        face.style = fontdb::Style::Italic;
+        face.set_weight(300);
+        face.set_style(FontStyle::Italic);
     });
     // Bản hẹp không chọn được bằng độ đậm, nên không kể.
     push_face(&mut system, |face| {
-        face.weight = fontdb::Weight(900);
-        face.stretch = fontdb::Stretch::Condensed;
+        face.set_weight(900);
+        face.set_width(FaceWidth::CONDENSED);
     });
     let families = system.font_families();
     assert_eq!(families.len(), 1);
@@ -159,7 +153,7 @@ fn faces_are_sorted_without_duplicates() {
             FontFace::new(FontWeight::new(300), FontStyle::Italic),
         ]
     );
-    assert_eq!(face_of(&mut system, BEVIETNAM_FAMILY).weight.0, 400);
+    assert_eq!(face_of(&mut system, BEVIETNAM_FAMILY).view().weight, 400);
 }
 
 /// Một face có tên bằng nhiều thứ tiếng chỉ hiện một lần, và họ ẩn của Apple không hiện.
@@ -167,9 +161,9 @@ fn faces_are_sorted_without_duplicates() {
 fn other_names_and_hidden_families_are_not_listed() {
     let mut system = fake_system(&[BEVIETNAM]);
     push_face(&mut system, |face| {
-        face.families = named(&["Pavo Alias One", "Pavo Alias Two"]);
+        face.set_families(&["Pavo Alias One", "Pavo Alias Two"]);
     });
-    push_face(&mut system, |face| face.families = named(&[".Hidden"]));
+    push_face(&mut system, |face| face.set_families(&[".Hidden"]));
     assert_eq!(names(&system), [BEVIETNAM_FAMILY, "Pavo Alias One"]);
     let first = system.find_font("Pavo Alias One");
     assert!(first.is_some());
@@ -181,13 +175,16 @@ fn other_names_and_hidden_families_are_not_listed() {
 fn the_main_name_wins_over_another_name() {
     let mut system = fake_system(&[BEVIETNAM]);
     push_face(&mut system, |face| {
-        face.families = named(&["Other", "Shared"]);
+        face.set_families(&["Other", "Shared"]);
     });
     push_face(&mut system, |face| {
-        face.families = named(&["Shared"]);
-        face.weight = fontdb::Weight(500);
+        face.set_families(&["Shared"]);
+        face.set_weight(500);
     });
-    assert_eq!(face_of(&mut system, "Shared").families[0].0, "Shared");
+    assert_eq!(
+        face_of(&mut system, "Shared").view().family(),
+        Some("Shared")
+    );
 }
 
 #[test]
@@ -209,8 +206,8 @@ fn a_loaded_bold_font_does_not_hide_the_regular_system_font() {
     let id = system.find_font(&family.name).unwrap();
     for face in family.faces {
         let drawn = system.requested_face(FontFamily::Font(id), face.weight, face.style);
-        let drawn = system.fonts.db().face(drawn.face.unwrap()).unwrap();
-        assert_eq!(public_face(drawn), face);
+        let drawn = system.fonts.face(drawn.face.unwrap()).unwrap();
+        assert_eq!(public_face(&drawn), face);
     }
 }
 
@@ -246,19 +243,19 @@ fn at_max_fonts_only_known_fonts_are_found() {
 #[test]
 fn a_thousand_families_are_listed() {
     let mut system = fake_system(&[BEVIETNAM]);
-    let template = system.fonts.db().faces().next().unwrap().clone();
+    let template = system.fonts.first_record();
     for family in 0..1000 {
         for (weight, style) in [
-            (400, fontdb::Style::Normal),
-            (700, fontdb::Style::Normal),
-            (400, fontdb::Style::Italic),
-            (700, fontdb::Style::Italic),
+            (400, FontStyle::Normal),
+            (700, FontStyle::Normal),
+            (400, FontStyle::Italic),
+            (700, FontStyle::Italic),
         ] {
             let mut face = template.clone();
-            face.families = named(&[&format!("Family {family:04}")]);
-            face.weight = fontdb::Weight(weight);
-            face.style = style;
-            system.fonts.db_mut().push_face_info(face);
+            face.set_families(&[&format!("Family {family:04}")]);
+            face.set_weight(weight);
+            face.set_style(style);
+            system.fonts.push(face);
         }
     }
     let start = Instant::now();
@@ -266,7 +263,7 @@ fn a_thousand_families_are_listed() {
     eprintln!("FONT FAMILIES: 1000 made up, {:?}", start.elapsed());
     assert_eq!(families.len(), 1001);
     assert!(families[1..].iter().all(|family| family.faces.len() == 4));
-    assert_eq!(face_of(&mut system, "Family 0999").weight.0, 400);
+    assert_eq!(face_of(&mut system, "Family 0999").view().weight, 400);
 }
 
 /// Mọi họ của máy đang chạy. In thời gian lấy danh sách (`--nocapture`, bản release) để đo.
@@ -293,7 +290,7 @@ fn every_family_of_this_machine_chooses_its_font() {
         "FONT FAMILIES: {} families, {} faces; TextSystem::new {opened:?}, first list {first:?}, mean of 100 {:?}; \
          monospace: {mono:?}",
         families.len(),
-        system.fonts.db().len(),
+        system.fonts.faces().count(),
         start.elapsed() / 100,
     );
     assert!(!families.is_empty());
@@ -301,12 +298,16 @@ fn every_family_of_this_machine_chooses_its_font() {
     for family in families.iter().take(MAX_FONTS - 8) {
         let id = system.find_font(&family.name).expect("có trong danh sách");
         assert_eq!(
-            face_of(&mut system, &family.name).families[0].0,
-            family.name
+            face_of(&mut system, &family.name).view().family(),
+            Some(family.name.as_str())
         );
         assert_eq!(system.is_monospace(id), Some(family.monospace));
         let used = system.primary_font(FontFamily::Font(id)).unwrap();
-        let used = system.fonts.db().face(used).unwrap();
-        assert_eq!(used.families[0].0, family.name, "dàn bằng họ khác");
+        let used = system.fonts.face(used).unwrap();
+        assert_eq!(
+            used.family(),
+            Some(family.name.as_str()),
+            "dàn bằng họ khác"
+        );
     }
 }

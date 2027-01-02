@@ -1,6 +1,6 @@
 # pavo-engine
 
-A runtime and 2D graphics engine in Rust, built on [wgpu](https://wgpu.rs), [winit](https://github.com/rust-windowing/winit) and [cosmic-text](https://github.com/pop-os/cosmic-text). It provides an event-driven window loop, a headless driver with virtual time, an offscreen renderer that produces RGBA images, and a display list of rectangles, text, images, paths, viewports and clip groups. The engine knows nothing about widgets: `pavo-ui` builds on top of it, never the other way around.
+A runtime and 2D graphics engine in Rust, built on [wgpu](https://wgpu.rs) and [winit](https://github.com/rust-windowing/winit); it shapes text with [harfrust](https://github.com/harfbuzz/harfrust). It provides an event-driven window loop, a headless driver with virtual time, an offscreen renderer that produces RGBA images, and a display list of rectangles, text, images, paths, viewports and clip groups. The engine knows nothing about widgets: `pavo-ui` builds on top of it, never the other way around.
 
 What the renderer draws today:
 
@@ -26,7 +26,7 @@ Geometry is in dp (device-independent pixels); the renderer multiplies dp by the
 
 ## Status
 
-Version `1.13.0` (tag `v1.13.0`); the [release notes](../RELEASE_NOTES.md) list the known limits, and the [full list for the engine](docs/RELEASE_NOTES.md) is in Vietnamese. The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). It is **not published to crates.io**, and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.14.0` (tag `v1.14.0`); the [release notes](../RELEASE_NOTES.md) list the known limits, and the [full list for the engine](docs/RELEASE_NOTES.md) is in Vietnamese. The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). It is **not published to crates.io**, and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 

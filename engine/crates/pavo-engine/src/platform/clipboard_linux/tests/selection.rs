@@ -28,6 +28,13 @@ fn ours(display: &Display) -> LinuxClipboard {
     LinuxClipboard::on(display.name())
 }
 
+/// Như [`ours`], cho dữ liệu lớn: bên gửi đặt trọn nó rồi mới trả lời, và khi máy đang tải cao việc đó có thể lâu hơn hạn im lặng bốn giây.
+fn patient(display: &Display) -> LinuxClipboard {
+    let mut ours = ours(display);
+    ours.silence = Duration::from_secs(60);
+    ours
+}
+
 /// Chép, và chờ X server nhận: `set_text` không chờ. Đọc lại đi qua cùng kết nối, nên tới sau lệnh chép.
 fn copy(ours: &mut LinuxClipboard, text: &str) {
     ours.set_text(text.into()).unwrap();
@@ -610,7 +617,7 @@ fn a_paste_while_the_clipboard_changes_hands_still_finds_a_text() {
 fn pasted(replies: Vec<(&'static str, Reply)>) -> (Result<String, ClipboardError>, Vec<String>) {
     let display = Display::new();
     let owner = Owner::new(&display, replies);
-    let answer = ours(&display).get_text();
+    let answer = patient(&display).get_text();
     (answer, owner.close())
 }
 
@@ -686,7 +693,7 @@ fn a_text_at_the_limit_is_pasted_and_a_longer_one_is_refused_without_being_copie
     ] {
         let display = Display::new();
         let _owner = Owner::new(&display, vec![("UTF8_STRING", reply)]);
-        let answer = ours(&display).get_text();
+        let answer = patient(&display).get_text();
         assert_eq!(answer, Err(ClipboardError::TooLarge { len }));
         assert!(display.copied() < 1000, "đã chép {}", display.copied());
     }
@@ -779,7 +786,7 @@ fn a_list_of_files_may_be_longer_than_the_limit_of_text() {
     let display = Display::new();
     let list = Reply::Whole("text/uri-list", line.repeat(count).into());
     let _owner = Owner::new(&display, vec![("text/uri-list", list)]);
-    let files = ours(&display).get_files();
+    let files = patient(&display).get_files();
     assert_eq!(files.map(|files| files.len()), Ok(count));
 }
 

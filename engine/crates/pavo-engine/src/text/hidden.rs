@@ -1,14 +1,15 @@
 //! Chữ chắc chắn không thấy: bỏ cả đoạn trước khi dàn ([`TextSystem::text_misses`]), và biết hộp ảnh của một glyph mà
 //! không rasterize ([`TextSystem::image_box`]).
 //!
-//! Phép bỏ cả đoạn chỉ dùng số đo của font sẽ được dùng để dàn. Font dự phòng do cosmic-text chọn trong lúc dàn, nên đoạn có ký tự mà
+//! Phép bỏ cả đoạn chỉ dùng số đo của font sẽ được dùng để dàn. Font dự phòng do bộ dàn chọn trong lúc dàn, nên đoạn có ký tự mà
 //! font yêu cầu không có thì vẫn được dàn; nhờ vậy số glyph thiếu và glyph dự phòng ở `TextStats` cũng không đổi.
 
 use std::collections::HashMap;
 
-use cosmic_text::{CacheKey, CacheKeyFlags, fontdb};
-use swash::zeno::{self, Fill, Vector};
-
+use super::draw::offset;
+use super::face::FaceId;
+use super::glyph::GlyphKey;
+use super::outline::PixelBox;
 use super::raster::{FAR_EMS, FAR_PX, Reach, font_box_reach};
 use super::shaping::is_break;
 use super::style::{effective_size, line_height, wrap_limit};
@@ -21,7 +22,7 @@ const MAX_BOXES: usize = 4096;
 /// Số tổ hợp họ font, độ đậm và kiểu nghiêng được nhớ; đầy thì quên hết.
 const MAX_FACES: usize = 64;
 
-/// Số dấu cách của một tab khi cosmic-text dàn chữ.
+/// Số dấu cách của một tab khi dàn chữ.
 const TAB_SPACES: f64 = 8.0;
 
 /// Hộp của ảnh một glyph so với vị trí bút: lệch `(left, top)` và cỡ như của `GlyphBitmap`.
@@ -41,8 +42,7 @@ impl ImageBox {
 /// Số đo (em) của face mà một [`Request`] chọn, để chặn vị trí glyph trước khi dàn.
 #[derive(Debug, Clone, Copy)]
 struct FaceBounds {
-    id: fontdb::ID,
-    weight: fontdb::Weight,
+    id: FaceId,
     reach: Reach,
     /// Xa nhất theo chiều dọc giữa đường cơ sở và một điểm của font: hộp bao, ascent, descent.
     rise: f32,
@@ -60,7 +60,7 @@ pub(super) struct Measured {
     /// Xoá khi font đổi.
     faces: Vec<(Request, Option<FaceBounds>)>,
     /// Không xoá khi font đổi: id font không được dùng lại.
-    boxes: HashMap<CacheKey, ImageBox>,
+    boxes: HashMap<GlyphKey, ImageBox>,
 }
 
 impl Measured {
@@ -175,9 +175,9 @@ impl TextSystem {
     fn read_face_bounds(&mut self, (family, weight, style): Request) -> Option<FaceBounds> {
         let chosen = self.requested_face(family, weight, style);
         let id = chosen.face?;
-        let font = self.fonts.get_font(id, chosen.weight)?;
-        let swash = font.as_swash();
-        let table = |tag| color::table(font.data(), swash.offset as usize, tag);
+        let font = self.fonts.open(id, chosen.weight)?;
+        let data = font.data();
+        let table = |tag| color::table(&data, font.offset(), tag);
         let reach = font_box_reach(table(b"head")?)?;
         let metrics = font.metrics();
         let em = f32::from(metrics.units_per_em);
@@ -185,13 +185,12 @@ impl TextSystem {
         let rise = (metrics.ascent.abs() / em)
             .max(metrics.descent.abs() / em)
             .max(reach.y);
-        let charmap = swash.charmap();
+        let facts = self.fonts.facts(id)?;
         let ascii = (0..128_u8)
-            .filter(|&c| charmap.map(char::from(c)) != 0)
+            .filter(|&c| facts.has(char::from(c)))
             .fold(0_u128, |bits, c| bits | (1 << c));
         Some(FaceBounds {
             id,
-            weight: chosen.weight,
             reach,
             rise,
             advance,
@@ -200,25 +199,24 @@ impl TextSystem {
     }
 
     /// Face có mọi ký tự của `text`, nên chữ không cần font dự phòng.
-    fn covers(&mut self, face: &FaceBounds, text: &str) -> bool {
-        let mut font = None;
+    fn covers(&self, face: &FaceBounds, text: &str) -> bool {
+        let mut facts = None;
         text.chars().filter(|&c| !is_break(c)).all(|c| {
-            // cosmic-text dàn tab như dấu cách.
+            // Bộ dàn coi tab như dấu cách.
             let c = if c == '\t' { ' ' } else { c };
             if c.is_ascii() {
                 return (face.ascii >> u32::from(c)) & 1 == 1;
             }
-            if font.is_none() {
-                font = self.fonts.get_font(face.id, face.weight);
+            if facts.is_none() {
+                facts = self.fonts.facts(face.id);
             }
-            font.as_ref()
-                .is_some_and(|font| font.as_swash().charmap().map(c) != 0)
+            facts.is_some_and(|facts| facts.has(c))
         })
     }
 
     /// Hộp của ảnh mà `rasterize(key)` sẽ trả về, đo từ nét hay đã nhớ từ lần rasterize trước ([`Self::remember_box`]).
     /// `None` khi chỉ rasterize mới biết: font có glyph màu, glyph không đọc được.
-    pub(crate) fn image_box(&mut self, key: CacheKey) -> Option<ImageBox> {
+    pub(crate) fn image_box(&mut self, key: GlyphKey) -> Option<ImageBox> {
         #[cfg(test)]
         if hooks::draws_hidden() {
             return None;
@@ -227,23 +225,17 @@ impl TextSystem {
             return Some(*found);
         }
         let commands = self.plain_outline(key)?;
-        let (mut dx, mut dy) = (key.x_bin.as_float(), key.y_bin.as_float());
-        if key.flags.contains(CacheKeyFlags::PIXEL_FONT) {
-            (dx, dy) = (dx.round(), dy.round());
-        }
-        // Đúng phép tính của `zeno::Mask`, nơi swash lấy cỡ và chỗ của ảnh.
-        let bounds = zeno::bounds(&commands[..], Fill::NonZero, None);
-        let min = (bounds.min + Vector::new(dx, dy)).floor();
-        let max = (bounds.max + Vector::new(dx, dy)).ceil();
-        let size = ((max.x - min.x) as u32, (max.y - min.y) as u32);
-        let offset = (min.x as i32, (min.y + size.1 as f32) as i32);
-        let found = ImageBox { offset, size };
+        let area = PixelBox::of_mask(&commands, offset(&key));
+        let found = ImageBox {
+            offset: (area.left, area.top),
+            size: (area.width, area.height),
+        };
         self.remember_box(key, found);
         Some(found)
     }
 
     /// Nhớ hộp ảnh của `key`, đọc từ chính ảnh đã rasterize.
-    pub(crate) fn remember_box(&mut self, key: CacheKey, found: ImageBox) {
+    pub(crate) fn remember_box(&mut self, key: GlyphKey, found: ImageBox) {
         if self.measured.boxes.len() >= MAX_BOXES {
             self.measured.boxes.clear();
         }

@@ -7,6 +7,10 @@ use pavo_engine::offscreen::Image;
 
 use super::MsaaRenderer;
 
+/// Dung sai mỗi kênh (/255) của golden có chữ. Golden là ảnh của bộ tô mặc định; `legacy-text` tô bằng bộ tô cũ, khác nó ở mép chữ
+/// (ADR 0034, mục 7), nên chỉ được kiểm là vẫn vẽ cùng chữ ở cùng chỗ.
+pub const TEXT_TOLERANCE: u8 = if cfg!(feature = "legacy-text") { 48 } else { 3 };
+
 /// Đường dẫn golden `name` (tương đối với `tests/golden`).
 pub fn golden_path(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))

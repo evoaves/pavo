@@ -19,7 +19,7 @@
 COLR v1 mô tả emoji bằng nét, gradient và lớp trộn. Bộ rasterize đang dùng (swash) không vẽ được nó, nên trước ADR này glyph chỉ có COLR v1 bị để
 trống và đếm ở `Diagnostics::glyphs_unsupported`. Glyph có cả bản ghi v0 thì vẽ bằng lớp v0 (Segoe UI Emoji 1.70: đủ 3487 glyph).
 
-cosmic-text 0.19 re-export `skrifa` (đi được cây vẽ), swash re-export `zeno` (tô được mặt nạ), nên không cần đổi `Cargo.toml`.
+cosmic-text 0.19 re-export `skrifa` (đi được cây vẽ), swash re-export `zeno` (tô được mặt nạ), nên không cần đổi `Cargo.toml`. (Từ ADR 0034, engine khai thẳng `skrifa`, vẫn bản 0.40 đó, và tự tô mặt nạ bằng `text/coverage.rs`, `text/stroke.rs`.)
 
 ## 2. Quyết định
 

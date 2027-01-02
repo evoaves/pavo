@@ -8,8 +8,7 @@ const LINE_HEIGHT_FACTOR: f32 = 1.25;
 /// Text style.
 ///
 /// The paragraph direction (BiDi) is always `Auto` (the first strong character decides): an explicit `Ltr` or
-/// `Rtl` direction is NOT YET supported (cosmic-text 0.19 calls `BidiInfo::new(line, None)`, which does not let the
-/// paragraph level be set; the engine does not use the hack of inserting LRM or RLM). See `docs/research/e6b-text.md`.
+/// `Rtl` direction is NOT YET supported (the engine does not use the hack of inserting LRM or RLM). See `docs/research/e6b-text.md`.
 ///
 /// `#[non_exhaustive]`: outside this crate, build it with [`TextStyle::new`] and `with_*`, not with a struct literal.
 ///
@@ -266,7 +265,7 @@ pub(super) fn line_height(size: f32) -> f32 {
 /// phải, nên giá trị cực lớn làm tràn toạ độ glyph (`i32`).
 const MAX_WRAP_DP: f32 = 1_000_000.0;
 
-/// Phần nới tương đối của giới hạn xuống dòng. cosmic-text cộng dồn bề rộng bằng `f32` ở cỡ đã nhân
+/// Phần nới tương đối của giới hạn xuống dòng. Bộ dàn cộng dồn bề rộng bằng `f32` ở cỡ đã nhân
 /// scale, nên tổng ở scale lẻ lệch vài ulp so với `scale` nhân tổng ở scale 1. 2^-14 lớn hơn sai số
 /// tích luỹ của dòng cỡ một nghìn glyph mà vẫn dưới 1/16 px trên dòng rộng 1000 px.
 const WRAP_SLACK: f32 = 1.0 / 16384.0;

@@ -1,4 +1,4 @@
-//! Đếm công của một charstring CFF hoặc CFF2 trước khi giao cho swash.
+//! Đếm công của một charstring CFF hoặc CFF2 trước khi lấy nét của nó.
 //!
 //! `read-fonts` cho chương trình con gọi nhau sâu 10 tầng mà không có trần số lệnh, nên một font chưa tới một kilobyte
 //! bắt nó chạy hàng nghìn tỉ lệnh. Bộ đi ở đây chạy đúng luồng điều khiển của nó mà không tính toạ độ: chỉ giữ những gì
@@ -11,11 +11,11 @@
 
 use std::ops::Range;
 
-use cosmic_text::skrifa::GlyphId;
-use cosmic_text::skrifa::raw::tables::postscript::dict::{self, Operator, Token};
-use cosmic_text::skrifa::raw::tables::postscript::{Charset, Error, FdSelect, Number, StringId};
-use cosmic_text::skrifa::raw::tables::variations::ItemVariationStore;
-use cosmic_text::skrifa::raw::{FontData, FontRead};
+use skrifa::GlyphId;
+use skrifa::raw::tables::postscript::dict::{self, Operator, Token};
+use skrifa::raw::tables::postscript::{Charset, Error, FdSelect, Number, StringId};
+use skrifa::raw::tables::variations::ItemVariationStore;
+use skrifa::raw::{FontData, FontRead};
 
 use super::super::color::{u16_at, u32_at};
 use super::{MAX_CHARSTRING, Refused, Work};
@@ -39,9 +39,9 @@ pub(super) const MAX_DICT: usize = 1 << 16;
 /// Bản `read-fonts` sẽ chạy charstring.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Reader {
-    /// 0.41, swash dùng. Hiểu thêm vài lệnh của Type 1; lệnh lạ xoá ngăn xếp; `endchar` ghép glyph không lồng nhau được.
+    /// 0.41, bộ tô cũ dùng. Hiểu thêm vài lệnh của Type 1; lệnh lạ xoá ngăn xếp; `endchar` ghép glyph không lồng nhau được.
     V41,
-    /// 0.37, `skrifa` của cosmic-text dùng, nên là bản vẽ COLR v1. Bỏ qua lệnh lạ mà giữ nguyên ngăn xếp; `endchar`
+    /// 0.37, bản mà engine dùng cho mọi nét. Bỏ qua lệnh lạ mà giữ nguyên ngăn xếp; `endchar`
     /// ghép glyph lồng nhau được.
     V37,
 }
@@ -340,8 +340,8 @@ impl<'a> Cff<'a> {
         read.is_ok().then_some(cff)
     }
 
-    /// Dựng hinting cho font này rẻ? swash đọc mọi Font DICT và Private DICT cho mỗi cỡ chữ mới. Một DICT không đọc được
-    /// thì swash cũng không dựng được hinting.
+    /// Dựng hinting cho font này rẻ? `skrifa` đọc mọi Font DICT và Private DICT cho mỗi cỡ chữ mới. Một DICT không đọc được
+    /// thì nó cũng không dựng được hinting.
     pub(super) fn hinting_within_limits(&self) -> bool {
         let mut work = Work::new();
         (0..self.fonts.count.max(1)).all(|index| self.font(index, &mut work).is_ok())

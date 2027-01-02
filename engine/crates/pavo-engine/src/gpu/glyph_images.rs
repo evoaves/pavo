@@ -6,10 +6,8 @@
 
 use std::collections::HashMap;
 
-use cosmic_text::CacheKey;
-
 use crate::memory::{CacheDesc, CacheKind, CacheLink, MemoryLedger, MemoryPressure};
-use crate::text::GlyphBitmap;
+use crate::text::{GlyphBitmap, GlyphKey};
 
 /// Tên trong sổ bộ nhớ: `CacheKind::Other`, chỉ ghi nhận; hạn mức là [`GLYPH_IMAGE_BYTES`].
 const GLYPH_IMAGE_NAME: &str = "pavo.glyph_image";
@@ -24,7 +22,7 @@ struct Kept {
 
 /// Cache ảnh glyph của một bộ vẽ.
 pub(super) struct GlyphImages {
-    entries: HashMap<CacheKey, Kept>,
+    entries: HashMap<GlyphKey, Kept>,
     bytes: u64,
     cap: u64,
     frame: u64,
@@ -85,7 +83,7 @@ impl GlyphImages {
     }
 
     /// Lấy ảnh của `key` ra khỏi cache; người gọi trả lại bằng [`Self::keep`] sau khi nạp atlas.
-    pub(super) fn take(&mut self, key: CacheKey, fonts: (u64, u64)) -> Option<GlyphBitmap> {
+    pub(super) fn take(&mut self, key: GlyphKey, fonts: (u64, u64)) -> Option<GlyphBitmap> {
         if self.entries.is_empty() || self.fonts != fonts {
             return None;
         }
@@ -96,7 +94,7 @@ impl GlyphImages {
 
     /// Giữ ảnh của `key` nếu vừa trần. Hết chỗ thì bỏ mục không dùng ở khung này lẫn khung trước, không bỏ mục đang dùng:
     /// cảnh tĩnh lớn hơn trần vẫn giữ được phần vừa, thay vì các ảnh đuổi lẫn nhau.
-    pub(super) fn keep(&mut self, key: CacheKey, fonts: (u64, u64), bitmap: GlyphBitmap) {
+    pub(super) fn keep(&mut self, key: GlyphKey, fonts: (u64, u64), bitmap: GlyphBitmap) {
         if self.fonts != fonts {
             self.clear();
             self.fonts = fonts;
@@ -163,7 +161,7 @@ impl GlyphImages {
 
 /// Byte hạch toán của một mục: vùng cấp phát của ảnh và mục trong bảng.
 fn size(bitmap: &GlyphBitmap) -> u64 {
-    (bitmap.data.capacity() + size_of::<(CacheKey, Kept)>()) as u64
+    (bitmap.data.capacity() + size_of::<(GlyphKey, Kept)>()) as u64
 }
 
 #[cfg(test)]
@@ -175,7 +173,7 @@ mod tests {
     const SIDE: u32 = 16;
 
     /// `count` khoá glyph khác nhau.
-    fn keys(count: u16) -> Vec<CacheKey> {
+    fn keys(count: u16) -> Vec<GlyphKey> {
         let font = include_bytes!("../../tests/fonts/PavoTestColrV1Paint.ttf");
         let mut system = TextSystem::with_font_data(font.to_vec()).unwrap();
         (0..count)
@@ -206,7 +204,7 @@ mod tests {
     }
 
     /// Một khung có atlas đầy, dùng `keys` theo thứ tự; trả số ảnh phải vẽ lại.
-    fn frame(images: &mut GlyphImages, keys: &[CacheKey]) -> usize {
+    fn frame(images: &mut GlyphImages, keys: &[GlyphKey]) -> usize {
         images.begin_frame();
         let mut rendered = 0;
         for &key in keys {

@@ -1,12 +1,13 @@
 //! Test của `nesting/cff.rs`: font CFF và CFF2 bắt bộ vẽ làm quá nhiều việc phải bị từ chối, font thường thì không.
 
-use cosmic_text::skrifa::{FontRef, GlyphId};
+use skrifa::{FontRef, GlyphId};
 
 use super::cff::MAX_DICT;
 use super::test_cff::{CALL_GLOBAL, CALL_LOCAL, Cff, SQUARE, nested_subrs, subr};
 use super::test_font::{BOX, Font, color_table, varc_table};
 use super::tests::{draw, painted};
 use super::{MAX_CHARSTRING, MAX_POINTS, Outlines, Work};
+use crate::text::old_ink::with_old_ink;
 
 /// Gọi chương trình con cục bộ 0.
 const POISON: [u8; 2] = [subr(0), CALL_LOCAL];
@@ -64,12 +65,29 @@ fn nested_subroutines_under_color_layers_are_refused() {
     assert_eq!(draw(&layered, "B"), ["color"]);
 }
 
-/// `endchar` kiểu cũ ghép hai glyph theo bảng mã chuẩn; bộ ký tự mặc định là ISOAdobe, nên `A` (65) là glyph 34.
+/// `endchar` kiểu cũ ghép hai glyph theo bảng mã chuẩn; bộ ký tự mặc định là ISOAdobe, nên `A` (65) là glyph 34. Toán tử
+/// `seac` (12 6) là của Type 1, CFF không có: chỉ bộ đọc của bản cũ làm theo.
 #[test]
 fn accented_characters_made_by_endchar_are_followed() {
+    // 0 charset: khai thẳng ra bộ ký tự mặc định.
+    let declared = [139, 15];
+    accents_are_followed(&[14], &declared);
+    with_old_ink(|| {
+        accents_are_followed(&[14], &declared);
+        accents_are_followed(&[14], &[]);
+        accents_are_followed(&[12, 6], &[]);
+    });
+    // `read-fonts` 0.37 không ghép khi font để ngầm bộ ký tự mặc định: glyph đó trống, không phải lỗi của cả font.
+    let mut cff = Cff::squares(36);
+    cff.glyphs[2] = vec![139, 139, 139 + 66, 139 + 65, 14];
+    assert_eq!(draw(&font(&cff), "AB"), ["empty", "mask"]);
+}
+
+fn accents_are_followed(end: &[u8], top: &[u8]) {
     let compose = [139, 139, 139 + 66, 139 + 65];
-    for end in [&[14][..], &[12, 6]] {
+    {
         let mut cff = Cff::squares(36);
+        cff.top = top.to_vec();
         cff.glyphs[2] = [&compose[..], end].concat();
         assert_eq!(draw(&font(&cff), "AB"), ["mask", "mask"]);
         for part in [34, 35] {
@@ -88,6 +106,13 @@ fn accented_characters_made_by_endchar_are_followed() {
 /// Các chỗ mà đếm lệch một byte hay một số là bỏ sót lời gọi đứng sau.
 #[test]
 fn calls_after_awkward_operators_are_found() {
+    awkward_operators("empty");
+    with_old_ink(|| awkward_operators("unsupported"));
+}
+
+/// `flex` là kết quả khi flex kiểu Type 1 được mở: CFF không có lệnh đó, bộ đọc mới bỏ qua nó nên mặt nạ dài 0 byte và
+/// `endchar` đứng ngay sau.
+fn awkward_operators(flex: &'static str) {
     let zeros = |count| vec![139; count];
     let codes: [(&str, Vec<u8>); 13] = [
         // Một nét gợi ý, nên mặt nạ dài một byte; byte đó trùng mã `endchar`.
@@ -128,9 +153,10 @@ fn calls_after_awkward_operators_are_found() {
             [zeros(7), vec![12, 34], zeros(13), vec![12, 35]].concat(),
         ),
     ];
-    let expected = codes
-        .clone()
-        .map(|(name, _)| (name, vec!["unsupported", "mask"]));
+    let expected = codes.clone().map(|(name, _)| match name {
+        "flex begins" => (name, vec![flex, "mask"]),
+        _ => (name, vec!["unsupported", "mask"]),
+    });
     let drawn = codes.map(|(name, mut code)| {
         code.extend(POISON);
         let mut cff = poisoned(Cff::with_glyph(&code));
@@ -191,7 +217,7 @@ fn the_variation_group_decides_how_many_operands_are_blended() {
     }
 }
 
-/// swash dựng hinting cho mọi Font DICT của font, dù chỉ vẽ một glyph.
+/// `skrifa` dựng hinting cho mọi Font DICT của font, dù chỉ vẽ một glyph.
 #[test]
 fn many_font_dicts_turn_hinting_off() {
     let mut cff = Cff::squares(3);
@@ -361,13 +387,16 @@ fn font_matrices_do_not_make_dicts_quadratic() {
     assert_eq!(draw(&font(&cff), "B"), ["mask"]);
 }
 
-/// INDEX chương trình con cụt chỉ hỏng khi có lời gọi tới nó.
+/// INDEX chương trình con cụt: lời gọi tới nó bị từ chối. Glyph không gọi nó thì bản cũ vẫn vẽ, `read-fonts` 0.37 thì không
+/// mở được Private DICT.
 #[test]
 fn a_truncated_subroutine_index_matters_only_when_called() {
     let mut cff = Cff::with_glyph(&POISON);
     // Khai INDEX ở ngay đầu Private DICT: 35603 mục, mỗi vị trí 140 byte.
     cff.private = vec![139, 19, 140];
-    assert_eq!(draw(&font(&cff), "AB"), ["unsupported", "mask"]);
+    assert_eq!(draw(&font(&cff), "AB"), ["unsupported", "empty"]);
+    let old = with_old_ink(|| draw(&font(&cff), "AB"));
+    assert_eq!(old, ["unsupported", "mask"]);
 }
 
 /// Các nét cắt của một emoji COLR v1 chung một trần, dù nét nào cũng vừa trần của riêng nó.

@@ -294,7 +294,7 @@ fn qa_hr2_c2_1m_distinct_glyphs_in_one_frame() {
 }
 
 /// Nhiều nghìn khung, mỗi khung chữ/cỡ mới (không lặp): RAM tiến trình không tăng đơn điệu quá
-/// 64 MiB giữa khung 1000 và 4000 (cache cosmic-text/swash/atlas phải có trần).
+/// 64 MiB giữa khung 1000 và 4000 (cache dàn chữ/font/atlas phải có trần).
 #[test]
 #[ignore = "chậm: 4000 khung"]
 fn qa_hr2_c3_ram_over_thousands_of_frames_with_new_text_each_frame() {

@@ -1,10 +1,8 @@
 //! Các cú pháp số của SVG: dữ liệu đường (`d`), danh sách số, biến đổi. Sai cú pháp thì cả chuỗi bị từ chối.
-//!
-//! `zeno` có bộ đọc `d` riêng, nhưng nó không nhận số mũ và phản chiếu sai điểm điều khiển của `S`/`T` khi lệnh trước
-//! không phải đường cong hay khi lệnh được lặp ngầm.
 
-use cosmic_text::skrifa::color::Transform;
-use swash::zeno::{Angle, ArcSize, ArcSweep, Command, PathBuilder, Vector};
+use skrifa::color::Transform;
+
+use crate::text::outline::{Command, Point, add_arc};
 
 struct Scanner<'a> {
     text: &'a str,
@@ -75,8 +73,8 @@ impl<'a> Scanner<'a> {
         Some(flag)
     }
 
-    fn point(&mut self, base: Vector) -> Option<Vector> {
-        Some(base + Vector::new(self.number()?, self.number()?))
+    fn point(&mut self, base: Point) -> Option<Point> {
+        Some(base + Point::new(self.number()?, self.number()?))
     }
 
     /// Phần trước `end`, bỏ qua `end`.
@@ -101,15 +99,15 @@ pub(super) fn numbers(text: &str) -> Option<Vec<f32>> {
 #[derive(Clone, Copy)]
 enum Control {
     None,
-    Cubic(Vector),
-    Quadratic(Vector),
+    Cubic(Point),
+    Quadratic(Point),
 }
 
 /// Đường của thuộc tính `d`.
 pub(super) fn path(data: &str) -> Option<Vec<Command>> {
     let mut s = Scanner { text: data };
     let mut out: Vec<Command> = Vec::new();
-    let (mut at, mut start) = (Vector::ZERO, Vector::ZERO);
+    let (mut at, mut start) = (Point::ZERO, Point::ZERO);
     let mut control = Control::None;
     while let Some(letter) = s.letter() {
         let relative = letter.is_ascii_lowercase();
@@ -132,7 +130,7 @@ pub(super) fn path(data: &str) -> Option<Vec<Command>> {
         }
         let mut first = true;
         while first || s.at_number() {
-            let base = if relative { at } else { Vector::ZERO };
+            let base = if relative { at } else { Point::ZERO };
             let mut next = Control::None;
             match command {
                 b'M' if first => {
@@ -175,23 +173,14 @@ pub(super) fn path(data: &str) -> Option<Vec<Command>> {
                 }
                 b'A' => {
                     let (rx, ry) = (s.number()?.abs(), s.number()?.abs());
-                    let angle = Angle::from_degrees(s.number()?);
-                    let size = if s.flag()? {
-                        ArcSize::Large
-                    } else {
-                        ArcSize::Small
-                    };
-                    let sweep = if s.flag()? {
-                        ArcSweep::Positive
-                    } else {
-                        ArcSweep::Negative
-                    };
+                    let angle = s.number()?;
+                    let flags = (s.flag()?, s.flag()?);
                     let from = at;
                     at = s.point(base)?;
                     if rx == 0.0 || ry == 0.0 {
                         out.push(Command::LineTo(at));
                     } else if from != at {
-                        out.arc_to(rx, ry, angle, size, sweep, at);
+                        add_arc(&mut out, from, (rx, ry), angle, flags, at);
                     }
                 }
                 _ => return None,

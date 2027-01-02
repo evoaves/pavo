@@ -2,8 +2,7 @@
 
 use std::collections::HashMap;
 
-use cosmic_text::fontdb;
-
+use super::face::Face;
 use super::font::plainness;
 use super::{FontId, FontStyle, FontWeight, TextSystem};
 
@@ -69,9 +68,9 @@ impl TextSystem {
     /// A family with names in several languages is listed under its first name, which is the English one if there is one.
     /// Hidden families, whose name starts with a dot (the interface fonts of Apple), are left out.
     pub fn font_families(&self) -> Vec<FontFamilyInfo> {
-        let mut families: HashMap<&str, Vec<&fontdb::FaceInfo>> = HashMap::new();
-        for face in self.fonts.db().faces() {
-            if let Some((name, _)) = face.families.first()
+        let mut families: HashMap<&str, Vec<Face<'_>>> = HashMap::new();
+        for face in self.fonts.faces() {
+            if let Some(name) = face.family()
                 && !name.starts_with('.')
             {
                 families.entry(name).or_default().push(face);
@@ -81,8 +80,8 @@ impl TextSystem {
             .into_iter()
             .filter_map(|(name, faces)| {
                 let chosen = self.best_face(faces.iter().copied(), name)?;
-                let same_width = faces.iter().filter(|face| face.stretch == chosen.stretch);
-                let mut faces: Vec<_> = same_width.map(|face| public_face(face)).collect();
+                let same_width = faces.iter().filter(|face| face.width == chosen.width);
+                let mut faces: Vec<_> = same_width.map(public_face).collect();
                 faces.sort_unstable_by_key(|face| (face.style as u8, face.weight));
                 faces.dedup();
                 Some(FontFamilyInfo::new(name, chosen.monospaced, faces))
@@ -105,8 +104,8 @@ impl TextSystem {
     ///
     /// `None` if there is no such family, or if `MAX_FONTS` is reached and the face has no id yet.
     pub fn find_font(&mut self, name: &str) -> Option<FontId> {
-        let faces = self.fonts.db().faces();
-        let named = faces.filter(|face| face.families.iter().any(|(other, _)| other == name));
+        let faces = self.fonts.faces();
+        let named = faces.filter(|face| face.families().any(|other| other == name));
         let face = self.best_face(named, name)?.id;
         self.id_of_face(face, name)
     }
@@ -114,14 +113,10 @@ impl TextSystem {
     /// Face mà tên `name` chọn trong `faces`: họ lấy `name` làm tên chính trước họ chỉ có nó làm tên phụ, rồi face thường
     /// nhất (như `system_font`), rồi font app trước font hệ điều hành. Face thường đứng trước nguồn: độ đậm mặc định là của face
     /// được chọn, nên chọn bản đậm của app thì không vẽ được bản thường của máy.
-    fn best_face<'a>(
-        &self,
-        faces: impl Iterator<Item = &'a fontdb::FaceInfo>,
-        name: &str,
-    ) -> Option<&'a fontdb::FaceInfo> {
+    fn best_face<'a>(&self, faces: impl Iterator<Item = Face<'a>>, name: &str) -> Option<Face<'a>> {
         faces.min_by_key(|face| {
             (
-                face.families.first().is_none_or(|(main, _)| main != name),
+                face.family().is_none_or(|main| main != name),
                 plainness(face),
                 !self.app_faces.contains(&face.id),
             )
@@ -129,13 +124,8 @@ impl TextSystem {
     }
 }
 
-fn public_face(face: &fontdb::FaceInfo) -> FontFace {
-    let style = match face.style {
-        fontdb::Style::Normal => FontStyle::Normal,
-        fontdb::Style::Italic => FontStyle::Italic,
-        fontdb::Style::Oblique => FontStyle::Oblique,
-    };
-    FontFace::new(FontWeight::new(face.weight.0), style)
+fn public_face(face: &Face<'_>) -> FontFace {
+    FontFace::new(FontWeight::new(face.weight), face.style)
 }
 
 #[cfg(test)]

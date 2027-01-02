@@ -1,7 +1,7 @@
 //! Tiêu đề cửa sổ: lọc chuỗi không tin cậy và quyết định "đổi thì áp". Hàm thuần, không biết `winit`, nên
 //! test không cần cửa sổ.
 
-use unicode_segmentation::UnicodeSegmentation;
+use crate::unicode::graphemes;
 
 /// Số ký tự Unicode (scalar value) tối đa của một tiêu đề sau khi lọc.
 pub(crate) const MAX_TITLE_CHARS: usize = 1024;
@@ -57,10 +57,7 @@ fn sanitize_chars(chars: impl Iterator<Item = char>) -> String {
     }
     // `kept` có MAX_TITLE_CHARS + 1 ký tự. Cụm cuối có thể còn kéo dài sang phần đã bỏ, nên bỏ nguyên cụm
     // đó: phần giữ lại luôn dài tối đa MAX_TITLE_CHARS và kết thúc đúng ranh giới cụm.
-    let cut = kept
-        .grapheme_indices(true)
-        .next_back()
-        .map_or(0, |(start, _)| start);
+    let cut = graphemes(&kept).last().map_or(0, |(start, _)| start);
     kept.truncate(cut);
     kept
 }

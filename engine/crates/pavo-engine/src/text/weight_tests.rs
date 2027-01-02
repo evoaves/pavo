@@ -4,8 +4,7 @@
 //! Các face của một họ là bản sao của font test với vài trường bảng được sửa (độ đậm, cờ nghiêng, số đơn
 //! vị mỗi em), nên phân biệt được bằng face id và bằng bề rộng mà không cần thêm tệp font.
 
-use cosmic_text::CacheKeyFlags;
-
+use super::glyph::GlyphFlags;
 use super::*;
 use crate::geometry::Color;
 
@@ -70,15 +69,15 @@ fn used(
         .shape_spans(text, style, spans, 1.0)
         .expect("dàn được");
     let glyphs: Vec<_> = shaped
-        .buffer
-        .layout_runs()
-        .flat_map(|run| run.glyphs.to_vec())
+        .laid
+        .lines()
+        .flat_map(|line| line.glyphs.iter())
         .collect();
     glyphs
         .iter()
         .map(|g| {
             let i = system.loaded.iter().position(|f| f.id == g.font_id);
-            let fake = g.cache_key_flags.contains(CacheKeyFlags::FAKE_ITALIC);
+            let fake = g.flags.contains(GlyphFlags::FAKE_ITALIC);
             (system.mint(i.expect("font đã nạp")), fake)
         })
         .collect()
@@ -87,14 +86,9 @@ fn used(
 /// Nạp `data` thành một face nữa của họ có `sibling`.
 fn load_into_family(system: &mut TextSystem, data: Vec<u8>, sibling: FontId) -> FontId {
     let sibling = system.font(sibling).unwrap().id;
-    let families = system.fonts.db().face(sibling).unwrap().families.clone();
     let id = system.load_font(data).unwrap();
     let old = system.font(id).unwrap().id;
-    let mut info = system.fonts.db().face(old).unwrap().clone();
-    info.families = families;
-    system.fonts.db_mut().remove_face(old);
-    // Face đăng ký lại có id mới.
-    let new = system.fonts.db_mut().push_face_info(info);
+    let new = system.fonts.move_to_family_of(old, sibling);
     let loaded = system.loaded.iter_mut().find(|f| f.id == old).unwrap();
     loaded.id = new;
     id
@@ -431,35 +425,17 @@ fn a_glyph_missing_from_the_bold_face_comes_from_the_regular_face_of_the_family(
     let mut system = TextSystem::deterministic();
     let regular = system.load_font(REGULAR.to_vec()).unwrap();
     let regular_face = system.font(regular).unwrap().id;
-    let families = system
-        .fonts
-        .db()
-        .face(regular_face)
-        .unwrap()
-        .families
-        .clone();
     // Face đậm cùng họ nhưng chỉ có a-m, và một họ khác có face đậm đủ chữ.
     let small = system.load_font(face(PRIMARY, 700, false)).unwrap();
     let small_face = system.font(small).unwrap().id;
-    let mut info = system.fonts.db().face(small_face).unwrap().clone();
-    info.families = families;
-    system.fonts.db_mut().remove_face(small_face);
-    system.fonts.db_mut().push_face_info(info);
+    system.fonts.move_to_family_of(small_face, regular_face);
     system.load_font(face(ONE, 700, false)).unwrap();
 
     let shaped = system.shape_spans("ax", &BOLD, &[], 1.0).unwrap();
-    let run = shaped.buffer.layout_runs().next().unwrap();
-    assert_eq!(
-        system
-            .fonts
-            .db()
-            .face(run.glyphs[0].font_id)
-            .unwrap()
-            .weight
-            .0,
-        700
-    );
-    assert_eq!(run.glyphs[1].font_id, regular_face);
+    let line = shaped.laid.lines().next().unwrap();
+    let used: Vec<_> = line.glyphs.iter().map(|g| g.font_id).collect();
+    assert_eq!(system.fonts.face(used[0]).unwrap().weight, 700);
+    assert_eq!(used[1], regular_face);
 }
 
 /// Face đậm của họ DỰ PHÒNG thiếu một ký tự mà face thường của họ đó có: ký tự ấy dùng face thường của

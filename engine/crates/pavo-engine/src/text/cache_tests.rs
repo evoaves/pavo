@@ -58,7 +58,7 @@ fn cache_hit_returns_the_same_shaped_buffer() {
     let style = TextStyle::new(16.0);
     let a = system.layout_text("xin chào", &style, &[]).unwrap();
     let b = system.layout_text("xin chào", &style, &[]).unwrap();
-    assert!(Arc::ptr_eq(&a.buffer, &b.buffer));
+    assert!(Arc::ptr_eq(&a.laid, &b.laid));
     assert_eq!(system.stats().shapes, 1);
 }
 
@@ -395,8 +395,8 @@ fn old_cache_equivalence(force_hash: Option<fn(&str) -> u64>) {
             match (got_new, got_old) {
                 (Some(a), Some(b)) => {
                     hits += 1;
-                    assert!(Arc::ptr_eq(&a.buffer, &layouts[i].buffer));
-                    assert!(Arc::ptr_eq(&b.buffer, &layouts[i].buffer));
+                    assert!(Arc::ptr_eq(&a.laid, &layouts[i].laid));
+                    assert!(Arc::ptr_eq(&b.laid, &layouts[i].laid));
                 }
                 _ => {
                     new.insert(&new_key, layouts[i].clone());
@@ -444,7 +444,7 @@ fn font_ids_share_a_hash_but_never_share_an_entry() {
     );
     let la = shaped(&mut system, "abc", &style_a, &[], 1.0);
     let lb = shaped(&mut system, "abc", &style_b, &[], 1.0);
-    assert!(!Arc::ptr_eq(&la.buffer, &lb.buffer));
+    assert!(!Arc::ptr_eq(&la.laid, &lb.laid));
     let key_a = || LayoutKey::new("abc", &style_a, &[], 1.0);
     let key_b = || LayoutKey::new("abc", &style_b, &[], 1.0);
     let mut cache = LayoutCache::with_limits(10, usize::MAX);
@@ -457,8 +457,8 @@ fn font_ids_share_a_hash_but_never_share_an_entry() {
     assert_eq!(cache.len(), 2);
     let got_a = cache.get(&key_a()).unwrap();
     let got_b = cache.get(&key_b()).unwrap();
-    assert!(Arc::ptr_eq(&got_a.buffer, &la.buffer));
-    assert!(Arc::ptr_eq(&got_b.buffer, &lb.buffer));
+    assert!(Arc::ptr_eq(&got_a.laid, &la.laid));
+    assert!(Arc::ptr_eq(&got_b.laid, &lb.laid));
 }
 
 /// Khoá thử: (tên trường khác khoá gốc, văn bản, kiểu, span, scale).
@@ -612,7 +612,7 @@ fn a_key_differing_in_one_field_never_hits_a_colliding_entry() {
     let hit = cache
         .get(&forced(b_text, b_style, b_spans, *b_scale))
         .unwrap();
-    assert!(Arc::ptr_eq(&hit.buffer, &base_layout.buffer));
+    assert!(Arc::ptr_eq(&hit.laid, &base_layout.laid));
 }
 
 /// Mọi biến thể chung một ô: mỗi khoá lấy lại đúng bố cục của chính nó.
@@ -638,7 +638,7 @@ fn colliding_keys_each_return_their_own_layout() {
             .get(&forced(t, st, sp, *sc))
             .unwrap_or_else(|| panic!("`{name}` mất mục"));
         assert!(
-            Arc::ptr_eq(&hit.buffer, &layout.buffer),
+            Arc::ptr_eq(&hit.laid, &layout.laid),
             "`{name}` nhận nhầm bố cục"
         );
     }
@@ -673,7 +673,7 @@ fn lru_is_exact_when_entries_share_a_slot() {
         let hit = cache
             .get(&key(i))
             .unwrap_or_else(|| panic!("{} còn", texts[i]));
-        assert!(Arc::ptr_eq(&hit.buffer, &layouts[i].buffer));
+        assert!(Arc::ptr_eq(&hit.laid, &layouts[i].laid));
     }
 }
 
@@ -708,7 +708,7 @@ fn byte_accounting_is_exact_when_entries_share_a_slot() {
         let hit = cache
             .get(&key(i))
             .unwrap_or_else(|| panic!("{} còn", texts[i]));
-        assert!(Arc::ptr_eq(&hit.buffer, &layouts[i].buffer));
+        assert!(Arc::ptr_eq(&hit.laid, &layouts[i].laid));
     }
     cache.clear();
     assert_eq!((cache.len(), cache.bytes()), (0, 0));
@@ -777,7 +777,7 @@ fn a_hit_in_probation_promotes_the_entry_to_the_main_region() {
         miss_and_insert(&mut cache, &mut system, &format!("một lần {i}"));
     }
     let again = cache.get(&plain("hàng mới")).expect("đã lên vùng chính");
-    assert!(Arc::ptr_eq(&first.buffer, &again.buffer));
+    assert!(Arc::ptr_eq(&first.laid, &again.laid));
 }
 
 /// Khoá đã thấy nhưng bị đẩy khỏi vùng thử trước khi dùng lại (màn hình mới nhiều chuỗi hơn vùng
@@ -839,7 +839,7 @@ fn limits_hold_for_both_regions_together() {
         match cache.get(&plain(&texts[i])) {
             Some(hit) => {
                 hits += 1;
-                assert!(Arc::ptr_eq(&hit.buffer, &layouts[i].buffer), "bước {step}");
+                assert!(Arc::ptr_eq(&hit.laid, &layouts[i].laid), "bước {step}");
             }
             None => cache.insert(&plain(&texts[i]), layouts[i].clone()),
         }

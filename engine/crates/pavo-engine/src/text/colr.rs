@@ -1,5 +1,5 @@
-//! Vẽ glyph COLR v1 (cây paint: gradient, biến đổi, trộn lớp) thành ảnh RGBA8 đã nhân alpha, trên CPU. Swash chỉ vẽ
-//! COLR v0. Ở đây `skrifa` (cosmic-text re-export) đi cây paint, `zeno` (swash re-export) tô mặt nạ của từng hình.
+//! Vẽ glyph COLR v1 (cây paint: gradient, biến đổi, trộn lớp) thành ảnh RGBA8 đã nhân alpha, trên CPU.
+//! `skrifa` đi cây paint, `coverage.rs` tô mặt nạ của từng hình.
 //!
 //! Ba bước: `walk.rs` đi thử cây và từ chối cây quá lớn, [`Recorder`] ghi lệnh vẽ theo toạ độ pixel (y hướng xuống, gốc
 //! ở bút), rồi [`draw`] chạy lệnh trên một khung vừa đúng vùng có thể có mực, mỗi lệnh chỉ trong vùng cắt của nó.
@@ -7,23 +7,27 @@
 //! Lớp trộn ở sRGB đã mã hoá, đã nhân alpha, cùng quy ước với atlas. Gradient nội suy ở sRGB đã mã hoá, alpha thẳng, như
 //! Chrome; đặc tả OpenType đòi ánh sáng tuyến tính đã nhân alpha, nhưng Noto vẽ như vậy thì khác Chrome (ADR 0022).
 
-use cosmic_text::skrifa::color::{
+use skrifa::color::{
     Brush, ColorGlyphFormat, ColorPainter, ColorStop, CompositeMode, Extend, Transform,
 };
-use cosmic_text::skrifa::instance::{Location, LocationRef, Size};
-use cosmic_text::skrifa::outline::{DrawSettings, OutlineGlyphCollection, OutlinePen};
-use cosmic_text::skrifa::raw::TableProvider;
-use cosmic_text::skrifa::raw::types::BoundingBox;
-use cosmic_text::skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
-use swash::zeno::{Command, Fill, Mask, Vector};
+use skrifa::instance::{Location, LocationRef, Size};
+use skrifa::outline::{DrawSettings, OutlineGlyphCollection, OutlinePen};
+use skrifa::raw::tables::colr::Colr;
+use skrifa::raw::types::BoundingBox;
+use skrifa::raw::{FontData, FontRead, TableProvider};
+use skrifa::{FontRef, GlyphId, MetadataProvider, Tag};
 
+use super::color;
+use super::draw::to_bytes;
 use super::nesting::{Outlines, PaintWork};
+use super::outline::{Command, PixelBox, Point, Rule};
 use super::raster::GlyphBitmap;
 
 mod walk;
+use walk::Walk;
 
 /// Cạnh lớn nhất của ảnh (pixel), bằng cạnh atlas màu: glyph lớn hơn không có chỗ để vẽ.
-const MAX_SIDE: i32 = 1024;
+pub(super) const MAX_SIDE: i32 = 1024;
 /// Toạ độ lớn nhất của một điểm (pixel); quá mức này là font hỏng.
 const MAX_COORD: f32 = 16384.0;
 /// Trần số lệnh vẽ cộng số điểm của mọi hình trong một glyph.
@@ -41,8 +45,8 @@ const GRADIENT_WORK: u64 = 32;
 /// Cấp và trộn một pixel của một lớp (đo: 9 tới 33 ns, tuỳ chế độ trộn).
 const LAYER_WORK: u64 = 16;
 /// Chỉ số bảng màu nghĩa là "màu chữ".
-const FOREGROUND: u16 = 0xFFFF;
-/// Atlas màu không nhuộm theo màu chữ, nên màu chữ là xám cố định, đúng như swash làm với COLR v0.
+pub(super) const FOREGROUND: u16 = 0xFFFF;
+/// Atlas màu không nhuộm theo màu chữ, nên màu chữ là xám cố định, ở cả COLR v0.
 pub(super) const FOREGROUND_COLOR: Rgba = [128.0 / 255.0, 128.0 / 255.0, 128.0 / 255.0, 1.0];
 
 /// Màu đã nhân alpha, mỗi kênh 0..=1 (trừ bảng màu: alpha thẳng).
@@ -57,6 +61,18 @@ pub(super) struct Placement {
     pub(super) offset: (f32, f32),
     /// Độ nghiêng giả: x tăng thêm bao nhiêu mỗi đơn vị y.
     pub(super) skew: f32,
+}
+
+/// Các glyph mà paint COLR v1 của `glyph` lấy nét để cắt. `offset` là chỗ của thư mục bảng. Cây hỏng hay quá lớn thì thiếu, và
+/// [`render`] cũng không vẽ nó.
+pub(super) fn clip_glyphs(data: &[u8], offset: usize, glyph: u16) -> Vec<u16> {
+    let table = color::table(data, offset, b"COLR");
+    let Some(colr) = table.and_then(|table| Colr::read(FontData::new(table)).ok()) else {
+        return Vec::new();
+    };
+    let mut walk = Walk::new(colr);
+    let _ = walk.glyph(glyph.into());
+    walk.clips
 }
 
 /// Vẽ `glyph` theo paint COLR v1 của nó. `None`: font hỏng, paint không có biên, hoặc vượt một giới hạn ở trên.
@@ -84,7 +100,7 @@ fn record<'a>(
 ) -> Option<Recorder<'a>> {
     let glyph = GlyphId::from(glyph);
     // Trước mọi việc khác: `skrifa` không dừng giữa chừng được.
-    walk::Walk::new(font.colr().ok()?).glyph(glyph)?;
+    Walk::new(font.colr().ok()?).glyph(glyph)?;
     let scale = placement.size / units_per_em(font)?;
     let mut recorder = Recorder {
         outlines: font.outline_glyphs(),
@@ -208,7 +224,7 @@ enum Op {
     /// Thu vùng cắt của lớp hiện tại theo một hình.
     Clip {
         path: Vec<Command>,
-        rule: Fill,
+        rule: Rule,
         /// Tổng |dx| + |dy| của nét: trên số pixel mà nét đi qua.
         length: f32,
         area: Area,
@@ -350,7 +366,7 @@ impl Tape {
     }
 
     /// Mở vùng cắt theo hình `path`; đóng bằng [`Self::unclip`].
-    pub(super) fn clip(&mut self, path: PathPen, rule: Fill) {
+    pub(super) fn clip(&mut self, path: PathPen, rule: Rule) {
         if path.invalid {
             self.failed = true;
             return;
@@ -404,7 +420,7 @@ impl Recorder<'_> {
         self.transforms.last().copied().unwrap_or_default()
     }
 
-    /// Màu bảng `index` với alpha nhân thêm `alpha`, alpha thẳng; chỉ số lạ dùng màu chữ, như swash.
+    /// Màu bảng `index` với alpha nhân thêm `alpha`, alpha thẳng; chỉ số lạ dùng màu chữ.
     fn color(&self, index: u16, alpha: f32) -> Rgba {
         let color = match index {
             FOREGROUND => None,
@@ -519,7 +535,7 @@ impl ColorPainter for Recorder<'_> {
             let settings = DrawSettings::unhinted(Size::unscaled(), self.location);
             self.tape.failed |= outline.draw(settings, &mut path).is_err();
         }
-        self.tape.clip(path, Fill::NonZero);
+        self.tape.clip(path, Rule::NonZero);
     }
 
     fn push_clip_box(&mut self, clip_box: BoundingBox<f32>) {
@@ -532,7 +548,7 @@ impl ColorPainter for Recorder<'_> {
         path.line_to(clip_box.x_max, clip_box.y_max);
         path.line_to(clip_box.x_min, clip_box.y_max);
         path.close();
-        self.tape.clip(path, Fill::NonZero);
+        self.tape.clip(path, Rule::NonZero);
     }
 
     fn pop_clip(&mut self) {
@@ -578,8 +594,8 @@ pub(super) struct PathPen {
     min: (f32, f32),
     max: (f32, f32),
     /// Điểm đầu của đường con hiện tại, điểm vừa thêm, và tổng |dx| + |dy| giữa các điểm liên tiếp.
-    start: Vector,
-    last: Vector,
+    start: Point,
+    last: Point,
     length: f32,
     invalid: bool,
 }
@@ -591,14 +607,14 @@ impl PathPen {
             commands: Vec::new(),
             min: (f32::INFINITY, f32::INFINITY),
             max: (f32::NEG_INFINITY, f32::NEG_INFINITY),
-            start: Vector::ZERO,
-            last: Vector::ZERO,
+            start: Point::ZERO,
+            last: Point::ZERO,
             length: 0.0,
             invalid: false,
         }
     }
 
-    fn point(&mut self, x: f32, y: f32) -> Vector {
+    fn point(&mut self, x: f32, y: f32) -> Point {
         let (x, y) = map(&self.transform, x, y);
         // Viết theo chiều "nằm trong" để NaN cũng là không hợp lệ.
         if !(x.abs() <= MAX_COORD && y.abs() <= MAX_COORD) {
@@ -606,7 +622,7 @@ impl PathPen {
         }
         self.min = (self.min.0.min(x), self.min.1.min(y));
         self.max = (self.max.0.max(x), self.max.1.max(y));
-        self.advance(Vector::new(x, y))
+        self.advance(Point::new(x, y))
     }
 
     /// Thêm `commands` (toạ độ trước phép biến đổi).
@@ -622,7 +638,7 @@ impl PathPen {
         }
     }
 
-    fn advance(&mut self, to: Vector) -> Vector {
+    fn advance(&mut self, to: Point) -> Point {
         self.length += (to.x - self.last.x).abs() + (to.y - self.last.y).abs();
         self.last = to;
         to
@@ -734,7 +750,8 @@ fn work(op: &Op, ink: Area) -> u64 {
             if clip.is_empty() {
                 return 0;
             }
-            // `zeno` giữ mỗi hàng pixel là một danh sách nối, tìm từ đầu hàng cho mỗi pixel mà nét đi qua.
+            // Nhiều hơn công thật của `coverage.rs`. Đây là công của bộ tô trước, giữ lại để trần không đổi: glyph nào được
+            // vẽ thì vẫn được vẽ.
             let scan = 1 + clip.width() as u64 / 8;
             clip.len() as u64 + (*length as u64).saturating_mul(scan)
         }
@@ -802,38 +819,31 @@ fn draw(ops: &[Op], ink: Area) -> Option<GlyphBitmap> {
             }
         }
     }
-    let byte = |c: f32| (c * 255.0).round() as u8;
-    let data = layers
-        .first()?
-        .pixels
-        .iter()
-        .flat_map(|&[r, g, b, a]| {
-            let a = a.clamp(0.0, 1.0);
-            // Sai số `f32` không được làm kênh màu vượt alpha.
-            [r, g, b, a].map(|c| byte(c.clamp(0.0, a)))
-        })
-        .collect();
-    Some(GlyphBitmap {
-        width: ink.width() as u32,
-        height: ink.height() as u32,
+    let data = to_bytes(&layers.first()?.pixels);
+    let area = PixelBox {
         left: ink.x0,
         top: -ink.y0,
+        width: ink.width() as u32,
+        height: ink.height() as u32,
+    };
+    Some(GlyphBitmap {
         painted: true,
-        data,
+        ..GlyphBitmap::new(area, data)
     })
 }
 
 /// Độ phủ khử răng cưa của `path` trên `area`.
-fn coverage(path: &[Command], rule: Fill, area: Area) -> Vec<u8> {
-    let mut mask = vec![0; area.len()];
-    if !path.is_empty() && !mask.is_empty() {
-        Mask::new(path)
-            .style(rule)
-            .size(area.width() as u32, area.height() as u32)
-            .offset((-area.x0 as f32, -area.y0 as f32))
-            .render_into(&mut mask, None);
+fn coverage(path: &[Command], rule: Rule, area: Area) -> Vec<u8> {
+    if area.is_empty() {
+        return Vec::new();
     }
-    mask
+    let size = (area.width() as usize, area.height() as usize);
+    let corner = (area.x0, area.y0);
+    #[cfg(any(test, feature = "legacy-text"))]
+    if super::old_ink::active() {
+        return super::old_ink::cover(path, rule, corner, size);
+    }
+    super::coverage::cover(path, rule, corner, size)
 }
 
 impl Shader {
