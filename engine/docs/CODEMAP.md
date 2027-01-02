@@ -78,26 +78,26 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/accessibility/node.rs`: Một node của cây trợ năng và dữ liệu chữ của ô nhập.
   - `src/accessibility/tests.rs` (test-only): (test đơn vị)
 - API (mục `pub` cấp tệp gốc `src/accessibility.rs`):
-  - struct: `AccessNodeId` [L64](../crates/pavo-engine/src/accessibility.rs#L64), `AccessTree` [L236](../crates/pavo-engine/src/accessibility.rs#L236)
-  - enum: `AccessAction` [L164](../crates/pavo-engine/src/accessibility.rs#L164), `AccessActionKind` [L209](../crates/pavo-engine/src/accessibility.rs#L209), `AccessRole` [L69](../crates/pavo-engine/src/accessibility.rs#L69), `AccessToggle` [L136](../crates/pavo-engine/src/accessibility.rs#L136)
+  - struct: `AccessNodeId` [L64](../crates/pavo-engine/src/accessibility.rs#L64), `AccessTree` [L237](../crates/pavo-engine/src/accessibility.rs#L237)
+  - enum: `AccessAction` [L165](../crates/pavo-engine/src/accessibility.rs#L165), `AccessActionKind` [L210](../crates/pavo-engine/src/accessibility.rs#L210), `AccessRole` [L69](../crates/pavo-engine/src/accessibility.rs#L69), `AccessToggle` [L137](../crates/pavo-engine/src/accessibility.rs#L137)
   - const: `MAX_ACCESS_DEPTH` [L52](../crates/pavo-engine/src/accessibility.rs#L52), `MAX_ACCESS_NODES` [L46](../crates/pavo-engine/src/accessibility.rs#L46), `MAX_ACCESS_RUN_CHARACTERS` [L57](../crates/pavo-engine/src/accessibility.rs#L57), `MAX_ACCESS_TEXT_BYTES` [L49](../crates/pavo-engine/src/accessibility.rs#L49)
   - `pub use`: `AccessNode` [L43](../crates/pavo-engine/src/accessibility.rs#L43), `AccessTextPosition` [L43](../crates/pavo-engine/src/accessibility.rs#L43), `AccessTextRun` [L43](../crates/pavo-engine/src/accessibility.rs#L43), `AccessTextSelection` [L43](../crates/pavo-engine/src/accessibility.rs#L43)
 - Phương thức (`impl Type`):
-  - `AccessAction` (`src/accessibility.rs:183`): `kind` L186
-  - `AccessTree` (`src/accessibility.rs:244`): `new` L247, `push` L257, `root` L265, `focus` L271, `node` L277, `len` L283, `is_empty` L289
+  - `AccessAction` (`src/accessibility.rs:184`): `kind` L187
+  - `AccessTree` (`src/accessibility.rs:245`): `new` L248, `push` L258, `root` L266, `focus` L272, `node` L278, `len` L284, `is_empty` L290
   - `AccessTree` (`src/accessibility/check.rs:22`): `check` L29
   - `AccessNode` (`src/accessibility/node.rs:45`): `new` L48, `with_name` L76, `with_description` L83, `with_value` L90, `with_placeholder` L97, `with_numeric_value` L104, `with_numeric_step` L111, `with_bounds` L118, `with_children` L125, `with_disabled` L132, `with_read_only` L139, `with_modal` L146, `with_selected` L155, `with_toggled` L162, `with_expanded` L169, `with_position_in_set` L177, `with_set_size` L184, `with_level` L191, `with_action` L199, `with_text_run` L206, `with_text_selection` L213, `role` L220, `name` L226, `description` L232, `value` L238, `placeholder` L244, `numeric_value` L250, `numeric_step` L256, `bounds` L262, `children` L268, `is_disabled` L274, `is_read_only` L280, `is_modal` L286, `selected` L292, `toggled` L298, `expanded` L304, `position_in_set` L310, `set_size` L316, `level` L322, `supports` L328, `text_run` L334, `text_selection` L340
   - `AccessTextRun` (`src/accessibility/node.rs:422`): `new` L425, `push` L436, `with_word_starts` L444, `with_next_on_line` L451, `len` L458, `is_empty` L464, `character_lengths` L470, `character_positions` L476, `character_widths` L482, `word_starts` L488, `next_on_line` L494
   - `AccessTextPosition` (`src/accessibility/node.rs:516`): `new` L519
   - `AccessTextSelection` (`src/accessibility/node.rs:533`): `new` L536, `caret` L542
 - `impl Trait for Type`:
-  - `fmt::Debug for AccessAction` (`src/accessibility.rs:200`): `fmt`
-  - `fmt::Debug for AccessTree` (`src/accessibility.rs:300`): `fmt`
+  - `fmt::Debug for AccessAction` (`src/accessibility.rs:201`): `fmt`
+  - `fmt::Debug for AccessTree` (`src/accessibility.rs:301`): `fmt`
   - `fmt::Debug for AccessNode` (`src/accessibility/node.rs:373`): `fmt`
   - `fmt::Debug for AccessTextRun` (`src/accessibility/node.rs:499`): `fmt`
 - Phụ thuộc: `error`, `geometry`
 - Được dùng bởi: `headless`, `platform`, `runtime`
-- Test đơn vị trong module (`#[test]`): 26
+- Test đơn vị trong module (`#[test]`): 27
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
 
 ## block_on

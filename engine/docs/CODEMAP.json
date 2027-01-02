@@ -57,7 +57,7 @@
         {
           "class": "production",
           "kind": "struct",
-          "line": 236,
+          "line": 237,
           "name": "AccessTree",
           "path": "src/accessibility.rs",
           "vis": "pub"
@@ -65,7 +65,7 @@
         {
           "class": "production",
           "kind": "enum",
-          "line": 164,
+          "line": 165,
           "name": "AccessAction",
           "path": "src/accessibility.rs",
           "vis": "pub"
@@ -73,7 +73,7 @@
         {
           "class": "production",
           "kind": "enum",
-          "line": 209,
+          "line": 210,
           "name": "AccessActionKind",
           "path": "src/accessibility.rs",
           "vis": "pub"
@@ -89,7 +89,7 @@
         {
           "class": "production",
           "kind": "enum",
-          "line": 136,
+          "line": 137,
           "name": "AccessToggle",
           "path": "src/accessibility.rs",
           "vis": "pub"
@@ -207,11 +207,11 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 183,
+          "line": 184,
           "methods": [
             {
               "class": "production",
-              "line": 186,
+              "line": 187,
               "name": "kind",
               "vis": "pub"
             }
@@ -223,47 +223,47 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 244,
+          "line": 245,
           "methods": [
             {
               "class": "production",
-              "line": 247,
+              "line": 248,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 257,
+              "line": 258,
               "name": "push",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 265,
+              "line": 266,
               "name": "root",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 271,
+              "line": 272,
               "name": "focus",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 277,
+              "line": 278,
               "name": "node",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 283,
+              "line": 284,
               "name": "len",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 289,
+              "line": 290,
               "name": "is_empty",
               "vis": "pub"
             }
@@ -667,11 +667,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 200,
+          "line": 201,
           "methods": [
             {
               "class": "production",
-              "line": 201,
+              "line": 202,
               "name": "fmt",
               "vis": ""
             }
@@ -683,11 +683,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 300,
+          "line": 301,
           "methods": [
             {
               "class": "production",
-              "line": 301,
+              "line": 302,
               "name": "fmt",
               "vis": ""
             }
@@ -734,7 +734,7 @@
       "root": "src/accessibility.rs",
       "tests": {
         "integration": [],
-        "unit": 26
+        "unit": 27
       },
       "used_by": [
         "headless",
@@ -24530,7 +24530,7 @@
       ]
     }
   ],
-  "src_tests": 3386,
+  "src_tests": 3387,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",

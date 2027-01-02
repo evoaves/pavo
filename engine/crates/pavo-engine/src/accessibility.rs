@@ -71,10 +71,6 @@ pub enum AccessRole {
     Window,
     /// Text that cannot be edited. Its text is the name.
     Label,
-    /// The heading of a part of the content, see [`AccessNode::with_level`]. Its text is the name.
-    Heading,
-    /// A link. What it opens is not part of the tree.
-    Link,
     /// A button.
     Button,
     /// A check box, see [`AccessNode::with_toggled`].
@@ -129,6 +125,11 @@ pub enum AccessRole {
     Canvas,
     /// A group without a more exact role.
     Group,
+    // `as` on a role is public API: a new role goes here, at the end.
+    /// The heading of a part of the content, see [`AccessNode::with_level`]. Its text is the name.
+    Heading,
+    /// A link. What it opens is not part of the tree.
+    Link,
 }
 
 /// The state of a check box or a switch.

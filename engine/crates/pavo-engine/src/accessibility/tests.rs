@@ -96,6 +96,14 @@ fn a_tree_with_every_kind_of_node_is_accepted() {
 }
 
 #[test]
+fn a_role_of_an_earlier_version_keeps_its_number() {
+    // Mã của ứng dụng đọc được số này bằng `as`: vai mới nằm ở cuối.
+    assert_eq!(AccessRole::Button as u8, 2);
+    assert_eq!(AccessRole::ComboBox as u8, 13);
+    assert_eq!(AccessRole::Group as u8, 28);
+}
+
+#[test]
 fn the_root_must_exist() {
     refused(&tree([(2, window(&[]))]), "root 1");
 }
