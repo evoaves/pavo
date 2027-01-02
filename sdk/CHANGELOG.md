@@ -2,6 +2,16 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.16.0 (2027-01-02)
+
+- **Names for arguments that an application could not write down**, all experimental. `pavo::drawing` has `Dash` (for
+  `StrokeStyle::with_dash`), `Path` (what `PathBuilder::finish` returns), `Span` (for `TextPrimitive::with_spans`) and `Zoom` (for
+  `with_zoom`). `pavo::theme` has `Density` (for `Theme::with_density`) and `TextAlign` (for `TextStyle::with_align`). `pavo::app` has
+  `MemoryPressure` and `PhysicalKey`, which two variants of `PlatformEvent` hold. `pavo::testing` has `FakeClipboardWrite` (for
+  `Harness::set_clipboard_write`). None of them is in the prelude.
+- **Frames in which little text changes take less processor time**, from pavo-engine: see the
+  [release notes](../RELEASE_NOTES.md). The API did not change.
+
 ## 1.15.0 (2027-01-02)
 
 - **Scrolling to a row**, experimental: `UiCx::scroll_to_row` shows a row of a `VirtualList` or a `Table` by its index, also one that

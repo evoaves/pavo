@@ -36,6 +36,7 @@
 //! | let time pass, so that timers fire | `advance(duration)`; it does not wait |
 //! | send a message, or any event | `post([msg])`, `send(event)` |
 //! | lose the GPU and get it back | `lose_gpu()`, `restore_gpu()`, see below |
+//! | have a clipboard that drops or changes what is copied | `set_clipboard_write(FakeClipboardWrite::Ignore)` |
 //! | look at the result | `app()`, `focused()`, `rect_of(&id)`, `exited()`, `render()` |
 //!
 //! `press` sends the key only, and `type_text` the text only. `click` panics when the widget does not exist or cannot be
@@ -64,6 +65,11 @@
 // `pavo::drawing::Point`.
 #[doc(inline)]
 pub use pavo_ui::testing::Harness;
+
+/// **Experimental.** What the clipboard of a test does with a text that the application writes: store it, drop it without
+/// saying so, or change its line breaks. It is the argument of [`Harness::set_clipboard_write`].
+#[doc(inline)]
+pub use pavo_ui::testing::FakeClipboardWrite;
 
 // Reads what `Harness::render` returns: without it a test sees the state of an application, but not what it shows.
 #[doc(inline)]

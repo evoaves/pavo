@@ -159,7 +159,7 @@ FILE_GROUPS = {
         ("Path", ("path", "path_buffers")),
         ("Nhóm tứ giác và camera 2D", ("quads",)),
         ("Cảnh 3D", ("meshes", "scene3d")),
-        ("Chữ (atlas glyph)", ("text_render", "glyph_images")),
+        ("Chữ (atlas glyph)", ("text_render", "glyph_images", "glyph_runs")),
         ("Pool target và MSAA", (
             "targets", "samples", "format_tests", "window_msaa_tests", "msaa_probe_tests",
             "tests/common/scissor_probe.rs",

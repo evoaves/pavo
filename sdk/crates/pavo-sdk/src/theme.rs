@@ -31,6 +31,10 @@ pub use pavo_ui::components::SurfaceRole;
 #[doc(inline)]
 pub use pavo_ui::themes::ThemeMode;
 
+/// **Experimental.** How much room the controls and the spacing of a theme take: the argument of [`Theme::with_density`].
+#[doc(inline)]
+pub use pavo_ui::themes::Density;
+
 // The type of the fields of `Theme::colors`, and the short way to write one: `hex(0x0B6E4F)`. The channels are sRGB, like
 // the colours of a design tool. `Color` is defined by the engine. Experimental.
 #[doc(inline)]
@@ -88,6 +92,13 @@ pub use pavo_ui::engine::text::FontStyle;
 // An application writes functions that take one, so it has to name the type. Defined by the engine, reached through pavo-ui.
 #[doc(inline)]
 pub use pavo_ui::engine::text::TextStyle;
+
+/// **Experimental.** Where the lines of a text are, left, in the middle or right: the argument of [`TextStyle::with_align`],
+/// for a [`TextPrimitive`](crate::drawing::TextPrimitive) in a canvas. Not to be confused with
+/// [`Align`](crate::layout::Align), the place of the children of an element.
+// Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::text::TextAlign;
 
 // `Element::elevation`: how far an element is raised. Experimental.
 #[doc(inline)]

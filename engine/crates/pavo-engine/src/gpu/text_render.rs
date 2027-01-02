@@ -2,9 +2,11 @@
 //! tính vào ngân sách) cho glyph màu (emoji bitmap, COLR).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 use super::admit::{Admit, Item, SceneHolder};
 use super::glyph_images::GlyphImages;
+use super::glyph_runs::{self, GlyphRuns, RunKey, Written};
 use super::instance::{linear_rgba, write_quad};
 use super::pipeline::{PerSamples, create_textured_quad_pipeline, texture_sampler_layout};
 use crate::damage::{PixelBox, add_glyph_ink, quad_misses};
@@ -267,6 +269,7 @@ pub(super) struct TextMark {
     entries: usize,
     packer: ShelfPacker,
     color_packer: Option<ShelfPacker>,
+    runs: u64,
 }
 
 /// Một mục của cache glyph: chỗ trong atlas (`None`: glyph không có ảnh, vd. khoảng trắng) và thứ tự chèn (số mục của
@@ -369,6 +372,8 @@ pub(crate) struct TextRenderer {
     older: Option<HashMap<GlyphKey, (GlyphKey, Cached)>>,
     /// Khung này bắt đầu bằng lần chỉ xoá atlas màu: atlas mặt nạ và cache còn glyph của các khung trước.
     kept_text: bool,
+    /// Quad của các đoạn chữ vẽ ở khung trước. Chúng trỏ vào chỗ trong atlas, nên bỏ khi chỗ đó có thể đổi chủ.
+    pub(super) runs: GlyphRuns,
 }
 
 impl TextRenderer {
@@ -437,6 +442,7 @@ impl TextRenderer {
             keep_images: false,
             older: None,
             kept_text: false,
+            runs: GlyphRuns::default(),
         };
         text.ensure_pipelines(device, format, 1);
         text
@@ -529,6 +535,8 @@ impl TextRenderer {
             table,
             parked_slots,
             packer,
+            // Khôi phục: đoạn chữ ghi sau lúc chụp trỏ vào chỗ của các mục đó, nên bị bỏ cùng chúng.
+            runs,
             // Giữ: hệ chữ đang chọn và bảng của các hệ khác. Một khung chỉ vẽ bằng một `TextSystem`, nên mục chèn sau lúc chụp
             // chỉ nằm ở `table` lúc phát lại; bảng đã cất chỉ có mục cũ hơn.
             owner: _,
@@ -573,6 +581,7 @@ impl TextRenderer {
             entries: table.slots.len() + parked_slots,
             packer: packer.clone(),
             color_packer: color_atlas.as_ref().map(|atlas| atlas.packer.clone()),
+            runs: runs.mark(),
         }
     }
 
@@ -591,7 +600,9 @@ impl TextRenderer {
             entries,
             packer,
             color_packer,
+            runs,
         } = mark;
+        self.runs.forget_since(*runs);
         self.glyphs_dropped = *glyphs_dropped;
         self.glyphs_unsupported = *glyphs_unsupported;
         self.texts_skipped = *texts_skipped;
@@ -681,6 +692,7 @@ impl TextRenderer {
         // Glyph rỗng (khoảng trắng...) cũng được nhớ nên cache có thể phình dù atlas còn chỗ (vd.
         // cỡ chữ đổi liên tục): vượt ngưỡng thì dựng lại từ đầu.
         self.older = None;
+        self.runs.begin_frame();
         let reset = self.atlas_full || self.cache_entries() >= MAX_CACHE_ENTRIES;
         // Giữ cách chia qua các khung xoá liền nhau: bỏ giữa chừng thì hai cách chia thay nhau mãi.
         self.tight = [false, true].map(|color| {
@@ -739,6 +751,15 @@ impl TextRenderer {
     /// Cuối một lần vẽ khung (chưa submit): atlas chứa đủ khung này thì thả các ảnh glyph giữ ở CPU.
     pub(crate) fn end_frame(&mut self) {
         self.images.end_frame(self.atlas_full);
+        self.runs.end_frame();
+    }
+
+    /// Áp mức áp lực của sổ bộ nhớ cho phần giữ ở CPU (ngoài khung): ứng dụng bị ẩn thì bỏ hết.
+    pub(super) fn fit_memory(&mut self) {
+        self.images.fit_memory();
+        if self.images.hidden() {
+            self.runs.clear();
+        }
     }
 
     /// Nhớ `key` của hệ chữ đang vẽ là không vẽ được. Trần tính chung mọi hệ; đầy thì quên phần của các hệ đang cất trước
@@ -760,6 +781,7 @@ impl TextRenderer {
     /// Quên mọi glyph đã nạp của mọi hệ chữ; texture của atlas và `unsupported` giữ nguyên.
     fn reset(&mut self) {
         self.older = None;
+        self.runs.clear();
         self.atlas_full = false;
         self.mask_full = false;
         self.color_full = false;
@@ -780,6 +802,7 @@ impl TextRenderer {
 
     /// Quên glyph màu đã nạp của mọi hệ chữ; glyph mặt nạ và glyph rỗng giữ nguyên chỗ.
     fn reset_color(&mut self) {
+        self.runs.clear();
         self.atlas_full = false;
         self.color_full = false;
         if let Some(atlas) = &mut self.color_atlas {
@@ -932,6 +955,26 @@ impl TextRenderer {
                 system.layout_drawn(source, &text.style, &spans, scale),
             ),
         };
+        // Chữ không đổi: chép quad của khung trước. Sau mọi phép tra và đếm ở trên, nên chỉ bớt vòng lặp glyph dưới đây.
+        let at = glyph_runs::Spot { origin, clip };
+        let run = placed
+            .as_ref()
+            .filter(|_| cut.is_none())
+            .map(|placed| RunKey::new(placed, text.color, place, viewport, enhanced, record_ink));
+        if let Some(run) = &run {
+            let room = |bytes| admit.fits(Demand::instance(bytes));
+            if let Some(queued) = self.runs.reuse(run, at, room, out, color_out) {
+                // Nhận chỗ một lần cho cả đoạn: đã biết là vừa.
+                let bytes = (out.len() + color_out.len() - start) as u64;
+                let fits = bytes == 0 || admit.admit(Item::Glyph, Demand::instance(bytes));
+                debug_assert!(fits, "đoạn chữ đã hỏi chỗ trước khi chép");
+                return queued;
+            }
+        }
+        let (mask_start, color_start) = (out.len(), color_out.len());
+        let skipped = (self.glyphs_dropped, self.glyphs_unsupported);
+        // Chưa glyph nào bị bỏ vì vị trí của nó.
+        let mut whole = true;
         // Ảnh kéo giãn đặt theo gốc chưa làm tròn: chữ trôi đều với path trong lúc phóng quanh một điểm.
         let exact_origin = (
             f64::from(text.origin.x) * f64::from(scale),
@@ -963,6 +1006,7 @@ impl TextRenderer {
                 sized.font_size_bits = exact.drawn_px(text.zoom).to_bits();
             }
             if system.glyph_is_far(&sized, pen, view, &mut reach) {
+                whole = false;
                 continue;
             }
             if exact.is_some() {
@@ -980,6 +1024,7 @@ impl TextRenderer {
                     if record_ink {
                         add_glyph_ink(&mut ink, dst);
                     }
+                    whole = false;
                     continue;
                 }
             }
@@ -1002,6 +1047,7 @@ impl TextRenderer {
                     if record_ink && !blank {
                         add_glyph_ink(&mut ink, dst);
                     }
+                    whole = false;
                     continue;
                 }
             }
@@ -1030,8 +1076,11 @@ impl TextRenderer {
                         None,
                         Some(&mut spot),
                     );
-                    if let Some(dst) = spot.hidden.filter(|_| record_ink) {
-                        add_glyph_ink(&mut ink, dst);
+                    if let Some(dst) = spot.hidden {
+                        whole = false;
+                        if record_ink {
+                            add_glyph_ink(&mut ink, dst);
+                        }
                     }
                     slot
                 }
@@ -1061,6 +1110,7 @@ impl TextRenderer {
             }
             // Glyph vừa nạp: giờ mới biết quad của nó.
             if cached.is_none() && quad_misses(dst, clip) {
+                whole = false;
                 continue;
             }
             if stretch.is_some() && dst.iter().any(|v| !v.is_finite()) {
@@ -1100,6 +1150,22 @@ impl TextRenderer {
             }
         }
         over_budget += self.over_budget;
+        // Glyph bị bỏ hay không vẽ được phải được đếm ở mỗi khung, và atlas đầy thì khung sau xoá nó: không giữ. Bố cục mà cache
+        // không giữ thì khung sau có vùng nhớ khác, nên giữ cũng không ai dùng.
+        if let (Some(run), Some(placed)) = (run, &placed)
+            && over_budget == 0
+            && !self.atlas_full
+            && skipped == (self.glyphs_dropped, self.glyphs_unsupported)
+            && Arc::strong_count(placed) > 1
+        {
+            let written = Written {
+                mask: &out[mask_start..],
+                color: &color_out[color_start..],
+                ink,
+                whole,
+            };
+            self.runs.keep(run, placed, at, &written);
+        }
         self.glyphs_dropped += over_budget;
         Queued {
             glyphs: count,

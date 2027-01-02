@@ -4,12 +4,12 @@
 use std::time::Duration;
 
 use pavo::app::{
-    EventFlow, LayoutError, NamedKey, PlatformEvent, ReconcileError, ScrollDelta, TimerId, UiCx,
-    UiError, VirtualListError, WidgetId,
+    ButtonState, EventFlow, Key, LayoutError, MemoryPressure, Modifiers, NamedKey, PhysicalKey,
+    PlatformEvent, ReconcileError, ScrollDelta, TimerId, UiCx, UiError, VirtualListError, WidgetId,
 };
 use pavo::drawing::Point;
 use pavo::prelude::*;
-use pavo::testing::{Harness, dump_display_list};
+use pavo::testing::{FakeClipboardWrite, Harness, dump_display_list};
 use pavo::widgets::{Canvas, CanvasEvent};
 
 const WINDOW: Size = Size::new(480.0, 320.0);
@@ -207,6 +207,86 @@ fn a_canvas_reads_the_distance_and_the_direction_of_a_scroll() {
     let delta = ScrollDelta::Points { x: 5.0, y: -30.0 };
     ui.send(PlatformEvent::scroll(delta, position));
     assert_eq!(ui.app().moved, (-35.0, 50.0));
+}
+
+/// Copies a text, and counts what reaches it beside the widgets.
+#[derive(Default)]
+struct Cache {
+    pictures: Vec<u8>,
+    forward: u32,
+}
+
+impl Ui for Cache {
+    type Msg = ();
+
+    fn update(&mut self, (): ()) {}
+
+    fn on_message(&mut self, (): (), cx: &mut UiCx<'_>) {
+        cx.set_clipboard_text("one\ntwo").expect("a clipboard");
+    }
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, _: &mut UiCx<'_>) -> EventFlow {
+        match event {
+            PlatformEvent::MemoryPressure(MemoryPressure::Hidden | MemoryPressure::Low) => {
+                self.pictures.clear();
+            }
+            PlatformEvent::Key {
+                physical: PhysicalKey::KeyW,
+                state: ButtonState::Pressed,
+                ..
+            } => self.forward += 1,
+            _ => return EventFlow::Continue,
+        }
+        EventFlow::Handled
+    }
+
+    fn view(&self) -> Element<()> {
+        column([
+            button("Copy", ()).with_key("copy"),
+            label("Game").focusable(true).with_key("game"),
+        ])
+    }
+}
+
+#[test]
+fn an_application_reads_the_memory_level_and_the_place_of_a_key() {
+    let app = Cache {
+        pictures: vec![0; 64],
+        forward: 0,
+    };
+    let mut ui = Harness::new(app, WINDOW);
+    ui.send(PlatformEvent::MemoryPressure(MemoryPressure::Normal));
+    assert_eq!(ui.app().pictures.len(), 64);
+    ui.send(PlatformEvent::MemoryPressure(MemoryPressure::Hidden));
+    assert!(ui.app().pictures.is_empty());
+
+    // The key above S types `z` on a French keyboard. Keys reach the application through an element that only has the focus.
+    let key = |physical| {
+        let (z, none) = (Key::Character("z".into()), Modifiers::default());
+        PlatformEvent::key_with_physical(z, physical, ButtonState::Pressed, false, none)
+    };
+    ui.send(key(PhysicalKey::KeyW));
+    assert_eq!(ui.app().forward, 0);
+    ui.click(&WidgetId::from_keys(["game"]));
+    ui.send(key(PhysicalKey::KeyW));
+    ui.send(key(PhysicalKey::KeyZ));
+    assert_eq!(ui.app().forward, 1);
+}
+
+#[test]
+fn a_test_has_a_clipboard_that_drops_or_changes_what_is_copied() {
+    let mut ui = Harness::new(Cache::default(), WINDOW);
+    let copy = WidgetId::from_keys(["copy"]);
+    ui.put_clipboard("before");
+    ui.set_clipboard_write(FakeClipboardWrite::Ignore)
+        .click(&copy);
+    assert_eq!(ui.host().clipboard(), Some("before"));
+    ui.set_clipboard_write(FakeClipboardWrite::CrLf)
+        .click(&copy);
+    assert_eq!(ui.host().clipboard(), Some("one\r\ntwo"));
+    ui.set_clipboard_write(FakeClipboardWrite::Store)
+        .click(&copy);
+    assert_eq!(ui.host().clipboard(), Some("one\ntwo"));
 }
 
 #[test]

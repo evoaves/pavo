@@ -1,6 +1,11 @@
-# Pavo Engine `1.15.0` (phát hành 2027-01-02): giới hạn đã biết
+# Pavo Engine `1.16.0` (phát hành 2027-01-02): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.16.0 (2027-01-02)
+
+- **Khung ít đổi chữ tốn ít CPU hơn:** chữ giống khung trước, hoặc chỉ dời nguyên điểm ảnh như khi cuộn, được chép lại thay vì tính lại từng glyph. API và ảnh vẽ ra không đổi. Đo trên một máy Linux với bộ vẽ phần mềm, lúc máy còn chạy việc khác; chưa đo với GPU thật, trên Windows hay macOS. Giới hạn: khung mà mọi chữ đều đổi tốn thêm khoảng 30 % (0,5 ms cho 3500 glyph trên máy đo); khi khung nào cũng vậy (như đổi màu dần toàn bộ chữ) thì engine nghỉ giữ, chỉ 2 trong 16 khung tốn thêm chừng đó, và sau đó mất tới 16 khung để nhanh lại; chữ có mức phóng không được giữ nên tốn như trước; mỗi bộ vẽ giữ thêm tối đa 4 MiB ở CPU, trả lại khi cửa sổ ẩn lâu.
+- SDK (Experimental): gọi được tên `Dash`, `Path`, `Span`, `Zoom`, `TextAlign`, `MemoryPressure` và `PhysicalKey` của engine, cùng `Density` và `FakeClipboardWrite` của `pavo-ui`. Là chính các kiểu đó; engine không đổi API.
 
 ## 1.15.0 (2027-01-02)
 

@@ -165,6 +165,9 @@ fn names_outside_the_prelude_are_the_upstream_items() {
     let _: fn(pavo::app::PlatformEvent) -> engine::platform::PlatformEvent = |x| x;
     let _: fn(pavo::app::Key) -> engine::input::Key = |x| x;
     let _: fn(pavo::app::NamedKey) -> engine::input::NamedKey = |x| x;
+    let _: fn(pavo::app::PhysicalKey) -> engine::input::PhysicalKey = |x| x;
+    let _: fn(pavo::app::MemoryPressure) -> engine::memory::MemoryPressure = |x| x;
+    let _: fn(pavo::testing::FakeClipboardWrite) -> pavo_ui::testing::FakeClipboardWrite = |x| x;
     let _: fn(pavo::app::Modifiers) -> engine::input::Modifiers = |x| x;
     let _: fn(pavo::app::WidgetId) -> pavo_ui::id::WidgetId = |x| x;
     let _: fn(pavo::app::TimerId) -> engine::scheduler::TimerId = |x| x;
@@ -291,6 +294,55 @@ fn gradient_names_are_the_upstream_items() {
         .unwrap();
     let path = drawing::PathPrimitive::fill(path, drawing::FillRule::NonZero, red);
     assert!(path.with_paint(linear).paint.is_some());
+}
+
+/// The names for dashes, a kept path, a text in several styles, its alignment and the zoom, used the way an application would.
+#[test]
+fn text_and_path_detail_names_are_the_upstream_items() {
+    use pavo::{drawing, theme};
+
+    let _: fn(drawing::Dash) -> engine::graphics::path::Dash = |x| x;
+    let _: fn(drawing::Path) -> engine::graphics::path::Path = |x| x;
+    let _: fn(drawing::Span) -> engine::text::Span = |x| x;
+    let _: fn(drawing::Zoom) -> engine::geometry::Zoom = |x| x;
+    let _: fn(theme::TextAlign) -> engine::text::TextAlign = |x| x;
+    let _: fn(theme::Density) -> pavo_ui::themes::Density = |x| x;
+
+    /// A path that an application keeps in its state.
+    struct Route {
+        line: drawing::Path,
+    }
+    let route = Route {
+        line: drawing::PathBuilder::new()
+            .move_to(drawing::Point::new(0.0, 0.0))
+            .line_to(drawing::Point::new(40.0, 20.0))
+            .finish()
+            .unwrap(),
+    };
+    let dash = drawing::Dash::new(4.0, 2.0).unwrap();
+    let style = drawing::StrokeStyle::new(1.0).unwrap().with_dash(dash);
+    let red = theme::Color::rgb(1.0, 0.0, 0.0);
+    let zoom = drawing::Zoom::new(2.0);
+    let path = drawing::PathPrimitive::stroke(route.line.clone(), style, red).with_zoom(zoom);
+    assert_eq!(path.path, route.line);
+    assert_eq!(path.zoom, zoom);
+
+    let centred = theme::TextStyle::new(14.0)
+        .with_max_width(200.0)
+        .with_align(theme::TextAlign::Center);
+    let text = drawing::TextPrimitive::new(drawing::Point::new(0.0, 0.0), "12 km", red, centred)
+        .with_spans(vec![drawing::Span::new(0..2).with_size(20.0)])
+        .unwrap()
+        .with_zoom(zoom);
+    let mut list = drawing::DisplayList::new();
+    list.push_path(path);
+    list.push_text(text);
+    let picture = pavo::testing::dump_display_list(&list);
+    assert!(picture.contains("align=Center"), "{picture}");
+    assert!(picture.contains("span 0..2 size=20.00"), "{picture}");
+
+    let compact = theme::Theme::light().with_density(theme::Density::Compact);
+    assert!(compact.controls.list_row_height < theme::Theme::light().controls.list_row_height);
 }
 
 /// The names to show a 3D model with.

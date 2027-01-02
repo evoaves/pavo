@@ -4,7 +4,7 @@ Hướng dẫn cho người đóng góp vào workspace `engine/`. Câu ngắn, l
 
 ## 1. Bối cảnh
 
-- Một workspace, một crate: `crates/pavo-engine` (version `1.15.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
+- Một workspace, một crate: `crates/pavo-engine` (version `1.16.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
 - Engine là nền tảng runtime và đồ họa 2D dùng chung (wgpu, winit; phần chữ do engine tự dàn, ADR 0034). Không biết widget.
 - Quan hệ một chiều: `pavo-ui` phụ thuộc engine, không ngược lại.
 - `docs/ARCHITECTURE.md` là tổng quan viết tay: các tầng, đường đi một khung, vòng đời tài nguyên, ranh giới, trạng thái tính năng.

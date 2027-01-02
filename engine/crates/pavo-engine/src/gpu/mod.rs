@@ -28,6 +28,8 @@
 //!   riêng của hai bộ lọc đó (`compose.wgsl`, `effect.wgsl`, hàm chung ở `filter.wgsl`).
 //! - `text_render`, `timer`: atlas glyph, đo thời gian GPU đồng bộ (benchmark offscreen); `frame_timer`: vòng
 //!   timestamp không chặn của profiler (ADR 0017 QĐ-15).
+//! - `glyph_images`, `glyph_runs`: phần giữ qua khung ở CPU của bộ vẽ chữ: ảnh glyph COLR v1 khi atlas đầy, và quad của các
+//!   đoạn chữ không đổi.
 //! - `textures`: kho texture của ứng dụng (ADR 0013), byte qua sổ của chính kho.
 //! - `store`: sổ byte, mốc submit và ghi nhận mất device chung của các kho; `progress`: mốc submit, trần upload chờ và các lần `poll` hay chờ GPU có hạn mà các kho dùng chung; `fault`: chỗ tiêm lỗi
 //!   GPU của test trong các đường đó (ngoài test là hàm rỗng).
@@ -107,6 +109,9 @@ mod frame_check;
 pub(crate) mod frame_fault;
 mod frame_timer;
 mod glyph_images;
+mod glyph_runs;
+#[cfg(test)]
+pub(crate) use glyph_runs::hooks as glyph_run_hooks;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 pub(crate) mod growth_tests;
 mod image;

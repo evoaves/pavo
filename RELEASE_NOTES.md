@@ -1,10 +1,46 @@
 # Release notes
 
+## 1.16.0 (2027-01-02)
+
+A frame whose text did not change takes the engine much less time, and the SDK names nine more types. An application that compiles with 1.15.0 compiles with this version. **The faster drawing of text was not tried on a real graphics card.**
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.16.0" }
+```
+
+### Added
+
+- **More names in the SDK** (experimental), for arguments and values that an application which uses only the SDK could not write down. They are the types of the engine and of `pavo-ui` themselves:
+  - `pavo::drawing`: `Dash` for dashed lines, `Path` to keep a finished path, `Span` for a text in several styles, and `Zoom`.
+  - `pavo::theme`: `Density` for `Theme::with_density`, and `TextAlign` for `TextStyle::with_align`.
+  - `pavo::app`: `MemoryPressure` and `PhysicalKey`, which two variants of `PlatformEvent` hold. A key reaches `Ui::on_platform_event` only while an element that only has `focusable(true)` has the focus, and not when it goes to a canvas.
+  - `pavo::testing`: `FakeClipboardWrite`, for a test with a clipboard that drops or changes what is copied.
+
+### Changed
+
+- **Frames in which little text changes take less processor time** (`pavo-engine`, and with it `pavo-ui` and the SDK). Before, the engine worked out the place of every letter again in each frame. Now it copies what it wrote for a text in the frame before when the text, its look and its surroundings are the same, also when the text only moved by whole pixels, as in scrolling. Nothing changes in the API, and the picture is the same, byte for byte, in the tests that compare the two ways over random scenes.
+  - Time to prepare a frame for the graphics card, one Linux computer with a software renderer, release build, other programs running: an application with about 3500 letters goes from 1.3 to 1.4 ms to 0.26 ms when nothing moves, and from 1.3 to 1.4 ms to 0.38 ms while typing. Scrolling takes 56 to 74 % less, a dashboard with many shapes and little text 23 to 39 % less. It was not measured on a real graphics card, on Windows or on macOS.
+  - **When every text changes in every frame**, for example while the color of all text is animated, nothing can be copied. The engine notices it after a few frames and then tries again only now and then: about 1 % more time in the middle frame, and about 30 % more in 2 of 16 frames. A single frame in which all text changes also takes about 30 % more, or 0.5 ms for 3500 letters on the same computer. After such an animation it can take up to 16 frames until the frames are fast again.
+  - Zoomed text is not kept, so it costs the same as before.
+  - It takes at most 4 MiB of memory for each renderer, and gives it back when the application is hidden for a long time.
+
+### Known limits
+
+- The speed and the pictures were checked with a software renderer on Linux only: not with a real graphics card, on Windows or on macOS.
+- When all the text of a window changes in every frame, some frames can still take about 30% longer to encode (about 0.5 ms for 3,500 letters). After such an animation it can take up to 16 frames to be fast again.
+- `PhysicalKey` reaches the application only while an element that is just focusable has the focus, not when the keys go to a canvas.
+- The limits of [1.15.0](#1150-2027-01-02) and before still apply, except where this version says otherwise.
+
 ## 1.15.0 (2027-01-02)
 
 A list or a table can be scrolled to a row, the copy button shows a tick, a long message that is still arriving costs less time, and the SDK names gradients and line joins. An application that compiles with 1.14.0 compiles with this version. **The new behaviour was not tried in a real window.**
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -45,7 +81,7 @@ The engine finds fonts, lays out text and draws letters with its own code. An ap
 - **Ship [`THIRD_PARTY_NOTICES.md`](engine/THIRD_PARTY_NOTICES.md) with every application, on every system.**
 - **If text looks wrong, the Cargo feature `legacy-text` of `pavo-engine` chooses the old way**, with `cosmic-text` and `swash`. An application that uses only the SDK turns it on by adding `pavo-engine` to its own dependencies, from the same repository and with the same tag, with `features = ["legacy-text"]`. Please report what you saw: the feature will be removed in a later version.
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -108,7 +144,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0" }
 
 A web link can be opened in the browser, an application can show the button that copies a text, and a frame of the interface takes less time. An application that compiles with 1.12.0 compiles with this version. **Opening a link was not tried with a real browser on any system.**
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -149,7 +185,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
 
 Text in Markdown can be shown, also while it is still arriving. An application that compiles with 1.11.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -180,7 +216,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
 
 A row of a `ListView`, a `VirtualList` or a `Table` can be dragged. An application that compiles with 1.10.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -203,7 +239,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
 
 File dialogs on Linux and Windows no longer use `rfd`: the engine opens them with its own code. An application that compiles with 1.9.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -234,7 +270,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
 
 Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -273,7 +309,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 
@@ -304,7 +340,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-8).
+What was not tried is under [Known limits](#known-limits-9).
 
 ### Use it
 
@@ -331,7 +367,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-9).
+What was not tried is under [Known limits](#known-limits-10).
 
 ### Use it
 
@@ -356,7 +392,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-10).
+What was not tried is under [Known limits](#known-limits-11).
 
 ### Use it
 
@@ -406,7 +442,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-11).
+What was not tried is under [Known limits](#known-limits-12).
 
 ### Use it
 
@@ -467,7 +503,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-12).
+What was not tried is under [Known limits](#known-limits-13).
 
 ### Use it
 
@@ -521,7 +557,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-13).
+What was not tried is under [Known limits](#known-limits-14).
 
 ### Use it
 
@@ -565,7 +601,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-14).
+What was not tried is under [Known limits](#known-limits-15).
 
 ### Use it
 

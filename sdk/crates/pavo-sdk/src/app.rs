@@ -93,6 +93,15 @@ pub use pavo_ui::engine::input::Key;
 pub use pavo_ui::engine::input::Modifiers;
 #[doc(inline)]
 pub use pavo_ui::engine::input::NamedKey;
+/// **Experimental.** A key by its place on the keyboard, whatever the layout: what [`PlatformEvent::Key`] holds in `physical`.
+/// It is `non_exhaustive`, so a `match` needs an arm for other keys.
+///
+/// [`Ui::on_platform_event`] gets a key only while an element with [`focusable(true)`](crate::widgets::Element::focusable)
+/// that does nothing with keys has the focus. [`Ui::on_key`] and
+/// [`CanvasEvent::Key`](crate::widgets::CanvasEvent::Key) do not say the place.
+// Without the name an application cannot compare the place. Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::input::PhysicalKey;
 
 // The argument of `Ui::on_platform_event`, and the id that `UiCx::set_timer_after` returns and a timer event carries.
 // Defined by the engine, reached through pavo-ui.
@@ -100,6 +109,13 @@ pub use pavo_ui::engine::input::NamedKey;
 pub use pavo_ui::engine::platform::PlatformEvent;
 #[doc(inline)]
 pub use pavo_ui::engine::scheduler::TimerId;
+
+/// **Experimental.** Whether the application should use less memory: what [`PlatformEvent::MemoryPressure`] holds. The caches
+/// of Pavo follow it by themselves; an application with a large cache of its own can empty it. It is `non_exhaustive`, so a
+/// `match` needs an arm for other levels.
+// Without the name an application cannot compare the level. Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::memory::MemoryPressure;
 
 // What `UiCx::proxy` returns. An application that starts a thread later keeps it in its state, so it has to name the type.
 // Defined by the engine, reached through pavo-ui.

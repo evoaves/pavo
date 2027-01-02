@@ -82,6 +82,11 @@ impl GlyphImages {
         self.report();
     }
 
+    /// Mức áp lực đã áp gần nhất là của ứng dụng bị ẩn.
+    pub(super) fn hidden(&self) -> bool {
+        self.pressure == MemoryPressure::Hidden
+    }
+
     /// Lấy ảnh của `key` ra khỏi cache; người gọi trả lại bằng [`Self::keep`] sau khi nạp atlas.
     pub(super) fn take(&mut self, key: GlyphKey, fonts: (u64, u64)) -> Option<GlyphBitmap> {
         if self.entries.is_empty() || self.fonts != fonts {

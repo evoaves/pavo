@@ -193,11 +193,26 @@ pub use pavo_ui::engine::display_list::DisplayList;
 pub use pavo_ui::engine::display_list::RectPrimitive;
 #[doc(inline)]
 pub use pavo_ui::engine::display_list::TextPrimitive;
+/// **Experimental.** A part of a text with a size, a colour or a font of its own, by its byte range: what
+/// [`TextPrimitive::with_spans`] takes. For text in a view, which the user can select, take
+/// [`TextRun`](crate::widgets::TextRun).
+// Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::text::Span;
 
-// What `DisplayList::push_path` takes, and the arguments of its two constructors. `PathBuilder::finish` makes the first one,
-// whose type needs no name. The error is `pavo::app::EngineError`.
+/// **Experimental.** How much larger a text or a path is drawn: the argument of [`TextPrimitive::with_zoom`] and
+/// [`PathPrimitive::with_zoom`], for a map or a diagram that the user zooms.
+// Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::geometry::Zoom;
+
+// What `DisplayList::push_path` takes, and the arguments of its two constructors. `PathBuilder::finish` makes the first one.
+// The error is `pavo::app::EngineError`.
 #[doc(inline)]
 pub use pavo_ui::engine::display_list::PathPrimitive;
+/// **Experimental.** The dashes of a line: the argument of [`StrokeStyle::with_dash`].
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::path::Dash;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::FillRule;
 /// **Experimental.** How the ends of a line look: the argument of [`StrokeStyle::with_cap`].
@@ -206,6 +221,11 @@ pub use pavo_ui::engine::graphics::path::LineCap;
 /// **Experimental.** How two parts of a line meet: the argument of [`StrokeStyle::with_join`].
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::LineJoin;
+/// **Experimental.** A finished path: what [`PathBuilder::finish`] returns, and [`PathPrimitive::stroke`] and
+/// [`PathPrimitive::fill`] take. An application that draws the same path in many frames keeps it in its state; `clone` does
+/// not copy the lines. Not to be confused with `std::path::Path`, the path of a file.
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::path::Path;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::PathBuilder;
 #[doc(inline)]

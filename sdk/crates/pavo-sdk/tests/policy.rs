@@ -53,6 +53,30 @@ fn upstream_items_are_re_exported_by_name() {
     }
 }
 
+/// An application that takes names of two modules must not have to rename one. The prelude repeats names on purpose.
+#[test]
+fn no_two_modules_export_the_same_name() {
+    let mut names: Vec<(String, String)> = Vec::new();
+    for file in sources("src") {
+        let module = file.file_name().unwrap().to_string_lossy().into_owned();
+        if ["prelude.rs", "lib.rs"].contains(&module.as_str()) {
+            continue;
+        }
+        for line in read(&file).lines() {
+            let Some(path) = line.strip_prefix("pub use ") else {
+                continue;
+            };
+            let name = path.trim_end_matches(';').rsplit([':', ' ']).next();
+            names.push((name.unwrap().to_owned(), module.clone()));
+        }
+    }
+    names.sort();
+    assert!(names.len() > 150, "found only {} names", names.len());
+    for pair in names.windows(2) {
+        assert_ne!(pair[0].0, pair[1].0, "in {} and {}", pair[0].1, pair[1].1);
+    }
+}
+
 /// A package outside the workspace cannot inherit the dependency, so it repeats the path from its own directory.
 #[test]
 fn the_allocation_counter_uses_the_ui_crate_of_the_workspace() {

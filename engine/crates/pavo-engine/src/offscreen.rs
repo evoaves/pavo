@@ -1547,6 +1547,8 @@ mod frame_cost_tests;
 mod glyph_budget_tests;
 #[cfg(test)]
 mod glyph_image_tests;
+#[cfg(test)]
+mod glyph_run_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod growth_tests;
 #[cfg(test)]

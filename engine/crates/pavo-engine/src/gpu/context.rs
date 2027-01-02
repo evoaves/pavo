@@ -787,7 +787,7 @@ impl Gpu {
     /// báo byte cho sổ. Không đụng GPU, nên không cần khoá GPU; chỉ lần chuyển mức mới thu hồi.
     pub(crate) fn fit_cpu_memory(&mut self) {
         self.path.fit_memory();
-        self.text.images.fit_memory();
+        self.text.fit_memory();
     }
 
     /// `true` nếu [`Gpu::fit_memory`] sẽ bỏ texture của pool hoặc `R` (phần giữ vượt hạn mức hiện tại), hay buffer lưới path
@@ -1360,6 +1360,18 @@ impl Gpu {
     #[cfg(test)]
     pub(crate) fn atlas_use(&self) -> (u64, usize) {
         self.text.atlas_use()
+    }
+
+    /// Số quad glyph đã chép từ đoạn chữ giữ qua khung, cộng dồn (chỉ test).
+    #[cfg(test)]
+    pub(crate) fn glyph_quads_reused(&self) -> u64 {
+        self.text.runs.reused
+    }
+
+    /// Byte của các đoạn chữ đang giữ qua khung (chỉ test).
+    #[cfg(test)]
+    pub(crate) fn kept_glyph_bytes(&self) -> usize {
+        self.text.runs.bytes()
     }
 
     /// Số path đã bỏ vì chỗ của lớp, cộng dồn (chỉ test).

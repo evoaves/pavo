@@ -178,6 +178,15 @@ impl<'a, S: SceneHolder> Admit<'a, S> {
         self.room.unwrap_or((0, 0))
     }
 
+    /// `demand` vừa chỗ mà không phải thả gì, nên mọi nhu cầu nhỏ hơn cũng vậy. Chỉ hỏi, không nhận.
+    pub(crate) fn fits(&self, demand: Demand) -> bool {
+        if self.scene_now == 0 {
+            self.fits_room(demand)
+        } else {
+            self.verdict(demand).0 == Admission::Fits
+        }
+    }
+
     /// Xin chỗ cho `demand` (xem tài liệu module). `true`: làm được (nếu cần, `R` đã được thả TRƯỚC);
     /// `false`: bỏ bước này (nếu `R` góp vào phần thiếu GPU, `R` đã được thả TRƯỚC, trừ [`Item::Layer`]).
     #[inline]

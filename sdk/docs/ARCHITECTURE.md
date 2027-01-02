@@ -132,6 +132,8 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `platform::SystemTheme` | `pavo::app::SystemTheme`, experimental | What `UiCx::system_theme` returns and `PlatformEvent::SystemThemeChanged` holds; the application compares it and keeps it in its state |
 | `input::PointerButton`, `input::ButtonState` | `pavo::app`, same names | What `CanvasEvent::PointerButton` holds; a canvas tells a click from a right click by them |
 | `input::ScrollDelta` | `pavo::app::ScrollDelta`, experimental | What `CanvasEvent::Scroll` and `PlatformEvent::Scroll` hold; the application matches on it for the distance and the direction, to zoom or move a picture |
+| `input::PhysicalKey` | `pavo::app::PhysicalKey`, experimental | What `PlatformEvent::Key` holds: the place of a key, whatever the layout. Its limit is below |
+| `memory::MemoryPressure` | `pavo::app::MemoryPressure`, experimental | What `PlatformEvent::MemoryPressure` holds; an application with a large cache of its own compares it |
 | `graphics::image::DecodedImage` | `pavo::app::DecodedImage` | Argument of `UiCx::create_texture` and `UiCx::update_texture`, and of `Application::icon` |
 | `graphics::image::decode_png`, `graphics::image::decode_jpeg`, `graphics::image::decode_jpeg_upright`, `graphics::image::DecodeLimits` | `pavo::app`, same names (the JPEG ones experimental) | Make a `DecodedImage` from a PNG or JPEG file; an application would need a decoder of its own without them. `DecodeLimits` is also the argument of `UiCx::request_clipboard_image` |
 | `graphics::texture::TextureHandle` | `pavo::app::TextureHandle` | What `UiCx::create_texture` returns, the application keeps and `ImageSource::new` takes |
@@ -142,6 +144,10 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `graphics::path::PathBuilder`, `graphics::path::StrokeStyle`, `graphics::path::FillRule` | `pavo::drawing`, same names, experimental | Make the arguments of `PathPrimitive::stroke` and `PathPrimitive::fill` |
 | `graphics::path::LineCap` | `pavo::drawing::LineCap`, experimental | Argument of `StrokeStyle::with_cap`: an icon drawn with lines needs round ends |
 | `graphics::path::LineJoin` | `pavo::drawing::LineJoin`, experimental | Argument of `StrokeStyle::with_join`: an icon drawn with lines often has round corners |
+| `graphics::path::Dash` | `pavo::drawing::Dash`, experimental | Argument of `StrokeStyle::with_dash`. `dump_display_list` does not print the dashes |
+| `graphics::path::Path` | `pavo::drawing::Path`, experimental | What `PathBuilder::finish` returns; an application that draws the same path in many frames keeps it in its state |
+| `text::Span` | `pavo::drawing::Span`, experimental | Argument of `TextPrimitive::with_spans`: several sizes, colours and fonts in one text |
+| `geometry::Zoom` | `pavo::drawing::Zoom`, experimental | Argument of `TextPrimitive::with_zoom` and `PathPrimitive::with_zoom`, for a map or a diagram |
 | `graphics::gradient::LinearGradient`, `graphics::gradient::RadialGradient`, `graphics::gradient::GradientStop`, `graphics::gradient::Spread` | `pavo::drawing`, same names, experimental | Arguments of `RectPrimitive::with_paint` and `PathPrimitive::with_paint`, and what they are made of |
 | `graphics::MeshData`, `graphics::MeshHandle` | `pavo::drawing`, same names, experimental | Argument of `UiCx::create_mesh`, and what it returns; the application keeps the handle |
 | `graphics::MeshStatus`, `graphics::MeshFailure` | `pavo::drawing`, same names, experimental | What `UiCx::mesh_status` returns: no event tells it |
@@ -157,23 +163,22 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `text::FontWeight` | `pavo::theme::FontWeight`, experimental | The weights in `Theme::typography`, which choose the bold file of a loaded family; also the argument of `Element::font_weight` and `TextRun::weight` |
 | `text::FontStyle` | `pavo::theme::FontStyle`, experimental | Argument of `Element::font_style` and `TextStyle::with_style` |
 | `text::TextStyle` | `pavo::theme::TextStyle`, experimental | What `Typography::style_for` returns, and the argument of `UiCx::measure_text`, `UiCx::cell_size`, `CanvasPaint::text_size` and `TextPrimitive::new`; a function of the application that takes a style has to name it |
+| `text::TextAlign` | `pavo::theme::TextAlign`, experimental | Argument of `TextStyle::with_align`, for a text with a width in a canvas |
 | `graphics::effect::BoxShadow` | `pavo::theme::BoxShadow`, experimental | The two shadows of an `ElevationLevel`, which an application sets in `Theme::elevation` for a look of its own |
 | `Error` | `pavo::app::EngineError`, experimental. Also the content of `pavo::Error::Platform` | What the texture and font calls of `UiCx` and `decode_png` return, so an application can tell their failures apart; and the cause when an application cannot start, or the GPU fails |
 
-More engine types are reachable through signatures without being re-exported: a finished path (`graphics::path::Path`), and
-what the other variants of `PlatformEvent` hold (physical keys, the outcome of a frame, the safe area of a phone as
-`geometry::EdgeInsets`).
+More engine types are reachable through signatures without being re-exported: what the other variants of `PlatformEvent`
+hold (the outcome of a frame, the safe area of a phone as `geometry::EdgeInsets`), and the error of `TextPrimitive::with_spans`.
 
-`input::PhysicalKey`, a key by its place on the keyboard, has no name here on purpose. `Ui::on_key` and
-`CanvasEvent::Key` do not say the place. Only `PlatformEvent::Key` does, and it does not arrive for a key that goes to a
-canvas, so the name alone would not give a game its WASD keys. pavo-ui has to pass the place on first.
+`input::PhysicalKey` alone does not give a game in a canvas its WASD keys. `Ui::on_key` and `CanvasEvent::Key` do not say
+the place of a key. Only `PlatformEvent::Key` does. It arrives while an element that only has `focusable(true)` has the focus,
+and not for a key that goes to a canvas. pavo-ui has to pass the place on first.
 
 The names of `pavo::testing` belong to pavo-ui. `Harness::render` returns a `display_list::DisplayList`, which
-`dump_display_list` reads. The rest of `pavo_ui::testing` is not exported: golden files, audits of sizes and contrast, and
-the fake host with its clipboard, which `Harness` reaches with methods of its own. Three methods cannot be called with names
-of the SDK. `Harness::set_clipboard_write` takes a `FakeClipboardWrite`, which has none. So a test cannot simulate a system
-that drops or changes what is written to the clipboard. `Harness::set_clipboard_available(false)` simulates one without
-a clipboard, where a write returns an error. And `measure` and `caret_metrics` of `Harness::builder` take a type that
+`dump_display_list` reads, and `Harness::set_clipboard_write` takes a `FakeClipboardWrite`, for a system that drops or changes
+what is written to the clipboard. The rest of `pavo_ui::testing` is not exported: golden files, audits of sizes and contrast,
+and the fake host, which `Harness` reaches with methods of its own. Two methods cannot be called with names
+of the SDK: `measure` and `caret_metrics` of `Harness::builder` take a type that
 implements `TextMeasure` or `CaretMetrics`, two traits without a name here. So a test always has the widths that pavo-ui
 makes up, not those of a font.
 
@@ -186,16 +191,12 @@ on purpose:
 
 | Left out | Why |
 |---|---|
-| `graphics::path::Path` | A painter hands the result of `PathBuilder::finish` straight to `PathPrimitive`, and a function of the application can return the `PathPrimitive`. Only an application that keeps a path in its state needs the name |
 | `Paint`, `Interpolation` | `with_paint` takes a `LinearGradient`, a `RadialGradient` or a `Color` as it is. There is one way to mix colours, so nothing takes an `Interpolation` |
 | Shadows | `pavo::theme::BoxShadow` has a name for the levels of a theme, and `RectPrimitive::with_shadow` takes it. A card is better raised with `Element::elevation`, because the canvas cuts off what is outside |
 | `ClipGroup` | pavo-ui already cuts a canvas off at its edge. A second area inside needs `ClipShape` and an error to handle as well |
 | `ImagePrimitive` | `Element::image` draws pictures, and a `stack` puts a canvas over one |
 | `ViewportPrimitive`, `SegmentPrimitive` | A display list inside another, with coordinates or a key of its own. pavo-ui already keeps the picture of a canvas until something changes |
 | `Border` | No name is needed: `RectPrimitive::bordered` makes it |
-| `TextAlign` | Experimental in the engine. `CanvasPaint::text_size` is enough to centre one line or align it to the right |
-| `Span`: several styles in one text | Nobody asked for it yet, and it brings an error type of its own |
-| `graphics::path::Dash` | Dashed lines are experimental in the engine, and `dump_display_list` does not print the dashes |
 | `QuadGroupPrimitive` | Groups of quads need calls on the `Context` of the engine that `UiCx` does not offer |
 
 **A path that cannot be built is left out, and the rest of the picture is drawn.** `PathBuilder::finish` and
