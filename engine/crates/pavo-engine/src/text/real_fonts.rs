@@ -240,12 +240,13 @@ fn emoji_are_drawn_in_colour() {
                 continue;
             }
             let drawn = draw(&mut system, text, &style);
-            assert!(drawn.ink > 0, "{text:?} at {size} is empty");
-            assert!(drawn.colour || !in_colour, "{text:?} has no colour");
-            eprintln!(
-                "REAL FONTS: emoji {text} at {size}: {:?}",
-                families(&system, &drawn)
+            let used = families(&system, &drawn);
+            assert!(drawn.ink > 0, "{text:?} at {size} is empty: {used:?}");
+            assert!(
+                drawn.colour || !in_colour,
+                "{text:?} has no colour: {used:?}"
             );
+            eprintln!("REAL FONTS: emoji {text} at {size}: {used:?}");
         }
     }
 }

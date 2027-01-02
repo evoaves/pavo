@@ -3,8 +3,8 @@
 use unicode_segmentation::UnicodeSegmentation;
 
 use super::bidi::{self, Level};
-use super::tables::{self, BIDI, SCRIPT_NAMES};
-use super::{Script, graphemes, line_breaks, words};
+use super::tables::{self, BIDI, EMOJI, SCRIPT_NAMES};
+use super::{Form, Script, graphemes, is_emoji_by_default, line_breaks, words};
 use crate::damage::model::Rng;
 use crate::zlib::{Codes, Inflater};
 
@@ -67,6 +67,41 @@ fn graphemes_follow_the_test_file_of_unicode() {
         count += 1;
     }
     assert_eq!(count, 853);
+}
+
+#[test]
+fn the_form_of_a_character_follows_its_selector_then_its_default() {
+    for (text, form) in [
+        ("😀", Some(Form::Emoji)),
+        ("⌚", Some(Form::Emoji)),
+        ("🇻🇳", Some(Form::Emoji)),
+        ("☝🏽", Some(Form::Emoji)),
+        ("❤\u{fe0f}", Some(Form::Emoji)),
+        ("1\u{fe0f}\u{20e3}", Some(Form::Emoji)),
+        ("😀\u{fe0e}", Some(Form::Text)),
+        ("❤\u{fe0e}", Some(Form::Text)),
+        ("👁\u{fe0e}\u{200d}🗨\u{fe0f}", Some(Form::Emoji)),
+        ("❤", None),
+        ("☎", None),
+        ("©", None),
+        ("1", None),
+        ("1\u{fe0f}", None),
+        ("1\u{20e3}", None),
+        ("\u{fe0f}", None),
+        ("Việt 你好 한국", None),
+        ("", None),
+    ] {
+        assert_eq!(Form::of(text), form, "{text:?}");
+    }
+}
+
+/// Phần bỏ qua bảng không che mất ký tự nào của nó.
+#[test]
+fn every_emoji_of_the_table_is_found() {
+    assert!(EMOJI.is_sorted_by(|a, b| a.0 <= a.1 && a.1 < b.0));
+    let listed: usize = EMOJI.iter().map(|(a, b)| (*a..=*b).count()).sum();
+    let found = every_character().filter(|c| is_emoji_by_default(*c));
+    assert_eq!(found.count(), listed);
 }
 
 #[test]

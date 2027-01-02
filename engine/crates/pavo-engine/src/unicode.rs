@@ -58,6 +58,43 @@ pub(crate) fn decompose(c: char) -> Vec<char> {
     rest
 }
 
+/// Dạng của một ký tự mà Unicode cho hiện cả như chữ lẫn như emoji (UTS #51).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Form {
+    Text,
+    Emoji,
+}
+
+impl Form {
+    /// Dạng mà `text` xin: U+FE0F, rồi U+FE0E, rồi ký tự mặc định là emoji. `None` khi không có gì nói về dạng. U+FE0F sau một
+    /// ký tự ASCII chỉ có nghĩa trong phím (`1`, U+FE0F, U+20E3): chữ số của font emoji thường không có hình.
+    pub(crate) fn of(text: &str) -> Option<Self> {
+        let mut form = None;
+        let mut before = '\0';
+        for c in text.chars() {
+            match c {
+                '\u{fe0f}' if !before.is_ascii() => return Some(Self::Emoji),
+                '\u{20e3}' if before == '\u{fe0f}' => return Some(Self::Emoji),
+                '\u{fe0e}' => form = Some(Self::Text),
+                _ if form.is_none() && is_emoji_by_default(c) => form = Some(Self::Emoji),
+                _ => {}
+            }
+            before = c;
+        }
+        form
+    }
+}
+
+/// `Emoji_Presentation` của Unicode.
+fn is_emoji_by_default(c: char) -> bool {
+    // Phần lớn chữ, kể cả chữ Hán và Hàn, không cần tra bảng.
+    if matches!(c, '\0'..='\u{2319}' | '\u{3000}'..='\u{ffff}') {
+        return false;
+    }
+    let after = tables::EMOJI.partition_point(|(first, _)| *first <= c);
+    after > 0 && tables::EMOJI[after - 1].1 >= c
+}
+
 /// Hệ chữ của một ký tự. Các hằng mang tên như trong tệp của Unicode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct Script(u8);

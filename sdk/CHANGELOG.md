@@ -16,7 +16,7 @@ The text is found, laid out and drawn by the engine's own code: see the [release
 - **A button that copies a text**, experimental: `IconButton::copying`, the button of the code blocks in Markdown, for example to copy a
   whole answer. See [the guide](docs/GUIDE.md#buttons-with-only-an-icon).
 - **`WidgetId` shares its path**: cloning and hashing an id no longer grow with its depth. No change of the API. See the
-  [release notes](../RELEASE_NOTES.md#unreleased).
+  [release notes](../RELEASE_NOTES.md#1130-2027-01-02).
 - The guide has a section [Build settings](docs/GUIDE.md#build-settings).
 
 ## 1.12.0 (2027-01-02)

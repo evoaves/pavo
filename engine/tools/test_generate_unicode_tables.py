@@ -78,6 +78,10 @@ class Tables(unittest.TestCase):
         for code in marks:
             self.assertEqual(gut.look_up(table, code), values[code], hex(code))
 
+    def test_neighbours_are_one_range(self):
+        self.assertEqual(gut.ranges([True, True, False, True, False, False, True, True, True]), [(0, 1), (3, 3), (6, 8)])
+        self.assertEqual(gut.ranges([False]), [])
+
     def test_data_of_a_test_file(self):
         text = "# đầu\n@Levels: x 1\n@Reorder: 1\nL R; 7 # ghi chú\n\n"
         self.assertEqual(gut.test_data(text), "@Levels: x 1\nL R; 7\n")

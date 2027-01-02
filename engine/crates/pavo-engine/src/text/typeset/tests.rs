@@ -7,6 +7,7 @@ use std::fmt::Write;
 
 use crate::text::face::Family;
 use crate::text::fonts::{Fonts, LOCALE};
+use crate::text::nesting::test_font::Font;
 use crate::text::test_faces::{Random, test_fonts};
 use crate::text::{
     Affinity, FontFamily, FontStyle, FontWeight, Span, TextAlign, TextStyle, TextSystem,
@@ -481,6 +482,89 @@ fn bold_text_falls_back_to_the_family_of_regular_text() {
             used(style.with_weight(FontWeight::BOLD)),
             expected.0,
             "not {other:?}"
+        );
+    }
+}
+
+/// Các ký tự mà font không màu của các test dưới đây có, như DejaVu Sans trên Linux và Menlo trên macOS.
+const PLAIN: &str = "ab1😀👍🔥❤☺\u{1f3fd}\u{1f9ff}";
+
+/// Chữ dùng font `asked`, trên máy có một font không màu đứng đầu danh sách dự phòng rồi mới tới một font emoji. Trả mã của
+/// hai font đó.
+fn with_plain_emoji(asked: &str) -> (TextSystem, [u32; 2]) {
+    let mut fonts = Fonts::empty();
+    fonts.load_data(include_bytes!("../../../tests/fonts/BeVietnamPro-Regular.ttf").to_vec());
+    let mut add = |data: Vec<u8>, family: &str| {
+        fonts.load_data(data);
+        let id = fonts.faces().last().unwrap().id;
+        let mut record = fonts.record(id);
+        record.set_families(&[family]);
+        fonts.remove(id);
+        fonts.push(record).0
+    };
+    let plain = add(Font::boxes(PLAIN).build(), "Plain");
+    let emoji = include_bytes!("../../../tests/fonts/PavoTestEmoji.ttf");
+    let emoji = add(emoji.to_vec(), "Colour");
+    fonts.set_generic(Family::SansSerif, asked.into());
+    fonts.set_fallback(vec!["Plain"]);
+    (TextSystem::from_fonts(fonts), [plain, emoji])
+}
+
+/// Emoji lấy từ font emoji dù một font không màu đứng trước cũng có nó, kể cả chính font đã xin. U+FE0F và U+FE0E chọn kiểu;
+/// không có chúng thì theo kiểu mặc định của ký tự.
+#[test]
+fn emoji_come_from_an_emoji_font_unless_the_text_asks_for_the_plain_form() {
+    let cases = [
+        ("😀", true),
+        ("❤\u{fe0f}", true),
+        ("👍🏽", true),
+        ("❤\u{fe0f}\u{200d}🔥", true),
+        ("❤\u{200d}🔥", true),
+        ("❤", false),
+        ("☺", false),
+        ("😀\u{fe0e}", false),
+        ("❤\u{fe0e}", false),
+        // Không có U+20E3 thì là chữ số thường.
+        ("1\u{fe0f}", false),
+        // Font emoji không có ký tự này.
+        ("\u{1f9ff}", false),
+    ];
+    for asked in ["Be Vietnam Pro", "Plain"] {
+        let (mut system, [plain, emoji]) = with_plain_emoji(asked);
+        for weight in [FontWeight::NORMAL, FontWeight::BOLD] {
+            let style = TextStyle::new(14.0).with_weight(weight);
+            for (text, in_colour) in cases {
+                let found = glyphs(&mut system, text, &style, &[]);
+                let wanted = if in_colour { emoji } else { plain };
+                let known = |glyph: &(usize, u16, u32, f32)| glyph.1 != 0 && glyph.2 == wanted;
+                // Be Vietnam Pro tự có chữ số.
+                let own = text.starts_with('1') && asked != "Plain";
+                assert!(own || found.iter().all(known), "{asked} {text:?} {found:?}");
+            }
+            // Chữ quanh emoji giữ font của nó.
+            let found = glyphs(&mut system, "a😀b", &style, &[]);
+            let faces: Vec<bool> = found.iter().map(|glyph| glyph.2 == emoji).collect();
+            assert_eq!(faces, [false, true, false], "{asked} {found:?}");
+        }
+    }
+}
+
+/// App xin một font màu không có "Emoji" trong tên: emoji ở lại font đó, không sang font emoji của máy.
+#[test]
+fn emoji_stay_in_a_colour_font_that_was_asked_for() {
+    let mut fonts = Fonts::empty();
+    fonts.load_data(include_bytes!("../../../tests/fonts/PavoTestEmoji.ttf").to_vec());
+    let mut own = fonts.first_record();
+    own.set_families(&["Own"]);
+    own.set_post_script_name("Own");
+    let own = fonts.push(own);
+    fonts.set_generic(Family::SansSerif, "Own".into());
+    let mut system = TextSystem::from_fonts(fonts);
+    for text in ["😀", "❤\u{fe0f}"] {
+        let found = glyphs(&mut system, text, &TextStyle::new(14.0), &[]);
+        assert!(
+            found.iter().all(|glyph| glyph.2 == own.0),
+            "{text:?} {found:?}"
         );
     }
 }

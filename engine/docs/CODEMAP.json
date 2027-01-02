@@ -23618,7 +23618,7 @@
             "tests": 22
           }
         ],
-        "unit": 361
+        "unit": 363
       },
       "used_by": [
         "display_list",
@@ -24002,8 +24002,16 @@
         {
           "class": "production",
           "kind": "struct",
-          "line": 63,
+          "line": 100,
           "name": "Script",
+          "path": "src/unicode.rs",
+          "vis": "pub(crate)"
+        },
+        {
+          "class": "production",
+          "kind": "enum",
+          "line": 63,
+          "name": "Form",
           "path": "src/unicode.rs",
           "vis": "pub(crate)"
         },
@@ -24100,11 +24108,27 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 65,
+          "line": 68,
           "methods": [
             {
               "class": "production",
-              "line": 66,
+              "line": 71,
+              "name": "of",
+              "vis": "pub(crate)"
+            }
+          ],
+          "path": "src/unicode.rs",
+          "trait": null,
+          "type": "Form"
+        },
+        {
+          "class": "production",
+          "impl": "inherent",
+          "line": 102,
+          "methods": [
+            {
+              "class": "production",
+              "line": 103,
               "name": "of",
               "vis": "pub(crate)"
             }
@@ -24169,7 +24193,7 @@
       "root": "src/unicode.rs",
       "tests": {
         "integration": [],
-        "unit": 12
+        "unit": 14
       },
       "used_by": [
         "platform",
@@ -25189,7 +25213,7 @@
       ]
     }
   ],
-  "src_tests": 3516,
+  "src_tests": 3520,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",

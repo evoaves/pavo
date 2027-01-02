@@ -1249,6 +1249,7 @@ let renderer = match OffscreenRenderer::new(config) {
   - Không đặt `max_width`: dòng RTL canh theo mép phải của hộp chữ (`TextLayout::size`), mọi dòng nằm trong hộp.
   - Có `max_width`: dòng RTL canh theo mép phải của `max_width`. `size().width` vẫn là bề rộng dòng dài nhất, nên chữ RTL có thể nằm ngoài nó: chừa chỗ rộng bằng `max_width`.
   - Con trỏ ở ranh giới hai đoạn khác hướng có hai vị trí (chọn bằng `Affinity`); một vùng chọn có thể là nhiều hình chữ nhật trên cùng dòng.
+- Chọn font cho emoji: ký tự mà Unicode mặc định hiện như emoji, và ký tự kèm U+FE0F (❤️, 1️⃣), lấy từ font emoji hay font màu khi có, kể cả khi font đã xin có hình đen trắng của nó. Kèm U+FE0E thì font chữ được ưu tiên. Ký tự khác, như ❤ hay ☎ đứng một mình, theo thứ tự dự phòng thường. Feature `legacy-text` không xét các dấu này.
 - Emoji màu, theo định dạng của glyph trong font:
 
   | Định dạng | Kết quả |

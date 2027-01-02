@@ -44,6 +44,8 @@ pub(in crate::text) struct FaceInfo {
     /// Độ giãn, từ 1 (hẹp nhất) tới 9.
     pub(in crate::text) width: u16,
     pub(in crate::text) monospaced: bool,
+    /// Có bảng glyph màu.
+    pub(in crate::text) colour: bool,
 }
 
 /// Tệp đang quét.
@@ -119,6 +121,8 @@ impl<R: Read + Seek> Input<R> {
         if has(b"hvgl") && ![b"glyf", b"CFF ", b"CFF2"].iter().any(|tag| has(*tag)) {
             return None;
         }
+        let colour = [b"CBDT", b"COLR", b"SVG ", b"sbix"];
+        let colour = colour.iter().any(|tag| has(*tag));
         let (name, _) = self.table(&directory, b"name", MAX_NAME_TABLE)?;
         let (families, post_script_name) = names(&name)?;
         let os2 = self.table(&directory, b"OS/2", 100);
@@ -143,6 +147,7 @@ impl<R: Read + Seek> Input<R> {
             style,
             width,
             monospaced,
+            colour,
         })
     }
 

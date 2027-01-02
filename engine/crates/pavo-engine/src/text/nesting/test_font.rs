@@ -9,7 +9,7 @@ const BASE: &[u8] = include_bytes!("../../../tests/fonts/PavoTestColrV0.ttf");
 pub(super) const BOX: u16 = 1;
 
 #[derive(Clone, Default)]
-pub(super) struct Font {
+pub(in crate::text) struct Font {
     /// Dữ liệu `glyf` theo glyph.
     pub(super) glyphs: Vec<Vec<u8>>,
     /// Ký tự tới glyph.
@@ -95,6 +95,15 @@ pub(super) fn varc_table(id: u16) -> Vec<u8> {
 }
 
 impl Font {
+    /// Font thường, không màu: mỗi ký tự của `chars` là một ô vuông.
+    pub(in crate::text) fn boxes(chars: &str) -> Self {
+        Self {
+            glyphs: vec![Vec::new(), square(&[])],
+            chars: chars.chars().map(|c| (c, BOX)).collect(),
+            ..Self::default()
+        }
+    }
+
     /// Ô vuông ở `B`, và ở `A` một glyph lồng `depth` tầng, mỗi tầng `width` lần tầng dưới, tầng cuối là `leaf`.
     pub(super) fn nested(depth: u16, width: usize, leaf: u16) -> Self {
         let mut glyphs = vec![Vec::new(), square(&[])];
@@ -151,7 +160,7 @@ impl Font {
         self.with_table(b"CFF ", table)
     }
 
-    pub(super) fn build(&self) -> Vec<u8> {
+    pub(in crate::text) fn build(&self) -> Vec<u8> {
         let mut tables: std::collections::BTreeMap<[u8; 4], Vec<u8>> =
             (0..usize::from(be16(BASE, 4)))
                 .map(|i| {

@@ -26,13 +26,18 @@ fn info(face: &fontdb::FaceInfo) -> FaceInfo {
         },
         width: face.stretch.to_number(),
         monospaced: face.monospaced,
+        colour: false,
     }
 }
 
-/// Thông tin của mọi mặt font trong `store`.
+/// Thông tin của mọi mặt font trong `store`, trừ việc nó có màu hay không: `fontdb` không nói điều đó.
 fn infos(store: &Store) -> Vec<FaceInfo> {
     let ids = store.faces().map(|face| face.id);
-    ids.map(|id| store.info(id).unwrap().clone()).collect()
+    ids.map(|id| FaceInfo {
+        colour: false,
+        ..store.info(id).unwrap().clone()
+    })
+    .collect()
 }
 
 /// Hai kho đọc cùng thông tin từ `data`; trả số mặt font.
@@ -310,6 +315,7 @@ fn faces_are_chosen_as_by_cosmic_text() {
                 style: random.pick(&STYLES),
                 width: random.pick(&[1, 3, 5, 5, 5, 6, 9]),
                 monospaced: false,
+                colour: false,
             };
             store.push(face, None);
         }

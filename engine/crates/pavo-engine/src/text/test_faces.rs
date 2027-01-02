@@ -28,6 +28,7 @@ impl FaceRecord {
             style: FontStyle::Normal,
             width: FaceWidth::NORMAL.0,
             monospaced,
+            colour: false,
         };
         Self { info, source: None }
     }
@@ -38,6 +39,10 @@ impl FaceRecord {
 
     pub(super) fn set_families(&mut self, names: &[&str]) {
         self.info.families = names.iter().map(|name| (*name).to_owned()).collect();
+    }
+
+    pub(super) fn set_post_script_name(&mut self, name: &str) {
+        self.info.post_script_name = name.into();
     }
 
     pub(super) fn set_weight(&mut self, weight: u16) {

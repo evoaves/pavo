@@ -3,6 +3,9 @@
 //! Thứ tự: mặt font đã xin; mặt thường của chính họ đó; danh sách của app; với chữ đơn cách, các font đơn cách của máy; danh sách
 //! của hệ điều hành cho hệ chữ đó, rồi cho mọi hệ chữ; cuối cùng là mọi font. Độ đậm và kiểu nghiêng được xét ngay ở đây: mỗi họ
 //! cho mặt font gần nhất với kiểu đã xin, rồi mặt thường của nó. Vì vậy chữ đậm dùng đúng các họ mà chữ thường dùng.
+//!
+//! Nhiều font chữ có sẵn hình đen trắng của emoji (DejaVu Sans, Menlo). Ký tự phải hiện như emoji vì vậy tìm ở font emoji trước, và
+//! ký tự phải hiện như chữ thì tìm ở font chữ trước ([`Chooser::in_form`]).
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -14,7 +17,7 @@ use crate::text::font::FaceAttrs;
 use crate::text::fonts::Fonts;
 use crate::text::laid::Look;
 use crate::text::store::{Os, Store};
-use crate::unicode::Script;
+use crate::unicode::{Form, Script};
 
 /// Số danh sách ứng viên được nhớ.
 const MAX_CHAINS: usize = 1024;
@@ -65,6 +68,19 @@ fn away(face: &Face<'_>, wanted: &FaceAttrs) -> (u16, u16, u8, u16, FaceWidth) {
 fn is_emoji(store: &Store, face: FaceId) -> bool {
     let info = store.info(face);
     info.is_some_and(|info| info.post_script_name.contains("Emoji"))
+}
+
+fn is_colour(store: &Store, face: FaceId) -> bool {
+    store.info(face).is_some_and(|info| info.colour)
+}
+
+/// Dạng của ký tự trong mặt font này: font emoji và font màu cho emoji, font khác cho chữ.
+pub(super) fn form_of(store: &Store, face: FaceId) -> Form {
+    if is_emoji(store, face) || is_colour(store, face) {
+        Form::Emoji
+    } else {
+        Form::Text
+    }
 }
 
 /// `faces` theo thứ tự mà chữ thường dùng chúng, font emoji trước. Chữ đậm hay nghiêng theo cùng thứ tự họ: mỗi họ cho mặt gần
@@ -128,6 +144,8 @@ pub(super) struct Chooser {
     chains: HashMap<ChainKey, Arc<[Link]>>,
     /// Mọi mặt font, theo kiểu đã xin: chỉ dựng khi danh sách kia không đủ.
     everything: HashMap<Kind, Arc<[Link]>>,
+    /// Mọi mặt font cho emoji, theo kiểu đã xin.
+    emoji: HashMap<Kind, Arc<[Link]>>,
     lost: HashSet<Box<str>>,
 }
 
@@ -139,6 +157,7 @@ impl Chooser {
             app_families: Vec::new(),
             chains: HashMap::new(),
             everything: HashMap::new(),
+            emoji: HashMap::new(),
             lost: HashSet::new(),
         }
     }
@@ -146,6 +165,7 @@ impl Chooser {
     pub(super) fn forget(&mut self) {
         self.chains.clear();
         self.everything.clear();
+        self.emoji.clear();
         self.lost.clear();
     }
 
@@ -218,6 +238,36 @@ impl Chooser {
         let chain: Arc<[Link]> = links.into();
         self.chains.insert(key, chain.clone());
         chain
+    }
+
+    /// Ứng viên cho các ký tự phải hiện ở dạng `form`: những font của `listed` cho dạng đó, rồi với emoji thì mọi font emoji của
+    /// máy, font màu trước.
+    pub(super) fn in_form(
+        &mut self,
+        store: &Store,
+        listed: &[Link],
+        wanted: &FaceAttrs,
+        form: Form,
+    ) -> Vec<Link> {
+        let fits = |link: &Link| form_of(store, link.face) == form;
+        let mut links: Vec<Link> = listed.iter().copied().filter(fits).collect();
+        if form == Form::Emoji {
+            if self.emoji.len() >= MAX_CHAINS {
+                self.emoji.clear();
+            }
+            let os = self.os;
+            let all = self.emoji.entry(kind(wanted)).or_insert_with(|| {
+                let faces = store.faces().filter(|face| {
+                    form_of(store, face.id) == Form::Emoji
+                        && !(face.families()).any(|name| is_placeholder(os, name))
+                });
+                let mut all = by_family(store, faces, wanted);
+                all.sort_by_key(|link| !is_colour(store, link.face));
+                all.into()
+            });
+            links.extend_from_slice(all);
+        }
+        links
     }
 
     /// Mọi mặt font cho chữ kiểu `wanted`; font emoji đứng đầu.

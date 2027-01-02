@@ -415,6 +415,6 @@ mod fuzz_tests;
 #[cfg(test)]
 mod test_cff;
 #[cfg(test)]
-mod test_font;
+pub(super) mod test_font;
 #[cfg(test)]
 mod tests;

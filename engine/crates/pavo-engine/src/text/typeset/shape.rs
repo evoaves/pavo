@@ -5,12 +5,13 @@ use std::ops::Range;
 
 use harfrust::{Direction, ShapePlan, ShapePlanKey, UnicodeBuffer};
 
-use super::choose::{Chooser, Chosen};
+use super::choose::{Chooser, Chosen, Link, form_of};
 use super::{Line, Typesetter};
 use crate::text::face::FaceId;
 use crate::text::fonts::{Fonts, OpenFace};
 use crate::text::glyph::GlyphFlags;
-use crate::unicode::Script;
+use crate::text::store::Store;
+use crate::unicode::{Form, Script};
 
 /// Số kế hoạch dàn của `harfrust` được nhớ.
 const MAX_PLANS: usize = 16;
@@ -231,9 +232,9 @@ fn lacks_glyph(glyphs: &[Glyph]) -> bool {
     glyphs.iter().any(|glyph| glyph.id == 0)
 }
 
-/// Thay các cụm thiếu glyph trong `glyphs` bằng cụm của `other`, kết quả dàn cùng khúc chữ với font khác. Hai font có thể chia cụm
-/// khác nhau (chữ ghép): chỉ thay ở chỗ cả hai cùng bắt đầu và cùng kết thúc. Trả `true` nếu có thay.
-fn fill_missing(glyphs: &mut Vec<Glyph>, other: &[Glyph]) -> bool {
+/// Thay các cụm `unfit` trong `glyphs` bằng cụm đủ glyph của `other`, kết quả dàn cùng khúc chữ với font khác. Hai font có thể chia
+/// cụm khác nhau (chữ ghép): chỉ thay ở chỗ cả hai cùng bắt đầu và cùng kết thúc. Trả `true` nếu có thay.
+fn replace(glyphs: &mut Vec<Glyph>, other: &[Glyph], unfit: impl Fn(&[Glyph]) -> bool) -> bool {
     let mut merged = Vec::with_capacity(glyphs.len());
     let mut replaced = false;
     let (mut ours, mut theirs) = (clusters(glyphs), clusters(other));
@@ -253,13 +254,73 @@ fn fill_missing(glyphs: &mut Vec<Glyph>, other: &[Glyph]) -> bool {
                 break;
             }
         }
-        let take = lacks_glyph(&glyphs[a.clone()]) && !lacks_glyph(&other[b.clone()]);
+        let take = unfit(&glyphs[a.clone()]) && !lacks_glyph(&other[b.clone()]);
         replaced |= take;
         merged.extend_from_slice(if take { &other[b] } else { &glyphs[a] });
     }
     drop(ours);
     *glyphs = merged;
     replaced
+}
+
+/// Cụm `glyphs` phải hiện ở dạng `form` mà font của nó cho dạng kia, hay không có nó.
+fn lacks_form(store: &Store, text: &str, glyphs: &[Glyph], form: Form) -> bool {
+    let (Some(first), Some(last)) = (glyphs.first(), glyphs.last()) else {
+        return false;
+    };
+    Form::of(&text[first.start..last.end]) == Some(form)
+        && (lacks_glyph(glyphs) || form_of(store, first.face) != form)
+}
+
+/// Chữ của các cụm mà [`lacks_form`] nói là sai dạng.
+fn out_of_form<'a>(store: &Store, line: &Line<'a>, glyphs: &[Glyph], form: Form) -> Vec<&'a str> {
+    clusters(glyphs)
+        .map(|cluster| &glyphs[cluster])
+        .filter(|cluster| lacks_form(store, line.text, cluster, form))
+        .map(|cluster| &line.text[cluster[0].start..cluster[0].end])
+        .collect()
+}
+
+/// Đổi các emoji trong `glyphs` sang font emoji, và các ký tự mà chữ xin ở dạng chữ sang font chữ, khi máy có font như vậy.
+fn use_forms(
+    (chooser, shaper): (&mut Chooser, &mut Shaper),
+    fonts: &mut Fonts,
+    line: &Line<'_>,
+    run: &Run,
+    listed: &[Link],
+    glyphs: &mut Vec<Glyph>,
+) {
+    if Form::of(&line.text[run.range.clone()]).is_none() {
+        return;
+    }
+    let look = line.look(run.range.start);
+    for form in [Form::Emoji, Form::Text] {
+        let mut left = out_of_form(&fonts.store, line, glyphs, form);
+        if left.is_empty() {
+            continue;
+        }
+        for link in chooser.in_form(&fonts.store, listed, &look.wanted, form) {
+            let facts = fonts.facts(link.face);
+            if !facts.is_some_and(|facts| left.iter().any(|text| facts.may_cover(text))) {
+                continue;
+            }
+            let Some(chosen) = link.chosen(fonts, look) else {
+                continue;
+            };
+            let Some(found) = shaper.glyphs(fonts, line, run, chosen) else {
+                continue;
+            };
+            let store = &fonts.store;
+            if replace(glyphs, &found, |cluster| {
+                lacks_form(store, line.text, cluster, form)
+            }) {
+                left = out_of_form(store, line, glyphs, form);
+            }
+            if left.is_empty() {
+                break;
+            }
+        }
+    }
 }
 
 /// Dàn `run` và thêm glyph của nó vào `out`, theo thứ tự chữ.
@@ -305,8 +366,10 @@ pub(super) fn shape_run(
             continue;
         };
         let changed = match &mut glyphs {
-            Some(glyphs) => fill_missing(glyphs, &found),
+            Some(glyphs) => replace(glyphs, &found, lacks_glyph),
             None => {
+                let mut found = found;
+                use_forms((chooser, shaper), fonts, line, run, &listed, &mut found);
                 glyphs = Some(found);
                 true
             }

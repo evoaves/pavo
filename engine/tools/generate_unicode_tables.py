@@ -204,6 +204,19 @@ def decompositions(data):
     return sorted(found)
 
 
+def ranges(values):
+    """Các khoảng `(đầu, cuối)` liền nhau mà giá trị là đúng."""
+    found = []
+    for code, value in enumerate(values):
+        if not value:
+            continue
+        if found and found[-1][1] == code - 1:
+            found[-1] = (found[-1][0], code)
+        else:
+            found.append((code, code))
+    return found
+
+
 def blocks(values, size):
     """Chia `values` thành khối `size`, mỗi khối khác nhau giữ một lần: `(chỉ số khối, nội dung)`."""
     seen, index, content = {}, [], []
@@ -295,6 +308,8 @@ def tables_rs(read):
     )
     parts_of = decompositions(read(BIDI, "UnicodeData.txt"))
     parts_rs = "\n".join(f"    ('\\u{{{code:x}}}', '\\u{{{first:x}}}', '\\u{{{second:x}}}')," for code, first, second in parts_of)
+    emoji = ranges(property_of(read(TEXT, "emoji/emoji-data.txt"), False, "Emoji_Presentation"))
+    emoji_rs = "\n".join(f"    ('\\u{{{first:x}}}', '\\u{{{last:x}}}')," for first, last in emoji)
     scripts_rs = "\n".join(f"    pub(crate) const {name}: Self = Self({at});" for at, name in enumerate(names))
     names_rs = "\n".join(f'    "{name}",' for name in names)
     parts = [
@@ -337,6 +352,12 @@ pub(super) static BRACKETS: &[(char, char, bool)] = &[
 #[rustfmt::skip]
 pub(super) static DECOMPOSITIONS: &[(char, char, char)] = &[
 {parts_rs}
+];
+""",
+        f"""/// Ký tự mặc định hiện như emoji (Emoji_Presentation): `(đầu, cuối)` của từng khoảng, xếp theo mã.
+#[rustfmt::skip]
+pub(super) static EMOJI: &[(char, char)] = &[
+{emoji_rs}
 ];
 """,
         table_rs("BIDI", "Lớp BiDi: xem [`bidi`].", [BIDI_CLASSES.index(name) for name in bidi]),

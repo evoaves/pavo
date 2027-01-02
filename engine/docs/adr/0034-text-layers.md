@@ -205,6 +205,7 @@ Trên cùng kho font, so dòng, glyph, vị trí, kích thước, đường cơ 
 | Ký tự không vẽ mà font đơn cách không có | U+200B trong chữ đơn cách | Một ô trống có bề rộng | Rộng 0 |
 | Từ trộn hai hệ chữ | `Ж)W€`, `ל-ל` liền `مر` | Khoảng cách được chỉnh qua ranh giới | Mỗi hệ chữ dàn riêng; thường lệch dưới một pixel, Ả Rập cạnh Do Thái có thể hơn |
 | Thứ tự dự phòng | App đặt danh sách, hệ điều hành cũng có font cho chữ Hán | Font của hệ điều hành trước | Font của app trước |
+| Emoji mà font chữ cũng có, ở dạng đen trắng | 😀 khi máy có DejaVu Sans; ❤ kèm U+FE0F | Font đứng trước trong danh sách, không màu | Font emoji; U+FE0E thì ngược lại, font chữ trước |
 | Ngôn ngữ của máy | `ja-JP`, `ko-KR`, `zh-Hant` | Chỉ nhận đúng `ja`, `ko` và vài tên | Nhận mọi dạng |
 | Ký tự không font nào có, chữ đơn cách đậm | Ô trống | Có thể bị nghiêng | Thẳng |
 | Font của app không mở được | Tệp hỏng | Có thể panic | Dùng font kế tiếp |

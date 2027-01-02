@@ -1478,7 +1478,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `Default for Style` (`src/text/svg.rs:124`): `default`
 - Phụ thuộc: `error`, `geometry`, `graphics`, `memory`, `text_index`, `unicode`, `zlib`
 - Được dùng bởi: `display_list`, `gpu`, `headless`, `offscreen`, `platform`, `profile`, `runtime`
-- Test đơn vị trong module (`#[test]`): 361
+- Test đơn vị trong module (`#[test]`): 363
 - Test tích hợp (`tests/`):
   - `text_align.rs` (theo tên; 10 test)
   - `text_bidi.rs` (theo tên; 15 test)
@@ -1565,18 +1565,20 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/unicode/tables.rs`: Sinh bằng `tools/generate_unicode_tables.py`; không sửa tay.
   - `src/unicode/tests.rs` (test-only): (test đơn vị)
 - API (mục `pub` cấp tệp gốc `src/unicode.rs`):
-  - struct: `Script` [L63](../crates/pavo-engine/src/unicode.rs#L63)
+  - struct: `Script` [L100](../crates/pavo-engine/src/unicode.rs#L100)
+  - enum: `Form` [L63](../crates/pavo-engine/src/unicode.rs#L63)
   - fn: `decompose` [L38](../crates/pavo-engine/src/unicode.rs#L38)
   - mod: `bidi` [L6](../crates/pavo-engine/src/unicode.rs#L6)
   - `pub use`: `graphemes` [L14](../crates/pavo-engine/src/unicode.rs#L14), `line_breaks` [L13](../crates/pavo-engine/src/unicode.rs#L13), `words` [L14](../crates/pavo-engine/src/unicode.rs#L14)
 - Phương thức (`impl Type`):
-  - `Script` (`src/unicode.rs:65`): `of` L66
+  - `Form` (`src/unicode.rs:68`): `of` L71
+  - `Script` (`src/unicode.rs:102`): `of` L103
   - `Level` (`src/unicode/bidi.rs:20`): `ltr` L21, `rtl` L25, `is_rtl` L29, `number` L33
 - `impl Trait for Type`:
   - `Iterator for Parts` (`src/unicode/segments.rs:35`): `next`
 - Phụ thuộc: (không module nào trong crate)
 - Được dùng bởi: `platform`, `runtime`, `text`, `text_index`
-- Test đơn vị trong module (`#[test]`): 12
+- Test đơn vị trong module (`#[test]`): 14
 - Test tích hợp (`tests/`): (không có tệp ghép theo tên hay import)
 
 ## zlib
