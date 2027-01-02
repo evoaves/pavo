@@ -5,15 +5,15 @@
 //! phụ thuộc các hàng đang dựng. Nên khung ngoài của vùng cuộn ([`Region::outer`]) như cũ, và mọi nút ngoài nó như cũ. Bảng cũng là
 //! một vùng: hàng của nó lấy mép cột từ tiêu đề, đứng ngoài vùng cuộn của thân.
 
-use std::collections::HashMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::prepare::{Outside, Pass};
 use super::rich::LayoutText;
 use super::{CheckedLayoutInput, LayoutNode, LayoutTree, Mode, passes};
 use crate::components::{Element, ElementKind};
 use crate::engine::geometry::{Point, Rect, Size};
-use crate::id::WidgetId;
+use crate::id::{IdMap, WidgetId};
 use crate::runtime::{Moved, ResolvedTree, RowSpan, UiRuntime};
 
 /// Một vùng cuộn, bảng hay danh sách ảo không nằm trong cái nào khác thuộc ba loại đó.
@@ -159,7 +159,8 @@ impl<'t, Msg> Patch<'t, Msg> {
             let len = nodes.len();
             let before: Vec<_> = last.nodes[old.clone()].iter().map(|n| &n.id).collect();
             let after: Vec<_> = nodes.iter().map(|n| &n.id).collect();
-            splice_positions(&mut last.index, &old, &before, &after);
+            let index = Arc::make_mut(&mut last.index);
+            splice_positions(index, &old, &before, &after);
             let moved = |at: usize| shifted(at, &old, len);
             if len != old.len() {
                 for node in &mut last.nodes[old.end..] {
@@ -203,8 +204,8 @@ pub(crate) fn shifted(at: usize, old: &Range<usize>, new: usize) -> usize {
 }
 
 /// Đưa bảng tra vị trí `index` theo việc thay đoạn `old`, có các id `before`, bằng các id `after`.
-pub(crate) fn splice_positions(
-    index: &mut HashMap<WidgetId, usize>,
+fn splice_positions(
+    index: &mut IdMap<usize>,
     old: &Range<usize>,
     before: &[&WidgetId],
     after: &[&WidgetId],
@@ -266,7 +267,7 @@ mod tests {
             (vec!["b", "c"], vec!["b", "c"]),
         ] {
             let (before, after) = (ids(&before), ids(&after));
-            let whole = |middle: &[WidgetId]| -> HashMap<WidgetId, usize> {
+            let whole = |middle: &[WidgetId]| -> IdMap<usize> {
                 let all = [&ids(&["a"]), middle, &ids(&["y", "z"])].concat();
                 all.into_iter().enumerate().map(|(i, id)| (id, i)).collect()
             };

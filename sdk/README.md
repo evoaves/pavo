@@ -6,7 +6,7 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.14.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.15.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
@@ -34,7 +34,7 @@ Add the SDK from the repository. It is the only dependency that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.15.0" }
 ```
 
 The package is called `pavo-sdk`. The library inside it is called `pavo`, so that is the name you write in code:
@@ -407,7 +407,8 @@ fn files(panes: &[f32; 2], columns: &[f32; 2], names: &Arc<[String]>) -> Element
 
 Only the rows near the visible part are built. Keep the data in an `Arc`: the two closures own what they read, and `view`
 only borrows the state, so a `Vec` would be copied in full each time the view is built. `splitter_key` and `table_rows_id`
-lead to the splitters and to the rows, for `cx.focus`.
+lead to the splitters and to the rows, for `cx.focus`. `cx.scroll_to_row` shows a row that you choose; see
+[the guide](docs/GUIDE.md#scrolling-to-a-row).
 
 ### Chats and logs
 

@@ -10,7 +10,7 @@ Where it sits:
 
 ## Status
 
-Version `1.14.0` (tag `v1.14.0`), on pavo-engine `1.14.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.15.0` (tag `v1.15.0`), on pavo-engine `1.15.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 
@@ -136,7 +136,7 @@ The crate is `crates/pavo-ui`. Everything below is in the code at the current co
   - `image`: `Image`, a texture the application created, fitted into a box, with a source region, sampling and opacity;
   - `scroll`: vertical `ScrollView` and horizontal `ScrollRow` with a scrollbar and "scroll into view"; a scroll area can stay at its end while content is added, and then keeps what the user is reading in place when older content loads above (`Element::follow_end`);
   - `list`: `ListView`, a list with groups and an active row, driven by the arrow keys;
-  - `virtual_list`: `VirtualList`, the same list for thousands of rows, of equal height or as tall as their content (`RowHeight::Estimated`), such as chat messages; it builds only the rows around the viewport;
+  - `virtual_list`: `VirtualList`, the same list for thousands of rows, of equal height or as tall as their content (`RowHeight::Estimated`), such as chat messages; it builds only the rows around the viewport, and `UiCx::scroll_to_row` shows any row by its index;
   - `tabs`: `TabBar`, tabs with status badges;
   - `dock`: `Dock`, nested splits whose cells are groups of tabs; the user moves tabs by dragging (an overflowing tab bar scrolls while a tab is held at its end) or with the keyboard; the application keeps the layout (`DockTree`) and applies the actions it receives;
   - `split`: `SplitPane`, columns or rows separated by splitters the user drags or moves with the arrow keys; the application keeps the sizes;
@@ -147,7 +147,7 @@ The crate is `crates/pavo-ui`. Everything below is in the code at the current co
   - context menus: `Element::on_context_menu` on any element, and on the rows of lists and tables, sends a message with the position of a right click, or of the ContextMenu key or Shift+F10; the application opens a `Menu` there;
   - pressable rows: `Element::on_press` makes a whole `row` or `column` act as one button (mouse, Enter, Space, screen reader; `Element::press_keys` chooses the keys and lets the others through to the application), and `Element::selected` gives it the selection background; a button inside keeps its own clicks;
   - dragging: `Element::on_drag` tells the application where the pointer is while the user drags an element and when the user lets go, and which element marked with `Element::drop_target` is under it; Escape, a lost window focus and a cancelled touch cancel it; `Element::on_drag_filter_map` does the same and lets the application send no message, so `view` is not built again, while the place to drop stays; `ListItem::on_drag` and `TableRow::on_drag` make a row of a list, a virtual list or a table draggable, and the drag goes on when the row is scrolled away;
-  - `icon_button`: `IconButton`, a button that shows only an icon, with a required name for screen readers; the icon is one of `Icon` or a path of the application (`PathIcon`); `IconButton::copying` copies a text;
+  - `icon_button`: `IconButton`, a button that shows only an icon, with a required name for screen readers; the icon is one of `Icon` or a path of the application (`PathIcon`); `IconButton::copying` copies a text and shows a tick for one second once it has arrived;
   - title bars that the application draws: `Element::window_drag` makes a `row` or `column` move, maximize and show the menu of the window, and `window_buttons` (`WindowButtons`) adds the minimize, maximize and close buttons with names for screen readers; both work under an open `Modal`, and the close button asks the application like the system does; empty on macOS, where the system keeps its buttons;
   - `tooltip`: `Element::tooltip` on any element, a short text shown next to it after the pointer rests on it or Tab focuses it; it takes no focus and blocks no click;
   - `select`: `Select`, a button that shows the current value and opens a menu to change it (also with the Down key); the application keeps the value;

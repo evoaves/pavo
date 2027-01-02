@@ -246,10 +246,51 @@ fn drawing_names_are_the_upstream_items() {
     let round =
         |width| drawing::StrokeStyle::new(width).map(|s| s.with_cap(drawing::LineCap::Round));
     assert!(round(2.0).is_ok());
+    let _: fn(drawing::LineJoin) -> engine::graphics::path::LineJoin = |x| x;
+    let joined = drawing::StrokeStyle::new(2.0).map(|s| s.with_join(drawing::LineJoin::Round));
+    assert_eq!(joined.expect("a width").join, drawing::LineJoin::Round);
     let _: fn(drawing::Point) -> engine::geometry::Point = |x| x;
     let _: fn(drawing::Rect) -> engine::geometry::Rect = |x| x;
     let _: for<'a> fn(pavo::widgets::CanvasPaint<'a>) -> pavo_ui::widgets::canvas::CanvasPaint<'a> =
         |x| x;
+}
+
+/// The names to fill a shape of a canvas with a gradient, used the way an application would.
+#[test]
+fn gradient_names_are_the_upstream_items() {
+    use engine::graphics::gradient;
+    use pavo::{drawing, theme};
+
+    let _: fn(drawing::LinearGradient) -> gradient::LinearGradient = |x| x;
+    let _: fn(drawing::RadialGradient) -> gradient::RadialGradient = |x| x;
+    let _: fn(drawing::GradientStop) -> gradient::GradientStop = |x| x;
+    let _: fn(drawing::Spread) -> gradient::Spread = |x| x;
+
+    let (start, end) = (
+        drawing::Point::new(0.0, 0.0),
+        drawing::Point::new(40.0, 0.0),
+    );
+    let red = theme::Color::rgb(1.0, 0.0, 0.0);
+    let stops = vec![
+        drawing::GradientStop::new(0.0, red),
+        drawing::GradientStop::new(1.0, theme::Color::rgb(0.0, 0.0, 1.0)),
+    ];
+    let linear =
+        drawing::LinearGradient::new(start, end, stops.clone(), drawing::Spread::Clamp).unwrap();
+    let radial = drawing::RadialGradient::new(start, 20.0, stops, drawing::Spread::Repeat).unwrap();
+    let rect = drawing::Rect::new(start, prelude::Size::new(40.0, 20.0));
+    let plain = drawing::RectPrimitive::new(rect, red);
+    assert!(plain.clone().with_paint(linear.clone()).paint.is_some());
+    assert!(plain.with_paint(radial).paint.is_some());
+
+    let path = drawing::PathBuilder::new()
+        .move_to(start)
+        .line_to(end)
+        .line_to(drawing::Point::new(20.0, 20.0))
+        .finish()
+        .unwrap();
+    let path = drawing::PathPrimitive::fill(path, drawing::FillRule::NonZero, red);
+    assert!(path.with_paint(linear).paint.is_some());
 }
 
 /// The names to show a 3D model with.

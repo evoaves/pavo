@@ -2,6 +2,21 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.15.0 (2027-01-02)
+
+- **Scrolling to a row**, experimental: `UiCx::scroll_to_row` shows a row of a `VirtualList` or a `Table` by its index, also one that
+  is not built yet. No new name in the SDK: it is a method of `pavo::app::UiCx`. Tested without a window only. See
+  [the guide](docs/GUIDE.md#scrolling-to-a-row).
+- **Gradients and line joins**, experimental: `pavo::drawing` has `LinearGradient`, `RadialGradient`, `GradientStop` and `Spread`, the
+  arguments of `RectPrimitive::with_paint` and `PathPrimitive::with_paint`, and `LineJoin`, the argument of
+  `StrokeStyle::with_join`. See the documentation of `pavo::drawing`.
+- **The copy button says that it copied**: `IconButton::copying` and the button on a code block of Markdown show a tick for one
+  second once the text is in the clipboard. The API did not change. The button reads the clipboard back while the press is handled,
+  so a test with `FakeHost` sees that read; the application does not receive the answer. A press by a screen reader copies without
+  a tick. See [the guide](docs/GUIDE.md#buttons-with-only-an-icon).
+- **A long message that is still arriving costs about a third less CPU time per frame**, from pavo-ui: see the
+  [release notes](../RELEASE_NOTES.md). The API did not change.
+
 ## 1.14.0 (2027-01-02)
 
 The text is found, laid out and drawn by the engine's own code: see the [release notes](../RELEASE_NOTES.md).

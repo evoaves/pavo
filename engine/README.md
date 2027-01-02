@@ -26,7 +26,7 @@ Geometry is in dp (device-independent pixels); the renderer multiplies dp by the
 
 ## Status
 
-Version `1.14.0` (tag `v1.14.0`); the [release notes](../RELEASE_NOTES.md) list the known limits, and the [full list for the engine](docs/RELEASE_NOTES.md) is in Vietnamese. The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). It is **not published to crates.io**, and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.15.0` (tag `v1.15.0`); the [release notes](../RELEASE_NOTES.md) list the known limits, and the [full list for the engine](docs/RELEASE_NOTES.md) is in Vietnamese. The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). It is **not published to crates.io**, and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 

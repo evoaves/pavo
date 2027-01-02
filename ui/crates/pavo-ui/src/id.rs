@@ -4,8 +4,9 @@
 //! (`Key`) or a position among the siblings WITHOUT a key. The reconcile rules based on it are in
 //! [`crate::runtime`].
 
+use std::collections::HashMap;
 use std::fmt;
-use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+use std::hash::{BuildHasher, BuildHasherDefault, Hash, Hasher, RandomState};
 use std::sync::{Arc, OnceLock};
 
 /// Experimental: An explicit key the user gives a widget, unique within the same parent.
@@ -79,9 +80,43 @@ impl PartialEq for WidgetId {
 
 impl Eq for WidgetId {}
 
+#[cfg(test)]
+thread_local! {
+    /// Test: số lần một id được băm trên luồng này, tức số lần tra hay ghi một bảng theo id.
+    pub(crate) static HASHED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Test: số id đã được tạo trên luồng này (chép một id có sẵn thì không tính).
+    pub(crate) static MADE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Hash for WidgetId {
     fn hash<H: Hasher>(&self, state: &mut H) {
+        #[cfg(test)]
+        HASHED.set(HASHED.get() + 1);
         state.write_u64(self.hash);
+    }
+}
+
+/// Bảng theo id. Id đã giữ mã băm, từ hạt ngẫu nhiên của [`chain`], nên bảng dùng thẳng mã đó.
+pub(crate) type IdMap<V> = HashMap<WidgetId, V, BuildHasherDefault<IdHasher>>;
+
+/// Trả lại chính số mà [`WidgetId`] đưa vào.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write_u64(&mut self, hash: u64) {
+        self.0 = hash;
+    }
+
+    /// `WidgetId` không đi qua đây.
+    fn write(&mut self, bytes: &[u8]) {
+        for &byte in bytes {
+            self.0 = self.0.rotate_left(8) ^ u64::from(byte);
+        }
     }
 }
 
@@ -125,6 +160,8 @@ impl WidgetId {
     }
 
     fn child(&self, segment: Segment) -> Self {
+        #[cfg(test)]
+        MADE.set(MADE.get() + 1);
         let hash = chain(self.hash, &segment);
         let path = self
             .path

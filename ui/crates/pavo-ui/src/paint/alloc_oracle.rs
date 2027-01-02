@@ -116,7 +116,7 @@ fn legacy_paint_into<Msg>(
                     None
                 }
                 ElementKind::IconButton(spec) => {
-                    icon_button::paint(painter, &ctx, spec);
+                    icon_button::paint(painter, &ctx, spec, state.is_some_and(|s| s.copied));
                     None
                 }
                 ElementKind::WindowButton(spec) => {

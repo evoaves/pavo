@@ -200,10 +200,23 @@ pub(super) fn prepare<'a, Msg>(
     }
 }
 
-/// Chữ nhiều kiểu của nút `id` trong layout trước.
-pub(super) fn old_rich<'a>(
+/// Chữ nhiều kiểu của các nút trong layout trước.
+pub(super) struct OldRich<'a> {
     previous: Option<&'a LayoutTree>,
-    id: &WidgetId,
-) -> Option<&'a Arc<RichLayout>> {
-    previous?.get(id)?.rich.as_ref()
+    /// Nút `i` của lượt này thường là nút `i + shift` của layout trước: độ lệch của nút vừa tìm thấy.
+    shift: isize,
+}
+
+impl<'a> OldRich<'a> {
+    pub(super) fn new(previous: Option<&'a LayoutTree>) -> Self {
+        Self { previous, shift: 0 }
+    }
+
+    /// Chữ của nút `i`, có id `id`.
+    pub(super) fn of(&mut self, i: usize, id: &WidgetId) -> Option<&'a Arc<RichLayout>> {
+        let previous = self.previous?;
+        let at = previous.position_near(i.wrapping_add_signed(self.shift), id)?;
+        self.shift = at.wrapping_sub(i).cast_signed();
+        previous.nodes()[at].rich.as_ref()
+    }
 }

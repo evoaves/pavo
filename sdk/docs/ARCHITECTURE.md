@@ -141,6 +141,8 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `display_list::PathPrimitive` | `pavo::drawing::PathPrimitive`, experimental | Argument of `DisplayList::push_path`: slanted lines, curves and icons |
 | `graphics::path::PathBuilder`, `graphics::path::StrokeStyle`, `graphics::path::FillRule` | `pavo::drawing`, same names, experimental | Make the arguments of `PathPrimitive::stroke` and `PathPrimitive::fill` |
 | `graphics::path::LineCap` | `pavo::drawing::LineCap`, experimental | Argument of `StrokeStyle::with_cap`: an icon drawn with lines needs round ends |
+| `graphics::path::LineJoin` | `pavo::drawing::LineJoin`, experimental | Argument of `StrokeStyle::with_join`: an icon drawn with lines often has round corners |
+| `graphics::gradient::LinearGradient`, `graphics::gradient::RadialGradient`, `graphics::gradient::GradientStop`, `graphics::gradient::Spread` | `pavo::drawing`, same names, experimental | Arguments of `RectPrimitive::with_paint` and `PathPrimitive::with_paint`, and what they are made of |
 | `graphics::MeshData`, `graphics::MeshHandle` | `pavo::drawing`, same names, experimental | Argument of `UiCx::create_mesh`, and what it returns; the application keeps the handle |
 | `graphics::MeshStatus`, `graphics::MeshFailure` | `pavo::drawing`, same names, experimental | What `UiCx::mesh_status` returns: no event tells it |
 | `graphics::Scene3dPrimitive`, `graphics::Camera3d`, `graphics::Light3d`, `graphics::Object3d` | `pavo::drawing`, same names, experimental | Argument of `DisplayList::push_scene3d`, and what it is made of |
@@ -177,7 +179,7 @@ makes up, not those of a font.
 
 ### What a canvas can draw
 
-`pavo::drawing` has the names for rectangles, thin rectangles as lines, paths, 3D scenes, and text, in the colours and text
+`pavo::drawing` has the names for rectangles, thin rectangles as lines, paths, gradients, 3D scenes, and text, in the colours and text
 styles of the theme, and `CanvasPaint::text_size` gives the width and height of a text, to centre it or align it to the right. That is
 enough for a meter, a bar chart, a line chart or an icon. The rest of the display list has no name in the SDK,
 on purpose:
@@ -185,8 +187,7 @@ on purpose:
 | Left out | Why |
 |---|---|
 | `graphics::path::Path` | A painter hands the result of `PathBuilder::finish` straight to `PathPrimitive`, and a function of the application can return the `PathPrimitive`. Only an application that keeps a path in its state needs the name |
-| `LineJoin` | A line chart is readable with the default, pointed joins |
-| Gradients (`Paint`) | The theme has no values for them, so each would be a look of its own |
+| `Paint`, `Interpolation` | `with_paint` takes a `LinearGradient`, a `RadialGradient` or a `Color` as it is. There is one way to mix colours, so nothing takes an `Interpolation` |
 | Shadows | `pavo::theme::BoxShadow` has a name for the levels of a theme, and `RectPrimitive::with_shadow` takes it. A card is better raised with `Element::elevation`, because the canvas cuts off what is outside |
 | `ClipGroup` | pavo-ui already cuts a canvas off at its edge. A second area inside needs `ClipShape` and an error to handle as well |
 | `ImagePrimitive` | `Element::image` draws pictures, and a `stack` puts a canvas over one |

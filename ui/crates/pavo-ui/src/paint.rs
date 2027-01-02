@@ -421,7 +421,7 @@ fn paint_into<'p, Msg>(
                     None
                 }
                 ElementKind::IconButton(spec) => {
-                    icon_button::paint(&mut painter, &ctx, spec);
+                    icon_button::paint(&mut painter, &ctx, spec, state.is_some_and(|s| s.copied));
                     None
                 }
                 ElementKind::WindowButton(spec) => {

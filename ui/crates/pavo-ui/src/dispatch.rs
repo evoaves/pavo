@@ -398,7 +398,7 @@
 //! đang được nhấn chuột) mà có vùng rỗng ở một khung thì **mất capture** và trạng thái nhấn (`settle_capture`):
 //! hiện lại trước lúc nhả cũng không phát click. Widget cắt một phần (còn vùng thấy được) vẫn đủ điều kiện.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::Arc;
 use std::time::Duration;
@@ -420,7 +420,7 @@ use crate::engine::input::{
 use crate::engine::platform::PlatformEvent;
 use crate::engine::scheduler::TimerId;
 use crate::host::UiHost;
-use crate::id::{Key as WidgetKey, Segment, WidgetId};
+use crate::id::{IdMap, Key as WidgetKey, Segment, WidgetId};
 use crate::keyboard::{FocusIndex, KeyDest, Keyboard};
 use crate::layout_types::intersect;
 use crate::layouts::dock::DockFrame;
@@ -445,6 +445,7 @@ use crate::widgets::virtual_list::VirtualRows;
 
 pub(crate) mod accessibility;
 mod context_menu;
+pub(crate) mod copied;
 pub(crate) mod dock;
 pub(crate) mod drag;
 mod patch;
@@ -758,7 +759,8 @@ fn focus_scope_root<Msg>(nodes: &[InputNode<Msg>]) -> Option<usize> {
 #[derive(Debug, Clone)]
 pub(crate) struct InputIndex<Msg> {
     pub nodes: Vec<InputNode<Msg>>,
-    by_id: HashMap<WidgetId, usize>,
+    /// Vị trí của mỗi id trong `nodes`: bảng của layout cùng cây ([`LayoutTree::places`]), không dựng lần nữa.
+    by_id: Arc<IdMap<usize>>,
     pub focus: FocusIndex,
     scope: Option<Range<usize>>,
     /// Chỉ số (trong `nodes`, cũng là chỉ số node của layout: cùng thứ tự duyệt trước) của các hàng danh sách
@@ -782,7 +784,7 @@ impl<Msg> Default for InputIndex<Msg> {
     fn default() -> Self {
         Self {
             nodes: Vec::new(),
-            by_id: HashMap::new(),
+            by_id: Arc::default(),
             focus: FocusIndex::default(),
             scope: None,
             list_rows: Vec::new(),
@@ -799,11 +801,17 @@ impl<Msg: Clone> InputIndex<Msg> {
     pub fn build(tree: &ResolvedTree<'_, Msg>, layout: &LayoutTree, runtime: &UiRuntime) -> Self {
         let part = scan((tree.root(), tree.widgets()), 0, layout, runtime);
         let scope = focus_scope_root(&part.nodes).map(|root| root..part.nodes[root].end);
+        // Layout dựng tay trong test có thể thiếu nút.
+        let by_id = if part.aligned && layout.len() == part.nodes.len() {
+            layout.places().clone()
+        } else {
+            places_of(&part.nodes)
+        };
         Self {
             list_rows: part.list_rows,
             ordinals: part.ordinals,
             end_reports: part.end_reports,
-            ..Self::with_scope(part.nodes, scope)
+            ..Self::with_places(part.nodes, by_id, scope)
         }
     }
 }
@@ -814,6 +822,14 @@ struct Scanned<Msg> {
     list_rows: Vec<usize>,
     ordinals: Vec<usize>,
     end_reports: Vec<(usize, Callback<bool, Msg>)>,
+    /// Mọi nút đứng trong layout ở đúng vị trí của nó trong cây.
+    aligned: bool,
+}
+
+/// Bảng vị trí của `nodes` theo id.
+fn places_of<Msg>(nodes: &[InputNode<Msg>]) -> Arc<IdMap<usize>> {
+    let places = nodes.iter().enumerate();
+    Arc::new(places.map(|(i, node)| (node.id.clone(), i)).collect())
 }
 
 /// Các nút của cây con `root`, có id `widgets` và là nút thứ `first` của `layout` (layout của cả cây).
@@ -840,7 +856,11 @@ fn scan<Msg: Clone>(
     // `kids[p]`: số con của nút `p` đã gặp (thứ tự của con kế tiếp).
     let mut kids: Vec<usize> = Vec::with_capacity(nodes.capacity());
     let mut ordinals: Vec<usize> = Vec::with_capacity(nodes.capacity());
+    let mut aligned = true;
     for (i, (id, element)) in ids.zip(elements(root)).enumerate() {
+        // `layout` cùng thứ tự duyệt trước với cây, nên node của nút này thường ở ngay đây.
+        let here = (layout.nodes().get(first + i)).filter(|node| node.id == id);
+        aligned &= here.is_some();
         let depth = id.depth();
         while let Some(&top) = open.last()
             && nodes[top].depth >= depth
@@ -874,7 +894,7 @@ fn scan<Msg: Clone>(
         });
         voids.push(void);
         let ((rect, content), clip, empty, scroll, (divided, dock, rich, parts), painted) =
-            layout.get(&id).map_or(
+            here.or_else(|| layout.get(&id)).map_or(
                 (
                     Default::default(),
                     None,
@@ -921,15 +941,11 @@ fn scan<Msg: Clone>(
         {
             end_reports.push((i, report.clone()));
         }
-        // Hậu duệ của modal không có vùng (`void`) chỉ cuộn ra được khi chính modal cuộn ra được. `layout` cùng thứ tự
-        // duyệt trước với cây.
+        // Hậu duệ của modal không có vùng (`void`) chỉ cuộn ra được khi chính modal cuộn ra được.
         let reachable = !empty
             || (void.is_none_or(|(_, scrolled_out)| scrolled_out)
                 && element.is_focusable()
-                && layout
-                    .nodes()
-                    .get(first + i)
-                    .is_some_and(|node| node.id == id)
+                && here.is_some()
                 && viewport
                     .is_some_and(|view| scroll::can_reveal(layout.nodes(), first + i, view)));
         let focusable = element.is_focusable() && reachable;
@@ -1002,7 +1018,7 @@ fn scan<Msg: Clone>(
             .filter(|_| drag::can_drag(&behavior))
             .cloned();
         nodes.push(InputNode {
-            generation: runtime.generation(&id).unwrap_or(0),
+            generation: runtime.generation_at(first + i, &id).unwrap_or(0),
             id,
             parent,
             end: 0,
@@ -1051,6 +1067,7 @@ fn scan<Msg: Clone>(
         list_rows,
         ordinals,
         end_reports,
+        aligned,
     }
 }
 
@@ -1112,15 +1129,20 @@ impl<Msg> InputIndex<Msg> {
     /// Chỉ mục từ các nút đã dựng và phạm vi focus (`None`: cả cây). `build` truyền phạm vi của
     /// [`focus_scope_root`]; test truyền phạm vi tuỳ ý.
     fn with_scope(nodes: Vec<InputNode<Msg>>, scope: Option<Range<usize>>) -> Self {
+        let by_id = places_of(&nodes);
+        Self::with_places(nodes, by_id, scope)
+    }
+
+    /// Như [`with_scope`](Self::with_scope), với bảng vị trí `by_id` đã có của `nodes`.
+    fn with_places(
+        nodes: Vec<InputNode<Msg>>,
+        by_id: Arc<IdMap<usize>>,
+        scope: Option<Range<usize>>,
+    ) -> Self {
         let has_tooltips = nodes.iter().any(|node| node.tooltip.is_some());
         let has_window_parts = Self::any_window_part(&nodes);
         let focus = focus_order(&nodes, scope.as_ref());
         let rows = focus_rows(&nodes, scope.as_ref());
-        let by_id = nodes
-            .iter()
-            .enumerate()
-            .map(|(i, node)| (node.id.clone(), i))
-            .collect();
         Self {
             nodes,
             by_id,
@@ -1461,6 +1483,8 @@ pub(crate) struct InputState {
     dock_focus: Option<dock::FocusMove>,
     /// `Resized` của khung vừa vẽ còn chờ giao ([`next_transition`]); `UiApp` đặt sau `draw`.
     pub sizes: Option<PendingSizes>,
+    /// Lần chép đang chờ xác nhận và nút đang có tick ([`copied`]).
+    pub copied: copied::Copied,
 }
 
 /// Nút chuột mà thanh tab nhận lần nhấn.
@@ -1584,6 +1608,7 @@ impl Default for InputState {
             slider_sent: sent::Sent::default(),
             dock_focus: None,
             sizes: None,
+            copied: copied::Copied::default(),
         }
     }
 }
@@ -2271,7 +2296,7 @@ fn untaken<Msg>(routed: &Routed<Msg>) -> bool {
 
 /// Hẹn giờ **nội bộ** của UI (hạn nhấp đúp của chuỗi nhấp, nhấp nháy của con trỏ, tự cuộn khi kéo tab): `Timer` của chúng không
 /// bao giờ tới app. Giữ hai tập, nhiều nhất một hẹn tự cuộn (`tab_scroll`, do `dock::follow` giữ) và một hẹn của chú thích
-/// (`tooltip`, do `tooltip::sync` giữ):
+/// (`tooltip`, do `tooltip::sync` giữ), cùng một hẹn tắt tick của nút chép (`copied`, mô-đun `dispatch::copied`):
 ///
 /// - `click`: hẹn nhấp đúp đang chờ (của chuỗi nhấp, `widget_state::canvas::ClickChain`);
 /// - `cancelled`: hẹn nội bộ (nhấp đúp, nhấp nháy hay tự cuộn) đã xin huỷ mà host **không** xác nhận
@@ -2290,6 +2315,7 @@ pub(crate) struct UiTimers {
     cancelled: HashSet<TimerId>,
     tab_scroll: Option<TimerId>,
     tooltip: Option<TimerId>,
+    copied: Option<TimerId>,
 }
 
 impl UiTimers {
@@ -2359,12 +2385,32 @@ impl UiTimers {
         self.tooltip.take_if(|timer| *timer == id).is_some()
     }
 
+    /// Hẹn tắt tick của nút chép, thay hẹn cũ nếu có. `false` khi hết ngân sách hẹn giờ.
+    fn arm_copied(&mut self, host: &mut dyn UiHost) -> bool {
+        self.cancel_copied(host);
+        self.copied = host.set_timer_after(copied::SHOWN).ok();
+        self.copied.is_some()
+    }
+
+    /// Huỷ hẹn tắt tick nếu nó còn chờ (qua [`UiTimers::cancel`]).
+    fn cancel_copied(&mut self, host: &mut dyn UiHost) {
+        if let Some(timer) = self.copied.take() {
+            self.cancel(host, timer);
+        }
+    }
+
+    /// `Timer(id)` là hẹn tắt tick: gỡ nó.
+    pub(crate) fn take_copied(&mut self, id: TimerId) -> bool {
+        self.copied.take_if(|timer| *timer == id).is_some()
+    }
+
     /// Chạy lại trên engine mới: mọi hẹn của engine cũ (đang chờ hay đã huỷ chưa giao) mất cùng nó.
     pub(crate) fn clear(&mut self) {
         self.click.clear();
         self.cancelled.clear();
         self.tab_scroll = None;
         self.tooltip = None;
+        self.copied = None;
     }
 
     /// Số hẹn nhấp đúp đang chờ.
@@ -2893,8 +2939,7 @@ pub(crate) fn settle_tabs<Msg>(
 fn perform<Msg>(env: &mut Env<'_, Msg>, node: &InputNode<Msg>) {
     window::activate(env, node);
     if let Some(text) = node.copies.as_ref().filter(|_| !node.disabled) {
-        // Clipboard không dùng được thì không còn gì để làm, như khi chép chữ đã chọn.
-        let _ = env.host.set_clipboard_text(text.to_string());
+        copied::press(env, node, text);
     }
 }
 
@@ -4950,11 +4995,7 @@ mod tests {
         nodes[1].rect = Rect::new(Point::new(2.0, 2.0), Size::new(4.0, 4.0));
         nodes[2].rect = Rect::new(Point::new(3.0, 3.0), Size::new(2.0, 2.0));
         let index = InputIndex {
-            by_id: nodes
-                .iter()
-                .enumerate()
-                .map(|(i, n)| (n.id.clone(), i))
-                .collect(),
+            by_id: places_of(&nodes),
             nodes,
             focus: focus_of(&[2]),
             scope: Some(1..3),

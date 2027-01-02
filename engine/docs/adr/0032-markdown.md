@@ -56,7 +56,17 @@ Một máy để bàn Linux, bản release, không GPU, phông thật (`tests/be
 | Như trên, 2000 tin | 1,6 ms (máy thứ hai: 1,3 ms) |
 | Cả khung, tin cuối đang hiện dài 30 KB, 100 và 2000 tin | 15 và 20 ms (máy thứ hai: 12 ms cả hai) |
 
-Dòng cuối là chi phí dựng và đặt chỗ mọi phần tử (khoảng 2900) của một hàng đang thấy, không phải của bộ đọc. Đo từng bước trên máy thứ hai: mỗi khung một lượt dàn, chữ của khối không đổi không bị đo hay ngắt dòng lại; phần lớn nhất là dựng chỉ mục input (3,3 ms), rồi bốn lượt dàn (3,3 ms, gồm bảng tra id), dựng phần tử và so cây (mỗi việc 1 ms), vẽ 0,15 ms. Giảm nó cần tách một tin thành nhiều hàng; chưa làm.
+Dòng cuối là chi phí dựng và đặt chỗ mọi phần tử (khoảng 2900) của một hàng đang thấy, không phải của bộ đọc. Đo từng bước trên máy thứ hai: mỗi khung một lượt dàn, chữ của khối không đổi không bị đo hay ngắt dòng lại; phần lớn nhất là dựng chỉ mục input (3,3 ms), rồi bốn lượt dàn (3,3 ms, gồm bảng tra id), dựng phần tử và so cây (mỗi việc 1 ms), vẽ 0,15 ms. Giảm nhiều hơn nữa cần tách một tin thành nhiều hàng; chưa làm.
+
+**Đo lại sau 1.14.0**, trên một máy Linux dùng chung (khác hai máy ở bảng), bản release, không GPU. Ba việc đã bớt: id của phần tử không đổi lấy lại từ khung trước thay vì băm lại; bản dàn và chỉ mục input dùng chung một bảng tra từ id ra vị trí; các bước tra theo vị trí trước, theo id sau.
+
+| Việc (p50) | Trước | Sau |
+|---|--:|--:|
+| Cả khung, tin cuối 30 KB, 100 tin, chạy xen kẽ 16 cặp (trung vị) | 6,46 ms | 4,37 ms |
+| Như trên, `bench_markdown_parts`, 6 lượt | 7,2–8,4 ms | 4,5–5,1 ms |
+| Như trên, 2000 tin | 8,4–9,2 ms | 4,9–5,9 ms |
+| Tin cuối 0,6 KB, 100 tin | 0,68–0,70 ms | 0,49–0,52 ms |
+| Tin cuối 0,6 KB, 2000 tin | 0,79–1,0 ms | 0,60–0,62 ms |
 
 ## 4. Giới hạn đã biết
 

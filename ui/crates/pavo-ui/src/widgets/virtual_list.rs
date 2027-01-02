@@ -124,7 +124,8 @@
 //!   shows no rows (a table shows only its header). The frame is still drawn, and
 //!   [`UiApp::last_error`](crate::app::UiApp::last_error) says which list it is ([`VirtualListError::Nested`]). Use
 //!   [`ListView`](crate::widgets::list::ListView) or a column for a short list inside a row.
-//! - `UiCx::scroll_into_view` cannot show a row that is not built: it has no node.
+//! - `UiCx::scroll_into_view` cannot show a row that is not built: it has no node. Use
+//!   [`UiCx::scroll_to_row`](crate::app::UiCx::scroll_to_row) with the index of the row.
 //! - A row that leaves the built range and comes back is a **new** row: click a row, scroll it far away, back, and
 //!   click again within 500 ms and the second is a single click, not a double-click (`ListView` counts a double-click).
 //!   Similarly, if a pressed row leaves the built range, the release is not a click.
@@ -348,13 +349,14 @@ fn each_virtual<'t, Msg>(
     mut f: impl FnMut(&'t WidgetId, &'t VirtualList<Msg>, bool),
 ) {
     let widgets = tree.widgets();
-    if !widgets.iter().any(|widget| widget.tag == VIRTUAL_TAG) {
+    // Không duyệt phần cây sau danh sách cuối, thường là các hàng của nó.
+    let Some(last) = widgets.iter().rposition(|widget| widget.tag == VIRTUAL_TAG) else {
         return;
-    }
+    };
     // Danh sách ảo trong hàng của một danh sách ảo (widget trong ô) không có hàng nào: `fill` không đi vào các hàng nó dựng, nên
     // `each_list` cũng không đếm nó.
     let mut outer: Option<&WidgetId> = None;
-    for (widget, element) in widgets.iter().zip(elements(tree.root())) {
+    for (widget, element) in widgets[..=last].iter().zip(elements(tree.root())) {
         let ElementKind::VirtualList(list) = element.kind() else {
             continue;
         };

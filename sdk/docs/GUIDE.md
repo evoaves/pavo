@@ -51,7 +51,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.15.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -606,6 +606,82 @@ impl Ui for Pane {
 The example `tree` has the rest. Pressing a whole row and a whole column was tried with a mouse in a real window, on one
 Windows 11 machine. A button inside such a row, the keyboard, touch and a screen reader were not tried there.
 
+### Scrolling to a row
+
+A `VirtualList` builds only the rows near the visible part, so a row far away is not a widget yet and
+`cx.scroll_into_view` cannot find it. `cx.scroll_to_row` takes the id of the list and the index of the row, for example for
+the next match of a search or for the row that was just added:
+
+```rust
+use std::sync::Arc;
+
+use pavo::app::{UiCx, WidgetId};
+use pavo::prelude::*;
+use pavo::widgets::{ListItem, RowHeight, VirtualList, VirtualRow};
+
+#[derive(Clone)]
+enum Msg {
+    Select(usize),
+    Add,
+}
+
+struct Files {
+    names: Arc<Vec<String>>,
+}
+
+impl Ui for Files {
+    type Msg = Msg;
+
+    fn update(&mut self, _: Msg) {}
+
+    // Instead of `update`, because it needs `cx`.
+    fn on_message(&mut self, msg: Msg, cx: &mut UiCx<'_>) {
+        if let Msg::Add = msg {
+            let names = Arc::make_mut(&mut self.names);
+            names.push(format!("file {}", names.len()));
+            cx.scroll_to_row(&WidgetId::from_keys(["page", "files"]), names.len() - 1);
+        }
+    }
+
+    fn view(&self) -> Element<Msg> {
+        let (keys, rows) = (Arc::clone(&self.names), Arc::clone(&self.names));
+        let list = VirtualList::new(
+            rows.len(),
+            RowHeight::Fixed(28.0),
+            move |i| keys[i].as_str().into(),
+            move |i| VirtualRow::Item {
+                item: ListItem::new(rows[i].as_str(), rows[i].as_str(), Msg::Select(i)),
+                header: None,
+            },
+        );
+        column([
+            button("Add", Msg::Add),
+            Element::scroll_view(vec![Element::virtual_list(list).with_key("files")])
+                .fill()
+                .with_key("page"),
+        ])
+        .fill()
+    }
+}
+
+let names = (0..1000).map(|i| format!("file {i}")).collect();
+let mut h = pavo::testing::Harness::new(Files { names: Arc::new(names) }, Size::new(300.0, 400.0));
+h.post([Msg::Add]);
+let row = WidgetId::from_keys(["page", "files", "file 1000"]);
+let rect = h.rect_of(&row).expect("the new row is built");
+assert!(rect.origin.y + rect.size.height <= 400.0);
+```
+
+- The index is that of the data that the next `view` shows, so a row added or a filter changed by the same message counts. An
+  index that the list does not have, and an id that is not one of a virtual list, do nothing.
+- For a `Table` pass `table_rows_id(..)` with the id of the table.
+- It scrolls as little as possible: a row that is already visible does not move. Rows with `RowHeight::Estimated` work too.
+- It does not select the row or move the focus.
+- One frame does one such request, the last one. If the user scrolls before that frame, the user wins.
+- In a scroll area with `follow_end`, showing an older row stops the following.
+
+This was tested without a window only.
+
 ### Buttons with only an icon
 
 `Element::icon_button` is a button without words, border or background, for a toolbar, the title of a pane or the end of a
@@ -653,6 +729,9 @@ fn tools(check: &PathIcon) -> Element<Msg> {
 - Give it a tooltip with the same words, for users who see the icon and do not know it.
 - `IconButton::copying(text, "Copy the answer")` is a button that copies `text`. It has its own icon and sends no message. Keep a long
   text that is no `Markdown` as an `Arc<str>` in the state: a `String` is copied for each `view`.
+- After a copy, the icon of that button is a tick for one second; so is the icon of the button on a code block. The button reads
+  the clipboard back before it shows the tick, so there is none when the text did not arrive. A press by a screen reader copies
+  without a tick, because the clipboard cannot be read then, and a screen reader is not told that the text was copied.
 
 The example `tree` has both kinds. Pressing an icon button was tried with a mouse in a real window, on one Windows 11 machine.
 The keyboard, touch and a screen reader were not tried there.
@@ -860,8 +939,8 @@ impl Ui for Answer {
 - **Cost:** `push_str` reads only the last block again, not the whole text. `Element::markdown` makes the elements of the whole
   text in each `view`. Put a long conversation in a `VirtualList` as in
   [Chats and logs](../README.md#chats-and-logs), with `VirtualRow::content(key, Element::markdown(..))`: messages out of view then
-  cost nothing. A very long message in view does: on two desktops a new part took 12 and 20 ms while a message of 30 KB grew, and
-  1.3 and 1.6 ms for a short one. When parts arrive faster than that, add several at once.
+  cost nothing. A very long message in view does: on a shared Linux computer a new part took about 5 ms while a message of 30 KB
+  grew, and 0.6 ms for a short one. A slower computer needs more. When parts arrive faster than that, add several at once.
 - In a test, `Harness::accessible_text("part of the text")` finds the block or the link with that text. It needs a harness made with
   `Harness::builder(app, size).accessibility(true)`.
 
@@ -1472,7 +1551,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.15.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1536,7 +1615,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.15.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the

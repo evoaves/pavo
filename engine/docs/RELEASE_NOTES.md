@@ -1,6 +1,13 @@
-# Pavo Engine `1.14.0` (phát hành 2027-01-02): giới hạn đã biết
+# Pavo Engine `1.15.0` (phát hành 2027-01-02): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.15.0 (2027-01-02)
+
+- `pavo-ui` và SDK (Experimental): `UiCx::scroll_to_row` đưa một hàng của `VirtualList` hay `Table` vào tầm nhìn theo chỉ số, kể cả hàng chưa được dựng. **Mức đã kiểm:** test tự động không mở cửa sổ; chưa thử tay.
+- SDK (Experimental): `pavo::drawing` có thêm `LinearGradient`, `RadialGradient`, `GradientStop`, `Spread` và `LineJoin`, là chính các kiểu của engine; trước đây ứng dụng chỉ dùng SDK không gọi được tên chúng. Engine không đổi.
+- `pavo-ui` và SDK: nút chép (`IconButton::copying`, cả nút của khối mã trong Markdown) đổi thành dấu tick một giây khi chữ đã vào clipboard. Nút đọc lại clipboard rồi mới hiện tick, nên chép hỏng thì không hiện. Không đổi API, engine không đổi. Lần bấm của trình đọc màn hình vẫn chép nhưng không có tick, và trình đọc không được báo là đã chép.
+- `pavo-ui`, và SDK theo nó: mỗi khung của một tin Markdown dài đang nhận chữ tốn ít CPU hơn khoảng một phần ba (tin 30 KB đang hiện: 4,4 ms thay vì 6,5 ms; một máy Linux dùng chung, bản release, không GPU, không cửa sổ). Phần tử không đổi dùng lại id và vị trí của khung trước. Không đổi API và cách chạy, engine không đổi. Chi phí vẫn tăng theo độ dài của tin đang hiện.
 
 ## 1.14.0 (2027-01-02)
 

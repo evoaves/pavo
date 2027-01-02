@@ -81,6 +81,13 @@ const SHAPE_SIDE: f32 = 16.0;
 /// Build it once and keep a clone in the state of the application: the renderer keeps the shape of a path it has seen, and a
 /// path that is built again for each `view` is a new one for it.
 ///
+/// **Slanted and curved edges are jagged by default**, which shows most on thin lines at the size of an icon, because a
+/// window takes one sample for each pixel. To make them smooth, open the window with
+/// [`Msaa::Auto`](crate::engine::graphics::msaa::Msaa::Auto):
+/// [`WindowConfig::with_msaa`](crate::engine::platform::WindowConfig::with_msaa), or `Application::msaa` in the SDK. It holds
+/// for the whole window, costs memory of the GPU while a path is drawn, and a GPU that cannot take four samples is an error
+/// when the window opens.
+///
 /// ```
 /// use pavo_ui::engine::geometry::Point;
 /// use pavo_ui::engine::graphics::path::{PathBuilder, StrokeStyle};
@@ -244,6 +251,15 @@ pub(crate) static COPY: Shape = LazyLock::new(|| {
         .line_to(Point::new(2.75, 2.75))
         .line_to(Point::new(10.25, 2.75))
         .line_to(Point::new(10.25, 4.0));
+    outline(&path)
+});
+
+/// Dấu tick của nút chép sau khi chép được, không phải một [`Icon`].
+pub(crate) static CHECK: Shape = LazyLock::new(|| {
+    let mut path = PathBuilder::new();
+    path.move_to(Point::new(3.0, 8.5))
+        .line_to(Point::new(6.25, 11.75))
+        .line_to(Point::new(13.0, 4.5));
     outline(&path)
 });
 

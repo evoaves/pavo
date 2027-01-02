@@ -44,6 +44,9 @@ impl<Msg> IconButton<Msg> {
     }
 
     /// Experimental: Like [`IconButton::new`], with an icon of the application.
+    ///
+    /// Thin slanted and curved lines are jagged at this size unless the window is opened with
+    /// [`Msaa::Auto`](crate::engine::graphics::msaa::Msaa::Auto), which is off by default: see [`PathIcon`].
     #[must_use]
     pub fn with_path(icon: PathIcon, name: impl Into<String>, on_press: Msg) -> Self {
         Self {
@@ -58,6 +61,10 @@ impl<Msg> IconButton<Msg> {
     /// [`IconButton::new`], for example "Copy the answer". The type of the message can be any.
     ///
     /// `text` is copied into the button for each `view`, unless it is an `Arc<str>` that the application keeps.
+    ///
+    /// After a copy the icon is a tick for one second. To know that the text arrived, the button reads the clipboard back
+    /// while the press is handled: there is no tick when the write failed, nor after a press by a screen reader, during
+    /// which the clipboard cannot be read. The application does not receive that answer.
     ///
     /// ```
     /// use pavo_ui::components::Element;

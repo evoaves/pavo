@@ -29,7 +29,7 @@ use crate::components::kinds::virtual_list::RowGrid;
 use crate::components::{Element, ElementKind};
 use crate::engine::input::{Key as InputKey, Modifiers};
 use crate::engine::platform::PlatformEvent;
-use crate::id::{Key, WidgetId};
+use crate::id::{IdMap, Key, Segment, WidgetId};
 use crate::invalidation::{
     FRESH, Invalidation, InvalidationCounts, classify, classify_state, same_child_keys,
 };
@@ -108,12 +108,38 @@ pub(crate) fn elements<Msg>(root: &Element<Msg>) -> impl Iterator<Item = &Elemen
     Preorder::new(root)
 }
 
-/// [`walk_from`] cho cả cây `root`.
-fn walk<'e, Msg>(
-    root: &'e Element<Msg>,
-    visit: impl FnMut(WidgetId, &'e Element<Msg>, Option<usize>),
-) -> Result<(), ReconcileError> {
-    walk_from(root, WidgetId::root(), visit)
+/// Id của một cây khác, để [`walk_from`] chép lại thay vì tạo: id là đường dẫn, nên con có cùng đoạn cuối dưới cùng một cha có cùng id.
+struct Earlier<'a> {
+    ids: &'a ResolvedIds,
+    /// Vị trí ngay sau id vừa được chép: hai cây giống nhau thì id kế nằm đúng ở đó.
+    next: usize,
+    /// Số vị trí còn được bỏ qua khi tìm: mỗi vị trí của cây kia trung bình một lần, nên cả lượt duyệt vẫn tuyến tính.
+    skips: usize,
+}
+
+impl<'a> Earlier<'a> {
+    fn new(ids: &'a ResolvedIds) -> Self {
+        Self {
+            ids,
+            next: 0,
+            skips: ids.widgets.len(),
+        }
+    }
+
+    /// Vị trí của con có đoạn cuối thoả `same` dưới `parent` (vị trí của cha). `None`: không có, hoặc không đáng tìm.
+    fn child(&mut self, parent: usize, same: impl Fn(&Segment) -> bool) -> Option<usize> {
+        let mut at = self.next.max(parent + 1);
+        loop {
+            // Cha đứng trước `parent`: đã ra khỏi cây con của nó.
+            let up = (*self.ids.parents.get(at)?).filter(|&up| up >= parent)?;
+            if up == parent && self.ids.widgets[at].id.path().last().is_some_and(&same) {
+                self.next = at + 1;
+                return Some(at);
+            }
+            self.skips = self.skips.checked_sub(1)?;
+            at += 1;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -125,44 +151,91 @@ thread_local! {
 /// Duyệt trước cây con `top` có id `id` (ngăn xếp tường minh, không đệ quy), gán id theo quy tắc ở đầu module và gọi `visit(id,
 /// phần tử, chỉ số của cha theo thứ tự duyệt)` cho từng phần tử, `top` có chỉ số 0 và không có cha. Trùng khoá thì dừng ngay với
 /// lỗi (nơi gọi bỏ những gì đã thăm). Nơi định nghĩa id **duy nhất** (`resolve_ids`, `ResolvedTree`, `ResolvedIds::refill`
-/// đều đi qua đây).
+/// đều đi qua đây). `old`: id của một cây khác và vị trí của `id` trong đó, để chép id thay vì tạo lại; kết quả như khi không có nó.
 fn walk_from<'e, Msg>(
     top: &'e Element<Msg>,
     id: WidgetId,
+    old: Option<(&ResolvedIds, usize)>,
     mut visit: impl FnMut(WidgetId, &'e Element<Msg>, Option<usize>),
 ) -> Result<(), ReconcileError> {
-    let mut count = 0usize;
-    let mut stack = vec![(top, id, None)];
-    while let Some((element, id, parent)) = stack.pop() {
-        let here = count;
-        count += 1;
+    let mut earlier = old.map(|(ids, _)| Earlier::new(ids));
+    unique_keys(top, &id)?;
+    visit(id.clone(), top, None);
+    #[cfg(test)]
+    IDS_ASSIGNED.set(IDS_ASSIGNED.get() + 1);
+    let mut count = 1usize;
+    let mut open = vec![OpenParent {
+        id,
+        at: 0,
+        old: old.map(|(_, at)| at),
+        children: top.children().iter(),
+        unkeyed: 0,
+    }];
+    while let Some(parent) = open.last_mut() {
+        let Some(element) = parent.children.next() else {
+            open.pop();
+            continue;
+        };
         #[cfg(test)]
         IDS_ASSIGNED.set(IDS_ASSIGNED.get() + 1);
-        let mut seen: HashSet<&Key> = HashSet::new();
-        let mut unkeyed = 0usize;
-        let mut children = Vec::with_capacity(element.children().len());
-        for child in element.children() {
-            let child_id = match child.key() {
-                Some(key) => {
-                    if !seen.insert(key) {
-                        return Err(ReconcileError::DuplicateKey {
-                            parent: id,
-                            key: key.clone(),
-                        });
-                    }
-                    id.keyed_child(key.clone())
-                }
-                None => {
-                    unkeyed += 1;
-                    id.positional_child(unkeyed - 1)
-                }
-            };
-            children.push((child, child_id, Some(here)));
+        let key = element.key();
+        let index = parent.unkeyed;
+        parent.unkeyed += usize::from(key.is_none());
+        let old = earlier.as_mut().zip(parent.old).and_then(|(earlier, at)| {
+            let at = earlier.child(at, |segment| match segment {
+                Segment::Keyed(old) => key == Some(old),
+                Segment::Positional(old) => key.is_none() && *old == index,
+            })?;
+            Some((at, earlier.ids.widgets[at].id.clone()))
+        });
+        let (old, id) = match (old, key) {
+            (Some((at, id)), _) => (Some(at), id),
+            (None, Some(key)) => (None, parent.id.keyed_child(key.clone())),
+            (None, None) => (None, parent.id.positional_child(index)),
+        };
+        let up = Some(parent.at);
+        let at = count;
+        count += 1;
+        if element.children().is_empty() {
+            visit(id, element, up);
+            continue;
         }
-        visit(id, element, parent);
-        stack.extend(children.into_iter().rev());
+        unique_keys(element, &id)?;
+        visit(id.clone(), element, up);
+        open.push(OpenParent {
+            id,
+            at,
+            old,
+            children: element.children().iter(),
+            unkeyed: 0,
+        });
     }
     Ok(())
+}
+
+/// Một phần tử mà [`walk_from`] đang đi qua các con của nó.
+struct OpenParent<'e, Msg> {
+    id: WidgetId,
+    /// Chỉ số theo thứ tự duyệt.
+    at: usize,
+    /// Vị trí của id này trong cây để chép ([`Earlier`]).
+    old: Option<usize>,
+    children: std::slice::Iter<'e, Element<Msg>>,
+    /// Số con không khoá đã gặp.
+    unkeyed: usize,
+}
+
+/// Lỗi nếu hai con của `element`, có id `id`, cùng khoá.
+fn unique_keys<Msg>(element: &Element<Msg>, id: &WidgetId) -> Result<(), ReconcileError> {
+    let mut seen: HashSet<&Key> = HashSet::new();
+    let mut keys = element.children().iter().filter_map(Element::key);
+    match keys.find(|key| !seen.insert(key)) {
+        Some(key) => Err(ReconcileError::DuplicateKey {
+            parent: id.clone(),
+            key: key.clone(),
+        }),
+        None => Ok(()),
+    }
 }
 
 /// Cây đã gán id và **đã kiểm** (không trùng khoá), chưa áp vào runtime: kết quả bước "kiểm" của `reconcile`
@@ -181,9 +254,19 @@ impl<'e, Msg> ResolvedTree<'e, Msg> {
     /// Gán id cho mọi phần tử của `root` (quy tắc ở đầu module); lỗi trùng khoá giống hệt [`resolve_ids`]. Không đổi gì
     /// ngoài kết quả trả về.
     pub(crate) fn resolve(root: &'e Element<Msg>) -> Result<Self, ReconcileError> {
-        let mut widgets = Vec::new();
-        let mut parents = Vec::new();
-        walk(root, |id, element, parent| {
+        Self::resolve_after(root, &ResolvedIds::default())
+    }
+
+    /// Như [`resolve`](Self::resolve), nhưng chép id của `old` cho phần tử cũng có ở đó thay vì tạo lại: kết quả như nhau.
+    pub(crate) fn resolve_after(
+        root: &'e Element<Msg>,
+        old: &ResolvedIds,
+    ) -> Result<Self, ReconcileError> {
+        let mut widgets = Vec::with_capacity(old.widgets.len());
+        let mut parents = Vec::with_capacity(old.widgets.len());
+        // Gốc của mọi cây có cùng id.
+        let old = (!old.widgets.is_empty()).then_some((old, 0));
+        walk_from(root, WidgetId::root(), old, |id, element, parent| {
             widgets.push(ResolvedWidget {
                 id,
                 tag: element.tag(),
@@ -242,11 +325,16 @@ impl ResolvedIds {
 
     /// Đưa id về đúng `tree`, cây của các id này sau khi `rows` bị thay ([`OldRows::replace`]): chỉ gán id cho hàng mới, phần còn lại
     /// giữ nguyên. Trả đoạn của từng danh sách, theo thứ tự cây. Trùng khoá trong hàng mới thì trả lỗi và không đổi gì.
+    ///
+    /// Id của hàng cũng có trong `last` được chép từ đó ([`ResolvedTree::resolve_after`]); `None`: từ chính các id này.
     pub(crate) fn refill<Msg>(
         &mut self,
         tree: &Element<Msg>,
         rows: &OldRows<Msg>,
+        last: Option<&Self>,
     ) -> Result<Vec<RowSpan>, ReconcileError> {
+        // Nơi tìm danh sách kế trong `last`: các danh sách thường giữ thứ tự.
+        let mut from = 0;
         // Duyệt cây như trước khi thay hàng, để vị trí khớp với các id đang giữ.
         let before = Preorder {
             stack: vec![tree],
@@ -259,7 +347,17 @@ impl ResolvedIds {
         for (at, list) in lists.take(rows.0.len()) {
             let mut widgets = Vec::new();
             let mut parents = Vec::new();
-            walk_from(list, self.widgets[at].id.clone(), |id, element, parent| {
+            let id = self.widgets[at].id.clone();
+            let old = match last {
+                Some(last) => {
+                    let mut rest = last.widgets[from..].iter();
+                    let found = rest.position(|widget| widget.id == id).map(|i| from + i);
+                    from = found.unwrap_or(from);
+                    found.map(|found| (last, found))
+                }
+                None => Some((&*self, at)),
+            };
+            walk_from(list, id, old, |id, element, parent| {
                 // Danh sách đã có id.
                 if let Some(parent) = parent {
                     let tag = element.tag();
@@ -347,9 +445,9 @@ impl<Msg> OldRows<Msg> {
     }
 }
 
-/// Các phần tử của cây theo thứ tự duyệt trước, từng phần tử một, **cùng thứ tự** với [`walk`] (lấy ra một phần tử, rồi
+/// Các phần tử của cây theo thứ tự duyệt trước, từng phần tử một, **cùng thứ tự** với [`walk_from`] (lấy ra một phần tử, rồi
 /// đẩy con của nó theo thứ tự ngược), nhưng không gán id (không cấp phát `WidgetId`): phần tử thứ `i` là phần tử của
-/// widget thứ `i` mà `walk` đã thăm trên cùng cây.
+/// widget thứ `i` mà `walk_from` đã thăm trên cùng cây.
 ///
 /// Cấp phát: chỉ ngăn xếp duyệt (`vec![root]`, lớn lên tới số phần tử chờ thăm lớn nhất); không thu danh sách.
 struct Preorder<'e, Msg> {
@@ -645,7 +743,7 @@ impl Node {
 #[derive(Debug, Clone, Default)]
 pub struct UiRuntime {
     /// Ánh xạ `WidgetId -> NodeId` của các widget đang sống; chỉ bước áp của `reconcile` (`apply`) đổi nó.
-    index: std::collections::HashMap<WidgetId, NodeId>,
+    index: IdMap<NodeId>,
     /// Các đời nút đang sống (state, loại, thế hệ đời) theo `NodeId`.
     nodes: Arena<Node>,
     /// Nút của cây đã reconcile gần nhất, theo thứ tự duyệt trước.
@@ -829,8 +927,8 @@ impl UiRuntime {
         self.epoch += 1;
         let frame = self.bits_frame;
         let mut found = std::mem::take(&mut self.scratch_found);
-        self.find_live(widgets, &mut found);
         let mut order = std::mem::take(&mut self.order);
+        self.find_live(widgets, &order, &mut found);
         self.remove_unseen(&order, &mut report);
         order.clear();
         // Duyệt trước: cha được xử lý trước con, nên cha đã bị đặt lại thì con thấy ngay qua `reset`.
@@ -910,7 +1008,7 @@ impl UiRuntime {
             let at = span.list + gained - lost;
             let first = at + 1;
             let widgets = &tree.widgets()[first..first + span.new];
-            self.find_live(widgets, &mut found);
+            self.find_live(widgets, &order[first..first + span.old], &mut found);
             self.remove_unseen(&order[first..first + span.old], &mut report);
             let before: Vec<_> = old.iter().flat_map(elements).collect();
             let after = list.children().iter().flat_map(elements);
@@ -957,13 +1055,30 @@ impl UiRuntime {
     }
 
     /// Lượt (1) của [`apply`](Self::apply): nút đang có của từng widget vào `found`, và đánh dấu chúng được thấy ở lần áp này.
-    fn find_live(&mut self, widgets: &[ResolvedWidget], found: &mut Vec<Option<NodeId>>) {
+    ///
+    /// `order`: nút của đoạn cây cũ ứng với `widgets`. Nút đứng ngay sau nút vừa tìm thấy được thử trước, không thì mới tra bảng.
+    fn find_live(
+        &mut self,
+        widgets: &[ResolvedWidget],
+        order: &[NodeId],
+        found: &mut Vec<Option<NodeId>>,
+    ) {
         found.clear();
+        // Vị trí của `order[0]` trong lần áp trước, để đổi `Node::pos` ra chỉ số trong `order`.
+        let first = order.first().and_then(|&node| self.nodes.get(node));
+        let first = first.map_or(0, |n| n.pos);
+        let mut next = 0;
         for widget in widgets {
-            let hit = self.index.get(&widget.id).copied();
+            let here = order.get(next).copied();
+            let here = here.filter(|&node| self.nodes.get(node).is_some_and(|n| n.id == widget.id));
+            let hit = here.or_else(|| self.index.get(&widget.id).copied());
             let live = hit.and_then(|node| self.nodes.get_mut(node).map(|n| (node, n)));
             found.push(live.map(|(node, n)| {
                 n.seen = self.epoch;
+                next = match here {
+                    Some(_) => next + 1,
+                    None => n.pos.wrapping_sub(first).wrapping_add(1),
+                };
                 node
             }));
         }
@@ -1283,6 +1398,12 @@ impl UiRuntime {
         self.index.get(id).and_then(|&node| self.nodes.get(node))
     }
 
+    /// Nút của `id`, thường ở vị trí `at` của cây đã áp (duyệt trước): ở đó thì không phải tra bảng.
+    fn node_at(&self, at: usize, id: &WidgetId) -> Option<&Node> {
+        let here = self.order.get(at).and_then(|&node| self.nodes.get(node));
+        here.filter(|n| n.id == *id).or_else(|| self.node(id))
+    }
+
     /// Nút của `id`, mượn để ghi state: bật `Node::touched` (state có thể khác mốc từ đây).
     fn node_mut(&mut self, id: &WidgetId) -> Option<&mut Node> {
         let node = *self.index.get(id)?;
@@ -1487,6 +1608,11 @@ impl UiRuntime {
         self.node(id).map(|n| n.generation)
     }
 
+    /// [`generation`](Self::generation) của widget `id`, thường ở vị trí `at` của cây đã áp.
+    pub(crate) fn generation_at(&self, at: usize, id: &WidgetId) -> Option<u64> {
+        self.node_at(at, id).map(|n| n.generation)
+    }
+
     /// Chữ đã cắt bằng "…" (`paint` ghi bộ nhớ đệm qua `&UiRuntime`).
     pub(crate) fn cuts(&self) -> &crate::widget_state::ellipsis::Cuts {
         &self.cuts
@@ -1673,6 +1799,11 @@ impl UiRuntime {
         self.scroll_pending.take_for_frame(self.focus.as_ref())
     }
 
+    /// Lấy (và xoá) yêu cầu cuộn tới một hàng của danh sách ảo ([`PendingScroll::take_row`]).
+    pub(crate) fn take_row_request(&mut self) -> Option<(WidgetId, usize)> {
+        self.scroll_pending.take_row()
+    }
+
     /// Lấy (và xoá) yêu cầu giữ con trỏ của ô vừa gõ trong tầm nhìn, sau khi khung đã dựng ([`PendingScroll::take_caret`]).
     pub(crate) fn take_caret_request(&mut self) -> Option<(WidgetId, bool)> {
         self.scroll_pending.take_caret(self.focus.as_ref())
@@ -1812,6 +1943,17 @@ impl UiRuntime {
         }
     }
 
+    /// Đặt dấu tick của nút chép (`WidgetState::copied`): setter duy nhất của nó (H5); `true` nếu có đổi (bit `PAINT`).
+    pub(crate) fn set_copied(&mut self, id: &WidgetId, copied: bool) -> bool {
+        match self.node_mut(id) {
+            Some(entry) if entry.state.copied != copied => {
+                entry.state.copied = copied;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Đặt hình xem trước của lần kéo tab (`WidgetState::drop_preview`) trên `dock` `id`: setter duy nhất của nó (H5); `true` nếu có
     /// đổi (bit `PAINT`; layout không đọc nó).
     pub(crate) fn set_drop_preview(
@@ -1829,9 +1971,13 @@ impl UiRuntime {
     }
 
     /// Vùng chọn của `RichText` `id` theo chữ `text` của khung vừa dựng (`None`: không chọn được): giữ hay bỏ theo
-    /// [`TextSelection::on_text`].
-    pub(crate) fn sync_rich_text(&mut self, id: &WidgetId, text: Option<&std::sync::Arc<str>>) {
-        let Some(state) = self.state(id) else {
+    /// [`TextSelection::on_text`]. Nó thường ở vị trí `at` của cây đã áp.
+    pub(crate) fn sync_rich_text(
+        &mut self,
+        (at, id): (usize, &WidgetId),
+        text: Option<&std::sync::Arc<str>>,
+    ) {
+        let Some(Node { state, .. }) = self.node_at(at, id) else {
             return;
         };
         let next = match (&state.rich_text, text) {
@@ -2130,7 +2276,7 @@ mod tests {
                 } else {
                     let mut ids = ResolvedTree::resolve(&tree).unwrap().into_ids();
                     let old = replace_rows(&mut tree, &mut below);
-                    let filled = ids.refill(&tree, &old);
+                    let filled = ids.refill(&tree, &old, None);
                     let spans = match (filled, ResolvedTree::resolve(&tree)) {
                         (Ok(spans), Ok(_)) => spans,
                         (Err(got), Err(want)) => {

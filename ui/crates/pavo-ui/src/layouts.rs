@@ -4,7 +4,6 @@
 //! [`FixedAdvanceMeasure`] for testing layout without fonts or a GPU; shared layout types ([`Length`], [`Insets`],
 //! [`Align`], [`Justify`], [`LayoutProps`], [`LayoutTree`]); the function [`layout`] is the single-axis flex algorithm.
 
-use std::collections::HashMap;
 use std::fmt;
 use std::sync::Arc;
 
@@ -28,7 +27,7 @@ use crate::components::kinds::{progress, slider, window_buttons};
 use crate::components::{Element, ElementKind, TextOverflow};
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::text::{MAX_FONT_DP, TextStyle};
-use crate::id::{Segment, WidgetId};
+use crate::id::{IdMap, Segment, WidgetId};
 use crate::layout_types::{ColumnSpan, sane};
 use crate::runtime::{ReconcileError, ResolvedTree, ResolvedWidget, UiRuntime};
 use crate::themes::Theme;
@@ -360,7 +359,8 @@ impl LayoutNode {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct LayoutTree {
     nodes: Vec<LayoutNode>,
-    index: HashMap<WidgetId, usize>,
+    /// Vị trí của mỗi id trong `nodes`; chỉ mục input của cùng cây dùng chung bảng này.
+    index: Arc<IdMap<usize>>,
     /// Lưới của các danh sách ảo đo chiều cao hàng, với số đo của lượt này.
     row_grids: Vec<(WidgetId, RowGrid)>,
     /// Các vùng mà [`region`] có thể tính lại riêng, theo thứ tự nút.
@@ -381,7 +381,7 @@ impl LayoutTree {
             .collect();
         Self {
             nodes,
-            index,
+            index: Arc::new(index),
             row_grids: Vec::new(),
             regions: Vec::new(),
             partial: false,
@@ -406,6 +406,17 @@ impl LayoutTree {
     /// Chỉ số (duyệt trước) của node của widget `id`.
     pub(crate) fn position(&self, id: &WidgetId) -> Option<usize> {
         self.index.get(id).copied()
+    }
+
+    /// [`position`](Self::position) của widget `id`, thường là `at`: ở đó thì không phải tra bảng.
+    pub(crate) fn position_near(&self, at: usize, id: &WidgetId) -> Option<usize> {
+        let here = self.nodes.get(at).is_some_and(|node| node.id == *id);
+        here.then_some(at).or_else(|| self.position(id))
+    }
+
+    /// Vị trí của mọi node theo id.
+    pub(crate) fn places(&self) -> &Arc<IdMap<usize>> {
+        &self.index
     }
 
     /// Experimental: Number of nodes.

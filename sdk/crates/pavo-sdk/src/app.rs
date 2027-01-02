@@ -76,7 +76,7 @@ pub use pavo_ui::runtime::Ui;
 #[doc(inline)]
 pub use pavo_ui::app::UiCx;
 
-// The argument of `UiCx::focus` and `UiCx::scroll_into_view`.
+// The argument of `UiCx::focus`, `UiCx::scroll_into_view` and `UiCx::scroll_to_row`.
 #[doc(inline)]
 pub use pavo_ui::id::WidgetId;
 

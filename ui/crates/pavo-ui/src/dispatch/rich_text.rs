@@ -168,10 +168,10 @@ pub(super) fn key<Msg>(
 
 /// Đưa chữ của khung vừa dựng vào vùng chọn của mọi `RichText`.
 pub(crate) fn sync<Msg>(index: &InputIndex<Msg>, runtime: &mut UiRuntime) {
-    for node in &index.nodes {
+    for (at, node) in index.nodes.iter().enumerate() {
         if let Some(layout) = &node.rich {
             let on = matches!(node.behavior, Behavior::RichText) && !node.disabled;
-            runtime.sync_rich_text(&node.id, on.then(|| layout.text()));
+            runtime.sync_rich_text((at, &node.id), on.then(|| layout.text()));
         }
     }
 }

@@ -119,7 +119,8 @@ const CELL_PADDING: f32 = 8.0;
 const SORT_PADDING: f32 = 24.0;
 
 /// Experimental: Id of the row list in the table `table`, for the app to move focus straight into the body with
-/// [`UiCx::focus`](crate::app::UiCx::focus).
+/// [`UiCx::focus`](crate::app::UiCx::focus), or to show a row with
+/// [`UiCx::scroll_to_row`](crate::app::UiCx::scroll_to_row).
 #[must_use]
 pub fn table_rows_id(table: &WidgetId) -> WidgetId {
     table

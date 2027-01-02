@@ -1,5 +1,42 @@
 # Release notes
 
+## 1.15.0 (2027-01-02)
+
+A list or a table can be scrolled to a row, the copy button shows a tick, a long message that is still arriving costs less time, and the SDK names gradients and line joins. An application that compiles with 1.14.0 compiles with this version. **The new behaviour was not tried in a real window.**
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.15.0" }
+```
+
+### Added
+
+- **Scrolling to a row** (`pavo-ui` and the SDK, experimental): `UiCx::scroll_to_row(list, index)` shows a row of a `VirtualList` or a `Table`, for example the next match of a search or a row that was just added. The row does not have to be built, which `UiCx::scroll_into_view` needs. ([guide](sdk/docs/GUIDE.md#scrolling-to-a-row))
+  - It scrolls as little as possible, in the next frame, and counts the rows that the same message added. Rows with `RowHeight::Estimated` are measured in that frame, so the row is in view at once.
+  - For a `Table`, pass `table_rows_id` of its id. An index that the list does not have does nothing.
+  - It does not select the row or move the focus. If the user scrolls before the frame, the user wins. `UiCx::scroll_into_view` works as before.
+  - Tested without a window only, with simulated input; not tried by hand.
+- **Gradients and round corners for your own drawing in the SDK** (experimental): `pavo::drawing` now has `LinearGradient`, `RadialGradient`, `GradientStop` and `Spread`, for `RectPrimitive::with_paint` and `PathPrimitive::with_paint`, and `LineJoin`, for `StrokeStyle::with_join`. An application that uses only the SDK could not name them before. They are the types of the engine, unchanged.
+- The documentation of `PathIcon` and `IconButton::with_path` says that the slanted and curved edges of an icon are jagged by default, and how to make them smooth: open the window with `Msaa::Auto`.
+
+### Changed
+
+- **The copy button says that it copied** (`pavo-ui` and the SDK): after a copy, the icon of `IconButton::copying`, and of the button on a code block of Markdown, is a tick for one second. The button reads the clipboard back before it shows the tick, so there is none when the text did not arrive. The API did not change. A press by a screen reader copies without a tick, and a screen reader is not told that the text was copied.
+- **A long message that is still arriving costs about a third less CPU time per frame** (`pavo-ui`, and with it the SDK). With a Markdown message of 30 KB in view, a new part takes 4.4 ms instead of 6.5 ms in direct comparison, on one shared Linux computer, release build, without a GPU or a window. When only a little of a screen changes, other views also rebuild faster. The ids and the places of elements that did not change are now used again instead of being worked out anew in every frame. The API and the behaviour are the same.
+- This cost still grows with the length of the message in view: every element of the message is still built and placed again for each part.
+
+### Known limits
+
+- The tick and the scrolling to a row were tested without a window only, with a simulated clipboard.
+- A copy asked for by a screen reader copies the text, but shows no tick and is not announced. Copying an empty text shows no tick.
+- In a list without keys, if a row changes its text at the moment of a copy, the tick can show on another button for a second.
+- The time of a frame still grows with the length of the message in view.
+- The limits of [1.14.0](#1140-2027-01-02) and before still apply, except where this version says otherwise.
+
 ## 1.14.0 (2027-01-02)
 
 The engine finds fonts, lays out text and draws letters with its own code. An application that compiles with 1.13.0 compiles with this version. **Look at the text of your application before you give it to users:**
@@ -8,7 +45,7 @@ The engine finds fonts, lays out text and draws letters with its own code. An ap
 - **Ship [`THIRD_PARTY_NOTICES.md`](engine/THIRD_PARTY_NOTICES.md) with every application, on every system.**
 - **If text looks wrong, the Cargo feature `legacy-text` of `pavo-engine` chooses the old way**, with `cosmic-text` and `swash`. An application that uses only the SDK turns it on by adding `pavo-engine` to its own dependencies, from the same repository and with the same tag, with `features = ["legacy-text"]`. Please report what you saw: the feature will be removed in a later version.
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -71,7 +108,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0" }
 
 A web link can be opened in the browser, an application can show the button that copies a text, and a frame of the interface takes less time. An application that compiles with 1.12.0 compiles with this version. **Opening a link was not tried with a real browser on any system.**
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -112,7 +149,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
 
 Text in Markdown can be shown, also while it is still arriving. An application that compiles with 1.11.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -143,7 +180,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
 
 A row of a `ListView`, a `VirtualList` or a `Table` can be dragged. An application that compiles with 1.10.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -166,7 +203,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
 
 File dialogs on Linux and Windows no longer use `rfd`: the engine opens them with its own code. An application that compiles with 1.9.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -197,7 +234,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
 
 Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -236,7 +273,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -267,7 +304,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 
@@ -294,7 +331,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-8).
+What was not tried is under [Known limits](#known-limits-9).
 
 ### Use it
 
@@ -319,7 +356,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-9).
+What was not tried is under [Known limits](#known-limits-10).
 
 ### Use it
 
@@ -369,7 +406,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-10).
+What was not tried is under [Known limits](#known-limits-11).
 
 ### Use it
 
@@ -430,7 +467,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-11).
+What was not tried is under [Known limits](#known-limits-12).
 
 ### Use it
 
@@ -484,7 +521,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-12).
+What was not tried is under [Known limits](#known-limits-13).
 
 ### Use it
 
@@ -528,7 +565,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-13).
+What was not tried is under [Known limits](#known-limits-14).
 
 ### Use it
 

@@ -72,6 +72,7 @@
 //! | `WidgetState.hovered`, `pressed` | `PAINT` |
 //! | `WidgetState.focused` | `PAINT` (node; focus ring segment per rule 4) |
 //! | `WidgetState.focus_visible` | `PAINT` (whether that focus ring is drawn) |
+//! | `WidgetState.copied` | `PAINT` (the tick of a button that copies a text) |
 //! | `WidgetState.hover_part` | `PAINT` (hover layer and close button of the tab under the pointer; layout does not read it) |
 //! | `TabBar`: tab count, keys or tab order changed; `min_width`, `max_width` | `LAYOUT \| PAINT` (geometry of the tabs inside the node changes; not `STRUCTURE`: tabs have no `WidgetId` of their own) |
 //! | `TabBar.selected`; `Tab.label`, `Tab.status` (including the badge), `Tab.on_close`: `Some` ↔ `None` | `PAINT` (tab width does not depend on label or badge) |
@@ -1876,6 +1877,7 @@ pub(crate) fn classify_state(old: &WidgetState, new: &WidgetState) -> Invalidati
         area_caret: old_area_caret,
         split_sizes: old_split,
         drop_preview: old_preview,
+        copied: old_copied,
         focus_visible: old_focus_visible,
         rich_text: old_rich_text,
         // Chỉ đổi khung qua `scroll_offset`: `scroll::sync_offsets` ghi độ lệch đã bám cuối trong cùng khung.
@@ -1894,6 +1896,7 @@ pub(crate) fn classify_state(old: &WidgetState, new: &WidgetState) -> Invalidati
         area_caret: new_area_caret,
         split_sizes: new_split,
         drop_preview: new_preview,
+        copied: new_copied,
         focus_visible: new_focus_visible,
         rich_text: new_rich_text,
         end: _,
@@ -1915,6 +1918,7 @@ pub(crate) fn classify_state(old: &WidgetState, new: &WidgetState) -> Invalidati
         || old_scroll_y != new_scroll_y
         || old_area_caret != new_area_caret
         || old_preview != new_preview
+        || old_copied != new_copied
         || old_focus_visible != new_focus_visible
         || old_rich_text != new_rich_text
     {
@@ -2713,7 +2717,7 @@ mod tests {
         ]
     }
 
-    fn state_fields(state: &WidgetState) -> [&'static str; 15] {
+    fn state_fields(state: &WidgetState) -> [&'static str; 16] {
         let WidgetState {
             scroll_offset: _,
             hovered: _,
@@ -2727,6 +2731,7 @@ mod tests {
             area_caret: _,
             split_sizes: _,
             drop_preview: _,
+            copied: _,
             focus_visible: _,
             rich_text: _,
             end: _,
@@ -2746,6 +2751,7 @@ mod tests {
             "state.drop_preview",
             "state.focus_visible",
             "state.rich_text",
+            "state.copied",
             "state.end",
         ]
     }
@@ -4607,6 +4613,7 @@ mod tests {
             area_caret: crate::widgets::text_area::AreaCaret::default(),
             split_sizes: None,
             drop_preview: None,
+            copied: false,
             focus_visible: false,
             rich_text: None,
             end: EndState::default(),
@@ -4698,6 +4705,15 @@ mod tests {
             // Focus chỉ đổi vòng focus (vẽ), không đổi hình học.
             ("state.focused", base(), st(0.0, false, false, true), PAINT),
             ("state.focused", st(0.0, false, false, true), base(), PAINT),
+            (
+                "state.copied",
+                base(),
+                WidgetState {
+                    copied: true,
+                    ..base()
+                },
+                PAINT,
+            ),
             // Vòng focus hiện hay tắt mà focus đứng yên.
             (
                 "state.focus_visible",

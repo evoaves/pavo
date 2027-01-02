@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::prepare::{Pass, old_rich};
+use super::prepare::{OldRich, Pass};
 use super::rich::{LayoutText, RichLayout, RichShape};
 use super::{
     Mode, WRAP_EPS, by_ratio, combine, dock_at, first_row, grid_index, outer_extent, split_at,
@@ -48,6 +48,7 @@ pub(super) fn natural_heights<Msg>(
     let mut shapes = shapes.into_iter().peekable();
     // Cũng theo chỉ số giảm dần: lượt 4 lấy từ cuối.
     let mut rich_layouts: Vec<(usize, Arc<RichLayout>)> = Vec::new();
+    let mut old_rich = OldRich::new(*previous);
     for i in (0..n).rev() {
         let it = &items[i];
         let p = it.props;
@@ -65,11 +66,8 @@ pub(super) fn natural_heights<Msg>(
         };
         let own_h = match shapes.next_if(|&(at, _)| at == i) {
             Some((_, shape)) => {
-                let rich = RichLayout::new(
-                    shape,
-                    narrower.then_some(cw),
-                    old_rich(*previous, &ids[i].id),
-                );
+                let rich =
+                    RichLayout::new(shape, narrower.then_some(cw), old_rich.of(i, &ids[i].id));
                 let height = sane(rich.height());
                 rich_layouts.push((i, rich));
                 height

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::prepare::{Pass, old_rich};
+use super::prepare::{OldRich, Pass};
 use super::rich::{LayoutText, RichShape};
 use super::{Mode, by_ratio, combine, dock_at, grid_at, outer_extent, split_at, zero};
 use crate::components::ElementKind;
@@ -45,6 +45,7 @@ pub(super) fn natural_sizes<Msg>(pass: &Pass<'_, Msg>, measure: &mut dyn LayoutT
     let mut nat = vec![zero(); n]; // kích thước ngoài khi chưa bị cha ép
     // Chữ nhiều kiểu, theo chỉ số giảm dần (lượt 1 và lượt 3 cùng đi ngược).
     let mut shapes: Vec<(usize, Arc<RichShape>)> = Vec::new();
+    let mut old_rich = OldRich::new(*previous);
     for i in (0..n).rev() {
         let it = &items[i];
         let p = it.props;
@@ -54,7 +55,7 @@ pub(super) fn natural_sizes<Msg>(pass: &Pass<'_, Msg>, measure: &mut dyn LayoutT
                 Size::new(sane(s.width), sane(s.height))
             }
             (None, Some(spec)) => {
-                let old = old_rich(*previous, &ids[i].id).map(|rich| rich.shape());
+                let old = old_rich.of(i, &ids[i].id).map(|rich| rich.shape());
                 let mono = input.theme.typography.mono;
                 let shape = RichShape::measure(spec, &it.text_style, mono, measure, old);
                 let s = shape.natural();

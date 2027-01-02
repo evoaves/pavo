@@ -100,6 +100,45 @@
 //!   [`Application::msaa`](crate::app::Application::msaa) with [`Msaa::Auto`](crate::app::Msaa::Auto) makes them smooth
 //!   and costs memory of the GPU for the whole window.
 //! - The canvas cuts off what is outside, and half of a line is on each side of its points. Leave room at the edges.
+//! - Corners of a line are pointed. [`StrokeStyle::with_join`] with [`LineJoin::Round`] makes them round.
+//!
+//! # Gradients
+//!
+//! [`RectPrimitive::with_paint`] and [`PathPrimitive::with_paint`] fill a shape with a [`LinearGradient`] or a
+//! [`RadialGradient`] instead of one colour.
+//!
+//! ```
+//! use pavo::app::EngineError;
+//! use pavo::drawing::{DisplayList, GradientStop, LinearGradient, Point, RectPrimitive, Spread};
+//! use pavo::widgets::CanvasPaint;
+//!
+//! /// From one colour of the theme at the left edge to another at the right edge.
+//! fn fade(canvas: &CanvasPaint<'_>) -> Result<LinearGradient, EngineError> {
+//!     let (colors, start) = (&canvas.theme.colors, canvas.rect.origin);
+//!     let end = Point::new(start.x + canvas.rect.size.width, start.y);
+//!     let stops = vec![
+//!         GradientStop::new(0.0, colors.primary),
+//!         GradientStop::new(1.0, colors.surface),
+//!     ];
+//!     LinearGradient::new(start, end, stops, Spread::Clamp)
+//! }
+//!
+//! fn paint(canvas: &CanvasPaint<'_>) -> DisplayList {
+//!     let plain = RectPrimitive::new(canvas.rect, canvas.theme.colors.primary);
+//!     let mut list = DisplayList::new();
+//!     // A canvas without a width has no line for the colours to follow: it keeps the plain colour.
+//!     list.push_rect(match fade(canvas) {
+//!         Ok(fade) => plain.with_paint(fade),
+//!         Err(_) => plain,
+//!     });
+//!     list
+//! }
+//! ```
+//!
+//! - The points of a gradient are places in the window, like those of the rectangle. For a path they are places in the
+//!   coordinates of the path.
+//! - **Building one can fail**: it takes 2 to 32 stops with offsets from 0 to 1 that do not go down, and a line with two
+//!   different ends or a radius above 0.
 //!
 //! # 3D scenes
 //!
@@ -164,10 +203,28 @@ pub use pavo_ui::engine::graphics::path::FillRule;
 /// **Experimental.** How the ends of a line look: the argument of [`StrokeStyle::with_cap`].
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::LineCap;
+/// **Experimental.** How two parts of a line meet: the argument of [`StrokeStyle::with_join`].
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::path::LineJoin;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::PathBuilder;
 #[doc(inline)]
 pub use pavo_ui::engine::graphics::path::StrokeStyle;
+
+// What `RectPrimitive::with_paint` and `PathPrimitive::with_paint` take besides a colour, and the arguments of the two
+// constructors.
+/// **Experimental.** One colour of a gradient and its place, from 0 to 1.
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::gradient::GradientStop;
+/// **Experimental.** Colours along a line: an argument of [`RectPrimitive::with_paint`].
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::gradient::LinearGradient;
+/// **Experimental.** Colours around a point: an argument of [`RectPrimitive::with_paint`].
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::gradient::RadialGradient;
+/// **Experimental.** What a gradient does before its start and after its end.
+#[doc(inline)]
+pub use pavo_ui::engine::graphics::gradient::Spread;
 
 // What `DisplayList::push_scene3d` takes: a scene with a camera, a light and objects.
 #[doc(inline)]

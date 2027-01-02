@@ -2,15 +2,28 @@
 //! bằng [`InputIndex::build`] trên cả cây.
 
 use std::ops::Range;
+use std::sync::Arc;
 
 use super::{
     Behavior, InputIndex, InputNode, Scanned, focus_order, focus_rows, focus_scope_root, scan,
 };
 use crate::layouts::LayoutTree;
-use crate::layouts::region::{Patched, shifted, splice_positions};
+use crate::layouts::region::{Patched, shifted};
 use crate::runtime::{ResolvedWidget, UiRuntime};
 
 impl<Msg: Clone> InputIndex<Msg> {
+    /// Test: bảng vị trí là chính bảng của `layout`, không phải một bản chép.
+    #[cfg(test)]
+    pub(crate) fn shares_places(&self, layout: &LayoutTree) -> bool {
+        Arc::ptr_eq(&self.by_id, layout.places())
+    }
+
+    /// Bỏ bảng vị trí dùng chung với layout, để layout đổi được nó mà không phải chép. Gọi ngay trước khi ghép layout;
+    /// [`patch`](Self::patch) lấy lại bảng đã đổi.
+    pub(crate) fn release_places(&mut self) {
+        self.by_id = Arc::default();
+    }
+
     /// Nút `at` nằm trong một modal không có vùng với tới được: mọi hậu duệ của modal đó bị cắt theo nó, nên không quét riêng được.
     pub(crate) fn in_empty_modal(&self, at: usize) -> bool {
         let mut up = std::iter::successors(self.nodes[at].parent, |&at| self.nodes[at].parent);
@@ -35,6 +48,11 @@ impl<Msg: Clone> InputIndex<Msg> {
             let part = scan((*element, ids), new.start, layout, runtime);
             replaced.extend(self.splice(old, part));
         }
+        debug_assert!(
+            (self.nodes.iter().map(|n| &n.id)).eq(layout.nodes().iter().map(|n| &n.id)),
+            "chỉ mục và layout của hai cây"
+        );
+        self.by_id = layout.places().clone();
         self.has_tooltips = self.nodes.iter().any(|node| node.tooltip.is_some());
         self.has_window_parts = Self::any_window_part(&self.nodes);
         replaced
@@ -47,6 +65,7 @@ impl<Msg: Clone> InputIndex<Msg> {
             list_rows,
             mut ordinals,
             end_reports,
+            ..
         } = part;
         let (first, len) = (old.start, nodes.len());
         let moved = |at: usize| shifted(at, old, len);
@@ -58,10 +77,6 @@ impl<Msg: Clone> InputIndex<Msg> {
         let root = &self.nodes[first];
         (nodes[0].parent, nodes[0].block) = (root.parent, root.block);
         ordinals[0] = self.ordinals[first];
-
-        let before: Vec<_> = self.nodes[old.clone()].iter().map(|n| &n.id).collect();
-        let after: Vec<_> = nodes.iter().map(|n| &n.id).collect();
-        splice_positions(&mut self.by_id, old, &before, &after);
 
         let from = self.list_rows.partition_point(|&at| at < old.start);
         let to = self.list_rows.partition_point(|&at| at < old.end);

@@ -14,7 +14,8 @@
 //!   `clip`) is therefore already **on-screen** geometry: hit-test, painting and clipping use it directly, with no
 //!   other coordinate transform.
 //! - **Sources of change:** the wheel (`dispatch::scroll`), keys when the `ScrollView` has focus, scrollbar drag
-//!   (capture), and `UiCx::scroll_into_view` / keyboard focus (requests performed in `reveal`). Each change
+//!   (capture), and `UiCx::scroll_into_view` / keyboard focus (requests performed in `reveal`) and
+//!   `UiCx::scroll_to_row` (a row of a virtual list, built or not; performed in `reveal_row`). Each change
 //!   only asks for one **relayout** frame (no `view` rebuild: `UiRuntime::needs_relayout`). Every source reports
 //!   through **one** arbiter, `ScrollIntent::arbitrate` (table in the section "Arbitration" below).
 //!
@@ -56,7 +57,9 @@
 //!    the drag recorded (another source changed it: wheel, key, performed request, clamping when content shrinks) or
 //!    the thumb geometry changed. This way the content never jumps on a move.
 //!
-//! The `Focus(X)` column below also holds for `Caret(X)`.
+//! `scroll_to_row` leaves `Row(list, index)`, which follows every rule of `Explicit`: it is performed if the list is in
+//! the frame and has that row. The `Explicit(B)` column below also holds for `Row`, and the `Focus(X)` column for
+//! `Caret(X)`.
 //!
 //! | new source \ pending | none | `Focus(X)` | `Explicit(B)` | while dragging (additionally) |
 //! |---|---|---|---|---|
@@ -69,6 +72,7 @@
 //! | focus change by mouse (`PointerFocus`) | none | cancel | keep `Explicit(B)` | (the new press already ended the drag) |
 //! | `blur` (`Blur`) | none | cancel | keep `Explicit(B)` | as the left column |
 //! | `scroll_into_view(C)` (`ScrollIntoView(C)`) | `Explicit(C)` | `Explicit(C)` | `Explicit(C)` | performed in the next frame; the next move re-anchors |
+//! | `scroll_to_row(L, i)` (`ScrollToRow`) | `Row(L, i)` | `Row(L, i)` | `Row(L, i)` | as the row above |
 //! | focus set by modal (`ModalFocus(M)`, at frame commit) | `Focus(M)` | `Focus(M)` | keep `Explicit(B)` | performed right in that frame; the next move re-anchors |
 //! | frame commit | — | scroll X if X still has focus, then remove | scroll B if B exists, then remove | the next move re-anchors if anything scrolled |
 //! | `scroll_to_end` (`ScrollToEnd`) | none | cancel | cancel | the offset is already written; the next move re-anchors |
@@ -79,8 +83,9 @@
 //! `Element::follow_end` that has not left it at `max_offset` of that very pass, whatever offset the runtime holds, and
 //! `sync_offsets` writes that offset back: new content needs no extra layout pass. The rules:
 //!
-//! - **Moving** the offset (wheel, thumb, keys, `scroll_into_view`, focus, caret): back by any distance leaves the end, also
-//!   less than one pixel, or a slow touchpad could never get away; forward to within 0.5 dp of the end reaches it.
+//! - **Moving** the offset (wheel, thumb, keys, `scroll_into_view`, `scroll_to_row`, focus, caret): back by any distance
+//!   leaves the end, also less than one pixel, or a slow touchpad could never get away; forward to within 0.5 dp of the
+//!   end reaches it.
 //! - **Layout**: a region whose offset is clamped to the end (content shrank, area grew, everything fits) reaches it; one
 //!   that is more than 0.5 dp away has left it. In between nothing changes.
 //! - `scroll_to_end` writes an infinite offset, which the next layout clamps, and reaches the end.
@@ -120,7 +125,7 @@ use crate::engine::display_list::RectPrimitive;
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::id::{Segment, WidgetId};
 use crate::layout_types::intersect;
-use crate::layouts::{LayoutNode, LayoutTree, ScrollInfo, effective_offset};
+use crate::layouts::{LayoutNode, LayoutTree, ScrollInfo, effective_offset, virtual_row_rect};
 use crate::painter::{Painter, focus_ring_box};
 use crate::runtime::{ResolvedTree, UiRuntime, elements};
 use crate::themes::Theme;
@@ -183,7 +188,9 @@ pub(crate) fn sync_offsets(runtime: &mut UiRuntime, layout: &LayoutTree, scale: 
 /// cao hàng thì chờ lượt layout cuối: ở lượt giữa, cuối nội dung chỉ là ước lượng.
 pub(crate) fn settle_ends(runtime: &mut UiRuntime, layout: &LayoutTree) {
     for node in layout.nodes() {
-        if let (Some(scroll), Some(offset)) = (node.scroll, runtime.scroll_offset(&node.id)) {
+        if let Some(scroll) = node.scroll
+            && let Some(offset) = runtime.scroll_offset(&node.id)
+        {
             let end = runtime.end(&node.id).settled(offset, scroll.max_offset);
             runtime.set_end(&node.id, end);
         }
@@ -564,6 +571,29 @@ pub(crate) fn reveal_caret(
         slack: 0.5 / scale,
     };
     scroll_to_goal(runtime, layout, node, &goal)
+}
+
+/// Đưa hàng `index` của danh sách ảo `list` vào tầm nhìn (`UiCx::scroll_to_row`). Hàng có thể chưa có node nên hộp của nó lấy
+/// từ lưới hàng của danh sách; chiều cao còn ước lượng thì người gọi gọi lại sau mỗi lượt đo. `list` không phải danh sách ảo hay
+/// `index` ngoài dữ liệu thì không làm gì.
+pub(crate) fn reveal_row(
+    runtime: &mut UiRuntime,
+    layout: &LayoutTree,
+    list: &WidgetId,
+    index: usize,
+    scale: f32,
+) -> bool {
+    let Some(node) = layout.get(list) else {
+        return false;
+    };
+    let Some(state) = runtime.virtual_state(list) else {
+        return false;
+    };
+    if index >= state.grid.total {
+        return false;
+    }
+    let rect = virtual_row_rect(node.content, &state.grid, index, scale);
+    scroll_to_goal(runtime, layout, node, &Goal::of(rect))
 }
 
 /// Đưa `target` (đích của yêu cầu "cuộn vào tầm nhìn", `UiRuntime::take_scroll_request`) vào tầm nhìn trên `layout`: mỗi `ScrollView` tổ

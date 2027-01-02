@@ -569,13 +569,38 @@ impl UiCx<'_> {
         self.host.request_redraw();
     }
 
+    /// Experimental: Scrolls so that row `index` of the virtual list `list` is visible in all of the list's ancestor
+    /// `ScrollView`s at the next frame (scrolling as little as possible; a row taller than the viewport is top-aligned),
+    /// and requests that frame. The row does not have to be built, which
+    /// [`scroll_into_view`](Self::scroll_into_view) needs. For the rows of a `Table` pass
+    /// [`table_rows_id`](crate::widgets::table::table_rows_id). The index is that of the data of the next frame, so rows
+    /// added or filtered by the very message being handled count. With estimated row heights the position is corrected
+    /// as rows are measured, in the same frame.
+    ///
+    /// Nothing happens if `list` is not a virtual list of that frame or `index` is not one of its rows; the request does
+    /// not wait for a later frame. It does not move the focus or the active row.
+    ///
+    /// A frame performs only the **last request**, also for two different lists: of this, `scroll_into_view`,
+    /// [`scroll_to_end`](Self::scroll_to_end) and focus scrolls, the last call wins. A direct user scroll after the call
+    /// and before that frame cancels it. In an area with
+    /// [`Element::follow_end`](crate::components::Element::follow_end), scrolling back to a row stops the following, and
+    /// showing the last row resumes it.
+    pub fn scroll_to_row(&mut self, list: &WidgetId, index: usize) {
+        self.runtime.scroll_intent(ScrollIntent::ScrollToRow {
+            list: list.clone(),
+            index,
+        });
+        self.host.request_redraw();
+    }
+
     /// Experimental: Scrolls the scroll area `id` (a `scroll_view` or `scroll_row`) to its end at the next frame, and
     /// requests that frame. The end is that of the next frame, so content added by the very message being handled counts.
     /// With [`Element::follow_end`](crate::components::Element::follow_end) the area then follows its end again: call it
     /// from a "jump to latest" button, or when the user sends a message.
     ///
     /// Returns `false`, and does nothing, if `id` is not a scroll area of the current frame. It replaces a pending
-    /// [`scroll_into_view`](Self::scroll_into_view) or focus scroll, and one of those called after it wins.
+    /// [`scroll_into_view`](Self::scroll_into_view), [`scroll_to_row`](Self::scroll_to_row) or focus scroll, and one of
+    /// those called after it wins.
     pub fn scroll_to_end(&mut self, id: &WidgetId) -> bool {
         let found = self.runtime.scroll_to_end(id);
         if found {
@@ -616,7 +641,8 @@ impl UiCx<'_> {
     }
 
     /// Experimental: Removes focus (no widget holds focus); keys only reach `Ui::on_key`. A pending focus-driven scroll
-    /// request (earlier Tab, `focus*`, no frame yet) is cancelled with focus; an explicit `scroll_into_view` is kept.
+    /// request (earlier Tab, `focus*`, no frame yet) is cancelled with focus; an explicit `scroll_into_view` or
+    /// `scroll_to_row` is kept.
     pub fn blur(&mut self) {
         self.pending_focus.cancel();
         self.runtime.scroll_intent(ScrollIntent::Blur);
@@ -1554,9 +1580,10 @@ fn find_field<Msg: Clone>(
 
 /// Dựng hàng của `windows` ngay trên `tree` và đưa `ids` về cây mới; trả các hàng cũ và đoạn của chúng. Không chép, cũng không gán
 /// lại id cho phần còn lại của cây. Lỗi thì `tree` và `ids` như cũ; không đổi gì khác ngoài bộ đếm lời gọi closure.
+/// `last`: id của khung trước, khi `tree` là cây mới chưa có hàng nào ([`ResolvedIds::refill`]).
 fn fill_rows<Msg>(
     tree: &mut Element<Msg>,
-    ids: &mut ResolvedIds,
+    (ids, last): (&mut ResolvedIds, Option<&ResolvedIds>),
     windows: &[Window],
     runtime: &mut UiRuntime,
 ) -> Result<(OldRows<Msg>, Vec<RowSpan>), UiError> {
@@ -1564,7 +1591,7 @@ fn fill_rows<Msg>(
     let filled = virtual_list::fill(tree, windows, &mut calls);
     runtime.count_virtual_calls(calls);
     let old = filled?;
-    match ids.refill(tree, &old) {
+    match ids.refill(tree, &old, last) {
         Ok(spans) => Ok((old, spans)),
         Err(e) => {
             old.restore(tree);
@@ -1594,6 +1621,7 @@ fn patch_frame<Msg: Clone>(
     }
     stats.layout_passes += 1;
     stats.nodes_laid_out += patch.len() as u64;
+    index.release_places();
     let parts = patch.apply(layout);
     Some(index.patch(&parts, resolved.widgets(), layout, runtime))
 }
@@ -1649,10 +1677,15 @@ fn build_frame<Msg: Clone>(
     if let Some(target) = modal_focus.filter(|target| runtime.focused() == Some(target)) {
         runtime.scroll_intent(ScrollIntent::ModalFocus(target));
     }
+    let row = runtime.take_row_request();
     let shown = runtime.take_scroll_request();
-    let reveal = |runtime: &mut UiRuntime, layout: &LayoutTree| {
-        let target = shown.as_ref();
-        target.is_some_and(|target| scroll::reveal(runtime, layout, target, theme, scale))
+    // Bộ phân xử chỉ giữ một yêu cầu: tới một hàng, hay tới một widget.
+    let reveal = |runtime: &mut UiRuntime, layout: &LayoutTree| match &row {
+        Some((list, index)) => scroll::reveal_row(runtime, layout, list, *index, scale),
+        None => {
+            let target = shown.as_ref();
+            target.is_some_and(|target| scroll::reveal(runtime, layout, target, theme, scale))
+        }
     };
     let mut moved = reveal(runtime, &tree_layout);
     // Danh sách ảo: độ lệch cuộn của khung nay đã cố định, nên dải hàng thấy được tính từ layout đầu là dải của layout cuối
@@ -1684,7 +1717,7 @@ fn build_frame<Msg: Clone>(
             );
         } else {
             let mut ids = resolved.into_ids();
-            match fill_rows(tree, &mut ids, &windows, runtime) {
+            match fill_rows(tree, (&mut ids, None), &windows, runtime) {
                 Ok((rows, spans)) => {
                     resolved = ids.of(tree);
                     let apply =
@@ -2154,6 +2187,8 @@ where
     pub(crate) fn begin_rerun(&mut self) {
         self.ui_timers.clear();
         self.input.tooltip = dispatch::tooltip::Tooltip::default();
+        // Hẹn tắt tick đã mất cùng engine cũ: bỏ tick luôn.
+        dispatch::copied::forget(&mut self.runtime, &mut self.input);
         // Phiên IME thuộc cửa sổ cũ; engine mới bắt đầu với IME bật.
         self.composition = composition::Composition::default();
         self.interrupted.clear();
@@ -2350,12 +2385,14 @@ where
             PlatformEvent::RedrawRequested | PlatformEvent::AccessibilityRequested
         );
         self.route(event, host);
+        self.note_copy(host);
         self.settle(host);
         self.interrupt_masked(host);
         let dragged = dispatch::drag::follow(&mut env!(self, host), &mut self.drag_handler);
         self.run_messages(dragged, host);
         dispatch::dock::follow(&mut env!(self, host));
         dispatch::tooltip::sync(&mut env!(self, host));
+        dispatch::copied::sync(&mut env!(self, host), self.exited);
         #[cfg(feature = "tray")]
         self.sync_tray(host);
         self.sync_caret(host);
@@ -2835,7 +2872,14 @@ where
             return Fresh::Gone;
         }
         let mut ids = resolved.into_ids();
-        if fill_rows(&mut tree, &mut ids, &plan.windows, &mut self.runtime).is_err() {
+        let last = Some(&self.tree_ids);
+        let filled = fill_rows(
+            &mut tree,
+            (&mut ids, last),
+            &plan.windows,
+            &mut self.runtime,
+        );
+        if filled.is_err() {
             return Fresh::Unknown;
         }
         find_field(&ids.of(&tree), &self.index, id).unwrap_or(Fresh::Gone)
@@ -2972,10 +3016,14 @@ where
         let Some(Awaiting {
             field,
             app: app_asked,
+            copy,
         }) = self.clipboard.answered()
         else {
             return;
         };
+        if let Some(copy) = copy {
+            dispatch::copied::answered(&mut env!(self, host), copy, answer);
+        }
         match field {
             Some(FieldWait::Paste(target)) => {
                 if let Ok(text) = answer {
@@ -3002,6 +3050,20 @@ where
             && let Some(wait) = self.clipboard.ask()
         {
             wait.app = true;
+        }
+    }
+
+    /// Lần bấm nút chép trong sự kiện vừa định tuyến: chờ câu của lần đọc xác nhận; lần ghi bị từ chối thì không còn
+    /// tick nào đúng.
+    fn note_copy(&mut self, host: &mut dyn UiHost) {
+        match self.input.copied.asked.take() {
+            Some(Some(copy)) => {
+                if let Some(wait) = self.clipboard.ask() {
+                    wait.copy = Some(copy);
+                }
+            }
+            Some(None) => dispatch::copied::clear(&mut env!(self, host)),
+            None => {}
         }
     }
 
@@ -3046,6 +3108,9 @@ where
                 } else if self.ui_timers.take_tab_scroll(*id) {
                     // Tab đang kéo ở đầu một thanh tràn: cuộn một bước; hẹn kế ở `dock::follow`.
                     dispatch::dock::scroll_tick(&mut env!(self, host));
+                } else if self.ui_timers.take_copied(*id) {
+                    // Hết quãng hiện dấu tick của nút chép.
+                    dispatch::copied::clear(&mut env!(self, host));
                 } else if self.ui_timers.take_tooltip(*id) {
                     // Chú thích tới lúc hiện: `tooltip::sync` ở cuối sự kiện xin khung vẽ.
                     self.input.tooltip.fired();
@@ -3530,6 +3595,7 @@ where
         self.measure_list_rows(host);
         // Khung chữ đã đo ở `reveal_caret` thì chỉ vị trí của ô có thể đã đổi: không đo lại chữ nào.
         let (pending, pending_areas) = self.compute_text_frames(host, revealed.as_ref());
+        dispatch::copied::sync(&mut env!(self, host), self.exited);
         let tooltip = self.place_tooltip(host);
         // Sau lần dựng lại: theme có thể vừa đổi trong chính khung này.
         self.see_through = material_fits(host, self.theme.mode);
@@ -3941,8 +4007,8 @@ where
         {
             self.tray.stale = true;
         }
-        // Kiểm: không đổi gì (trừ bộ đếm lời gọi closure của danh sách ảo).
-        let resolved = ResolvedTree::resolve(&tree)?;
+        // Kiểm: không đổi gì (trừ bộ đếm lời gọi closure của danh sách ảo). Id của khung trước được dùng lại.
+        let resolved = ResolvedTree::resolve_after(&tree, &self.tree_ids)?;
         let checked =
             check_layout_input(LayoutInput::new(self.layout_viewport(), self.scale, &theme))?;
         let areas = scroll::reading_areas(&resolved, &self.runtime);
@@ -3958,7 +4024,8 @@ where
         let (windows, mut holds) = (plan.windows, plan.holds);
         let mut ids = resolved.into_ids();
         if !windows.is_empty() {
-            fill_rows(&mut tree, &mut ids, &windows, &mut self.runtime)?;
+            let ids = (&mut ids, Some(&self.tree_ids));
+            fill_rows(&mut tree, ids, &windows, &mut self.runtime)?;
         }
         let resolved = ids.of(&tree);
         scroll::hold_content(
@@ -4062,7 +4129,7 @@ where
         let (windows, mut holds) = (plan.windows, plan.holds);
         let mut ids = resolved.into_ids();
         if !windows.is_empty() {
-            fill_rows(&mut tree, &mut ids, &windows, &mut self.runtime)?;
+            fill_rows(&mut tree, (&mut ids, None), &windows, &mut self.runtime)?;
         }
         let filled = ResolvedTree::resolve(&tree)?;
         scroll::hold_content(
@@ -4173,7 +4240,7 @@ where
         let mut spans = Vec::new();
         if !windows.is_empty() {
             let rows;
-            (rows, spans) = fill_rows(tree, ids, &windows, &mut self.runtime)?;
+            (rows, spans) = fill_rows(tree, (ids, None), &windows, &mut self.runtime)?;
             let filled = std::mem::take(ids).of(tree);
             lives = apply_tree(
                 &mut self.runtime,
@@ -4367,6 +4434,8 @@ struct Awaiting {
     field: Option<FieldWait>,
     /// App cũng đã xin qua `UiCx`: câu trả lời tới cả `on_platform_event`.
     app: bool,
+    /// Lần đọc xác nhận của một nút chép (`dispatch::copied`).
+    copy: Option<dispatch::copied::Copy>,
 }
 
 /// Việc của ô nhập đang chờ câu trả lời clipboard. Đích là **đời** ô (id và thế hệ) lúc xin, không chỉ id.
@@ -4621,6 +4690,233 @@ mod tests {
                 "{height:?}: cuộn về thì hết lỗi"
             );
         }
+    }
+
+    /// Hai danh sách ảo mà app đổi khoá hàng tuỳ ý giữa hai khung; `swapped`: danh sách sau đứng trước.
+    struct Shuffled {
+        rows: [std::sync::Arc<Vec<usize>>; 2],
+        swapped: bool,
+    }
+
+    impl Ui for Shuffled {
+        type Msg = ([Vec<usize>; 2], bool);
+        fn update(&mut self, (rows, swapped): Self::Msg) {
+            (self.rows, self.swapped) = (rows.map(std::sync::Arc::new), swapped);
+        }
+        fn view(&self) -> Element<Self::Msg> {
+            let list = |name: &'static str, rows: &std::sync::Arc<Vec<usize>>| {
+                let (keys, rows) = (rows.clone(), rows.clone());
+                let key = move |i: usize| Key::new(format!("r{}", keys[i]));
+                let list = VirtualList::new(rows.len(), RowHeight::Fixed(20.0), key, move |i| {
+                    // Số con và khoá của con theo khoá của hàng.
+                    let parts = (0..rows[i] % 3).map(|n| match n {
+                        0 => Element::label("x"),
+                        _ => Element::label("y").with_key("y"),
+                    });
+                    VirtualRow::content(
+                        Key::new(format!("r{}", rows[i])),
+                        Element::row(parts.collect()),
+                    )
+                });
+                let list = Element::virtual_list(list).with_key("list");
+                let area = Element::scroll_view(vec![list]).height(Length::Fixed(100.0));
+                area.with_key(name)
+            };
+            let mut lists = vec![list("a", &self.rows[0]), list("b", &self.rows[1])];
+            if self.swapped {
+                lists.reverse();
+            }
+            Element::column(lists)
+        }
+    }
+
+    /// Hàng thêm, bớt, đổi chỗ, đổi khoá, hay trùng khoá giữa hai lần `view`: id chép từ khung trước vẫn là id gán từ đầu cho cây
+    /// đang giữ, và mọi bảng tra theo id chỉ đúng nút của nó.
+    #[test]
+    fn rows_that_change_between_two_views_get_the_ids_of_the_new_tree() {
+        let mut seed = 11_u32;
+        let mut below = move |end: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize % end
+        };
+        let mut rows = [(0..30).collect::<Vec<_>>(), (0..30).collect()];
+        let app = Shuffled {
+            rows: rows.clone().map(std::sync::Arc::new),
+            swapped: false,
+        };
+        let mut h = Harness::new(app, Size::new(300.0, 220.0));
+        let (mut fresh_key, mut swapped, mut refused) = (100, false, 0);
+        for round in 0..600 {
+            let good = rows.clone();
+            let list = &mut rows[below(2)];
+            let at = below(8);
+            match below(6) {
+                0 => list.insert(at, fresh_key),
+                1 if list.len() > 12 => {
+                    list.remove(at);
+                }
+                2 => list.swap(at, at + 1),
+                3 => list[at] = fresh_key,
+                4 => list[at] = list[at + 1],
+                _ => swapped = !swapped,
+            }
+            fresh_key += 1;
+            h.post([(rows.clone(), swapped)]);
+            let app = h.ui_app();
+            let tree = app.tree.as_ref().expect("đã dựng");
+            let fresh = ResolvedTree::resolve(tree).expect("không trùng khoá");
+            assert_eq!(app.layout.len(), fresh.widgets().len());
+            for (i, node) in app.layout.nodes().iter().enumerate() {
+                assert_eq!(fresh.widgets()[i].id, node.id, "lượt {round}");
+                assert_eq!(app.layout.position(&node.id), Some(i), "lượt {round}");
+                assert_eq!(app.index.position(&node.id), Some(i), "lượt {round}");
+                let life = app.runtime.generation(&node.id);
+                assert!(life.is_some(), "lượt {round}");
+                assert_eq!(app.runtime.generation_at(i, &node.id), life);
+            }
+            assert_eq!(app.tree_ids, fresh.into_ids(), "lượt {round}");
+            if app.last_error().is_some() {
+                // Khung bị từ chối giữ cây cũ; khung kế bắt đầu lại từ dữ liệu tốt.
+                refused += 1;
+                rows = good;
+                h.post([(rows.clone(), swapped)]);
+                assert_eq!(h.ui_app().last_error(), None, "lượt {round}");
+            }
+        }
+        assert!(refused > 20, "{refused} khung trùng khoá");
+    }
+
+    /// Tin cuối của một danh sách ảo đang nhận chữ.
+    struct Arriving {
+        messages: std::sync::Arc<Vec<crate::widgets::markdown::Markdown>>,
+    }
+
+    impl Arriving {
+        /// Ba tin ngắn, rồi một tin có `blocks` lần một nhóm khối.
+        fn new(blocks: usize) -> Self {
+            let block =
+                "Một [liên kết](a) và `mã`.\n\n- một\n- hai\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n";
+            let texts = ["một", "hai", "ba", &block.repeat(blocks)];
+            let messages = texts.map(crate::widgets::markdown::Markdown::new);
+            Self {
+                messages: std::sync::Arc::new(messages.into()),
+            }
+        }
+    }
+
+    impl Ui for Arriving {
+        type Msg = &'static str;
+        fn update(&mut self, more: &'static str) {
+            let messages = std::sync::Arc::make_mut(&mut self.messages);
+            messages.last_mut().expect("có tin").push_str(more);
+        }
+        fn view(&self) -> Element<&'static str> {
+            let messages = self.messages.clone();
+            let key = |i: usize| Key::new(format!("m{i}"));
+            let list = VirtualList::new(4, RowHeight::Estimated(300.0), key, move |i| {
+                VirtualRow::content(key(i), Element::markdown(&messages[i], |_| ""))
+            });
+            Element::scroll_view(vec![Element::virtual_list(list)])
+                .follow_end(true)
+                .fill()
+        }
+    }
+
+    /// Chữ mới ở cuối một tin dài: id của các khối cũ không được tạo lại, và ngoài một lượt dựng bảng vị trí, chỉ vùng cuộn mới được tra
+    /// theo id.
+    #[test]
+    fn text_that_arrives_reuses_the_ids_and_the_places_of_the_blocks_before_it() {
+        for (more, new) in [(" chữ", 0), ("\n\nđoạn mới", 1)] {
+            let mut h = Harness::new(Arriving::new(60), Size::new(300.0, 200.0));
+            h.post(["."]);
+            let before = h.ui_app().layout.len();
+            crate::id::MADE.set(0);
+            crate::id::HASHED.set(0);
+            h.post([more]);
+            let (made, hashed) = (crate::id::MADE.get(), crate::id::HASHED.get());
+            let app = h.ui_app();
+            assert_eq!(app.last_error(), None);
+            assert_eq!(app.frame_stats().layout_passes, 1);
+            let nodes = app.layout.nodes();
+            assert!(nodes.len() > 900, "{} nút", nodes.len());
+            assert_eq!(nodes.len() - before, new, "{more:?}");
+            assert_eq!(made, new, "{more:?}: số id phải tạo");
+            let scrolls = nodes.iter().filter(|node| node.scroll.is_some()).count();
+            assert!(
+                hashed <= nodes.len() + 8 * scrolls + 32,
+                "{more:?}: {hashed} lần băm cho {} nút, {scrolls} vùng cuộn",
+                nodes.len()
+            );
+        }
+    }
+
+    /// Cuộn một bậc trong hàng đã dựng: bảng vị trí của layout và của chỉ mục input là một, và không bị chép.
+    #[test]
+    fn the_layout_and_the_input_index_share_one_table_of_places() {
+        let app = Beside {
+            labels: 3,
+            height: RowHeight::Fixed(40.0),
+            twin: None,
+        };
+        let mut h = Harness::new(app, Size::new(300.0, 200.0));
+        for dy in [0.0, 1.0, 1_000.0, -700.0] {
+            if dy != 0.0 {
+                wheel(&mut h, dy);
+            }
+            let app = h.ui_app();
+            assert!(app.index.shares_places(&app.layout), "{dy}");
+            for (i, node) in app.layout.nodes().iter().enumerate() {
+                assert_eq!(app.index.position(&node.id), Some(i), "{dy}");
+            }
+        }
+    }
+
+    /// Id gán với id của một cây khác làm gốc để dùng lại thì bằng id gán từ đầu, kể cả khi cây sau thêm, bớt, đổi chỗ hay đổi khoá.
+    #[test]
+    fn ids_taken_from_another_tree_are_those_assigned_from_scratch() {
+        fn tree(below: &mut impl FnMut(usize) -> usize, depth: usize) -> Element<()> {
+            let count = if depth == 0 { 0 } else { below(5) };
+            let mut keys = vec!["a", "b", "c", "d", "e"];
+            let children = (0..count).map(|_| {
+                let child = tree(below, depth - 1);
+                if below(2) == 0 {
+                    child.with_key(keys.swap_remove(below(keys.len())))
+                } else {
+                    child
+                }
+            });
+            Element::column(children.collect())
+        }
+        let mut seed = 7_u32;
+        let mut below = move |end: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize % end
+        };
+        let mut reused = 0;
+        for round in 0..2_000 {
+            let (old, new) = (tree(&mut below, 4), tree(&mut below, 4));
+            let old = ResolvedTree::resolve(&old)
+                .expect("khoá khác nhau")
+                .into_ids();
+            crate::id::MADE.set(0);
+            let after = ResolvedTree::resolve_after(&new, &old).expect("khoá khác nhau");
+            let made = crate::id::MADE.get();
+            let fresh = ResolvedTree::resolve(&new).expect("khoá khác nhau");
+            reused += fresh.widgets().len() - 1 - made;
+            assert_eq!(after.into_ids(), fresh.into_ids(), "lượt {round}");
+        }
+        assert!(reused > 1_000, "{reused} id dùng lại");
+        let twins = Element::<()>::column(vec![
+            Element::label("x").with_key("a"),
+            Element::label("y").with_key("a"),
+        ]);
+        let old = Element::<()>::column(vec![Element::label("x").with_key("a")]);
+        let old = ResolvedTree::resolve(&old).expect("một khoá").into_ids();
+        assert_eq!(
+            ResolvedTree::resolve_after(&twins, &old).map(|_| ()),
+            ResolvedTree::resolve(&twins).map(|_| ()),
+            "trùng khoá vẫn là lỗi"
+        );
     }
 
     /// Một ô nhập có khoá.

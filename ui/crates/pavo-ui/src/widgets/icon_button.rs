@@ -19,7 +19,9 @@
 //! - **The name is required** and is not shown. A screen reader says it; add [`Element::tooltip`] with the same words for
 //!   everyone else (the screen reader does not repeat them).
 //! - For an icon of its own the application passes a [`PathIcon`](crate::icons::PathIcon) to [`IconButton::with_path`].
-//! - [`IconButton::copying`] is a button that copies a text, with its own icon and without a message.
+//! - [`IconButton::copying`] is a button that copies a text, with its own icon and without a message. After a copy its
+//!   icon is a tick for one second. The button reads the clipboard back first, so there is no tick when the text did not
+//!   arrive, nor after a press by a screen reader, during which the clipboard cannot be read.
 //!
 //! # Size and painting
 //!
@@ -36,7 +38,7 @@ use crate::components::kinds::icon_button::ButtonIcon;
 use crate::components::{Element, ElementKind};
 use crate::engine::display_list::RectPrimitive;
 use crate::engine::geometry::{Point, Rect, Size};
-use crate::icons::COPY;
+use crate::icons::{CHECK, COPY};
 use crate::painter::{NodeCtx, Painter, corner_radius, has_area};
 
 pub use crate::components::kinds::icon_button::IconButton;
@@ -50,7 +52,13 @@ impl<Msg> Element<Msg> {
 }
 
 /// Vẽ lớp trạng thái rồi icon ở giữa **cả nút** (không theo `padding`: icon chỉ co khi nút nhỏ hơn nó).
-pub(crate) fn paint<Msg>(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, button: &IconButton<Msg>) {
+/// `copied`: nút chép đang báo đã chép, nên hình của nó là dấu tick.
+pub(crate) fn paint<Msg>(
+    painter: &mut Painter<'_>,
+    ctx: &NodeCtx<'_>,
+    button: &IconButton<Msg>,
+    copied: bool,
+) {
     let rect = ctx.node.rect;
     if !has_area(rect) {
         return;
@@ -73,6 +81,7 @@ pub(crate) fn paint<Msg>(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, button: &
     let icon = match &button.icon {
         ButtonIcon::BuiltIn(icon) => return paint_icon(painter, *icon, square, color),
         ButtonIcon::Path(icon) => Some(icon),
+        ButtonIcon::Copy if copied => CHECK.as_ref(),
         ButtonIcon::Copy => COPY.as_ref(),
     };
     if let Some(path) = icon.and_then(|icon| icon.place(square, color, painter.scale)) {
