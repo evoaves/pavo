@@ -87,7 +87,7 @@ RUSTFLAGS="-D warnings" cargo check -p pavo-engine --target aarch64-linux-androi
 RUSTFLAGS="-D warnings" cargo check -p pavo-engine --target aarch64-apple-ios --locked
 ```
 
-Kiểm biên dịch macOS như job `macos` (chạy ở cả `engine`, `ui`, `sdk`; cần `rustup target add aarch64-apple-darwin`; chưa chạy trên máy Mac):
+Kiểm biên dịch macOS như job `macos` (chạy ở cả `engine`, `ui`, `sdk`; cần `rustup target add aarch64-apple-darwin`; chưa chạy trên máy Mac. CI còn chạy trên runner macOS các test không cần GPU hay cửa sổ):
 
 ```sh
 RUSTFLAGS="-D warnings" cargo check --workspace --tests --target aarch64-apple-darwin --locked

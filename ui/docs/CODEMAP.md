@@ -6,7 +6,7 @@ Pavo UI: public API and component library. Applications only need `cargo add pav
 
 ## Số liệu và giới hạn
 
-Số liệu: 31 module cấp cao, 136 tệp nguồn, 29 widget, 11 seam (trait), 610 `#[test]` trong `src/`, 123 tệp test tích hợp (2089 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
+Số liệu: 31 module cấp cao, 136 tệp nguồn, 29 widget, 11 seam (trait), 610 `#[test]` trong `src/`, 123 tệp test tích hợp (2090 `#[test]`, 1 không ghép được), 14 ví dụ, 0 tệp thiếu `//!`.
 
 Giới hạn đã biết của bản đồ (đọc trước khi dựa vào nó):
 
@@ -415,7 +415,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 7 test)
   - `app_headless.rs` (theo import; 2 test)
-  - `bench_dock.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_markdown.rs` (theo import; 4 test)
   - `bench_rebuild.rs` (theo import; 2 test)
@@ -619,7 +619,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 7 test)
   - `app_headless.rs` (theo import; 2 test)
-  - `bench_dock.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_markdown.rs` (theo import; 4 test)
   - `bench_rebuild.rs` (theo import; 2 test)
@@ -804,7 +804,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `accessibility.rs` (theo import; 20 test)
   - `accessibility_data.rs` (theo import; 6 test)
   - `app.rs` (theo import; 32 test)
-  - `bench_dock.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
   - `bench_text_area.rs` (theo import; 2 test)
   - `bench_text_input.rs` (theo import; 7 test)
@@ -1002,6 +1002,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `accessibility_data.rs` (theo import; 6 test)
   - `accessibility_text.rs` (theo import; 20 test)
   - `app.rs` (theo import; 32 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_markdown.rs` (theo import; 4 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
@@ -1230,7 +1231,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 7 test)
   - `app_headless.rs` (theo import; 2 test)
-  - `bench_dock.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_markdown.rs` (theo import; 4 test)
   - `bench_rebuild.rs` (theo import; 2 test)
@@ -1448,7 +1449,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `accessibility_text.rs` (theo import; 20 test)
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 7 test)
-  - `bench_dock.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_markdown.rs` (theo import; 4 test)
   - `bench_rebuild.rs` (theo import; 2 test)
@@ -1615,6 +1616,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `accessibility.rs` (theo import; 20 test)
   - `app.rs` (theo import; 32 test)
   - `app_fonts.rs` (theo import; 7 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_rebuild.rs` (theo import; 2 test)
   - `bench_text_input.rs` (theo import; 7 test)
@@ -1827,7 +1829,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `accessibility.rs` (theo import; 20 test)
   - `accessibility_data.rs` (theo import; 6 test)
   - `accessibility_text.rs` (theo import; 20 test)
-  - `bench_dock.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `bench_markdown.rs` (theo import; 4 test)
   - `bench_scroll_outside.rs` (theo import; 2 test)
@@ -1996,7 +1998,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `dock.rs` (theo tên; 33 test)
   - `dock_drag.rs` (theo tên; 31 test)
   - `accessibility_data.rs` (theo import; 6 test)
-  - `bench_dock.rs` (theo import; 2 test)
+  - `bench_dock.rs` (theo import; 3 test)
 
 ## widgets::drag
 
@@ -2388,6 +2390,7 @@ Không thiếu `//!` trong các tệp được kiểm.
 - Test tích hợp (`tests/`):
   - `tabs.rs` (theo tên; 58 test)
   - `accessibility.rs` (theo import; 20 test)
+  - `bench_dock.rs` (theo import; 3 test)
   - `bench_list_frames.rs` (theo import; 2 test)
   - `click_timer_budget.rs` (theo import; 4 test)
   - `focus_ring_clip.rs` (theo import; 17 test)

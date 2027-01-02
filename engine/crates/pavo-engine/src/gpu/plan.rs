@@ -408,8 +408,6 @@ pub(crate) enum PlanErrorKind {
 }
 
 /// Số target tạm tối đa của một kế hoạch: mọi giá trị của `TargetId(u16)`.
-// Người nhận: chỉ test (trần của `declare` là `u16::try_from`).
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) const MAX_TRANSIENTS: usize = 1 << 16;
 
 /// Lý do `declare` từ chối một khai báo (kế hoạch không đổi).

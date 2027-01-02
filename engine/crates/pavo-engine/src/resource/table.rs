@@ -144,11 +144,13 @@ impl<T> ResourceTable<T> {
     }
 
     /// `true` nếu không còn mục sống.
+    #[cfg(test)]
     pub(crate) fn is_empty(&self) -> bool {
         self.live == 0
     }
 
     /// Số ô đã cấp (sống, rảnh hoặc đã loại); để kiểm bảng không phình.
+    #[cfg(test)]
     pub(crate) fn slot_count(&self) -> usize {
         self.slots.len()
     }

@@ -78,7 +78,7 @@ impl<W: FrameWindow> MenuQueue<W> {
     }
 
     /// Mở menu đang chờ. Chỉ gọi ở NGOÀI handler sự kiện.
-    #[cfg_attr(not(windows), allow(dead_code))]
+    #[cfg_attr(not(windows), allow(dead_code))] // Chỉ Windows có menu để mở.
     pub(super) fn show_pending(&self) {
         self.show_with(|window, position| window.show_menu(position));
     }

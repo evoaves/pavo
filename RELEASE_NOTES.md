@@ -1,5 +1,9 @@
 # Release notes
 
+## Unreleased
+
+- The continuous integration now also runs, on macOS, the tests that need no GPU and no window. No window has been opened on macOS.
+
 ## 1.16.0 (2027-01-02)
 
 A frame whose text did not change takes the engine much less time, and the SDK names nine more types. An application that compiles with 1.15.0 compiles with this version. **The faster drawing of text was not tried on a real graphics card.**

@@ -197,7 +197,7 @@ impl std::error::Error for NotificationError {}
 pub(super) type Handler = Box<dyn FnMut(NotificationEvent) + Send>;
 
 /// Một thông báo đã sạch, trên đường tới luồng thông báo.
-#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))] // Hệ khác không hiện thông báo.
 pub(super) struct Job {
     pub(super) title: String,
     pub(super) body: String,

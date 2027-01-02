@@ -151,7 +151,6 @@ pub(crate) fn before_destroy() {
 
 /// Luồng này có đang giữ khoá GPU không.
 #[cfg(test)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn holds_gpu_lock() -> bool {
     HELD.with(std::cell::Cell::get) > 0
 }
@@ -399,7 +398,6 @@ fn stuck_lock(name: &str) -> String {
 /// Chờ thông điệp của một luồng có thể đang xếp hàng lấy khoá GPU: `None` khi người gửi mất, hoặc khi khoá không đổi chủ quá
 /// [`LOCK_WAIT_SECS`]. Không có hạn cho cả hàng, vì test khác đứng trước bao lâu cũng được.
 #[cfg(test)]
-#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) fn recv_behind_the_gpu_lock<T>(events: &std::sync::mpsc::Receiver<T>) -> Option<T> {
     use std::sync::mpsc::RecvTimeoutError::{Disconnected, Timeout};
     let limit = std::time::Duration::from_secs(LOCK_WAIT_SECS);

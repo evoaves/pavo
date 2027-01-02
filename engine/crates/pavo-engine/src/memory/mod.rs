@@ -647,8 +647,6 @@ impl State {
 
     /// `try_reserve(cache, bytes)` lúc này có cấp không. Không đổi gì, không đếm (kể cả
     /// `reserve_denied` và `invalid_handle_uses`). Handle không hợp lệ ⇒ `false`.
-    // Người gọi duy nhất là sổ tài nguyên, chưa nối ngoài test tới kho texture.
-    #[cfg_attr(not(test), allow(dead_code))]
     fn would_grant(&self, cache: &CacheHandle, bytes: u64) -> bool {
         self.index(cache)
             .and_then(|index| self.shortfall_at(index, bytes))
@@ -1009,7 +1007,6 @@ impl CacheLink {
 
     /// [`try_reserve`](Self::try_reserve)`(bytes)` lúc này có cấp không, bằng **cùng** phép tính
     /// (hạn mức của cache và trần của loại), không đổi gì và không đếm. Liên kết đã huỷ ⇒ `false`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn would_grant(&self, bytes: u64) -> bool {
         match &self.handle {
             Some(handle) => self.ledger.state().would_grant(handle, bytes),

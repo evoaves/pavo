@@ -19,6 +19,7 @@ mod windows;
     target_os = "ios",
     all(target_os = "linux", not(test))
 )))]
+// Trên Linux chỉ để test biên dịch nó, không ai gọi.
 #[cfg_attr(target_os = "linux", allow(dead_code))]
 mod with_rfd;
 

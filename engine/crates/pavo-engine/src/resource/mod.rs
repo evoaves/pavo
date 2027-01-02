@@ -3,13 +3,12 @@
 //!
 //! Hợp đồng tài nguyên của ADR 0015 (phần thuần CPU): bảng tay cầm có thế hệ
 //! (`table::ResourceTable`, QĐ-2) và sổ byte (`ledger::ResourceLedger`, QĐ-4: tầng 1 và tầng 3; tầng 2
-//! thuộc G2.5 sau khi M-4 được duyệt). Chưa nối vào
-//! bộ vẽ: kho texture ở trong `Gpu`, `TargetPool`/`FramePins` ở kế hoạch khung.
+//! thuộc G2.5 sau khi M-4 được duyệt). Người dùng ở `gpu/`: kho texture, `TargetPool`/`FramePins` của kế hoạch khung.
 
-// Chưa có người gọi ngoài test cho tới kho texture trong `Gpu` và kế hoạch khung (`TargetPool`).
+// Sổ đã nối vào kho texture và các cache, nhưng còn nhiều phần của hợp đồng (ADR 0015) chưa ai gọi ngoài test: loại
+// `LayerCache`, `Readback`, `Atlas`, đường thu bớt cache (`trim_cache`, `touch`) và các số đọc lại. Giữ cho các cache đó.
 #[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod ledger;
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) mod table;
 
 /// Số f32 mỗi instance (hình hoặc glyph): 4 vec4. Hằng này thuộc kế toán tài nguyên (`resource`

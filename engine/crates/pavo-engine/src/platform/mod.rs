@@ -7,7 +7,7 @@ pub mod android;
 mod background;
 // D-Bus của khay, hộp thoại chọn tệp cũng dùng.
 #[cfg(all(target_os = "linux", any(feature = "tray", feature = "file-dialog")))]
-#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+#[cfg_attr(not(feature = "tray"), allow(dead_code))] // Không có khay thì hộp thoại chỉ dùng một phần.
 #[path = "tray/linux/bus.rs"]
 mod bus;
 mod clipboard;
@@ -60,7 +60,7 @@ mod window_options;
 #[cfg(any(windows, target_os = "linux"))]
 mod window_redraw_tests;
 #[cfg(all(target_os = "linux", any(feature = "tray", feature = "file-dialog")))]
-#[cfg_attr(not(feature = "tray"), allow(dead_code))]
+#[cfg_attr(not(feature = "tray"), allow(dead_code))] // Không có khay thì hộp thoại chỉ dùng một phần.
 #[path = "tray/linux/wire.rs"]
 mod wire;
 

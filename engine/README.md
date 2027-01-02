@@ -38,7 +38,7 @@ Platforms checked as of 2026-12-27, and how far:
 
 - Windows: one Windows 11 machine only (NVIDIA RTX 5060, Vulkan, plus the WARP software adapter). Checked by hand on real windows on 2026-12-23 and 2026-12-24: resizing, including dragging the edge, minimizing, closing, DPI 100/125/150/200%, lock and sleep, the Windows Telex input method, clipboard, window title, one physical-key case (Shift+1 with Shift released first), GPU timestamps with the window covered and minimized, and one 8-hour run. With DirectX 12, `texture_window` was checked by hand and 21 examples were driven by a script (no keys, no mouse). **Not** checked: a real surface or device loss, turning the input method off during composition, and some system-menu cases. These checks ran on development builds; the hand checks and the 8-hour run have **not** been repeated on this version.
 - Linux: CI (lavapipe, headless and offscreen paths) and one 90-second window run on a virtual display (Xvfb). No window has been opened on a physical display.
-- macOS: CI checks that the code and the tests compile. Never run.
+- macOS: CI checks that the code and the tests compile and runs the tests that need no GPU and no window. No window has been opened on macOS.
 - Intel and AMD GPUs: **not** checked on Windows (no hardware was available). On Linux, without a window: the test suite was run on an AMD Radeon RX 580 itself (Mesa RADV, Vulkan), without the real out-of-memory tests; see the AMD section of [`docs/RELEASE_NOTES.md`](docs/RELEASE_NOTES.md), and one short test run used an Intel integrated GPU.
 
 Opening a real window is not exercised in CI.

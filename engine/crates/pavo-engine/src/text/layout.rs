@@ -310,12 +310,6 @@ impl TextLayout {
             .filter(|s| s.range.start <= byte)
             .and_then(|s| s.color)
     }
-
-    /// Hệ số tỉ lệ đã dùng khi dàn (1 cho số đo dp).
-    #[allow(dead_code)]
-    pub(crate) fn scale(&self) -> f32 {
-        self.scale
-    }
 }
 
 /// Giá trị của `cell`, và lời gọi này có phải là lời gọi đã dựng nó không.
@@ -333,7 +327,6 @@ fn get_or_build<T>(cell: &OnceLock<T>, build: impl FnOnce() -> T) -> (&T, bool) 
 
 /// Kết quả của [`TextSystem::layout_extent`].
 #[derive(Debug, Clone, Copy, PartialEq)]
-#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) struct TextExtent {
     /// Mép trái và phải (dp) của các glyph theo bề rộng bút. Có `max_width` thì dòng RTL, dòng canh giữa
     /// hay canh phải nằm theo `max_width`, tức là có thể ngoài [`TextLayout::size`].

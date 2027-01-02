@@ -320,7 +320,6 @@ pub(crate) enum EffectKind {
     /// [`entry::Noise`], chưa ở [`Effect`].
     Noise,
     /// Khúc xạ.
-    #[cfg_attr(not(test), allow(dead_code))]
     Refraction,
 }
 

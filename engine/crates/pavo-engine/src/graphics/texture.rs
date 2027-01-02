@@ -565,6 +565,7 @@ pub(crate) fn linear_to_srgb(l: f64) -> f64 {
 }
 
 /// Nhân alpha một texel sRGB alpha thẳng, trả sRGB premultiplied tuyến tính (alpha giữ nguyên).
+#[cfg(test)]
 pub(crate) fn premultiply_texel(texel: [u8; 4]) -> [u8; 4] {
     luts().premultiply(texel)
 }
@@ -610,6 +611,7 @@ impl UploadPixels<'_> {
 
 /// Dữ liệu tải lên của `image` (ADR 0013 QĐ-3 (b)). Bộ đệm tạm cấp bằng `try_reserve_exact`: không
 /// cấp được ⇒ `Budget`, không abort.
+#[cfg(test)]
 pub(crate) fn upload_pixels(image: &DecodedImage) -> Result<UploadPixels<'_>, Error> {
     upload_pixels_with(image, scratch_bytes(image))
 }
@@ -809,6 +811,8 @@ pub(crate) struct StatusChange {
 #[must_use = "the texture bytes stay in the ledger until `release` is called"]
 pub(crate) struct Destroyed<G> {
     gpu: G,
+    // Chỉ test đọc; đường chạy thật lấy revision của lần huỷ từ `StatusChange` và `ResourceDamage`.
+    #[cfg_attr(not(test), allow(dead_code))]
     revision: u64,
     pending_ops: usize,
     ticket: ReleaseTicket,
@@ -816,6 +820,7 @@ pub(crate) struct Destroyed<G> {
 
 impl<G> Destroyed<G> {
     /// `content_revision` của lần huỷ.
+    #[cfg(test)]
     pub(crate) fn revision(&self) -> u64 {
         self.revision
     }
@@ -826,6 +831,7 @@ impl<G> Destroyed<G> {
     }
 
     /// Phần GPU, còn giữ tới khi [`release`](Self::release).
+    #[cfg(test)]
     pub(crate) fn gpu(&self) -> &G {
         &self.gpu
     }
@@ -1022,11 +1028,13 @@ impl<G> Textures<G> {
     }
 
     /// Số ô của bảng (để kiểm bảng không phình).
+    #[cfg(test)]
     pub(crate) fn slot_count(&self) -> usize {
         self.table.slot_count()
     }
 
     /// `content_revision` lớn nhất đã cấp.
+    #[cfg(test)]
     pub(crate) fn last_revision(&self) -> u64 {
         self.table.last_revision()
     }
@@ -1314,6 +1322,7 @@ impl<G> Textures<G> {
     }
 
     /// `content_revision` của `texture` (ADR 0015 QĐ-13).
+    #[cfg(test)]
     pub(crate) fn revision(&self, texture: TextureHandle) -> Result<u64, Error> {
         self.table.revision(texture.0)
     }

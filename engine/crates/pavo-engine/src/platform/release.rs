@@ -13,7 +13,7 @@ const ENDED_EARLY: &str = "the release thread ended early";
 /// Một lần thả: đã xong, hoặc đang chạy ở luồng khác.
 pub(super) enum Release {
     Done(Released),
-    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))] // Web không có luồng nên luôn thả xong ngay.
     /// Kết quả sẽ tới ở đây; đầu gửi mất mà không có kết quả là thả hỏng.
     Running(Receiver<Released>),
 }

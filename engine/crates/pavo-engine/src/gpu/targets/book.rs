@@ -53,8 +53,7 @@ pub(crate) enum TargetFormat {
     /// Target mờ của backdrop (ADR 0019 mục 12): bốn kênh nửa số thực tuyến tính, 8 byte mỗi pixel, ở mọi định dạng đích.
     /// Khoá riêng, kể cả khi đích cũng 8 byte. Bộ vẽ chưa cấp.
     Rgba16Float,
-    /// Depth của pass 3D (ADR 0020 QĐ-3): `f32`, 4 byte mỗi mẫu. Bộ vẽ chưa cấp.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Depth của pass 3D (ADR 0020 QĐ-3): `f32`, 4 byte mỗi mẫu.
     Depth32Float,
 }
 
@@ -163,7 +162,6 @@ impl TargetDesc {
 
     /// Depth của một pass vẽ vào đích cỡ `size`, `samples` mẫu (ADR 0020 QĐ-3, QĐ-6): chỉ `ATTACHMENT`, vì mỗi pass xoá
     /// rồi bỏ depth, không ai lấy mẫu hay chép nó (K14). Cỡ phải khác 0, như [`TargetDesc::msaa`].
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) const fn depth(size: (u32, u32), samples: u32) -> Self {
         debug_assert!(size.0 != 0 && size.1 != 0, "depth cỡ khác 0");
         Self {
@@ -224,8 +222,7 @@ pub(crate) enum TargetKind {
     Layer,
     /// Target trung gian của hiệu ứng của một lớp (nhóm Khung của QĐ-3): cùng mô tả với target lớp.
     EffectTransient,
-    /// Depth của một pass 3D (ADR 0020 QĐ-6, nhóm Khung của QĐ-3), mô tả `TargetDesc::depth`. Bộ vẽ chưa cấp.
-    #[cfg_attr(not(test), allow(dead_code))]
+    /// Depth của một pass 3D (ADR 0020 QĐ-6, nhóm Khung của QĐ-3), mô tả `TargetDesc::depth`.
     Depth,
 }
 

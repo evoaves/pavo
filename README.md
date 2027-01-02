@@ -164,7 +164,7 @@ fn main() -> Result<(), pavo::Error> {
 | Web (`wasm32`) | Experimental, engine only. Earlier builds ran in Edge and once in Chrome, on one Windows machine. For `pavo-ui`, CI only checks that the library compiles. |
 | Android | Experimental. An earlier build of the engine ran on one phone; CI only checks that it compiles. |
 | iOS | Compile check only. Never run. |
-| macOS | Compile check only. Never run. |
+| macOS | CI compiles the code and runs the tests that need no GPU and no window. No window has been opened on macOS. |
 
 Intel and AMD GPUs have not been checked on Windows.
 

@@ -118,7 +118,6 @@ pub(crate) struct Gpu {
     frame_timer: Option<FrameTimer>,
     /// Thời gian theo nhóm pass của mẫu GPU mới nhất mà vòng profiler thu (`attempt_id` của mẫu, nhóm); nội bộ (Q-3).
     // Người nhận: blur (thời gian theo nhóm công khai); hôm nay chỉ test đọc.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) gpu_groups: Option<(u64, GroupTimes)>,
     /// Mức đo của lần thử đang chạy.
     pub(super) attempt_level: ProfileLevel,

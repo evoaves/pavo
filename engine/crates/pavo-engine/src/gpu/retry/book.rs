@@ -1,6 +1,5 @@
-//! Lịch thử lại theo từng phần tử (QĐ-15 đầy đủ, bảng R-E). Khác
-//! [`RetrySchedule`](super::RetrySchedule): mỗi phần tử có số lượt và hạn riêng, khung thử chỉ vẽ lại phần tử đến hạn, và
-//! ngân sách đổi chỉ gây thử khi chi phí đầy đủ của phần tử vừa chỗ trống.
+//! Lịch thử lại theo từng phần tử (QĐ-15 đầy đủ, bảng R-E): mỗi phần tử có số lượt và hạn riêng, khung thử chỉ vẽ lại
+//! phần tử đến hạn, và ngân sách đổi chỉ gây thử khi chi phí đầy đủ của phần tử vừa chỗ trống.
 //!
 //! Tối đa [`SEEN_MAX`] phần tử có lịch riêng; phần còn lại chung một lịch (**nhóm**, khoá `OVERFLOW` của bảng). Phần tử rời
 //! nhóm sang lịch riêng mang theo số lượt nhóm đã tiêu, nên không phần tử nào được thử theo hạn quá [`N_RETRY_MAX`] lần trong
@@ -57,6 +56,7 @@ pub(crate) struct BookTicket {
 
 impl BookTicket {
     /// Phần tử mà khung phải vẽ lại (biên của chúng vào damage), tăng dần. Rỗng: khung thường.
+    #[cfg(test)]
     pub(crate) fn damage(&self) -> Vec<LayerOrdinal> {
         let mut out = [&self.timed[..], &self.fit[..]].concat();
         out.sort_unstable();
@@ -225,6 +225,7 @@ impl RetryBook {
     }
 
     /// Mất device (E3): bỏ mọi lịch; khoảng tối thiểu từ lần thử trước vẫn giữ.
+    #[cfg(test)]
     pub(crate) fn device_lost(&mut self) {
         self.own.clear();
         self.group = None;

@@ -763,11 +763,12 @@ jobs:
           test ! -e Cargo.lock
           cargo build
 
-  # Mã riêng của macOS phải BIÊN DỊCH sạch ở cả ba phần, kể cả test. Chỉ chạy các test chữ với font thật; không mở cửa sổ.
+  # Mã riêng của macOS phải BIÊN DỊCH sạch ở cả ba phần, kể cả test, rồi chạy các test không đòi GPU hay cửa sổ. Không đặt
+  # PAVO_REQUIRE_GPU: test cần adapter mà máy không có thì tự in SKIPPED. Bộ test GPU (GPU_TESTS, `offscreen::`) không chạy ở đây.
   macos:
     name: ${{ matrix.part }} / macOS compile check
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -801,6 +802,26 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           # Bộ lọc không khớp test nào cũng xanh.
           grep -qE '^test result: ok\. [1-9][0-9]* passed' real-fonts.log || { echo "::error::không có test font nào chạy"; exit 1; }
+      # Như `cargo test --workspace`, trừ GPU_TESTS và `offscreen::` (job engine-gpu chạy chúng trên Linux và Windows).
+      - if: matrix.part == 'engine'
+        name: Test CPU của engine
+        shell: bash
+        run: |
+          gpu=" $(echo $GPU_TESTS) "
+          args=""
+          for file in crates/pavo-engine/tests/*.rs; do
+            name=$(basename "$file" .rs)
+            case "$gpu" in *" $name "*) ;; *) args="$args --test $name" ;; esac
+          done
+          # Hai ví dụ có `test = true` trong Cargo.toml của pavo-engine.
+          cargo test -p pavo-engine --locked --target aarch64-apple-darwin --no-fail-fast \
+            --lib $args --example cube --example soak_window -- --skip offscreen::
+          cargo test -p pavo-engine --locked --target aarch64-apple-darwin --doc
+          # Một bản chạy có mã Unix riêng cho macOS và tắt mặc định: hai tiến trình thật.
+          cargo test -p pavo-engine --features single-instance --locked --target aarch64-apple-darwin --test single_instance
+      - if: matrix.part != 'engine'
+        name: Test không cần GPU hay cửa sổ
+        run: cargo test --workspace --locked --target aarch64-apple-darwin --no-fail-fast
 
   # Giấy phép, crate bị cấm, lỗ hổng và nguồn của từng workspace (deny.toml nằm cạnh Cargo.toml của nó).
   deny:

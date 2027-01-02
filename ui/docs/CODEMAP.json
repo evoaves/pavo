@@ -3949,7 +3949,7 @@
           {
             "file": "tests/bench_dock.rs",
             "match": "import",
-            "tests": 2
+            "tests": 3
           },
           {
             "file": "tests/bench_list_frames.rs",
@@ -6080,7 +6080,7 @@
           {
             "file": "tests/bench_dock.rs",
             "match": "import",
-            "tests": 2
+            "tests": 3
           },
           {
             "file": "tests/bench_list_frames.rs",
@@ -7541,7 +7541,7 @@
           {
             "file": "tests/bench_dock.rs",
             "match": "import",
-            "tests": 2
+            "tests": 3
           },
           {
             "file": "tests/bench_scroll_outside.rs",
@@ -9071,6 +9071,11 @@
             "file": "tests/app.rs",
             "match": "import",
             "tests": 32
+          },
+          {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 3
           },
           {
             "file": "tests/bench_list_frames.rs",
@@ -10709,7 +10714,7 @@
           {
             "file": "tests/bench_dock.rs",
             "match": "import",
-            "tests": 2
+            "tests": 3
           },
           {
             "file": "tests/bench_list_frames.rs",
@@ -13068,7 +13073,7 @@
           {
             "file": "tests/bench_dock.rs",
             "match": "import",
-            "tests": 2
+            "tests": 3
           },
           {
             "file": "tests/bench_list_frames.rs",
@@ -14358,6 +14363,11 @@
             "file": "tests/app_fonts.rs",
             "match": "import",
             "tests": 7
+          },
+          {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 3
           },
           {
             "file": "tests/bench_list_frames.rs",
@@ -17022,7 +17032,7 @@
           {
             "file": "tests/bench_dock.rs",
             "match": "import",
-            "tests": 2
+            "tests": 3
           },
           {
             "file": "tests/bench_list_frames.rs",
@@ -18642,7 +18652,7 @@
           {
             "file": "tests/bench_dock.rs",
             "match": "import",
-            "tests": 2
+            "tests": 3
           }
         ],
         "unit": 0
@@ -21003,6 +21013,11 @@
             "file": "tests/accessibility.rs",
             "match": "import",
             "tests": 20
+          },
+          {
+            "file": "tests/bench_dock.rs",
+            "match": "import",
+            "tests": 3
           },
           {
             "file": "tests/bench_list_frames.rs",
