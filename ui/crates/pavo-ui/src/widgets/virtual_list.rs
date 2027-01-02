@@ -124,7 +124,8 @@
 //!   shows no rows (a table shows only its header). The frame is still drawn, and
 //!   [`UiApp::last_error`](crate::app::UiApp::last_error) says which list it is ([`VirtualListError::Nested`]). Use
 //!   [`ListView`](crate::widgets::list::ListView) or a column for a short list inside a row.
-//! - `UiCx::scroll_into_view` cannot show a row that is not built: it has no node.
+//! - `UiCx::scroll_into_view` cannot show a row that is not built: it has no node. Use
+//!   [`UiCx::scroll_to_row`](crate::app::UiCx::scroll_to_row) with the index of the row.
 //! - A row that leaves the built range and comes back is a **new** row: click a row, scroll it far away, back, and
 //!   click again within 500 ms and the second is a single click, not a double-click (`ListView` counts a double-click).
 //!   Similarly, if a pressed row leaves the built range, the release is not a click.

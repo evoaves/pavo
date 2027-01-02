@@ -13,6 +13,8 @@ pub(crate) enum PendingScroll {
     Focus(WidgetId),
     /// `UiCx::scroll_into_view`: thực hiện khi đích có trong khung.
     Explicit(WidgetId),
+    /// `UiCx::scroll_to_row`: hàng `index` của danh sách ảo `list`, có node hay chưa. Xử như `Explicit`.
+    Row { list: WidgetId, index: usize },
     /// Vừa gõ vào ô nhập đang focus này: giữ dòng con trỏ trong tầm nhìn. Thực hiện **sau** khi khung đã có chữ mới
     /// và hình học con trỏ của nó, nếu ô còn giữ focus. `refocus`: thay một `Focus` tới chính ô đó, nên cả ô được cuộn vào dù
     /// con trỏ đã thấy được.
@@ -28,8 +30,8 @@ impl PendingScroll {
             PendingScroll::None => None,
             PendingScroll::Focus(target) => (focused == Some(&target)).then_some(target),
             PendingScroll::Explicit(target) => Some(target),
-            caret @ PendingScroll::Caret { .. } => {
-                *self = caret;
+            kept @ (PendingScroll::Caret { .. } | PendingScroll::Row { .. }) => {
+                *self = kept;
                 None
             }
         }
@@ -44,14 +46,31 @@ impl PendingScroll {
             PendingScroll::Caret { target, refocus } => {
                 (focused == Some(&target)).then_some((target, refocus))
             }
-            PendingScroll::None | PendingScroll::Focus(_) | PendingScroll::Explicit(_) => None,
+            PendingScroll::None
+            | PendingScroll::Focus(_)
+            | PendingScroll::Explicit(_)
+            | PendingScroll::Row { .. } => None,
+        }
+    }
+
+    /// Lấy yêu cầu tới một hàng lúc chốt khung: danh sách và chỉ số hàng.
+    pub(crate) fn take_row(&mut self) -> Option<(WidgetId, usize)> {
+        if !matches!(self, PendingScroll::Row { .. }) {
+            return None;
+        }
+        match std::mem::take(self) {
+            PendingScroll::Row { list, index } => Some((list, index)),
+            _ => None,
         }
     }
 
     /// Yêu cầu đang chờ có cần một lượt layout để thực hiện không. `Caret` thì không: nó dùng layout của khung kế tiếp, và
     /// chỉ xin layout lại khi thật sự phải cuộn (gõ khi con trỏ đang thấy được không tốn thêm lượt nào).
     pub(crate) fn needs_layout(&self) -> bool {
-        matches!(self, PendingScroll::Focus(_) | PendingScroll::Explicit(_))
+        matches!(
+            self,
+            PendingScroll::Focus(_) | PendingScroll::Explicit(_) | PendingScroll::Row { .. }
+        )
     }
 }
 
@@ -132,6 +151,8 @@ pub(crate) enum ScrollIntent {
     Blur,
     /// `UiCx::scroll_into_view`.
     ScrollIntoView(WidgetId),
+    /// `UiCx::scroll_to_row`.
+    ScrollToRow { list: WidgetId, index: usize },
     /// `UiCx::scroll_to_end`.
     ScrollToEnd,
     /// Focus vừa được modal đặt lúc chốt khung (widget ban đầu khi modal mở, đích trả về khi modal đóng) và
@@ -156,8 +177,12 @@ impl ScrollIntent {
             (ScrollIntent::ScrollToEnd, _) => PendingScroll::None,
             (ScrollIntent::KeyboardFocus(target), _) => PendingScroll::Focus(target),
             (ScrollIntent::ScrollIntoView(target), _) => PendingScroll::Explicit(target),
-            // Quy tắc 2b: gõ phím thay yêu cầu do focus, nhường `scroll_into_view` của app.
-            (ScrollIntent::Typed(_), kept @ PendingScroll::Explicit(_)) => kept,
+            (ScrollIntent::ScrollToRow { list, index }, _) => PendingScroll::Row { list, index },
+            // Quy tắc 2b: gõ phím thay yêu cầu do focus, nhường `scroll_into_view` và `scroll_to_row` của app.
+            (
+                ScrollIntent::Typed(_),
+                kept @ (PendingScroll::Explicit(_) | PendingScroll::Row { .. }),
+            ) => kept,
             (ScrollIntent::Typed(target), PendingScroll::Focus(to)) => PendingScroll::Caret {
                 refocus: to == target,
                 target,
@@ -183,14 +208,19 @@ impl ScrollIntent {
             ) => PendingScroll::None,
             (
                 ScrollIntent::PointerFocus | ScrollIntent::Blur,
-                kept @ (PendingScroll::None | PendingScroll::Explicit(_)),
+                kept @ (PendingScroll::None
+                | PendingScroll::Explicit(_)
+                | PendingScroll::Row { .. }),
             ) => kept,
             // Quy tắc 3b: focus do modal đặt thay yêu cầu do focus (hay không có), nhường `scroll_into_view` của app.
             (
                 ScrollIntent::ModalFocus(target),
                 PendingScroll::None | PendingScroll::Focus(_) | PendingScroll::Caret { .. },
             ) => PendingScroll::Focus(target),
-            (ScrollIntent::ModalFocus(_), kept @ PendingScroll::Explicit(_)) => kept,
+            (
+                ScrollIntent::ModalFocus(_),
+                kept @ (PendingScroll::Explicit(_) | PendingScroll::Row { .. }),
+            ) => kept,
         }
     }
 }
@@ -253,6 +283,34 @@ mod tests {
         let mut pending = modal().arbitrate(PendingScroll::None);
         assert_eq!(pending.clone().take_for_frame(Some(&w("m"))), Some(w("m")));
         assert_eq!(pending.take_for_frame(Some(&w("x"))), None);
+    }
+
+    /// Yêu cầu tới một hàng xử như `scroll_into_view`: người dùng cuộn thì huỷ, đổi focus hay gõ thì giữ.
+    #[test]
+    fn a_row_request_yields_only_to_the_user_scrolling() {
+        let row = || PendingScroll::Row {
+            list: w("l"),
+            index: 7,
+        };
+        let ask = ScrollIntent::ScrollToRow {
+            list: w("l"),
+            index: 7,
+        };
+        assert_eq!(ask.arbitrate(PendingScroll::Focus(w("x"))), row());
+        for kept in [
+            ScrollIntent::Typed(w("t")),
+            ScrollIntent::PointerFocus,
+            ScrollIntent::Blur,
+            ScrollIntent::ModalFocus(w("m")),
+        ] {
+            assert_eq!(kept.arbitrate(row()), row());
+        }
+        assert_eq!(ScrollIntent::Wheel.arbitrate(row()), PendingScroll::None);
+        let mut pending = row();
+        assert!(pending.needs_layout());
+        assert_eq!(pending.take_for_frame(None), None);
+        assert_eq!(pending.take_row(), Some((w("l"), 7)));
+        assert_eq!(pending, PendingScroll::None);
     }
 
     /// Quy tắc 2b: hàng `Typed` và cột `Caret` của bảng phân xử.

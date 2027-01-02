@@ -120,7 +120,7 @@ use crate::engine::display_list::RectPrimitive;
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::id::{Segment, WidgetId};
 use crate::layout_types::intersect;
-use crate::layouts::{LayoutNode, LayoutTree, ScrollInfo, effective_offset};
+use crate::layouts::{LayoutNode, LayoutTree, ScrollInfo, effective_offset, virtual_row_rect};
 use crate::painter::{Painter, focus_ring_box};
 use crate::runtime::{ResolvedTree, UiRuntime, elements};
 use crate::themes::Theme;
@@ -564,6 +564,29 @@ pub(crate) fn reveal_caret(
         slack: 0.5 / scale,
     };
     scroll_to_goal(runtime, layout, node, &goal)
+}
+
+/// Đưa hàng `index` của danh sách ảo `list` vào tầm nhìn (`UiCx::scroll_to_row`). Hàng có thể chưa có node nên hộp của nó lấy
+/// từ lưới hàng của danh sách; chiều cao còn ước lượng thì người gọi gọi lại sau mỗi lượt đo. `list` không phải danh sách ảo hay
+/// `index` ngoài dữ liệu thì không làm gì.
+pub(crate) fn reveal_row(
+    runtime: &mut UiRuntime,
+    layout: &LayoutTree,
+    list: &WidgetId,
+    index: usize,
+    scale: f32,
+) -> bool {
+    let Some(node) = layout.get(list) else {
+        return false;
+    };
+    let Some(state) = runtime.virtual_state(list) else {
+        return false;
+    };
+    if index >= state.grid.total {
+        return false;
+    }
+    let rect = virtual_row_rect(node.content, &state.grid, index, scale);
+    scroll_to_goal(runtime, layout, node, &Goal::of(rect))
 }
 
 /// Đưa `target` (đích của yêu cầu "cuộn vào tầm nhìn", `UiRuntime::take_scroll_request`) vào tầm nhìn trên `layout`: mỗi `ScrollView` tổ

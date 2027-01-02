@@ -1673,6 +1673,11 @@ impl UiRuntime {
         self.scroll_pending.take_for_frame(self.focus.as_ref())
     }
 
+    /// Lấy (và xoá) yêu cầu cuộn tới một hàng của danh sách ảo ([`PendingScroll::take_row`]).
+    pub(crate) fn take_row_request(&mut self) -> Option<(WidgetId, usize)> {
+        self.scroll_pending.take_row()
+    }
+
     /// Lấy (và xoá) yêu cầu giữ con trỏ của ô vừa gõ trong tầm nhìn, sau khi khung đã dựng ([`PendingScroll::take_caret`]).
     pub(crate) fn take_caret_request(&mut self) -> Option<(WidgetId, bool)> {
         self.scroll_pending.take_caret(self.focus.as_ref())

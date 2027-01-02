@@ -569,6 +569,23 @@ impl UiCx<'_> {
         self.host.request_redraw();
     }
 
+    /// Experimental: Scrolls the ancestors of the virtual list `list` at the next frame so that its row `index` is visible,
+    /// as little as possible, and requests that frame. The row does not have to be built. For the rows of a `Table` pass
+    /// [`table_rows_id`](crate::widgets::table::table_rows_id). The index is that of the data of the next frame, so rows
+    /// added or filtered by the very message being handled count. With estimated row heights the position is corrected
+    /// as rows are measured, in the same frame.
+    ///
+    /// Nothing happens if `list` is not a virtual list of that frame or `index` is not one of its rows. It does not move
+    /// the focus or the active row. It is arbitrated like [`scroll_into_view`](Self::scroll_into_view): of the two, and
+    /// of focus scrolls, the last call wins, and a direct user scroll before the frame cancels it.
+    pub fn scroll_to_row(&mut self, list: &WidgetId, index: usize) {
+        self.runtime.scroll_intent(ScrollIntent::ScrollToRow {
+            list: list.clone(),
+            index,
+        });
+        self.host.request_redraw();
+    }
+
     /// Experimental: Scrolls the scroll area `id` (a `scroll_view` or `scroll_row`) to its end at the next frame, and
     /// requests that frame. The end is that of the next frame, so content added by the very message being handled counts.
     /// With [`Element::follow_end`](crate::components::Element::follow_end) the area then follows its end again: call it
@@ -1574,10 +1591,15 @@ fn build_frame<Msg: Clone>(
     if let Some(target) = modal_focus.filter(|target| runtime.focused() == Some(target)) {
         runtime.scroll_intent(ScrollIntent::ModalFocus(target));
     }
+    let row = runtime.take_row_request();
     let shown = runtime.take_scroll_request();
-    let reveal = |runtime: &mut UiRuntime, layout: &LayoutTree| {
-        let target = shown.as_ref();
-        target.is_some_and(|target| scroll::reveal(runtime, layout, target, theme, scale))
+    // Bộ phân xử chỉ giữ một yêu cầu: tới một hàng, hay tới một widget.
+    let reveal = |runtime: &mut UiRuntime, layout: &LayoutTree| match &row {
+        Some((list, index)) => scroll::reveal_row(runtime, layout, list, *index, scale),
+        None => {
+            let target = shown.as_ref();
+            target.is_some_and(|target| scroll::reveal(runtime, layout, target, theme, scale))
+        }
     };
     let mut moved = reveal(runtime, &tree_layout);
     // Danh sách ảo: độ lệch cuộn của khung nay đã cố định, nên dải hàng thấy được tính từ layout đầu là dải của layout cuối
