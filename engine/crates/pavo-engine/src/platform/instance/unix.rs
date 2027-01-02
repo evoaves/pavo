@@ -8,7 +8,7 @@ use std::fs::{self, DirBuilder, File, OpenOptions, TryLockError};
 use std::io::{self, Read, Write};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::os::unix::fs::{DirBuilderExt, MetadataExt, OpenOptionsExt};
-use std::os::unix::net::{UnixListener, UnixStream};
+use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -46,9 +46,17 @@ impl Place {
         let directory = private_directory(base)?;
         // Đường dẫn của socket chỉ dài được khoảng 100 byte, nên tên là một mã băm.
         let name = hash(&[id.as_bytes(), &[0], display.as_bytes()].concat());
+        let file = format!("{name:016x}.sock");
+        let mut socket = directory.join(&file);
+        // Thư mục người dùng dài quá thế (ứng dụng trong sandbox, thư mục trên mạng) thì socket sang `/tmp`, trong một thư mục cũng chỉ
+        // người dùng này mở được. Khoá vẫn ở chỗ cũ, và mọi bản có cùng `base` đều chọn như nhau.
+        if SocketAddr::from_pathname(&socket).is_err() {
+            let me = rustix::process::geteuid().as_raw();
+            socket = only_mine(Path::new("/tmp").join(format!("pavo-instance-{me}")))?.join(file);
+        }
         Ok(Self {
             lock: directory.join(format!("{name:016x}.lock")),
-            socket: directory.join(format!("{name:016x}.sock")),
+            socket,
         })
     }
 
@@ -174,16 +182,21 @@ fn server_of(display: &str) -> &str {
     }
 }
 
-/// Thư mục `pavo-instance` trong `base`, đã kiểm: của chính người dùng này, và không ai khác mở được. Quyền của thư mục là thứ giữ người
-/// dùng khác ở ngoài, trên mọi hệ; quyền của tệp socket thì có hệ bỏ qua.
+/// Thư mục `pavo-instance` trong `base`, là thư mục của chính người dùng này.
 fn private_directory(base: &Path) -> Result<PathBuf, InstanceError> {
-    let me = rustix::process::geteuid().as_raw();
     // `sudo` giữ biến môi trường của người dùng: root không được tạo gì trong thư mục của họ.
     let owner = fs::metadata(base).map_err(|error| unavailable(base, error))?;
-    if owner.uid() != me {
+    if owner.uid() != rustix::process::geteuid().as_raw() {
         return Err(unavailable(base, "it belongs to another user"));
     }
-    let directory = base.join("pavo-instance");
+    only_mine(base.join("pavo-instance"))
+}
+
+/// Tạo `directory` nếu chưa có, rồi kiểm: của chính người dùng này, và không ai khác mở được. Quyền của thư mục là thứ giữ người
+/// dùng khác ở ngoài, trên mọi hệ; quyền của tệp socket thì có hệ bỏ qua. Dùng được cả trong `/tmp`: thư mục hay liên kết mà người
+/// khác đặt sẵn ở đó thì không qua phép kiểm.
+fn only_mine(directory: PathBuf) -> Result<PathBuf, InstanceError> {
+    let me = rustix::process::geteuid().as_raw();
     match DirBuilder::new().mode(0o700).create(&directory) {
         Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
             return Err(unavailable(&directory, error));

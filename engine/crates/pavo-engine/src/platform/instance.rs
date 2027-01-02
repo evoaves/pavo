@@ -46,6 +46,10 @@
 //!   separate.
 //! - **macOS:** the same in `~/Library/Caches/pavo-instance`. A second start from the Finder never gets here: macOS shows
 //!   the running copy itself, and the engine does not report the files that were opened that way.
+//! - **Linux and macOS with a very long home directory:** a Unix socket has room for about 100 bytes of path. When it does
+//!   not fit, the socket goes to `/tmp/pavo-instance-<user id>`, which only the user can open; the lock stays where it was.
+//!   An application that may not write to `/tmp` (a sandbox) gets [`InstanceError::Unavailable`] there. A system that
+//!   removes old files from `/tmp` can remove the socket of a copy that has run for days; later starts then do not reach it.
 //! - **Every other platform:** nothing happens. [`claim`] always says that this is the first copy, and no launch arrives.
 //!
 //! Programs of the same user can send a launch on purpose. Treat it like a command line: it is not proof of who asks.

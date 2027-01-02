@@ -77,14 +77,27 @@ impl Drop for Copy {
 struct Application {
     id: String,
     directory: PathBuf,
+    /// `HOME` và `XDG_RUNTIME_DIR` của các tiến trình con.
+    home: PathBuf,
 }
 
 impl Application {
     fn new(name: &str) -> Self {
         let id = format!("test.{}.{name}", std::process::id());
-        let directory = std::env::temp_dir().join(format!("pavo-{}", &id[5..]));
+        // `TMPDIR` của macOS đã dài gần 50 byte: đặt `HOME` ở đó thì socket không vừa, và mọi test đi đường dự phòng.
+        let base = if cfg!(target_os = "macos") {
+            PathBuf::from("/tmp")
+        } else {
+            std::env::temp_dir()
+        };
+        let directory = base.join(format!("pavo-{}", &id[5..]));
         std::fs::create_dir(&directory).expect("a new directory");
-        Self { id, directory }
+        let home = directory.clone();
+        Self {
+            id,
+            directory,
+            home,
+        }
     }
 
     fn start(&self, role: &str, argument: &str, directory: &Path) -> Copy {
@@ -93,8 +106,8 @@ impl Application {
             // Bộ chạy test từ chối tham số lạ; bộ lọc thêm thì không, vì `child` đã khớp.
             .arg(argument)
             .env("PAVO_TEST_INSTANCE", format!("{role} {}", self.id))
-            .env("XDG_RUNTIME_DIR", &self.directory)
-            .env("HOME", &self.directory)
+            .env("XDG_RUNTIME_DIR", &self.home)
+            .env("HOME", &self.home)
             .current_dir(directory)
             .stdout(Stdio::piped())
             .spawn()
@@ -111,6 +124,23 @@ impl Drop for Application {
 }
 
 const ANSWERS: &[&str] = &["first", "forwarded"];
+
+/// Đường dẫn của Unix socket chỉ dài được khoảng 100 byte; thư mục người dùng thì dài bao nhiêu cũng được.
+#[cfg(unix)]
+#[test]
+fn a_home_too_long_for_a_socket_still_hands_over() {
+    let mut application = Application::new("long");
+    application.home = application.directory.join("h".repeat(120));
+    std::fs::create_dir(&application.home).expect("a long directory");
+    let here = std::env::current_dir().expect("a directory");
+    let mut first = application.start("serve", "one", &here);
+    assert_eq!(first.line(ANSWERS), "first");
+    let mut second = application.start("serve", "two", &here);
+    assert_eq!(second.line(ANSWERS), "forwarded");
+    assert!(second.child.wait().expect("its end").success());
+    let launch = first.line(&["launch"]);
+    assert!(launch.contains("\"two\"]"), "{launch}");
+}
 
 #[test]
 fn a_second_process_hands_over_its_arguments_and_its_directory() {
