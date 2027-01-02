@@ -147,6 +147,20 @@ fn x4_and_resolve(flags: wgpu::TextureFormatFeatureFlags) -> bool {
     )
 }
 
+/// Backend của `probe` có áp `MultisampleState::mask` không. `wgpu-hal` 31 trên Metal thì không (`device.rs`:
+/// `TODO: handle sample mask`): mọi mẫu đều được ghi, nên phép dò `what` cần chọn từng mẫu không đo được ở đó, và dòng
+/// `SKIPPED:` nói vậy. Bộ vẽ chỉ dùng mặt nạ mặc định (mọi mẫu) nên không bị ảnh hưởng.
+fn honours_sample_mask(probe: &Probe, what: &str) -> bool {
+    let honoured = probe.adapter.get_info().backend != wgpu::Backend::Metal;
+    if !honoured {
+        line(&format!(
+            "SKIPPED: {what} {} (wgpu ignores the sample mask on Metal)",
+            probe.label
+        ));
+    }
+    honoured
+}
+
 /// Phép dò 1: khả năng định dạng. Định dạng bắt buộc thiếu 4 mẫu hoặc resolve là đỏ.
 #[test]
 fn msaa_formats_support_four_samples_and_resolve() {
@@ -264,6 +278,9 @@ pub(crate) fn sample_positions_on(
 fn four_sample_positions_are_measured() {
     let _gpu = crate::gpu::test_gpu();
     for probe in probes() {
+        if !honours_sample_mask(&probe, "msaa-positions") {
+            continue;
+        }
         let found = sample_positions(&probe);
         let samples: Vec<String> = found
             .iter()
@@ -325,6 +342,9 @@ fn check_resolve(probe: &Probe, format: wgpu::TextureFormat, expected: [u8; 4]) 
 fn four_sample_resolve_of_srgb_is_linear() {
     let _gpu = crate::gpu::test_gpu();
     for probe in probes() {
+        if !honours_sample_mask(&probe, "msaa-resolve") {
+            continue;
+        }
         for format in REQUIRED_FORMATS {
             check_resolve(&probe, format, golden_cpu::resolve_levels(Encoding::Srgb));
         }
@@ -524,12 +544,15 @@ fn compare_edges(
 fn edges_match_the_cpu_reference_at_four_samples() {
     let _gpu = crate::gpu::test_gpu();
     for probe in probes() {
-        let found = sample_positions(&probe);
-        assert!(
-            golden_cpu::standard_positions_match(found),
-            "{}: vị trí 4 mẫu {found:?} khác tập bảng chuẩn {STANDARD_POSITIONS:?} của tham chiếu CPU",
-            probe.label
-        );
+        // Không đo được vị trí (Metal) thì vẫn so cạnh: vẽ với mọi mẫu, và vị trí chuẩn của Metal là bảng chuẩn.
+        if honours_sample_mask(&probe, "msaa-edges positions") {
+            let found = sample_positions(&probe);
+            assert!(
+                golden_cpu::standard_positions_match(found),
+                "{}: vị trí 4 mẫu {found:?} khác tập bảng chuẩn {STANDARD_POSITIONS:?} của tham chiếu CPU",
+                probe.label
+            );
+        }
         let unorm = wgpu::TextureFormat::Rgba8Unorm;
         let mut formats = vec![
             (wgpu::TextureFormat::Rgba8UnormSrgb, Encoding::Srgb),
