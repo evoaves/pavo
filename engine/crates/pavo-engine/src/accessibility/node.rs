@@ -4,6 +4,7 @@ use std::fmt;
 
 use super::{AccessActionKind, AccessNodeId, AccessRole, AccessToggle};
 use crate::geometry::Rect;
+use crate::text::TextDirection;
 
 /// Giá trị số của node.
 #[derive(Clone, Copy, PartialEq)]
@@ -417,6 +418,7 @@ pub struct AccessTextRun {
     pub(super) widths: Vec<f32>,
     pub(super) word_starts: Vec<u8>,
     pub(super) next_on_line: Option<AccessNodeId>,
+    direction: TextDirection,
 }
 
 impl AccessTextRun {
@@ -429,10 +431,12 @@ impl AccessTextRun {
             widths: Vec::new(),
             word_starts: Vec::new(),
             next_on_line: None,
+            direction: TextDirection::Auto,
         }
     }
 
     /// Adds a character: its length in bytes of UTF-8, its distance from the left edge of the run and its width, both in dp.
+    /// In a right-to-left run ([`Self::with_direction`]) the distance is from the right edge.
     pub fn push(&mut self, length: u8, position: f32, width: f32) {
         self.lengths.push(length);
         self.positions.push(position);
@@ -450,6 +454,17 @@ impl AccessTextRun {
     #[must_use]
     pub const fn with_next_on_line(mut self, next: AccessNodeId) -> Self {
         self.next_on_line = Some(next);
+        self
+    }
+
+    /// Sets the direction in which the characters of the run follow each other. With [`TextDirection::Rtl`] the first character
+    /// stands at the right edge, and every position is a distance from that edge. [`TextDirection::Auto`], the default, means
+    /// left to right: the engine does not look at the characters of the run.
+    ///
+    /// Experimental, like [`TextDirection`].
+    #[must_use]
+    pub const fn with_direction(mut self, direction: TextDirection) -> Self {
+        self.direction = direction;
         self
     }
 
@@ -471,7 +486,13 @@ impl AccessTextRun {
         &self.lengths
     }
 
-    /// The distance of each character from the left edge of the run (dp).
+    /// The direction of the run, see [`Self::with_direction`]. Experimental.
+    #[must_use]
+    pub const fn direction(&self) -> TextDirection {
+        self.direction
+    }
+
+    /// The distance of each character from the left edge of the run, or from the right edge of a right-to-left run (dp).
     #[must_use]
     pub fn character_positions(&self) -> &[f32] {
         &self.positions

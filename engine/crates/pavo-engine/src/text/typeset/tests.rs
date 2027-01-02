@@ -10,7 +10,8 @@ use crate::text::fonts::{Fonts, LOCALE};
 use crate::text::nesting::test_font::Font;
 use crate::text::test_faces::{Random, test_fonts};
 use crate::text::{
-    Affinity, FontFamily, FontStyle, FontWeight, Span, TextAlign, TextStyle, TextSystem,
+    Affinity, FontFamily, FontStyle, FontWeight, Span, TextAlign, TextDirection, TextStyle,
+    TextSystem,
 };
 use crate::unicode::{Script, bidi, decompose, graphemes, line_breaks};
 
@@ -185,6 +186,55 @@ fn text_is_laid_out_as_before_but_for_the_listed_cases() {
     assert_eq!(different, BTreeSet::from(DIFFERENT), "{details}");
 }
 
+/// Hướng do app đặt: hai bộ dàn cho cùng kết quả, và mọi dòng theo hướng đó. Các khác biệt đã kể ở [`DIFFERENT`] không nằm trong
+/// các chữ này.
+#[test]
+fn a_given_direction_is_laid_out_the_same_by_both_typesetters() {
+    let texts = [
+        "",
+        "abc",
+        "abc def ghi.",
+        "שלום עולם abc",
+        "abc שלום, (xyz) 12.5!",
+        "السلام عليكم abc ١٢٣",
+        "  12.5 ",
+        "one\n\nשלום\n",
+        "a\tb",
+    ];
+    let mut systems = both(all_test_fonts);
+    let mut details = String::new();
+    for text in texts {
+        for (s, style) in styles().iter().enumerate() {
+            // Nghiêng và đậm: Do Thái ở các font thử có khác biệt riêng của nó.
+            if matches!(s, 1 | 2) && !text.is_ascii() {
+                continue;
+            }
+            for direction in [TextDirection::Ltr, TextDirection::Rtl] {
+                // Dòng hẹp có chữ ngược hướng đoạn: bản cũ xuống dòng cả ở giữa "(" và chữ sau nó, và để khoảng trắng cuối dòng
+                // sai bên (luật L1).
+                let against = match direction {
+                    TextDirection::Rtl => text.contains(|c: char| c.is_ascii_alphabetic()),
+                    _ => !text.is_ascii(),
+                };
+                if matches!(s, 4 | 5) && against {
+                    continue;
+                }
+                let style = style.with_direction(direction);
+                for system in &mut systems {
+                    let layout = system.shape_layout(text, &style, &[], 1.25).unwrap();
+                    let rtl = direction == TextDirection::Rtl;
+                    let all = layout.laid.lines().all(|line| line.rtl == rtl);
+                    assert!(all, "{text:?} {direction:?}");
+                }
+                if let Some(how) = difference(&mut systems, text, &style, &[]) {
+                    write!(details, "\n{text:?} {s} {direction:?}{how}").unwrap();
+                }
+            }
+        }
+    }
+    assert!(details.is_empty(), "{details}");
+}
+
 /// Mọi chữ cái tiếng Việt, dựng sẵn và tách dấu, ở mọi kiểu: như bản cũ, không thiếu glyph, hai dạng viết rộng bằng nhau.
 #[test]
 fn every_vietnamese_letter_is_laid_out_as_before() {
@@ -308,7 +358,9 @@ fn latin_text_has_one_direction_and_one_script() {
             bidi::Level::ltr(),
             vec![(0..text.len(), bidi::Level::ltr())],
         );
-        assert_eq!(bidi::level_runs(&text), whole, "{c:?}");
+        for base in [None, Some(bidi::Level::ltr())] {
+            assert_eq!(bidi::level_runs(&text, base), whole, "{c:?}");
+        }
     }
     assert_eq!(count, 0x250 + 0x70 + 0x100);
 }

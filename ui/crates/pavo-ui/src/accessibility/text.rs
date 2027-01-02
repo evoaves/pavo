@@ -4,6 +4,8 @@ use std::ops::Range;
 
 use crate::engine::accessibility::{AccessTextRun, MAX_ACCESS_RUN_CHARACTERS};
 use crate::engine::geometry::{Point, Rect, Size};
+use crate::engine::text::TextDirection;
+use crate::layouts::visual::fixed;
 use crate::text_edit::TextEditState;
 use crate::widgets::text_area::AreaFrame;
 use crate::widgets::text_input::{ReadLine, TextFrame};
@@ -166,62 +168,136 @@ fn around(line: ReadLine, caret: usize) -> ReadLine {
     }
 }
 
+/// Phần của một dòng đọc theo một hướng.
+struct Flow {
+    direction: TextDirection,
+    /// Byte đầu.
+    start: usize,
+    /// Cạnh mà nó bắt đầu, từ gốc ngang của dòng: mép phải của nó khi đọc từ phải sang trái.
+    edge: f32,
+    /// Từng chữ cái: (byte cuối, khoảng cách từ `edge` theo hướng đọc, bề rộng).
+    letters: Vec<(usize, f32, f32)>,
+}
+
+/// Các phần của `line` theo thứ tự đọc; luôn có ít nhất một.
+fn flows(line: &ReadLine) -> Vec<Flow> {
+    let (first, last) = (line.bytes[0], line.bytes[line.bytes.len() - 1]);
+    let Some(visual) = &line.visual else {
+        let ends = line.bytes[1..].iter().zip(line.xs.windows(2));
+        return vec![Flow {
+            direction: TextDirection::Auto,
+            start: first,
+            edge: 0.0,
+            letters: ends.map(|(&end, x)| (end, x[0], x[1] - x[0])).collect(),
+        }];
+    };
+    // `line` có thể chỉ là một phần của dòng mà `visual` đặt (`around`).
+    let clipped = |(range, rtl): &(Range<usize>, bool)| {
+        let range = range.start.max(first)..range.end.min(last);
+        (!range.is_empty()).then_some((range, *rtl))
+    };
+    let mut parts: Vec<_> = visual.runs().iter().filter_map(clipped).collect();
+    parts.sort_by_key(|(range, _)| range.start);
+    if parts.is_empty() {
+        parts.push((first..first, visual.rtl()));
+    }
+    let flow = |(range, rtl): (Range<usize>, bool)| {
+        let sides: Vec<_> = visual.letters(&range).collect();
+        let edge = match sides.first() {
+            Some(&(left, right)) => {
+                if rtl {
+                    right
+                } else {
+                    left
+                }
+            }
+            None => visual.left(),
+        };
+        let from = line.bytes.partition_point(|&byte| byte <= range.start);
+        let letters = line.bytes[from..].iter().zip(sides);
+        let letters = letters.map(|(&end, (left, right))| {
+            let offset = if rtl { edge - right } else { left - edge };
+            (end, offset, right - left)
+        });
+        Flow {
+            direction: fixed(rtl),
+            start: range.start,
+            edge,
+            letters: letters.collect(),
+        }
+    };
+    parts.into_iter().map(flow).collect()
+}
+
 /// Thêm các đoạn của `line` vào `runs`.
 fn split(text: &str, line: &ReadLine, runs: &mut Vec<Run>) {
-    // Ký tự: (byte cuối, hoành độ, bề rộng).
-    let mut characters = Vec::with_capacity(line.bytes.len());
-    for (at, x) in line.bytes.windows(2).zip(line.xs.windows(2)) {
-        let (mut start, end) = (at[0], at[1]);
-        let (mut left, mut width) = (x[0], x[1] - x[0]);
+    let mut flows = flows(line).into_iter().peekable();
+    while let Some(flow) = flows.next() {
+        let last = flows.peek().is_none();
+        split_flow(text, line, &flow, last, runs);
+    }
+}
+
+/// Thêm các đoạn của phần `flow` của `line`; `last`: dòng hết ở phần này.
+fn split_flow(text: &str, line: &ReadLine, flow: &Flow, last: bool, runs: &mut Vec<Run>) {
+    // Ký tự: (byte cuối, khoảng cách từ cạnh đầu của `flow`, bề rộng).
+    let mut characters = Vec::with_capacity(flow.letters.len() + 1);
+    let (mut start, mut after) = (flow.start, 0.0);
+    for &(end, mut offset, mut width) in &flow.letters {
+        after = offset + width;
         while end - start > MAX_CHARACTER {
             start = text.floor_char_boundary(start + MAX_CHARACTER);
-            characters.push((start, left, width));
-            (left, width) = (x[1], 0.0);
+            characters.push((start, offset, width));
+            (offset, width) = (after, 0.0);
         }
-        characters.push((end, left, width));
+        characters.push((end, offset, width));
+        start = end;
     }
-    let first = line.bytes[0];
-    let (last, right) = (line.bytes[line.bytes.len() - 1], line.xs[line.xs.len() - 1]);
-    if line.hard {
-        characters.push((last + 1, right, 0.0));
+    if last && line.hard {
+        characters.push((start + 1, after, 0.0));
     }
-    let mut start = first;
+    let rtl = flow.direction == TextDirection::Rtl;
+    let bounds = |offset: f32, width: f32| {
+        let left = if rtl {
+            flow.edge - offset - width
+        } else {
+            flow.edge + offset
+        };
+        Rect::new(
+            Point::new(line.origin.x + left, line.origin.y),
+            Size::new(width, line.height),
+        )
+    };
+    let mut start = flow.start;
     let mut parts = characters.chunks(MAX_ACCESS_RUN_CHARACTERS).peekable();
     if parts.peek().is_none() {
         runs.push(Run {
-            range: first..first,
-            characters: AccessTextRun::new(),
-            bounds: bounds(line, 0.0, 0.0),
+            range: start..start,
+            characters: AccessTextRun::new().with_direction(flow.direction),
+            bounds: bounds(0.0, 0.0),
             goes_on: false,
             stand_in: false,
         });
     }
     while let Some(part) = parts.next() {
-        let left = part[0].1;
-        let mut run = AccessTextRun::new();
+        let first = part[0].1;
+        let mut run = AccessTextRun::new().with_direction(flow.direction);
         let from = start;
         let mut width = 0.0;
-        for &(end, x, w) in part {
+        for &(end, offset, w) in part {
             let length = u8::try_from(end - start).unwrap_or(u8::MAX);
-            run.push(length, x - left, w);
+            run.push(length, offset - first, w);
             start = end;
-            width = x + w - left;
+            width = offset + w - first;
         }
         runs.push(Run {
             range: from..start,
             characters: run,
-            bounds: bounds(line, left, width),
-            goes_on: parts.peek().is_some(),
+            bounds: bounds(first, width),
+            goes_on: parts.peek().is_some() || !last,
             stand_in: false,
         });
     }
-}
-
-fn bounds(line: &ReadLine, left: f32, width: f32) -> Rect {
-    Rect::new(
-        Point::new(line.origin.x + left, line.origin.y),
-        Size::new(width, line.height),
-    )
 }
 
 /// Ghi đầu từ (byte, tăng dần) vào các đoạn: đúng các chỗ Ctrl+← và Ctrl+→ dừng.

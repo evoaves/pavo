@@ -38,7 +38,11 @@ pub trait TextMeasure {
 }
 
 /// Experimental: Caret geometry on one line of text, in **local** coordinates (origin at the line start, `x` increasing
-/// rightward).
+/// in reading order).
+///
+/// In text that reads from left to right, `x` is the place on the screen. In text that reads from right to left, and in
+/// text with both directions, `x` is still the **sum of the widths** of the characters before the byte, and never gets
+/// smaller. `UiApp` puts the characters in visual order itself, so an implementation needs no bidirectional rules.
 ///
 /// One method: the x coordinate at **every** grapheme boundary of a string, computed once for the whole string
 /// (implementations should build **one** text layout and read caret positions from it). `UiApp` calls it when a field's
@@ -47,7 +51,7 @@ pub trait TextMeasure {
 pub trait CaretMetrics {
     /// Experimental: The x coordinate of the caret before each byte in `stops`, in the same order. `stops` is **every**
     /// grapheme boundary of `text`, ascending, including 0 and `text.len()` (the caller builds it). Results should be
-    /// non-decreasing (left-to-right text; bidirectional text not yet supported); the caller sanitizes them: missing
+    /// non-decreasing, also in right-to-left text (see [`CaretMetrics`]); the caller sanitizes them: missing
     /// elements take the last value, non-finite values take the previous value (0 at the start), values smaller than
     /// the previous one (including negative at the start) are raised to it. Implementations should not panic on wrong
     /// `stops` (direct calls); [`MeasureCaret`](crate::widgets::text_input::MeasureCaret) then returns an empty `Vec`.

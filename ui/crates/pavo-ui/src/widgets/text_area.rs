@@ -61,6 +61,13 @@
 //! default drawn at the start of the lower line; End, ↑/↓ and mouse presses landing at the end of the upper line set an
 //! "upstream" flag (stored with the caret byte) to draw it at the end of the upper line.
 //!
+//! # Direction
+//!
+//! As in `TextInput` (section "Direction" of [`crate::widgets::text_input`]), for each paragraph on its own: with
+//! `TextDirection::Auto` each paragraph has the direction of its first strong letter. With a soft wrap, the lines of a
+//! right-to-left paragraph start at the right edge. With [`Wrap::None`] they do so only when the direction is set to `Rtl`.
+//! ← and → go on to the line that the reading direction leads to.
+//!
 //! # IME
 //!
 //! The preedit contains no paragraph breaks (the core's single-line rule), so the displayed text has exactly one
@@ -91,10 +98,11 @@ use crate::components::{BorderRole, Element, ElementKind, SurfaceRole};
 use crate::engine::display_list::{RectPrimitive, TextPrimitive};
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::input::{Key, Modifiers, NamedKey};
-use crate::engine::text::TextStyle;
+use crate::engine::text::{TextDirection, TextStyle};
 use crate::id::WidgetId;
 use crate::layout_types::intersect;
 use crate::layouts::caret::{next_break, wrap_lines};
+use crate::layouts::visual::{VisualLine, fixed, paragraph_rtl, turns_at};
 use crate::layouts::{LayoutNode, Length, line_height, snap_to_pixel};
 use crate::painter::{NodeCtx, Painter, corner_radius, has_area, scale_alpha};
 use crate::runtime::UiRuntime;
@@ -102,9 +110,9 @@ use crate::text_edit::{EditCommand, TextEditState, clipboard_key, command_for_ke
 use crate::widget_state::RevealKey;
 use crate::widgets::text_input;
 use crate::widgets::text_input::{
-    CaretMetrics, CaretStops, FrameInput, ReadLine, Response, Splice, TextEvent, caret_width,
-    clipboard_request, committed_preedit_end, edit_splice, grapheme_boundaries, ime_area_of,
-    ime_bounds, map_through, nearest, nearest_by, push_splice, unmap_through,
+    Arrow, CaretMetrics, CaretStops, FrameInput, ReadLine, Response, Splice, TextEvent,
+    caret_width, clipboard_request, committed_preedit_end, edit_splice, grapheme_boundaries,
+    ime_area_of, ime_bounds, map_through, nearest, nearest_by, push_splice, unmap_through,
 };
 
 pub use crate::components::kinds::text_area::{
@@ -181,6 +189,9 @@ pub(crate) struct ParaLayout {
     stops: CaretStops,
     starts: Vec<usize>,
     tab_lines: Option<Vec<Vec<f32>>>,
+    /// Mỗi dòng mềm một phần tử, khi đoạn có chữ đọc từ phải sang trái; rỗng khi không. Khi có, mọi hoành độ trên màn hình lấy ở
+    /// đây; `stops` chỉ còn là bề rộng (chỗ ngắt dòng).
+    visual: Vec<VisualLine>,
 }
 
 #[cfg(test)]
@@ -202,10 +213,36 @@ impl ParaLayout {
             stops,
             starts,
             tab_lines: None,
+            visual: Vec::new(),
         }
     }
 
+    /// Đặt từng dòng của đoạn `text` theo thứ tự hiển thị, nếu đoạn cần. Dòng của đoạn phải sang trái bám mép phải của bề rộng ngắt; không
+    /// ngắt thì mép phải của chữ ở 0 khi hướng do ứng dụng đặt, mép trái ở 0 khi tự dò.
+    fn with_visual(mut self, text: &str, key: &LayoutKey) -> Self {
+        let Some(rtl) = paragraph_rtl(text, key.style.direction) else {
+            return self;
+        };
+        self.visual = (0..self.lines())
+            .map(|k| {
+                let (bytes, xs, _) = self.line_stops(k);
+                let line = VisualLine::new(&text[self.line_range(k)], bytes, xs, rtl);
+                let left = match key.width() {
+                    Some(width) if rtl => width - line.width(),
+                    None if key.starts_right() => -line.width(),
+                    _ => 0.0,
+                };
+                line.placed(left)
+            })
+            .collect();
+        self
+    }
+
     fn measure(metrics: &mut dyn CaretMetrics, text: &str, key: &LayoutKey) -> Self {
+        Self::measure_table(metrics, text, key).with_visual(text, key)
+    }
+
+    fn measure_table(metrics: &mut dyn CaretMetrics, text: &str, key: &LayoutKey) -> Self {
         #[cfg(test)]
         PARA_MEASURES.with(|n| n.set(n.get() + 1));
         let stops = CaretStops::measure(metrics, text, &key.style);
@@ -218,6 +255,7 @@ impl ParaLayout {
                 stops,
                 starts,
                 tab_lines: Some(lines),
+                visual: Vec::new(),
             };
         }
         Self::new(stops, text, key.wrap, key.width())
@@ -263,6 +301,36 @@ impl ParaLayout {
         } else {
             k
         }
+    }
+
+    /// Hoành độ trên màn hình của con trỏ ở `local` trên dòng `k`. `upstream`: cạnh cuối của chữ trước nó ([`VisualLine`]; chữ trái
+    /// sang phải chỉ có một chỗ).
+    fn caret_x(&self, k: usize, local: usize, upstream: bool) -> f32 {
+        let visual = self.visual.get(k);
+        visual.map_or_else(|| self.x_on(k, local), |line| line.x(local, upstream))
+    }
+
+    /// Các hộp (trái, phải) phủ chữ `range` (byte cục bộ, trong dòng `k`) trên màn hình; `nub`: cộng vạch rộng thế này cho ngắt dòng ở
+    /// cuối dòng.
+    fn boxes(&self, k: usize, range: &Range<usize>, nub: Option<f32>) -> Vec<(f32, f32)> {
+        match (self.visual.get(k), nub) {
+            (Some(line), Some(nub)) => line.boxes_with_break(range, nub),
+            (Some(line), None) => line.boxes(range),
+            (None, nub) => {
+                let right = self.x_on(k, range.end) + nub.unwrap_or(0.0);
+                vec![(self.x_on(k, range.start), right)]
+            }
+        }
+    }
+
+    /// `local` là cuối dòng `k`, và dòng đó bị ngắt mềm.
+    fn is_soft_end(&self, k: usize, local: usize) -> bool {
+        k + 1 < self.lines() && local == self.line_range(k).end
+    }
+
+    /// Hướng của đoạn, khi nó có [`VisualLine`].
+    fn rtl(&self) -> Option<bool> {
+        Some(self.visual.first()?.rtl())
     }
 
     /// Hoành độ của byte cục bộ `local` trên dòng `k` (tính từ đầu dòng).
@@ -311,6 +379,11 @@ impl LayoutKey {
         self.width.map(f32::from_bits)
     }
 
+    /// Chữ không ngắt dòng bắt đầu ở mép phải của ô: độ lệch cuộn ngang là khoảng cách từ mép đó, và gốc ngang của khung là nó.
+    fn starts_right(&self) -> bool {
+        self.width.is_none() && self.style.direction == TextDirection::Rtl
+    }
+
     /// Cùng bảng vị trí con trỏ (chữ đo như nhau): cùng kiểu chữ và thế hệ chữ.
     fn same_metrics(&self, other: &Self) -> bool {
         self.style == other.style && self.generation == other.generation
@@ -330,6 +403,13 @@ impl Para {
     fn lines(&self) -> usize {
         self.layout.as_ref().map_or(1, |l| l.lines())
     }
+}
+
+/// Đoạn của `text` chứa byte `at`, và vị trí của `at` trong nó.
+fn paragraph(text: &str, at: usize) -> (&str, usize) {
+    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let end = text[at..].find('\n').map_or(text.len(), |i| at + i);
+    (&text[start..end], at - start)
 }
 
 /// Đoạn của `text` (đầu, độ dài) theo `\n`.
@@ -378,12 +458,8 @@ fn reuse_paras(previous: Option<&AreaFrame>, shown: &Arc<String>, key: &LayoutKe
         } else if text.contains('\t') {
             None
         } else {
-            Some(Arc::new(ParaLayout::new(
-                layout.stops.clone(),
-                text,
-                key.wrap,
-                key.width(),
-            )))
+            let wrapped = ParaLayout::new(layout.stops.clone(), text, key.wrap, key.width());
+            Some(Arc::new(wrapped.with_visual(text, key)))
         }
     };
     let n = paras.len().min(old.len());
@@ -551,6 +627,32 @@ fn max_rounds() -> usize {
     ROUND_CAP.with(std::cell::Cell::get)
 }
 
+/// Chữ gợi ý được vẽ.
+#[derive(Debug, Clone, PartialEq)]
+struct Placeholder {
+    text: String,
+    /// Mép trái của từng dòng, từ gốc ngang của khung; rỗng: mọi dòng ở gốc.
+    lefts: Vec<f32>,
+}
+
+impl Placeholder {
+    /// Chữ gợi ý `text` dưới khoá `key`; chỉ đo khi hướng do ứng dụng đặt bắt nó bám mép phải.
+    fn new(text: &str, key: &LayoutKey, metrics: &mut dyn CaretMetrics) -> Self {
+        let mut lefts = Vec::new();
+        if key.style.direction == TextDirection::Rtl {
+            let right = key.width().unwrap_or(0.0);
+            lefts.extend(text.split('\n').map(|line| {
+                let width = CaretStops::measure(metrics, line, &key.style).width();
+                right - width
+            }));
+        }
+        Self {
+            text: text.to_owned(),
+            lefts,
+        }
+    }
+}
+
 /// Một dòng được vẽ: dòng toàn cục, vùng byte của chữ hiển thị.
 #[derive(Debug, Clone, PartialEq)]
 struct PaintLine {
@@ -566,14 +668,14 @@ pub(crate) struct AreaFrame {
     /// Chữ hiển thị (chuỗi có preedit chèn vào); rỗng khi đang hiện chữ gợi ý.
     shown: Arc<String>,
     /// Chữ gợi ý được vẽ (chuỗi và preedit đều rỗng).
-    placeholder: Option<String>,
+    placeholder: Option<Placeholder>,
     paras: Vec<Para>,
     /// `first_line[i]` = tổng số dòng của các đoạn trước `i`; phần tử cuối là tổng số dòng.
     first_line: Vec<usize>,
     preedit: Option<(PreeditSpan, usize)>,
     targets: Option<Arc<PreeditTargets>>,
     committed_len: usize,
-    /// Gốc ngang của dòng (đã trừ độ lệch cuộn, làm tròn pixel) và gốc dọc chưa làm tròn của dòng 0.
+    /// Gốc ngang của dòng (đã tính độ lệch cuộn, làm tròn pixel; xem [`LayoutKey::starts_right`]) và gốc dọc chưa làm tròn của dòng 0.
     left: f32,
     top: f32,
     line_h: f32,
@@ -641,7 +743,14 @@ impl AreaFrame {
         }
     }
 
-    /// Dòng toàn cục và hoành độ (từ đầu dòng) của byte hiển thị `d` ([`Probe::locate`]).
+    /// Chỗ của từng chữ cái trên dòng `line`, khi đoạn của nó có chữ đọc từ phải sang trái.
+    fn visual(&self, line: usize) -> Option<&VisualLine> {
+        let p = self.para_of_line(line);
+        let layout = self.paras[p].layout.as_ref()?;
+        layout.visual.get(line - self.first_line[p])
+    }
+
+    /// Dòng toàn cục và hoành độ (từ gốc ngang của khung) của byte hiển thị `d` ([`Probe::locate`]).
     fn locate(&self, d: usize, upstream: bool) -> (usize, f32) {
         Probe {
             paras: &self.paras,
@@ -694,9 +803,13 @@ impl AreaFrame {
         let p = self.para_of_line(line);
         let para = &self.paras[p];
         let range = self.read_range(line);
+        let mut visual = None;
         let (bytes, xs) = match &para.layout {
             Some(layout) => {
-                let (bytes, xs, left) = layout.line_stops(line - self.first_line[p]);
+                let k = line - self.first_line[p];
+                let placed = layout.visual.get(k).cloned();
+                visual = placed.map(|line| line.shifted(para.start));
+                let (bytes, xs, left) = layout.line_stops(k);
                 (bytes.to_vec(), xs.iter().map(|x| x - left).collect())
             }
             None => {
@@ -712,6 +825,7 @@ impl AreaFrame {
             xs,
             origin: Point::new(self.left, self.line_y(line)),
             height: self.line_h,
+            visual,
         }
     }
 
@@ -740,36 +854,145 @@ impl AreaFrame {
         })
     }
 
+    /// Như [`preedit_target`](Self::preedit_target) cho đoạn có chữ đọc từ phải sang trái: đầu (`false`) hay cuối gạch chân. `None`: `x`
+    /// không ở trên gạch chân của dòng `line`.
+    fn visual_preedit(&self, line: usize, x: f32) -> Option<bool> {
+        let p = self.para_of_line(line);
+        let k = line - self.first_line[p];
+        let ((_, pp), t) = self.preedit.as_ref().zip(self.targets.as_ref())?;
+        let layout = self.paras[p].layout.as_ref().filter(|_| *pp == p)?;
+        let visual = layout.visual.get(k)?;
+        let over = &t.underline;
+        if !over.contains(&visual.letter_at(x)) {
+            return None;
+        }
+        // Gạch chân trải nhiều dòng: so cạnh nào có trên dòng này, không có cả hai thì đầu gần hơn theo số dòng.
+        let (first, last) = (
+            layout.line_of(over.start, false),
+            layout.line_of(over.end, true),
+        );
+        Some(match (first == k, last == k) {
+            (true, true) => visual.nearer_end(over, x),
+            (true, false) => false,
+            (false, true) => true,
+            (false, false) => k.abs_diff(last) < k.abs_diff(first),
+        })
+    }
+
     /// `at` trúng **cuối** gạch chân của preedit đã vẽ: vùng chuỗi mà preedit che và chữ của nó.
     fn hit_preedit_end(&self, at: Point) -> Option<(&Range<usize>, &str)> {
-        let (index, _) = self.preedit_target(self.line_at(at.y)?, at.x - self.left)?;
-        let (span, _) = self.preedit.as_ref()?;
-        let end = self.targets.as_ref()?.ends.1;
-        (index == end).then_some((&span.replaced, self.shown.get(span.shown.clone())?))
+        let (line, x) = (self.line_at(at.y)?, at.x - self.left);
+        let (span, p) = self.preedit.as_ref()?;
+        let visual = self.paras[*p].layout.as_ref().and_then(|l| l.rtl());
+        let over_end = if visual.is_some() {
+            self.visual_preedit(line, x)?
+        } else {
+            self.preedit_target(line, x)?.0 == self.targets.as_ref()?.ends.1
+        };
+        over_end.then_some((&span.replaced, self.shown.get(span.shown.clone())?))
     }
 
     /// Đích gần hoành độ `x` (từ đầu dòng) nhất trên dòng toàn cục `line`: byte của chuỗi đã chốt lúc vẽ và cờ upstream.
     /// Đoạn chưa đo: đầu đoạn.
     fn target_on_line(&self, line: usize, x: f32) -> (usize, bool) {
-        if let Some((index, upstream)) = self.preedit_target(line, x)
-            && let Some(t) = &self.targets
-        {
-            return (t.targets[index].byte, upstream);
-        }
         let p = self.para_of_line(line);
         let Some(layout) = &self.paras[p].layout else {
             return (self.committed_of(self.paras[p].start, false), false);
         };
+        if layout.rtl().is_some() {
+            if let Some(end) = self.visual_preedit(line, x)
+                && let Some((span, _)) = &self.preedit
+            {
+                let Range { start, end: after } = span.replaced;
+                return if end { (after, true) } else { (start, false) };
+            }
+        } else if let Some((index, upstream)) = self.preedit_target(line, x)
+            && let Some(t) = &self.targets
+        {
+            return (t.targets[index].byte, upstream);
+        }
         self.target_in(p, layout, line - self.first_line[p], x)
     }
 
     /// Như [`target_on_line`](Self::target_on_line) cho dòng `k` của đoạn `p` không có preedit, theo bố cục `layout` của nó.
     fn target_in(&self, p: usize, layout: &ParaLayout, k: usize, x: f32) -> (usize, bool) {
         let para = &self.paras[p];
-        let (bytes, xs, base) = layout.line_stops(k);
-        let local = bytes[nearest(xs, x + base)];
-        let upstream = local == layout.line_range(k).end && k + 1 < layout.lines();
-        (self.committed_of(para.start + local, false), upstream)
+        let (local, upstream) = match layout.visual.get(k) {
+            Some(visual) => visual.hit(x),
+            None => {
+                let (bytes, xs, base) = layout.line_stops(k);
+                (bytes[nearest(xs, x + base)], false)
+            }
+        };
+        (
+            self.committed_of(para.start + local, false),
+            upstream || layout.is_soft_end(k, local),
+        )
+    }
+
+    /// Chỗ của con trỏ khi phím ← hay → (`right`) đưa nó từ byte hiển thị `d` qua một chữ cái: byte hiển thị và cờ upstream. Hết
+    /// dòng thì sang dòng mà hướng của đoạn dẫn tới; hết chữ thì đứng yên. `None`: đoạn cần tới chưa được đo.
+    fn step(&self, (d, upstream): (usize, bool), right: bool) -> Option<(usize, bool)> {
+        let (line, _) = self.locate(d, upstream);
+        let p = self.para_of_line(line);
+        let (para, k) = (&self.paras[p], line - self.first_line[p]);
+        let layout = para.layout.as_ref()?;
+        let visual = layout.visual.get(k)?;
+        let forward = right != visual.rtl();
+        // Cuối dòng trên và đầu dòng dưới của một chỗ ngắt mềm là một chỗ trong chữ: đi tới thì dừng ở dòng dưới.
+        if let Some((at, side)) = visual.step(d - para.start, upstream, right)
+            && !(forward && layout.is_soft_end(k, at))
+        {
+            return Some((para.start + at, side || layout.is_soft_end(k, at)));
+        }
+        let next = if forward {
+            Some(line + 1).filter(|&next| next < self.total_lines())
+        } else {
+            line.checked_sub(1)
+        };
+        let Some(next) = next else {
+            return Some((d, upstream));
+        };
+        let q = self.para_of_line(next);
+        let (to, n) = (&self.paras[q], next - self.first_line[q]);
+        let target = to.layout.as_ref()?;
+        let Some(line) = target.visual.get(n) else {
+            // Đoạn chỉ có chữ trái sang phải.
+            let range = target.line_range(n);
+            let at = if forward { range.start } else { range.end };
+            return Some((to.start + at, false));
+        };
+        let (mut at, mut side) = line.edge(line.rtl() == forward);
+        // Con trỏ rời chính chỗ ngắt mềm đó: qua luôn chữ cái kế tiếp, không dừng hai lần ở một chỗ.
+        if to.start + at == d
+            && let Some(inward) = line.step(at, side, right)
+        {
+            (at, side) = inward;
+        }
+        Some((to.start + at, side || target.is_soft_end(n, at)))
+    }
+
+    /// Lệnh của phím ← hay → khi đoạn có con trỏ có chữ đọc từ phải sang trái, và cờ upstream sau nó (như `TextInput`).
+    fn arrow(
+        &self,
+        key: &Key,
+        modifiers: Modifiers,
+        edit: &TextEditState,
+        view: &AreaCaret,
+    ) -> Option<(EditCommand, bool)> {
+        let arrow = Arrow::of(key, modifiers)?;
+        let at = edit.caret();
+        let text = edit.text();
+        let side = view.upstream(at);
+        if edit.preedit().is_none() && text == self.shown.as_str() {
+            let (line, _) = self.locate(at, side);
+            let layout = self.paras[self.para_of_line(line)].layout.as_ref()?;
+            let rtl = layout.rtl()?;
+            return Some(arrow.command(rtl, edit, |right| self.step((at, side), right)));
+        }
+        // Chữ đã đổi từ lần vẽ, hay đang soạn bằng IME: chưa có chỗ của chữ cái, chỉ cần hướng của đoạn.
+        let rtl = paragraph_rtl(paragraph(text, at).0, self.key.style.direction)?;
+        Some(arrow.command(rtl, edit, |_| None))
     }
 
     /// Bố cục của đoạn `p`: của khung, chưa có thì đo bằng `metrics` (khung không đổi).
@@ -801,7 +1024,7 @@ impl AreaFrame {
         } else {
             let local = d - self.paras[p].start;
             let k = layout.line_of(local, upstream);
-            (k, layout.x_on(k, local))
+            (k, layout.caret_x(k, local, upstream))
         };
         let goal = goal.unwrap_or(x);
         let mut k = k as isize + step;
@@ -930,8 +1153,14 @@ pub(crate) fn frame_of(
         wrap: spec.wrap,
         width: width.map(f32::to_bits),
     };
-    let placeholder =
-        (shown.is_empty() && !spec.placeholder.is_empty()).then(|| spec.placeholder.to_owned());
+    let placeholder = (shown.is_empty() && !spec.placeholder.is_empty()).then(|| {
+        let same = previous.filter(|prev| prev.key == key);
+        let old = same.and_then(|prev| prev.placeholder.as_ref());
+        match old.filter(|old| old.text == spec.placeholder) {
+            Some(old) => old.clone(),
+            None => Placeholder::new(spec.placeholder, &key, metrics),
+        }
+    });
     let mut paras = reuse_paras(previous, &shown, &key);
     let preedit = match (preedit_range, edit) {
         (Some(range), Some(edit)) => {
@@ -1016,6 +1245,7 @@ pub(crate) fn frame_of(
                 sy = top;
             }
             if spec.wrap == Wrap::None {
+                let x = if key.starts_right() { -x } else { x };
                 if x - sx > view_w - caret_w {
                     sx = x - view_w + caret_w;
                 }
@@ -1099,7 +1329,11 @@ pub(crate) fn frame_of(
         }
         None => None,
     };
-    let left = snap(content.origin.x - sx);
+    let left = snap(if key.starts_right() {
+        content.origin.x + view_w - caret_w + sx
+    } else {
+        content.origin.x - sx
+    });
     let top = content.origin.y - sy;
     let mut frame = AreaFrame {
         key,
@@ -1204,16 +1438,21 @@ impl Probe<'_> {
             return (self.first_line[p], 0.0);
         };
         let local = d.saturating_sub(para.start).min(para.len);
-        let local = match self.preedit {
+        // Con trỏ trong preedit thuộc về preedit: bám chữ của nó, không bám chữ sau nó.
+        let (local, side) = match self.preedit {
             Some((span, pp))
                 if *pp == p && d == span.shown.end && span.shown.start < span.shown.end =>
             {
-                layout.ceil(local)
+                (layout.ceil(local), true)
             }
-            _ => layout.floor(local),
+            Some((span, _)) => {
+                let inside = span.shown.start < d && d < span.shown.end;
+                (layout.floor(local), inside)
+            }
+            None => (layout.floor(local), upstream),
         };
         let k = layout.line_of(local, upstream);
-        (self.first_line[p] + k, layout.x_on(k, local))
+        (self.first_line[p] + k, layout.caret_x(k, local, side))
     }
 }
 
@@ -1236,22 +1475,21 @@ fn selection_rects(frame: &AreaFrame, sel: &Range<usize>) -> Vec<Rect> {
         }
         let a = sel.start.max(s) - para.start;
         let b = sel.end.min(e) - para.start;
-        let x0 = layout.x_on(k, a);
-        let mut x1 = layout.x_on(k, b);
-        if last_of_para && has_break && sel.end > e {
-            x1 += nub;
-        }
-        if x1 > x0 {
-            out.push(Rect::new(
-                Point::new(frame.left + x0, frame.line_y(pl.line)),
-                Size::new(x1 - x0, frame.line_h),
-            ));
+        let breaks = last_of_para && has_break && sel.end > e;
+        for (x0, x1) in layout.boxes(k, &(a..b), breaks.then_some(nub)) {
+            if x1 > x0 {
+                out.push(Rect::new(
+                    Point::new(frame.left + x0, frame.line_y(pl.line)),
+                    Size::new(x1 - x0, frame.line_h),
+                ));
+            }
         }
     }
     out
 }
 
-/// Gạch chân preedit: mỗi dòng đã vẽ của đoạn `p` giao dãy grapheme `span` (byte cục bộ) một hộp.
+/// Gạch chân preedit: mỗi dòng đã vẽ của đoạn `p` giao dãy grapheme `span` (byte cục bộ) một hộp, nhiều hộp khi preedit trộn hai
+/// hướng.
 fn underline_rects(frame: &AreaFrame, p: usize, span: &Range<usize>, thickness: f32) -> Vec<Rect> {
     let para = &frame.paras[p];
     let Some(layout) = &para.layout else {
@@ -1268,14 +1506,13 @@ fn underline_rects(frame: &AreaFrame, p: usize, span: &Range<usize>, thickness: 
         if lo >= hi {
             continue;
         }
-        let (x0, x1) = (layout.x_on(k, lo), layout.x_on(k, hi));
-        out.push(Rect::new(
-            Point::new(
-                frame.left + x0,
-                frame.line_y(pl.line) + frame.line_h - thickness,
-            ),
-            Size::new((x1 - x0).max(0.0), thickness),
-        ));
+        let y = frame.line_y(pl.line) + frame.line_h - thickness;
+        for (x0, x1) in layout.boxes(k, &(lo..hi), None) {
+            out.push(Rect::new(
+                Point::new(frame.left + x0, y),
+                Size::new((x1 - x0).max(0.0), thickness),
+            ));
+        }
     }
     out
 }
@@ -1487,7 +1724,11 @@ pub(crate) fn respond<Msg: Clone>(
                     if let Some(action) = clipboard_key(&key, modifiers) {
                         return Response::clipboard(clipboard_request(&edit, action));
                     }
-                    (command_for_key(&key, modifiers), Placement::Plain)
+                    let frame = frames.get(id);
+                    match frame.and_then(|f| f.arrow(&key, modifiers, &edit, &view)) {
+                        Some((command, upstream)) => (Some(command), Placement::Edge { upstream }),
+                        None => (command_for_key(&key, modifiers), Placement::Plain),
+                    }
                 }
             }
         }
@@ -1544,7 +1785,13 @@ pub(crate) fn respond<Msg: Clone>(
         Placement::Plain => AreaCaret {
             at,
             goal_x: None,
-            upstream: false,
+            // Gõ hay xoá ở chỗ hai hướng gặp nhau: con trỏ ở lại bên chữ trước nó (như `TextInput`).
+            upstream: outcome.text_changed && {
+                let frame = frames.get(id);
+                let direction = frame.map_or(TextDirection::Auto, |f| f.key.style.direction);
+                let (text, at) = paragraph(edit.text(), at);
+                turns_at(text, at, direction)
+            },
             ..view
         },
         Placement::Edge { upstream } => AreaCaret {
@@ -1664,15 +1911,16 @@ pub(crate) fn paint<Msg>(
     }
     let style = frame.key.style;
     match &frame.placeholder {
-        Some(text) => {
-            for (i, line) in text.split('\n').enumerate() {
+        Some(placeholder) => {
+            for (i, line) in placeholder.text.split('\n').enumerate() {
                 let y = frame.line_y(i);
                 if y > content.origin.y + content.size.height {
                     break;
                 }
                 if !line.is_empty() {
+                    let left = placeholder.lefts.get(i).copied().unwrap_or(0.0);
                     painter.text(TextPrimitive::new(
-                        Point::new(frame.left, y),
+                        Point::new(frame.left + left, y),
                         line,
                         placeholder_color,
                         style,
@@ -1684,8 +1932,12 @@ pub(crate) fn paint<Msg>(
             for pl in &frame.painted {
                 let text = &frame.shown[pl.range.clone()];
                 if !text.is_empty() {
+                    let (left, style) = match frame.visual(pl.line) {
+                        Some(line) => (line.left(), style.with_direction(fixed(line.rtl()))),
+                        None => (0.0, style),
+                    };
                     painter.text(TextPrimitive::new(
-                        Point::new(frame.left, frame.line_y(pl.line)),
+                        Point::new(frame.left + left, frame.line_y(pl.line)),
                         text,
                         text_color,
                         style,

@@ -21,6 +21,7 @@
 use crate::components::{BorderRole, Elevation, SurfaceRole, Tone};
 use crate::engine::display_list::{RectPrimitive, TextPrimitive};
 use crate::engine::geometry::{Color, Point};
+use crate::engine::text::TextDirection;
 use crate::painter::{NodeCtx, Painter, corner_radius, has_area, non_negative, scale_alpha};
 use crate::widgets::label::ellipsis::Ellipsis;
 
@@ -87,7 +88,7 @@ pub(crate) fn paint(
     }
 
     // Chữ căn giữa vùng nội dung theo hộp chữ = `measured` trừ padding; hộp chữ rộng hơn vùng nội dung thì
-    // bắt đầu ở mép trái/trên và tràn ra phải/dưới.
+    // bắt đầu ở mép trái/trên và tràn ra phải/dưới. Chữ đặt phải sang trái thì bắt đầu ở mép phải và tràn ra trái.
     let text_width = (ctx.node.measured.width
         - non_negative(ctx.padding.left)
         - non_negative(ctx.padding.right))
@@ -100,17 +101,21 @@ pub(crate) fn paint(
     if label.is_empty() || !has_area(content) || !(text_width > 0.0 && text_height > 0.0) {
         return;
     }
-    let dx = ((content.size.width - text_width) / 2.0).max(0.0);
-    let dy = ((content.size.height - text_height) / 2.0).max(0.0);
-    let origin = Point::new(
-        painter.snap(content.origin.x + dx),
-        painter.snap(content.origin.y + dy),
-    );
     let style = ctx.style.text_style(&theme.typography);
     let label = ellipsis.node_text(ctx, label, &style, painter.scale);
     if label.is_empty() {
         return;
     }
+    let dx = if style.direction == TextDirection::Rtl && text_width > content.size.width {
+        content.size.width - ellipsis.shown_width(ctx, &label, &style)
+    } else {
+        ((content.size.width - text_width) / 2.0).max(0.0)
+    };
+    let dy = ((content.size.height - text_height) / 2.0).max(0.0);
+    let origin = Point::new(
+        painter.snap(content.origin.x + dx),
+        painter.snap(content.origin.y + dy),
+    );
     painter.text(TextPrimitive::new(
         origin,
         label,

@@ -223,6 +223,7 @@ impl TextSystem {
             size,
             max_width,
             align: style.align,
+            direction: style.direction,
             base: requested(0, None),
             pieces: pieces.collect(),
             #[cfg(any(test, feature = "legacy-text"))]

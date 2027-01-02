@@ -439,7 +439,9 @@ fn text_frames_match_the_grapheme_model() {
                     }
                     let x0 = floor_x(&bytes, &xs, r.start);
                     let x1 = ceil_x(&bytes, &xs, r.end);
-                    let line = frame.underline.expect("preedit có gạch chân");
+                    let [line] = frame.underline[..] else {
+                        panic!("{what}: preedit có một gạch chân");
+                    };
                     assert!(close(line.origin.x, origin_x + x0), "{what} {line:?}");
                     assert!(close(line.size.width, x1 - x0), "{what} {line:?}");
                     // Các grapheme preedit chạm có ký tự rộng > 0 (bản đo mô hình): gạch chân rộng > 0.
@@ -473,7 +475,7 @@ fn text_frames_match_the_grapheme_model() {
                     assert!(frame.selection.is_empty(), "{what}");
                 }
                 _ => {
-                    assert!(frame.underline.is_none(), "{what}");
+                    assert!(frame.underline.is_empty(), "{what}");
                     let x = floor_x(&bytes, &xs, edit.caret());
                     assert_eq!(
                         caret_box.origin.x,
@@ -508,7 +510,10 @@ fn text_frames_match_the_grapheme_model() {
             );
             assert!(within(area, window, 1e-3), "{what} {area:?}");
         } else {
-            assert!(frame.caret.is_none() && frame.underline.is_none(), "{what}");
+            assert!(
+                frame.caret.is_none() && frame.underline.is_empty(),
+                "{what}"
+            );
             assert_eq!(frame.ime_area(), None, "{what}");
         }
 
@@ -657,7 +662,7 @@ fn check_hits(frame: &TextFrame, edit: &TextEditState, model: &Reference, extra:
         // Hoành độ cục bộ mà `hit` thấy (cộng rồi trừ gốc có thể làm tròn: mẫu cách đều phải so trên đúng giá trị đó).
         let x = at.x - frame.origin.x;
         let expected = rbytes[reference_nearest(rxs, x)];
-        assert_eq!(hit, Some(expected), "{what}: nhấn tại {x}");
+        assert_eq!(hit, Some((expected, false)), "{what}: nhấn tại {x}");
         assert!(committed_b.contains(&expected), "{what}: {x} → {expected}");
         // Có preedit thì vùng chọn là vùng bị thay (không preedit: nhấn trong vùng chọn là hợp lệ).
         assert!(
@@ -937,7 +942,7 @@ fn hit_tests_on_merged_and_replacing_preedits_match_hand_computed_targets() {
         for &(x, expected) in hits {
             assert_eq!(
                 frames.hit(&id, committed, Point::new(x, frame.origin.y)),
-                Some(expected),
+                Some((expected, false)),
                 "{name}: nhấn tại {x}"
             );
         }

@@ -1,15 +1,57 @@
 # Release notes
 
-## Unreleased
+## 1.17.0 (2027-01-03)
+
+The direction of a text can be set, and the caret, the selection and the mouse are right in Hebrew and Arabic text. One running copy also works with a very long home directory on Linux and macOS. An application that compiles with 1.16.0 compiles with this version. **Text that reads from right to left was checked without a window: input methods were only simulated.**
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.17.0" }
+```
+
+### Added
+
+- **The direction of a text can be set** (experimental, [#11](https://github.com/evoaves/pavo/issues/11)). Before, it always followed the first letter of each line, which is wrong for a Hebrew or Arabic text that starts with a brand, a file name or a number. The default, `TextDirection::Auto`, still does that, and changes nothing.
+  - `pavo-ui` and the SDK: `Element::text_direction(TextDirection::Rtl)` on labels, buttons, the labels of check boxes and switches, text inputs, text areas and `RichText`. In the SDK the type is `pavo::theme::TextDirection`.
+  - `pavo-engine`, and text in a canvas: `TextStyle::with_direction`. Measuring, line breaks, drawing, the caret, selections, clicks and `TextAlign::Start` and `End` follow it. No character is added to the text, so all byte positions stay the same.
+  - `pavo-engine`: `AccessTextRun::with_direction`, for an application that describes its own text to a screen reader.
+  - `pavo-engine`: `visual_order`, which tells in which order the parts of a line stand on the screen, for an application that places its own caret.
+  - Rows of lists and tables, menus and tabs have no such setting, and the order of the elements in a row does not change.
+  - Checked with test fonts for Hebrew and Arabic, without a window. Input methods were only simulated. Not tried with a screen reader.
+
+### Fixed
+
+- **The caret, the selection and the mouse are now right in Hebrew and Arabic text**, in `TextInput`, `TextArea` and `RichText`, also in lines that mix them with Latin letters and also without setting a direction. Before, the letters were drawn in the right order, but the caret and the selection were placed as if the text ran from left to right. What changes for such text:
+  - ← and → move the caret the way they point on the screen. Home and End still go to the start and the end of the line.
+  - A selection can be drawn as separate boxes, and so can the line under text that is being composed.
+  - In a `TextArea` that wraps and in `RichText`, a paragraph that reads from right to left now starts at the right edge. A `TextInput` with the direction `Auto` keeps its text at the left edge; set `Rtl` to start at the right.
+  - A screen reader gets one run of text for each direction.
+  - Inside an Arabic word the caret is measured, not taken from the font, so it can be a little off: up to 1.4 dp at text size 14 with the test font. At the ends of words it is right.
+  - Text that only reads from left to right, such as English, Vietnamese or Chinese, is drawn and edited as before.
+- **One running copy also works with a very long home directory** (Linux and macOS, Cargo feature `single-instance`). The path of a Unix socket has room for about 100 bytes, and `claim` returned `InstanceError::Unavailable` when it did not fit, as in a sandbox container or a network home. The socket now goes to `/tmp/pavo-instance-<user id>` then, which only the user can open. An application that may not write to `/tmp` still gets the error.
+
+### Changed
 
 - The continuous integration now also runs, on macOS, the tests that need no GPU and no window. No window has been opened on macOS.
 - The generated code maps (`docs/CODEMAP.md` and `docs/CODEMAP.json` in `engine/` and `ui/`) and the scripts that only served them are removed.
+
+### Known limits
+
+- Hebrew and Arabic were checked with test fonts and simulated events only: no window, no real input method, no screen reader, no real graphics card.
+- In a `TextArea` with the direction `Auto`, when a left-to-right paragraph stands right above a right-to-left one, → at the end of the first goes to the start of the second, and → again comes back. Go on with ↓ or ←.
+- Inside an Arabic word the caret can be a little off, up to 1.4 dp at text size 14 with the test font.
+- One running copy: an application that may not write to `/tmp`, such as a sandboxed one with a long container path, gets `InstanceError::Unavailable`. A system that removes old files from `/tmp` can remove the socket of a copy that has run for days.
+- The limits of [1.16.0](#1160-2027-01-02) and before still apply, except where this version says otherwise.
 
 ## 1.16.0 (2027-01-02)
 
 A frame whose text did not change takes the engine much less time, and the SDK names nine more types. An application that compiles with 1.15.0 compiles with this version. **The faster drawing of text was not tried on a real graphics card.**
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -45,7 +87,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.16.0" }
 
 A list or a table can be scrolled to a row, the copy button shows a tick, a long message that is still arriving costs less time, and the SDK names gradients and line joins. An application that compiles with 1.14.0 compiles with this version. **The new behaviour was not tried in a real window.**
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -86,7 +128,7 @@ The engine finds fonts, lays out text and draws letters with its own code. An ap
 - **Ship [`THIRD_PARTY_NOTICES.md`](engine/THIRD_PARTY_NOTICES.md) with every application, on every system.**
 - **If text looks wrong, the Cargo feature `legacy-text` of `pavo-engine` chooses the old way**, with `cosmic-text` and `swash`. An application that uses only the SDK turns it on by adding `pavo-engine` to its own dependencies, from the same repository and with the same tag, with `features = ["legacy-text"]`. Please report what you saw: the feature will be removed in a later version.
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -149,7 +191,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.14.0" }
 
 A web link can be opened in the browser, an application can show the button that copies a text, and a frame of the interface takes less time. An application that compiles with 1.12.0 compiles with this version. **Opening a link was not tried with a real browser on any system.**
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -190,7 +232,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
 
 Text in Markdown can be shown, also while it is still arriving. An application that compiles with 1.11.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -221,7 +263,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
 
 A row of a `ListView`, a `VirtualList` or a `Table` can be dragged. An application that compiles with 1.10.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -244,7 +286,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
 
 File dialogs on Linux and Windows no longer use `rfd`: the engine opens them with its own code. An application that compiles with 1.9.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -275,7 +317,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
 
 Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 
@@ -314,7 +356,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits-8).
+What was not tried is under [Known limits](#known-limits-9).
 
 ### Use it
 
@@ -345,7 +387,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-9).
+What was not tried is under [Known limits](#known-limits-10).
 
 ### Use it
 
@@ -372,7 +414,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-10).
+What was not tried is under [Known limits](#known-limits-11).
 
 ### Use it
 
@@ -397,7 +439,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-11).
+What was not tried is under [Known limits](#known-limits-12).
 
 ### Use it
 
@@ -447,7 +489,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-12).
+What was not tried is under [Known limits](#known-limits-13).
 
 ### Use it
 
@@ -508,7 +550,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-13).
+What was not tried is under [Known limits](#known-limits-14).
 
 ### Use it
 
@@ -562,7 +604,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-14).
+What was not tried is under [Known limits](#known-limits-15).
 
 ### Use it
 
@@ -606,7 +648,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-15).
+What was not tried is under [Known limits](#known-limits-16).
 
 ### Use it
 

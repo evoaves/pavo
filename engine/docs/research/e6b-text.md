@@ -11,9 +11,8 @@ Cập nhật theo từng phần (font test: `crates/pavo-engine/tests/fonts/READ
 | Emoji màu | Emoji màu: CBDT, sbix, COLR v0 vẽ bằng atlas RGBA8 (tạo lười, 4 MiB, tính vào `ResourceBudget`: không vừa thì bỏ glyph và đếm `glyphs_dropped` + `over_budget`); SVG vẽ bằng `text/svg.rs`, tài liệu có thứ không vẽ được thì ĐẾM vào `glyphs_unsupported`, không vẽ hình đơn sắc sai (COLR v1: xem mục giới hạn bên dưới); ZWJ và cờ là một cụm = một glyph (font test); màu chữ chỉ nhân alpha lên emoji | `tests/text_color.rs` (GPU; golden `emoji_1x/2x.png`, dung sai 3/255, đo máy này: phần mềm 0, mặc định 2) + test đơn vị `text::tests::color_glyphs`, `text::color` |
 
 ## Giới hạn đã biết (KHÔNG tuyên bố hỗ trợ)
-- **Hướng đoạn tường minh `Ltr`/`Rtl`** chưa hỗ trợ: cosmic-text 0.19 gọi `BidiInfo::new(line, None)`
-  nên mức đoạn luôn tự động; không dùng hack LRM/RLM. Cần vá upstream hoặc ADR; hiện giữ
-  Auto-only.
+- **Hướng đoạn tường minh `Ltr`/`Rtl`:** có từ 2027-01-02 (`TextStyle::with_direction`, ADR 0016 QĐ-15,
+  `tests/text_direction.rs`). Ô nhập và `RichText` của `pavo-ui` cũng theo.
 - **Canh lề RTL:** hướng dò riêng cho từng dòng cứng. Không có `max_width`, cosmic-text canh mỗi
   dòng RTL theo bề rộng của chính nó; engine dàn lại vị trí theo dòng dài nhất (`align_box_width`, dùng chung cho mọi giá trị `TextAlign`,
   `tests/text_align.rs`).

@@ -172,7 +172,12 @@ fn node(from: &AccessNode, previous: Option<&AccessNodeId>) -> Node {
         }
     }
     if let Some(run) = from.text_run() {
-        node.set_text_direction(TextDirection::LeftToRight);
+        node.set_text_direction(match run.direction() {
+            crate::text::TextDirection::Rtl => TextDirection::RightToLeft,
+            crate::text::TextDirection::Auto | crate::text::TextDirection::Ltr => {
+                TextDirection::LeftToRight
+            }
+        });
         node.set_character_lengths(run.character_lengths());
         node.set_character_positions(run.character_positions());
         node.set_character_widths(run.character_widths());

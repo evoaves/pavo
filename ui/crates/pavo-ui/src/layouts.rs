@@ -45,6 +45,7 @@ mod prepare;
 pub(crate) mod region;
 pub(crate) mod rich;
 pub(crate) mod split;
+pub(crate) mod visual;
 mod widths;
 
 /// Hệ số chiều cao dòng so với cỡ chữ; khớp hằng nội bộ của engine (`text/style.rs`).

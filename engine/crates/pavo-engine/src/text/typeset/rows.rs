@@ -7,7 +7,7 @@ use super::words::ShapedLine;
 use crate::text::TextAlign;
 use crate::text::glyph::LaidGlyph;
 use crate::text::laid::{Laid, RowHeights};
-use crate::unicode::bidi::{Level, is_blank};
+use crate::unicode::bidi::{Level, is_blank, to_visual_order};
 
 /// Phần của một đoạn cùng mức nằm trong một dòng hiển thị: các chỉ số glyph liền nhau, theo thứ tự chữ.
 #[derive(Clone)]
@@ -169,23 +169,6 @@ impl Rows {
     }
 }
 
-/// Sắp `parts`, đang theo thứ tự chữ, theo thứ tự hiển thị từ trái sang phải (UAX #9, luật L2).
-fn to_visual_order(parts: &mut [Part]) {
-    let levels = || parts.iter().map(|part| part.level.number());
-    let highest = levels().max().unwrap_or(0);
-    let lowest = levels().min().unwrap_or(0);
-    // Dừng ở mức lẻ thấp nhất.
-    for level in (lowest | 1..=highest).rev() {
-        for part in
-            parts.chunk_by_mut(|a, b| (a.level.number() >= level) == (b.level.number() >= level))
-        {
-            if part[0].level.number() >= level {
-                part.reverse();
-            }
-        }
-    }
-}
-
 /// Đưa khoảng trắng ở cuối một dòng hiển thị về mức `base` của dòng (UAX #9, luật L1). `parts` theo thứ tự chữ.
 fn reset_last_blanks(parts: &mut Vec<Part>, base: Level, is_blank: impl Fn(usize) -> bool) {
     let mut blanks = Vec::new();
@@ -223,7 +206,7 @@ pub(super) fn place(laid: &mut Laid, rows: &Rows, glyphs: &[Glyph], text: &str, 
             let cluster = &text[glyphs[i].start..glyphs[i].end];
             cluster.chars().all(is_blank)
         });
-        to_visual_order(&mut parts);
+        to_visual_order(&mut parts, |part| part.level);
         // Dòng phải sang trái được đặt từ mép phải.
         if rtl {
             parts.reverse();

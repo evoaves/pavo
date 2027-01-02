@@ -27,6 +27,7 @@ mod words;
 use choose::Chooser;
 use rows::{Rows, place};
 use shape::Shaper;
+pub(super) use words::level_runs;
 use words::shape_line;
 
 /// Họ font mà máy này thường có cho `script`, và cho mọi hệ chữ.

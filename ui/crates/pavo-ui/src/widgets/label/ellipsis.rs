@@ -45,6 +45,20 @@ impl<'a> Ellipsis<'a> {
         self.shorten(text, style, avail, overflow)
     }
 
+    /// Bề rộng (dp) của `shown`, kết quả của [`Self::node_text`]: chữ nguyên đã có số đo từ layout, chữ đã cắt thì đo.
+    #[expect(clippy::ptr_arg, reason = "`Cow` cho biết chữ có bị cắt hay không")]
+    pub(crate) fn shown_width(
+        &self,
+        ctx: &NodeCtx<'_>,
+        shown: &Cow<'_, str>,
+        style: &TextStyle,
+    ) -> f32 {
+        match shown {
+            Cow::Borrowed(_) => (ctx.node.measured.width - ctx.padding.horizontal()).max(0.0),
+            Cow::Owned(cut) => self.width(cut, style),
+        }
+    }
+
     /// Chữ vẽ cho `text` trong `avail` dp: chính nó khi vừa, khi không bật hay khi có dấu xuống dòng; rỗng khi cả "…" cũng
     /// không vừa.
     pub(crate) fn shorten<'t>(

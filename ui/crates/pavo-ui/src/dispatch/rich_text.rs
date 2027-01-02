@@ -193,7 +193,7 @@ mod tests {
             &mut PlainText(&mut measure),
             None,
         );
-        RichLayout::new(shape, None, None)
+        RichLayout::new(shape, None, 0.0, None)
     }
 
     #[test]

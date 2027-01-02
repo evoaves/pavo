@@ -7,13 +7,12 @@ const LINE_HEIGHT_FACTOR: f32 = 1.25;
 
 /// Text style.
 ///
-/// The paragraph direction (BiDi) is always `Auto` (the first strong character decides): an explicit `Ltr` or
-/// `Rtl` direction is NOT YET supported (the engine does not use the hack of inserting LRM or RLM). See `docs/research/e6b-text.md`.
-///
 /// `#[non_exhaustive]`: outside this crate, build it with [`TextStyle::new`] and `with_*`, not with a struct literal.
 ///
 /// ```compile_fail,E0639
-/// use pavo_engine::text::{FontFamily, FontStyle, FontWeight, TextAlign, TextStyle};
+/// use pavo_engine::text::{
+///     FontFamily, FontStyle, FontWeight, TextAlign, TextDirection, TextStyle,
+/// };
 ///
 /// let _ = TextStyle {
 ///     size: 16.0,
@@ -22,6 +21,7 @@ const LINE_HEIGHT_FACTOR: f32 = 1.25;
 ///     weight: FontWeight::BOLD,
 ///     style: FontStyle::Normal,
 ///     align: TextAlign::Start,
+///     direction: TextDirection::Auto,
 /// };
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -44,6 +44,8 @@ pub struct TextStyle {
     /// Experimental: horizontal alignment of every line; defaults to [`TextAlign::Start`]. See
     /// [`TextAlign`].
     pub align: TextAlign,
+    /// Experimental: the direction of every paragraph; defaults to [`TextDirection::Auto`]. See [`TextDirection`].
+    pub direction: TextDirection,
 }
 
 impl TextStyle {
@@ -56,6 +58,7 @@ impl TextStyle {
             weight: FontWeight::NORMAL,
             style: FontStyle::Normal,
             align: TextAlign::Start,
+            direction: TextDirection::Auto,
         }
     }
 
@@ -91,6 +94,13 @@ impl TextStyle {
     #[must_use]
     pub const fn with_align(mut self, align: TextAlign) -> Self {
         self.align = align;
+        self
+    }
+
+    /// Experimental: sets the direction of every paragraph of the text (see [`TextDirection`]).
+    #[must_use]
+    pub const fn with_direction(mut self, direction: TextDirection) -> Self {
+        self.direction = direction;
         self
     }
 
@@ -194,8 +204,8 @@ pub enum FontStyle {
 /// Experimental: horizontal alignment of text, set with [`TextStyle::with_align`]. It applies to the
 /// whole text, not to a span.
 ///
-/// The direction of a line is the direction of the hard line it belongs to: the first character with
-/// a strong direction decides it, and every soft-wrapped part keeps it.
+/// The direction of a line is the direction of the hard line it belongs to, which [`TextDirection`]
+/// decides; every soft-wrapped part keeps it.
 ///
 /// | Value | Left-to-right line | Right-to-left line |
 /// |---|---|---|
@@ -215,8 +225,10 @@ pub enum FontStyle {
 /// - **Trailing spaces** before a hard break or the end of the text count as part of the line, as they
 ///   do in `measure`, so `Right` puts the last space at the edge, not the last letter. The space at
 ///   which a line wraps does not count; further spaces there count as far as they fit.
-/// - **An empty line** has no direction and is treated as left-to-right. Its caret is at the left edge
-///   for `Start` and `Left`, in the middle for `Center`, at the right edge for `Right` and `End`.
+/// - **An empty line** has no character that could decide its direction, so with
+///   [`TextDirection::Auto`] it is left-to-right. Its caret is where a line without width would be: at
+///   the left edge for `Start`, at the right edge for `End`, and the other way around when the
+///   direction is [`TextDirection::Rtl`].
 ///
 /// `#[non_exhaustive]`: outside this crate, `match` needs a `_` arm.
 ///
@@ -243,6 +255,39 @@ pub enum TextAlign {
     Right,
     /// The edge where reading ends: right for left-to-right lines, left for right-to-left lines.
     End,
+}
+
+/// Experimental: the direction of the paragraphs of a text, set with [`TextStyle::with_direction`]. Every hard
+/// line is one paragraph.
+///
+/// The direction decides the order in which words of different directions follow each other, on which side
+/// punctuation at the end of a line stands, and which edge [`TextAlign::Start`] and [`TextAlign::End`] mean. It does
+/// not turn letters around: an English word in a right-to-left paragraph still reads from left to right.
+///
+/// Set it when the application knows the language and the text may begin with something else, such as an Arabic
+/// sentence that starts with a product name or a number. The text itself does not change: no control character is
+/// added, so byte offsets for carets, selections and spans are those of the string.
+///
+/// `#[non_exhaustive]`: outside this crate, `match` needs a `_` arm.
+///
+/// ```
+/// use pavo_engine::text::{TextDirection, TextStyle};
+///
+/// let style = TextStyle::new(16.0).with_direction(TextDirection::Rtl);
+/// assert_eq!(style.direction, TextDirection::Rtl);
+/// assert_eq!(TextStyle::new(16.0).direction, TextDirection::Auto);
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[non_exhaustive]
+pub enum TextDirection {
+    /// Every hard line for itself: the first character with a strong direction decides, and a line without one is
+    /// left-to-right.
+    #[default]
+    Auto,
+    /// Left-to-right, as in English and Vietnamese.
+    Ltr,
+    /// Right-to-left, as in Arabic and Hebrew.
+    Rtl,
 }
 
 /// Maximum font size (dp). It is clamped in dp BEFORE multiplying by the scale, so that `measure` (scale 1) and

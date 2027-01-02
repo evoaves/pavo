@@ -1,6 +1,12 @@
-# Pavo Engine `1.16.0` (phát hành 2027-01-02): giới hạn đã biết
+# Pavo Engine `1.17.0` (phát hành 2027-01-03): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.17.0 (2027-01-03)
+
+- **Đặt được hướng của đoạn chữ** (Experimental, issue #11): `TextDirection` (`Auto`, `Ltr`, `Rtl`) qua `TextStyle::with_direction` và `AccessTextRun::with_direction`; `pavo-ui` và SDK có `Element::text_direction`. `visual_order` cho biết thứ tự hiển thị các phần của một dòng. `Auto` (mặc định) theo chữ cái đầu như trước. **Mức đã kiểm:** test tự động với font thử Do Thái và Ả Rập, không mở cửa sổ; bộ gõ chỉ giả lập; chưa thử trình đọc màn hình.
+- **Sửa con trỏ, vùng bôi đen và chuột với chữ Do Thái, Ả Rập** trong `TextInput`, `TextArea`, `RichText`, kể cả dòng trộn chữ Latin. Chữ chỉ đọc từ trái sang phải giữ như cũ. Trong từ Ả Rập con trỏ được đo nên có thể lệch tới 1,4 dp ở cỡ chữ 14 với font thử.
+- **Sửa `single-instance` khi thư mục người dùng rất dài** (Linux, macOS): socket không vừa đường dẫn thì nằm ở `/tmp/pavo-instance-<uid>`, chỉ chủ mở được; app không được ghi `/tmp` (sandbox) vẫn nhận lỗi. Có test hai tiến trình thật trên Linux và trên CI macOS.
 
 ## 1.16.0 (2027-01-02)
 

@@ -17,6 +17,7 @@ use crate::engine::text::{FontFamily, TextStyle};
 use crate::host::TextMeasure;
 use crate::layouts::caret::{CaretStops, MeasureCaret, grapheme_boundaries, nearest, wrap_lines};
 use crate::layouts::line_height;
+use crate::layouts::visual::{FORCES_DIRECTION, VisualLine, fixed, paragraph_rtl, reads_alone};
 
 /// Nguồn số đo chữ của một lần layout: cỡ hộp chữ ([`TextMeasure`]) và vị trí con trỏ trên một dòng.
 pub(crate) trait LayoutText: TextMeasure {
@@ -69,8 +70,20 @@ struct Para {
     /// Cùng chữ và cùng `spans` thì cùng `pieces` và `stops`: khung sau so hai thứ này, không tách grapheme lại.
     spans: Vec<Span>,
     pieces: Arc<[Piece]>,
-    /// Vị trí con trỏ của cả đoạn văn trên một dòng.
+    /// Vị trí con trỏ của cả đoạn văn trên một dòng, theo thứ tự đọc.
     stops: Arc<CaretStops>,
+    /// Hướng của đoạn văn khi nó có chữ đọc từ phải sang trái ([`paragraph_rtl`]).
+    rtl: Option<bool>,
+}
+
+impl Para {
+    /// Ranh giới chữ cái của dòng `line` (byte trong đoạn văn), hai đầu dòng kể cả, và khoảng cách theo thứ tự đọc tại chúng.
+    fn line_stops(&self, line: &Range<usize>) -> (&[usize], &[f32]) {
+        let (bytes, xs) = (self.stops.bytes(), self.stops.xs());
+        let from = bytes.partition_point(|&b| b < line.start);
+        let to = bytes.partition_point(|&b| b <= line.end);
+        (&bytes[from..to], &xs[from..to])
+    }
 }
 
 /// Chữ đã đo, chưa ngắt dòng.
@@ -183,17 +196,20 @@ impl RichShape {
                 let range = start..start + text.len();
                 start = range.end + 1;
                 let spans = spans(spec, &range, &style);
-                let old = previous.and_then(|old| {
+                // Đoạn văn trống không có `spans` để mang hướng.
+                let same_direction = |old: &&Arc<Self>| old.fonts.0.direction == base.direction;
+                let old = previous.filter(same_direction).and_then(|old| {
                     let para = old.paras.get(i)?;
                     (old.text[para.range.clone()] == *text && para.spans == spans).then_some(para)
                 });
                 unchanged &= old.is_some();
-                let (pieces, stops) = match old {
-                    Some(old) => (old.pieces.clone(), old.stops.clone()),
+                let (pieces, stops, rtl) = match old {
+                    Some(old) => (old.pieces.clone(), old.stops.clone(), old.rtl),
                     None => {
                         let pieces = pieces(text, &spans);
                         let stops = join_stops(text, &pieces, metrics);
-                        (pieces.into(), Arc::new(stops))
+                        let rtl = paragraph_rtl(text, base.direction);
+                        (pieces.into(), Arc::new(stops), rtl)
                     }
                 };
                 Para {
@@ -201,6 +217,7 @@ impl RichShape {
                     spans,
                     pieces,
                     stops,
+                    rtl,
                 }
             })
             .collect();
@@ -237,6 +254,8 @@ impl RichShape {
 struct Line {
     para: usize,
     range: Range<usize>,
+    /// Chỗ của từng chữ cái, khi đoạn văn có chữ đọc từ phải sang trái. Không thì `stops` là chỗ của chúng.
+    visual: Option<VisualLine>,
 }
 
 /// Chữ đã ngắt dòng.
@@ -244,6 +263,8 @@ struct Line {
 pub(crate) struct RichLayout {
     shape: Arc<RichShape>,
     width: Option<f32>,
+    /// Bề rộng vùng nội dung: đoạn văn phải sang trái bám mép phải của nó. `None` khi không có đoạn nào như thế.
+    area: Option<f32>,
     lines: Vec<Line>,
 }
 
@@ -266,15 +287,19 @@ pub(crate) struct Fragment<'a> {
 }
 
 impl RichLayout {
-    /// Ngắt dòng `shape` ở bề rộng `width` (`None`: chỉ ngắt ở `\n`); trả chính `previous` khi không có gì đổi.
+    /// Ngắt dòng `shape` ở bề rộng `width` (`None`: chỉ ngắt ở `\n`) trong vùng nội dung rộng `area`; trả chính `previous` khi
+    /// không có gì đổi.
     pub(crate) fn new(
         shape: Arc<RichShape>,
         width: Option<f32>,
+        area: f32,
         previous: Option<&Arc<Self>>,
     ) -> Arc<Self> {
+        let from_right = shape.paras.iter().any(|para| para.rtl == Some(true));
+        let area = from_right.then_some(area);
         if let Some(old) = previous
             && Arc::ptr_eq(&old.shape, &shape)
-            && old.width == width
+            && (old.width, old.area) == (width, area)
         {
             return old.clone();
         }
@@ -286,15 +311,28 @@ impl RichLayout {
             let starts = wrap_lines(text, &para.stops, Wrap::Word, width);
             for (i, &start) in starts.iter().enumerate() {
                 let end = starts.get(i + 1).copied().unwrap_or(text.len());
+                let range = start..end;
+                let visual = para.rtl.map(|rtl| {
+                    let (bytes, xs) = para.line_stops(&range);
+                    let line = VisualLine::new(&text[range.clone()], bytes, xs, rtl);
+                    let left = if rtl {
+                        area.unwrap_or(0.0) - line.width()
+                    } else {
+                        0.0
+                    };
+                    line.placed(left)
+                });
                 lines.push(Line {
                     para: at,
-                    range: start..end,
+                    range,
+                    visual,
                 });
             }
         }
         Arc::new(Self {
             shape,
             width,
+            area,
             lines,
         })
     }
@@ -341,22 +379,27 @@ impl RichLayout {
         let below = row > last as f32;
         let line = &self.lines[(row as usize).min(last)];
         let para = self.para(line);
-        let (bytes, xs) = (para.stops.bytes(), para.stops.xs());
-        let from = bytes.partition_point(|&b| b < line.range.start);
-        let to = bytes.partition_point(|&b| b <= line.range.end);
-        let (bytes, xs) = (&bytes[from..to], &xs[from..to]);
-        let x = at.x + xs[0];
-        let caret = para.range.start + bytes[nearest(xs, x)];
-        // Chữ cái cuối cùng bắt đầu ở hoặc trước `x`; khe cuối dòng không phải chữ cái (trừ dòng rỗng).
+        let (bytes, xs) = para.line_stops(&line.range);
+        // Khe cuối dòng không phải chữ cái (trừ dòng rỗng).
         let cells = xs.len().saturating_sub(1).max(1);
-        let cell = if below {
-            cells - 1
-        } else {
-            xs[..cells].partition_point(|&stop| stop <= x).max(1) - 1
+        if below {
+            return Hit {
+                caret: end,
+                cell: para.range.start + bytes[cells - 1],
+            };
+        }
+        let (caret, cell) = match &line.visual {
+            Some(visual) => (visual.hit(at.x).0, visual.letter_at(at.x)),
+            None => {
+                let x = at.x + xs[0];
+                // Chữ cái cuối cùng bắt đầu ở hoặc trước `x`.
+                let cell = xs[..cells].partition_point(|&stop| stop <= x).max(1) - 1;
+                (bytes[nearest(xs, x)], bytes[cell])
+            }
         };
         Hit {
-            caret: if below { end } else { caret },
-            cell: para.range.start + bytes[cell],
+            caret: para.range.start + caret,
+            cell: para.range.start + cell,
         }
     }
 
@@ -376,10 +419,12 @@ impl RichLayout {
         self.para_of(byte).stops.bytes()
     }
 
-    /// Vùng chọn `range` trên dòng `row`; `None` nếu dòng không có gì được chọn. Ngắt dòng `\n` được chọn thêm một vạch hẹp ở
-    /// cuối dòng, để dòng trống trong vùng chọn vẫn thấy được.
-    pub(crate) fn selection(&self, row: usize, range: &Range<usize>) -> Option<Rect> {
-        let line = self.lines.get(row)?;
+    /// Vùng chọn `range` trên dòng `row`, trái sang phải; rỗng nếu dòng không có gì được chọn, nhiều hộp khi dòng trộn hai hướng.
+    /// Ngắt dòng `\n` được chọn thêm một vạch hẹp ở cuối dòng, để dòng trống trong vùng chọn vẫn thấy được.
+    pub(crate) fn selection(&self, row: usize, range: &Range<usize>) -> Vec<Rect> {
+        let Some(line) = self.lines.get(row) else {
+            return Vec::new();
+        };
         let para = self.para(line);
         let at = para.range.start;
         let (start, end) = (at + line.range.start, at + line.range.end);
@@ -389,9 +434,29 @@ impl RichLayout {
             line.range.end == para.range.len() && line.para + 1 < self.shape.paras.len();
         let breaks = hard_break && range.start <= end && range.end > end;
         if from > to || (from == to && !breaks) {
-            return None;
+            return Vec::new();
         }
         let height = self.shape.line_height;
+        let mark = |left: f32, right: f32| {
+            Rect::new(
+                Point::new(left, row as f32 * height),
+                Size::new(right - left, height),
+            )
+        };
+        if let Some(visual) = &line.visual {
+            let letters = from - at..to - at;
+            let boxes = if breaks {
+                visual.boxes_with_break(&letters, height / 4.0)
+            } else {
+                visual.boxes(&letters)
+            };
+            let boxes = boxes.into_iter().map(|(left, right)| match self.width {
+                Some(width) => (left.clamp(0.0, width), right.clamp(0.0, width)),
+                None => (left, right),
+            });
+            let boxes = boxes.filter(|(left, right)| left < right);
+            return boxes.map(|(left, right)| mark(left, right)).collect();
+        }
         let base = para.stops.x_at(line.range.start);
         let left = para.stops.x_at(from - at) - base;
         let nub = if breaks { height / 4.0 } else { 0.0 };
@@ -400,10 +465,7 @@ impl RichLayout {
             // Khoảng trắng treo ở cuối dòng không tô ra ngoài chữ.
             right = right.min(width).max(left);
         }
-        Some(Rect::new(
-            Point::new(left, row as f32 * height),
-            Size::new(right - left, height),
-        ))
+        vec![mark(left, right)]
     }
 
     /// Vùng của chữ `range` trên từng dòng của nó, trên xuống dưới.
@@ -415,7 +477,7 @@ impl RichLayout {
             .saturating_sub(1);
         let last = self.lines.partition_point(|line| start(line) < range.end);
         (first..last)
-            .filter_map(|row| self.selection(row, range))
+            .flat_map(|row| self.selection(row, range))
             .filter(|part| part.size.width > 0.0)
     }
 
@@ -429,20 +491,54 @@ impl RichLayout {
         let first = para
             .pieces
             .partition_point(|piece| piece.range.end <= line.range.start);
-        para.pieces[first..]
+        let pieces = para.pieces[first..]
             .iter()
             .take_while(|piece| piece.range.start < line.range.end)
-            .filter(|piece| !piece.tab)
-            .map(move |piece| {
-                let from = piece.range.start.max(line.range.start);
-                let to = piece.range.end.min(line.range.end);
-                Fragment {
-                    origin: Point::new(para.stops.x_at(from) - base, y),
-                    text: &text[from..to],
-                    style: piece.style,
-                    run: piece.run,
+            .filter(|piece| !piece.tab);
+        let placed = line.visual.as_ref().map(|visual| {
+            // Mỗi phần cùng hướng của mỗi mảnh là một lệnh vẽ; cả phần đó đã biết hướng.
+            let mut out = Vec::new();
+            let forces = text[line.range.clone()].contains(FORCES_DIRECTION);
+            for (run, rtl) in visual.runs() {
+                for piece in pieces.clone() {
+                    let part = piece.range.start.max(run.start)..piece.range.end.min(run.end);
+                    if part.is_empty() {
+                        continue;
+                    }
+                    let mut push = |part: Range<usize>| {
+                        let lefts = visual.letters(&part).map(|(left, _)| left);
+                        out.push(Fragment {
+                            origin: Point::new(lefts.fold(f32::INFINITY, f32::min), y),
+                            text: &text[part],
+                            style: piece.style.with_direction(fixed(*rtl)),
+                            run: piece.run,
+                        });
+                    };
+                    // Ký tự ép hướng nằm ngoài phần này, nên vẽ liền thì chữ về lại hướng của chính nó: vẽ từng chữ cái.
+                    if forces && !reads_alone(&text[part.clone()], *rtl) {
+                        for letter in para.line_stops(&part).0.windows(2) {
+                            push(letter[0]..letter[1]);
+                        }
+                    } else {
+                        push(part);
+                    }
                 }
-            })
+            }
+            out.sort_by(|a, b| a.origin.x.total_cmp(&b.origin.x));
+            out
+        });
+        let in_order = line.visual.is_none().then_some(pieces);
+        let in_order = in_order.into_iter().flatten().map(move |piece| {
+            let from = piece.range.start.max(line.range.start);
+            let to = piece.range.end.min(line.range.end);
+            Fragment {
+                origin: Point::new(para.stops.x_at(from) - base, y),
+                text: &text[from..to],
+                style: piece.style,
+                run: piece.run,
+            }
+        });
+        placed.into_iter().flatten().chain(in_order)
     }
 }
 
@@ -450,6 +546,7 @@ impl RichLayout {
 mod tests {
     use super::*;
     use crate::components::kinds::rich_text::TextRun;
+    use crate::engine::text::TextDirection;
     use crate::layouts::FixedAdvanceMeasure;
 
     /// Đếm số lần hỏi bảng con trỏ.
@@ -484,7 +581,9 @@ mod tests {
     }
 
     fn lay(spec: &RichText, width: Option<f32>) -> Arc<RichLayout> {
-        RichLayout::new(shape(spec, None, &mut Counting(0)), width, None)
+        let shape = shape(spec, None, &mut Counting(0));
+        let area = width.unwrap_or(shape.natural().width);
+        RichLayout::new(shape, width, area, None)
     }
 
     fn lines(layout: &RichLayout) -> Vec<&str> {
@@ -524,10 +623,39 @@ mod tests {
     fn the_same_width_keeps_the_same_layout() {
         let spec = RichText::new(["ab cd"]);
         let old = lay(&spec, Some(12.0));
-        let again = RichLayout::new(old.shape().clone(), Some(12.0), Some(&old));
+        // Bề rộng vùng chỉ đáng kể với đoạn văn bám mép phải.
+        let again = RichLayout::new(old.shape().clone(), Some(12.0), 99.0, Some(&old));
         assert!(Arc::ptr_eq(&old, &again));
-        let wide = RichLayout::new(old.shape().clone(), None, Some(&old));
+        let wide = RichLayout::new(old.shape().clone(), None, 25.0, Some(&old));
         assert_eq!((lines(&old).len(), lines(&wide).len()), (2, 1));
+    }
+
+    #[test]
+    fn a_right_to_left_paragraph_follows_the_right_edge() {
+        let old = lay(&RichText::new(["אב\nab"]), None);
+        let lefts = |layout: &RichLayout| {
+            let left = |row| layout.fragments(row).next().unwrap().origin.x;
+            [left(0), left(1)]
+        };
+        assert_eq!(lefts(&old), [0.0, 0.0]);
+        let wider = RichLayout::new(old.shape().clone(), None, 30.0, Some(&old));
+        assert_eq!(lefts(&wider), [20.0, 0.0]);
+    }
+
+    #[test]
+    fn an_empty_paragraph_follows_a_new_direction() {
+        let of = |direction, old: Option<&Arc<RichShape>>| {
+            RichShape::measure(
+                &RichText::new(["a\n"]),
+                &TextStyle::new(10.0).with_direction(direction),
+                FontFamily::Monospace,
+                &mut Counting(0),
+                old,
+            )
+        };
+        let old = of(TextDirection::Auto, None);
+        let new = of(TextDirection::Rtl, Some(&old));
+        assert_eq!((old.paras[1].rtl, new.paras[1].rtl), (None, Some(true)));
     }
 
     #[test]
@@ -559,7 +687,10 @@ mod tests {
     #[test]
     fn a_selected_line_break_shows_on_an_empty_line() {
         let layout = lay(&RichText::new(["a\n\nb"]), None);
-        let width = |row, range: Range<usize>| layout.selection(row, &range).map(|r| r.size.width);
+        let width = |row, range: Range<usize>| {
+            let marks = layout.selection(row, &range);
+            marks.first().map(|mark| mark.size.width)
+        };
         assert_eq!(width(0, 0..1), Some(5.0));
         assert_eq!(width(0, 0..2), Some(5.0 + 12.5 / 4.0));
         assert_eq!(width(1, 0..3), Some(12.5 / 4.0));

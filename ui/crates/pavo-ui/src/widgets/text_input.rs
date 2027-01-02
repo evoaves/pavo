@@ -127,6 +127,23 @@
 //! start; after: shifted; the end of the underline of a preedit just committed verbatim: after that text). The result
 //! is always a grapheme boundary of the current string and never lies after unpainted text at the edit site.
 //!
+//! # Direction
+//!
+//! The text is drawn in the direction set with [`Element::text_direction`], or with `Auto`, the default, in the direction of
+//! its first strong letter. Either way the caret, the selection, the preedit underline, the mouse and the keys follow the
+//! letters as they are drawn:
+//!
+//! - With `Rtl` the text starts at the right edge of the field, also the placeholder, and a long text scrolls from there.
+//!   With `Auto` the text stays at the left edge, whatever its letters are.
+//! - ← and → move the caret one letter to the left or to the right **on the screen**. Home and End go to the start and the end of
+//!   the text. With Ctrl they move by word, and ← goes forward in right-to-left text. Without Shift, ← and → first
+//!   collapse a selection to the end they point at.
+//! - Where a word of the other direction begins or ends, one position in the text has two places on the screen. A press puts
+//!   the caret beside the letter that was pressed, and after typing it stays beside the letter just typed.
+//! - A selection is a range of the text, so in text with both directions it can be drawn as separate boxes.
+//!
+//! A field whose letters all read from left to right, with `Auto` or `Ltr`, is not affected.
+//!
 //! # Blinking
 //!
 //! The cursor blinks per `theme.motion.caret_blink` using **one** internal UI timer, only while a field is focused
@@ -148,16 +165,18 @@ use crate::engine::display_list::{RectPrimitive, TextPrimitive};
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::input::{Key, Modifiers, NamedKey};
 use crate::engine::scheduler::TimerId;
-use crate::engine::text::TextStyle;
+use crate::engine::text::{TextDirection, TextStyle};
 use crate::id::WidgetId;
 use crate::layout_types::intersect;
+use crate::layouts::visual::{VisualLine, paragraph_rtl, turns_at};
 use crate::layouts::{LayoutNode, Length, line_height, snap_to_pixel};
 use crate::painter::{NodeCtx, Painter, corner_radius, has_area, scale_alpha};
 use crate::runtime::UiRuntime;
 use crate::text_edit::{
-    ClipboardKey, EditCommand, Preedit, TextEditState, clipboard_key, command_for_key,
+    ClipboardKey, EditCommand, Motion, Preedit, TextEditState, clipboard_key, command_for_key,
 };
 use crate::themes::Theme;
+use crate::widget_state::AreaCaret;
 use pavo_engine::text_index;
 
 pub use crate::components::kinds::text_input::TextInput;
@@ -564,6 +583,11 @@ pub(crate) struct TextFrame {
     /// Bảng vị trí con trỏ của chữ đã vẽ ([`TextFrame::painted`]); dùng chung (`Arc`) với khung trước khi chữ, kiểu chữ
     /// và thế hệ chữ không đổi.
     stops: Arc<CaretStops>,
+    /// Chỗ của từng chữ cái khi có chữ đọc từ phải sang trái ([`paragraph_rtl`]); đi cùng `stops`. Khi đó mọi hoành độ lấy ở
+    /// đây, không lấy ở `stops` hay `targets`.
+    visual: Option<Arc<VisualLine>>,
+    /// Bề rộng của `shown` (cả chữ gợi ý khi nó phải bám mép phải).
+    width: f32,
     /// Tập đích của hit-test khi có preedit ([`hit_targets`]); dùng chung (`Arc`) với khung trước khi đầu vào của nó
     /// không đổi ([`preedit_targets`]). `None`: chữ đã vẽ là chuỗi đã chốt (hay chữ gợi ý của chuỗi rỗng), tập đích là
     /// bảng `stops`. Đọc qua [`TextFrame::targets`].
@@ -578,8 +602,8 @@ pub(crate) struct TextFrame {
     bounds: Rect,
     /// Nền vùng chọn (chỉ khi ô đang focus và không có preedit).
     selection: Vec<Rect>,
-    /// Gạch chân của preedit.
-    underline: Option<Rect>,
+    /// Gạch chân của preedit: một hộp, hay nhiều hộp khi nó trộn hai hướng.
+    underline: Vec<Rect>,
     /// Hộp con trỏ khi ô đang focus (kể cả lúc con trỏ đang ẩn vì nhấp nháy): nguồn của vùng IME.
     caret: Option<Rect>,
     /// Con trỏ được vẽ ở khung này (đang focus, cửa sổ có focus, pha "hiện" của nhấp nháy).
@@ -597,6 +621,8 @@ pub(crate) struct ReadLine {
     pub(crate) height: f32,
     /// Ngay sau dòng là `\n`.
     pub(crate) hard: bool,
+    /// Chỗ thật của các chữ cái khi dòng có chữ đọc từ phải sang trái: thay cho `xs`.
+    pub(crate) visual: Option<VisualLine>,
 }
 
 /// Vùng mà vùng IME phải nằm trong. **Chính sách**: `region` (clip của tổ tiên, không có thì vùng nội dung của ô) giao
@@ -627,6 +653,7 @@ impl TextFrame {
             origin: self.origin,
             height: line_height(&self.style),
             hard: false,
+            visual: self.visual.as_deref().cloned(),
         }
     }
 
@@ -637,6 +664,61 @@ impl TextFrame {
             Some(t) => (&t.xs, &t.bytes),
             None => (self.stops.xs(), self.stops.bytes()),
         }
+    }
+
+    /// Lệnh của phím ← hay → (kèm Ctrl, Shift) khi khung có chữ đọc từ phải sang trái, và cờ `upstream` sau nó. `None`: phím khác,
+    /// hay khung chỉ có chữ trái sang phải ([`command_for_key`] là đủ). `view` là cờ của con trỏ hiện tại.
+    fn arrow(
+        &self,
+        key: &Key,
+        modifiers: Modifiers,
+        edit: &TextEditState,
+        view: AreaCaret,
+    ) -> Option<(EditCommand, bool)> {
+        let visual = self.visual.as_deref()?;
+        let arrow = Arrow::of(key, modifiers)?;
+        let shown = edit.shown();
+        // Chữ đã đổi từ lần vẽ, hay đang soạn bằng IME: chưa biết chữ cái nào ở cạnh con trỏ.
+        let known = shown.preedit().is_none() && shown.text() == self.painted();
+        let side = view.upstream(edit.caret());
+        Some(arrow.command(visual.rtl(), edit, |right| {
+            if !known {
+                return None;
+            }
+            let at = shown.caret();
+            let (byte, upstream) = visual.step(at, side, right).unwrap_or((at, side));
+            Some((edit.real_byte(byte), upstream))
+        }))
+    }
+
+    /// Đích của hoành độ `x` (từ gốc chữ): byte của chuỗi đã chốt lúc vẽ, cờ `upstream` ([`VisualLine`]), và nó có phải là
+    /// **cuối** gạch chân của preedit không.
+    fn target_at(&self, x: f32) -> (usize, bool, bool) {
+        let Some(visual) = &self.visual else {
+            let (xs, bytes) = self.targets();
+            let hit = nearest(xs, x);
+            let end = self.targets.as_ref().is_some_and(|t| t.end == hit);
+            return (bytes[hit], false, end);
+        };
+        let Some(PreeditSpan { shown, replaced }) = self.targets.as_ref().map(|t| &t.span) else {
+            let (byte, upstream) = visual.hit(x);
+            return (byte, upstream, false);
+        };
+        let over = visual.cover(shown);
+        if over.contains(&visual.letter_at(x)) {
+            return if visual.nearer_end(&over, x) {
+                (replaced.end, true, true)
+            } else {
+                (replaced.start, false, false)
+            };
+        }
+        let (byte, upstream) = visual.hit(x);
+        let byte = if byte <= shown.start {
+            byte
+        } else {
+            byte.max(shown.end) - shown.end + replaced.end
+        };
+        (byte, upstream, false)
     }
 
     /// Hộp con trỏ (cao bằng dòng, chưa cắt); `None` khi ô không focus.
@@ -732,22 +814,22 @@ impl TextFrames {
     /// qua từng lần sửa từ sau lần vẽ ([`Splice::map`]); kẹp lùi về ranh giới grapheme của `current` (không lùi vào chữ
     /// vừa chèn ở lần sửa cuối). Không có lần sửa thì kết quả là đúng điểm của tập đích. `None` (sự kiện bị bỏ, không
     /// đoán): chưa có khung đã chốt (chưa vẽ, hay lần vẽ cuối lỗi), quá nhiều lần sửa, hay độ dài suy ra không khớp
-    /// `current`.
-    pub(crate) fn hit(&self, id: &WidgetId, current: &str, at: Point) -> Option<usize> {
+    /// `current`. Kèm cờ `upstream` của con trỏ ([`VisualLine`]; luôn `false` với chữ chỉ đọc từ trái sang phải).
+    pub(crate) fn hit(&self, id: &WidgetId, current: &str, at: Point) -> Option<(usize, bool)> {
         let frame = self.frames.get(id)?;
-        let (xs, bytes) = frame.targets();
-        let hit = nearest(xs, at.x - frame.origin.x);
+        let (byte, upstream, end) = frame.target_at(at.x - frame.origin.x);
         let edits = self.edits.get(id);
-        if let Some(targets) = &frame.targets
-            && hit == targets.end
+        if end
+            && let Some(targets) = &frame.targets
             && let PreeditSpan { shown, replaced } = &targets.span
             && let Some(preedit) = frame.shown.get(shown.clone())
             && let Some(byte) =
                 committed_preedit_end(edits, frame.committed_len, replaced, preedit, current)
         {
-            return Some(byte);
+            return Some((byte, upstream));
         }
-        map_through(edits, frame.committed_len, bytes[hit], current)
+        let byte = map_through(edits, frame.committed_len, byte, current)?;
+        Some((byte, upstream))
     }
 }
 
@@ -831,13 +913,27 @@ pub(crate) fn frame_of(
         (prev.placeholder == is_placeholder && Arc::ptr_eq(&prev.shown, &shown))
             || prev.painted() == painted
     };
-    let stops = match previous {
-        Some(prev)
-            if same_text(prev) && prev.style == style && prev.generation == input.generation =>
-        {
-            Arc::clone(&prev.stops)
+    let same_metrics = previous.filter(|p| p.style == style && p.generation == input.generation);
+    let (stops, visual) = match same_metrics {
+        Some(prev) if same_text(prev) => (Arc::clone(&prev.stops), prev.visual.clone()),
+        _ => {
+            let stops = CaretStops::measure(metrics, painted, &style);
+            let visual = paragraph_rtl(painted, style.direction).map(|rtl| {
+                let line = VisualLine::new(painted, stops.bytes(), stops.xs(), rtl);
+                Arc::new(line)
+            });
+            (Arc::new(stops), visual)
         }
-        _ => Arc::new(CaretStops::measure(metrics, painted, &style)),
+    };
+    // Hướng do ứng dụng đặt: chữ bắt đầu ở mép phải của ô, và độ lệch cuộn là khoảng cách từ mép đó.
+    let from_right = style.direction == TextDirection::Rtl;
+    let width = if !(from_right && is_placeholder) {
+        stops.width()
+    } else {
+        match same_metrics {
+            Some(prev) if prev.placeholder && prev.shown == shown => prev.width,
+            _ => CaretStops::measure(metrics, &shown, &style).width(),
+        }
     };
     let targets = match (&preedit, edit) {
         (Some(p), Some(edit)) => Some(preedit_targets(previous, &stops, edit.text(), p)),
@@ -845,18 +941,31 @@ pub(crate) fn frame_of(
     };
     let text_y = snap(content.origin.y + ((content.size.height - line_h) / 2.0).max(0.0));
     let caret_w = caret_width(input.scale);
+    // Mép trái của chữ rộng `width`.
+    let left_of = |width: f32, scroll: f32| {
+        snap(if from_right {
+            content.origin.x + content.size.width - caret_w - width + scroll
+        } else {
+            content.origin.x - scroll
+        })
+    };
     let mut scroll = 0.0;
     let mut caret = None;
     let mut selection = Vec::new();
-    let mut underline = None;
+    let mut underline = Vec::new();
     if focused && let Some(edit) = edit {
-        // Con trỏ trong preedit (có thể giữa một grapheme của chữ đã vẽ): quy tắc của `CaretStops::x_in`, như gạch chân.
-        let x = match (&preedit_range, edit.preedit()) {
-            (Some(range), Some(p)) => stops.x_in(
-                range,
-                range.start + p.cursor.map_or(p.text.len(), |(_, end)| end),
-            ),
-            _ => stops.x_at(edit.caret()),
+        // Cờ được ghi cho con trỏ của chuỗi thật, không phải của bản đã che.
+        let upstream = runtime.state(id).is_some_and(|s| {
+            let caret = s.edit.as_ref().map(TextEditState::caret);
+            caret.is_some_and(|caret| s.area_caret.upstream(caret))
+        });
+        let preedit = preedit_range.as_ref();
+        let caret_x = caret_x(&stops, visual.as_deref(), edit, preedit, upstream);
+        // Khoảng cách từ mép đầu của chữ.
+        let x = if from_right {
+            stops.width() - caret_x
+        } else {
+            caret_x
         };
         let view = content.size.width;
         let stored = runtime.state(id).map_or(0.0, |s| s.text_scroll_x).max(0.0);
@@ -869,35 +978,39 @@ pub(crate) fn frame_of(
         }
         let total = stops.width();
         scroll = scroll.clamp(0.0, (total + caret_w - view).max(0.0));
-        let origin_x = snap(content.origin.x - scroll);
+        let origin_x = left_of(stops.width(), scroll);
         caret = Some(Rect::new(
-            Point::new(snap(origin_x + x), text_y),
+            Point::new(snap(origin_x + caret_x), text_y),
             Size::new(caret_w, line_h),
         ));
+        let place = |spans: Vec<(f32, f32)>, y: f32, height: f32| {
+            let rect = |(x0, x1): (f32, f32)| {
+                Rect::new(Point::new(origin_x + x0, y), Size::new(x1 - x0, height))
+            };
+            spans.into_iter().map(rect).collect()
+        };
         match &preedit_range {
             Some(range) => {
                 // Trọn các grapheme mà preedit chạm (`CaretStops::x_in`); bảng không giảm nên `x1 ≥ x0`.
-                let x0 = stops.x_in(range, range.start);
-                let x1 = stops.x_in(range, range.end);
-                underline = Some(Rect::new(
-                    Point::new(origin_x + x0, text_y + line_h - caret_w),
-                    Size::new((x1 - x0).max(0.0), caret_w),
-                ));
+                let spans = match &visual {
+                    Some(visual) => visual.boxes(&visual.cover(range)),
+                    None => vec![(stops.x_in(range, range.start), stops.x_in(range, range.end))],
+                };
+                underline = place(spans, text_y + line_h - caret_w, caret_w);
             }
             None => {
                 let range = edit.selection();
                 if !range.is_empty() {
-                    let x0 = stops.x_at(range.start);
-                    let x1 = stops.x_at(range.end);
-                    selection.push(Rect::new(
-                        Point::new(origin_x + x0.min(x1), text_y),
-                        Size::new((x1 - x0).abs(), line_h),
-                    ));
+                    let spans = match &visual {
+                        Some(visual) => visual.boxes(&range),
+                        None => vec![(stops.x_at(range.start), stops.x_at(range.end))],
+                    };
+                    selection = place(spans, text_y, line_h);
                 }
             }
         }
     }
-    let origin = Point::new(snap(content.origin.x - scroll), text_y);
+    let origin = Point::new(left_of(width, scroll), text_y);
     let clip = node.clip.map_or(content, |c| intersect(c, content));
     let bounds = ime_bounds(node.clip.unwrap_or(content), input.window);
     Some(TextFrame {
@@ -907,6 +1020,8 @@ pub(crate) fn frame_of(
         shown,
         placeholder: is_placeholder,
         stops,
+        visual,
+        width,
         targets,
         committed_len,
         scroll,
@@ -917,6 +1032,27 @@ pub(crate) fn frame_of(
         caret_visible: caret.is_some() && input.caret_on,
         caret,
     })
+}
+
+/// Hoành độ (từ mép trái của chữ) của con trỏ của `edit`; `preedit` là vùng preedit trong chữ đã vẽ. Con trỏ trong preedit (có thể
+/// giữa một grapheme của chữ đã vẽ) theo quy tắc của [`CaretStops::x_in`], như gạch chân.
+fn caret_x(
+    stops: &CaretStops,
+    visual: Option<&VisualLine>,
+    edit: &TextEditState,
+    preedit: Option<&Range<usize>>,
+    upstream: bool,
+) -> f32 {
+    let Some((range, p)) = preedit.zip(edit.preedit()) else {
+        let at = edit.caret();
+        return visual.map_or_else(|| stops.x_at(at), |visual| visual.x(at, upstream));
+    };
+    let at = range.start + p.cursor.map_or(p.text.len(), |(_, end)| end);
+    match visual {
+        None => stops.x_in(range, at),
+        Some(visual) if at >= range.end => visual.x(visual.cover(range).end, true),
+        Some(visual) => visual.x(at, at > range.start),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1035,6 +1171,52 @@ impl<Msg> Response<Msg> {
     }
 }
 
+/// Phím ← hay → trên đoạn có chữ đọc từ phải sang trái, chung cho ô một dòng và nhiều dòng. Con trỏ đi về phía phím chỉ, mỗi lần
+/// qua một chữ cái; theo từ và thu vùng chọn thì theo hướng của đoạn.
+pub(crate) struct Arrow {
+    right: bool,
+    modifiers: Modifiers,
+}
+
+impl Arrow {
+    pub(crate) fn of(key: &Key, modifiers: Modifiers) -> Option<Self> {
+        let right = match key {
+            Key::Named(NamedKey::ArrowLeft) => false,
+            Key::Named(NamedKey::ArrowRight) => true,
+            _ => return None,
+        };
+        let taken = !modifiers.alt && !modifiers.logo;
+        taken.then_some(Self { right, modifiers })
+    }
+
+    /// Lệnh trên `edit`, con trỏ của nó ở một đoạn hướng `rtl`, và cờ `upstream` sau lệnh. `step` cho chỗ của con trỏ sau khi qua một
+    /// chữ cái về bên phải (`true`) hay trái; `None`: không biết, thì đi theo thứ tự chữ.
+    pub(crate) fn command(
+        &self,
+        rtl: bool,
+        edit: &TextEditState,
+        step: impl FnOnce(bool) -> Option<(usize, bool)>,
+    ) -> (EditCommand, bool) {
+        let forward = self.right != rtl;
+        let select = self.modifiers.shift;
+        // `Motion::Left` và `Motion::Right` tự thu vùng chọn về đầu hay cuối của nó.
+        let collapses = !select && !edit.selection().is_empty();
+        if !self.modifiers.ctrl
+            && !collapses
+            && let Some((byte, upstream)) = step(self.right)
+        {
+            return (EditCommand::SetCaret { byte, select }, upstream);
+        }
+        let motion = match (self.modifiers.ctrl, forward) {
+            (true, true) => Motion::WordRight,
+            (true, false) => Motion::WordLeft,
+            (false, true) => Motion::Right,
+            (false, false) => Motion::Left,
+        };
+        (EditCommand::Move { motion, select }, false)
+    }
+}
+
 /// Đặt neo của vùng chọn, trả lệnh đặt con trỏ ([`TextEvent::Select`]).
 pub(crate) fn select(edit: &mut TextEditState, anchor: usize, caret: usize) -> EditCommand {
     edit.apply(EditCommand::SetCaret {
@@ -1079,13 +1261,19 @@ pub(crate) fn respond<Msg: Clone>(
     drag: &mut Option<WidgetId>,
     event: TextEvent,
 ) -> Response<Msg> {
-    let Some(mut edit) = runtime.state(id).and_then(|s| s.edit.clone()) else {
+    let Some(state) = runtime.state(id) else {
         return Response::nothing();
     };
+    let Some(mut edit) = state.edit.clone() else {
+        return Response::nothing();
+    };
+    let view = state.area_caret;
+    // Cờ `upstream` của con trỏ sau lệnh ([`VisualLine`]).
+    let mut upstream = false;
     // Khung và `Splice` ở toạ độ của chữ đã vẽ (ô che: chuỗi che); lệnh ở toạ độ của chuỗi thật.
     let hit = |frames: &TextFrames, edit: &TextEditState, at: Point| {
-        let byte = frames.hit(id, edit.shown().text(), at)?;
-        Some(edit.real_byte(byte))
+        let (byte, upstream) = frames.hit(id, edit.shown().text(), at)?;
+        Some((edit.real_byte(byte), upstream))
     };
     let command = match event {
         TextEvent::Key {
@@ -1111,7 +1299,15 @@ pub(crate) fn respond<Msg: Clone>(
                 if let Some(action) = clipboard_key(&key, modifiers) {
                     return Response::clipboard(clipboard_request(&edit, action));
                 }
-                command_for_key(&key, modifiers)
+                let frame = frames.get(id);
+                let arrow = frame.and_then(|f| f.arrow(&key, modifiers, &edit, view));
+                match arrow {
+                    Some((command, side)) => {
+                        upstream = side;
+                        Some(command)
+                    }
+                    None => command_for_key(&key, modifiers),
+                }
             }
         },
         TextEvent::Commit(text) => Some(EditCommand::Insert(text)),
@@ -1122,15 +1318,19 @@ pub(crate) fn respond<Msg: Clone>(
         TextEvent::Press { at, extend } => {
             let hit = hit(frames, &edit, at);
             *drag = hit.map(|_| id.clone());
-            hit.map(|byte| EditCommand::SetCaret {
-                byte,
-                select: extend,
+            hit.map(|(byte, side)| {
+                upstream = side;
+                EditCommand::SetCaret {
+                    byte,
+                    select: extend,
+                }
             })
         }
         TextEvent::Drag { at } => match drag {
-            Some(armed) if armed == id => {
-                hit(frames, &edit, at).map(|byte| EditCommand::SetCaret { byte, select: true })
-            }
+            Some(armed) if armed == id => hit(frames, &edit, at).map(|(byte, side)| {
+                upstream = side;
+                EditCommand::SetCaret { byte, select: true }
+            }),
             _ => None,
         },
         TextEvent::Select { anchor, caret } => Some(select(&mut edit, anchor, caret)),
@@ -1146,8 +1346,23 @@ pub(crate) fn respond<Msg: Clone>(
     {
         // Chỉ lệnh sửa chữ đổi được chuỗi đã chốt; vùng bị thay lấy từ lệnh và được kiểm lại trên hai chuỗi.
         frames.record(id, edit_splice(&applied, &before.shown(), &edit.shown()));
+        // Con trỏ ở lại bên chữ vừa gõ.
+        let direction = frames
+            .get(id)
+            .map_or(TextDirection::Auto, |f| f.style.direction);
+        let shown = edit.shown();
+        upstream = turns_at(shown.text(), shown.caret(), direction);
     }
-    let repaint = runtime.set_edit(id, Some(edit));
+    let caret = AreaCaret {
+        at: edit.caret(),
+        upstream,
+        ..view
+    };
+    let mut repaint = runtime.set_edit(id, Some(edit));
+    // Chữ chỉ đọc từ trái sang phải không bao giờ có cờ, nên trạng thái này của nó không đổi.
+    if upstream || view.upstream {
+        repaint |= runtime.set_area_caret(id, caret);
+    }
     Response {
         messages: committed
             .map(|text| spec.on_change.call(text))
@@ -1371,8 +1586,8 @@ pub(crate) fn paint<Msg>(
             frame.style,
         ));
     }
-    if let Some(underline) = frame.underline {
-        painter.rect(RectPrimitive::new(underline, text_color));
+    for underline in &frame.underline {
+        painter.rect(RectPrimitive::new(*underline, text_color));
     }
     if frame.caret_visible
         && let Some(caret) = frame.caret
@@ -1402,13 +1617,15 @@ mod tests {
             shown: Arc::default(),
             placeholder: false,
             stops: Arc::new(CaretStops::empty()),
+            visual: None,
+            width: 0.0,
             targets: None,
             committed_len: 0,
             scroll: 0.0,
             clip,
             bounds,
             selection: Vec::new(),
-            underline: None,
+            underline: Vec::new(),
             caret: Some(caret),
             caret_visible: true,
         }
@@ -2037,7 +2254,9 @@ mod tests {
 
     /// Byte (chuỗi `current`) của lần nhấn tại hoành độ `x` (dp) của chữ đã vẽ.
     fn press_x(frames: &TextFrames, id: &WidgetId, current: &str, x: f32) -> Option<usize> {
-        frames.hit(id, current, Point::new(x, 5.0))
+        frames
+            .hit(id, current, Point::new(x, 5.0))
+            .map(|(byte, _)| byte)
     }
 
     /// `abc`, chọn `b` (1..2), preedit U+0301: chữ đã vẽ `a\u{301}c` (ranh giới 0, 3, 4; 7 dp mỗi ký
@@ -2076,7 +2295,7 @@ mod tests {
 
     /// Byte (chuỗi hiện tại `current`) của lần nhấn tại ranh giới thứ `chars` ký tự của chữ đã vẽ.
     fn press(frames: &TextFrames, id: &WidgetId, current: &str, chars: usize) -> Option<usize> {
-        frames.hit(id, current, Point::new(chars as f32 * 7.0 + 1.0, 5.0))
+        press_x(frames, id, current, chars as f32 * 7.0 + 1.0)
     }
 
     /// Chuỗi đã chốt `aaaa`, preedit `a` ở mọi vị trí `k` (khung hiện `aaaaa`): nhấn ngay sau preedit là `k`

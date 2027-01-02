@@ -10,7 +10,7 @@ use std::collections::HashMap;
 
 use crate::engine::display_list::{ClipShape, DisplayList, Primitive, TextPrimitive};
 use crate::engine::geometry::{Color, Point, Rect, Size};
-use crate::engine::text::{MAX_FONT_DP, Span, TextAlign, TextStyle};
+use crate::engine::text::{MAX_FONT_DP, Span, TextAlign, TextDirection, TextStyle};
 use crate::layout_types::intersect;
 
 /// Experimental: The WCAG 2.x AA minimum contrast ratio for normal text.
@@ -616,9 +616,13 @@ struct LinePlace {
 }
 
 impl LinePlace {
-    fn new(align: TextAlign, line: &str) -> Self {
-        let rtl = reads_right_to_left(line);
-        let side = match align {
+    fn new(style: &TextStyle, line: &str) -> Self {
+        let rtl = match style.direction {
+            TextDirection::Ltr => false,
+            TextDirection::Rtl => true,
+            _ => reads_right_to_left(line),
+        };
+        let side = match style.align {
             TextAlign::Left => 0.0,
             TextAlign::Center => 0.5,
             TextAlign::Right => 1.0,
@@ -666,7 +670,7 @@ fn shifted_in_frame(shown: &str, style: &TextStyle, extent: Size, core: Size) ->
         shown
             .split(is_line_break)
             .filter(|line| !line.trim().is_empty())
-            .map(|line| (LinePlace::new(style.align, line), line))
+            .map(|line| (LinePlace::new(style, line), line))
     };
     if places().all(|(place, _)| place.side == 0.0 && !place.rtl) {
         return None;
@@ -714,7 +718,7 @@ fn nearest_visible_x(x: f32, from: f32, to: f32, margin: f32, clip: Option<Rect>
 fn probe_width(shown: &str, style: &TextStyle, spans: &[Span]) -> f32 {
     let moved = shown
         .split(is_line_break)
-        .any(|line| LinePlace::new(style.align, line).side > 0.0);
+        .any(|line| LinePlace::new(style, line).side > 0.0);
     if !moved {
         return first_line_min_width(shown, style, spans);
     }
@@ -938,9 +942,9 @@ fn audit_walk(
 /// - **Aligned text** ([`TextAlign`]) with a `max_width` is probed where the alignment puts its first line: 1 dp inside
 ///   the right edge of `max_width`, or in its middle; `Start` and `End` follow the direction of the line, so
 ///   right-to-left text with the default `Start` is probed at the right edge. A line wider than `max_width` is not
-///   moved, as in the engine. Limitations: the direction is estimated from the Unicode block of the first letter and
-///   ignores directional isolates; spaces at the aligned end of a line are part of the line, so the probe can fall on
-///   them. Without `max_width` the engine aligns to the longest line, whose width is not known here: when the text has
+///   moved, as in the engine. Limitations: with [`TextDirection::Auto`] the direction is estimated from the Unicode block
+///   of the first letter and ignores directional isolates; spaces at the aligned end of a line are part of the line, so
+///   the probe can fall on them. Without `max_width` the engine aligns to the longest line, whose width is not known here: when the text has
 ///   several lines and one may be moved, the points on the first row cover a lower bound of the longest line's width
 ///   instead of the first line's. They stay inside the text box but may lie beside the first line (over-reporting), and
 ///   a first line moved beyond that bound is missed when the background changes there.
@@ -2491,9 +2495,14 @@ mod tests {
             ("Hello", None),
             ("Hello", Some(f32::INFINITY)),
         ];
-        for (s, width) in cases {
+        let directions = [TextDirection::Auto, TextDirection::Ltr, TextDirection::Rtl];
+        for (s, width, direction) in cases
+            .into_iter()
+            .flat_map(|(s, width)| directions.map(|direction| (s, width, direction)))
+        {
             for align in ALIGNS {
-                let t = aligned(40.0, s, width, align);
+                let mut t = aligned(40.0, s, width, align);
+                t.style = t.style.with_direction(direction);
                 let layout = fonts.layout_text(s, &t.style, &[]).expect("dàn được");
                 let rects = layout.selection_rects(0..s.len()).expect("chọn được");
                 let top = rects[0].origin.y;
@@ -2504,7 +2513,8 @@ mod tests {
                         (l.min(b.origin.x), r.max(b.origin.x + b.size.width))
                     });
                 let (left, right) = (40.0 + left, 40.0 + right);
-                let what = format!("{s:?} {width:?} {align:?}: dòng đầu {left}..{right}");
+                let what =
+                    format!("{s:?} {width:?} {align:?} {direction:?}: dòng đầu {left}..{right}");
                 assert_eq!(issues_over_bands(&t, &[(left, right)]), 1, "sót, {what}");
                 let around = [(-1000.0, left), (right, 2000.0)];
                 assert_eq!(issues_over_bands(&t, &around), 0, "báo thừa, {what}");

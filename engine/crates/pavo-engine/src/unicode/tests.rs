@@ -404,11 +404,13 @@ fn random_text_is_cut_as_by_the_old_library() {
     }
 }
 
-/// Mức của từng byte như engine tính khi còn dùng `unicode-bidi`: mức của thư viện, rồi luật L1.
-fn old_levels(text: &str) -> (bool, Vec<u8>) {
+/// Mức của từng byte như engine tính khi còn dùng `unicode-bidi`: mức của thư viện, rồi luật L1. `rtl` là hướng đã định trước.
+fn old_levels(text: &str, rtl: Option<bool>) -> (bool, Vec<u8>) {
     use unicode_bidi::BidiClass::{B, BN, FSI, LRE, LRI, LRO, PDF, PDI, RLE, RLI, RLO, S, WS};
-    let old = unicode_bidi::BidiInfo::new(text, None);
-    let base = old.paragraphs.first().map_or(0, |p| p.level.number());
+    let given = rtl.map(|rtl| unicode_bidi::Level::new(u8::from(rtl)).unwrap());
+    let old = unicode_bidi::BidiInfo::new(text, given);
+    let first = old.paragraphs.first().map(|p| p.level);
+    let base = first.or(given).map_or(0, |level| level.number());
     let mut levels: Vec<u8> = old.levels.iter().map(|level| level.number()).collect();
     let mut blank = Some(0);
     for (at, c) in text.char_indices() {
@@ -432,14 +434,45 @@ fn old_levels(text: &str) -> (bool, Vec<u8>) {
 
 #[test]
 fn random_text_gets_the_levels_of_the_old_library() {
+    let mut compared = 0;
     for text in random_texts(0x7e57_0009, 60_000) {
-        let (rtl, old) = old_levels(&text);
-        let (base, runs) = bidi::level_runs(&text);
-        assert_eq!(base.is_rtl(), rtl, "{text:?}");
-        let found = runs
-            .iter()
-            .flat_map(|(range, level)| range.clone().map(|_| level.number()));
-        assert!(found.eq(old), "{text:?}");
+        // Khác biệt ở test dưới cần một đoạn cô lập và một ngoặc mở. Tệp thử của Unicode phủ các chữ đó với hướng đặt trước.
+        let isolate = text.contains(['\u{2066}', '\u{2067}', '\u{2068}']);
+        let bracket = text.contains(['(', '[', '{', '〈', '\u{2329}', '「', '（']);
+        for given in [None, Some(false), Some(true)] {
+            if given.is_some() && isolate && bracket {
+                continue;
+            }
+            let (rtl, old) = old_levels(&text, given);
+            let level = given.map(|rtl| if rtl { Level::rtl() } else { Level::ltr() });
+            let (base, runs) = bidi::level_runs(&text, level);
+            assert_eq!(base.is_rtl(), rtl, "{text:?} {given:?}");
+            let found = runs
+                .iter()
+                .flat_map(|(range, level)| range.clone().map(|_| level.number()));
+            assert!(found.eq(old), "{text:?} {given:?}");
+            compared += usize::from(given.is_some());
+        }
+    }
+    assert!(compared > 60_000, "{compared}");
+}
+
+/// `level_runs` không áp các luật khi dòng không có ký tự nào đưa mức lên: mọi dãy bốn ký tự còn lại, đi qua đủ các luật, đều ở mức 0.
+#[test]
+fn only_some_classes_raise_the_level_of_left_to_right_text() {
+    let chars = [
+        'a', '1', '+', '$', ',', '\u{301}', '\u{200b}', '\n', '\t', ' ', '(', ')', '\u{202c}',
+        '\u{2069}',
+    ];
+    assert!(chars.iter().all(|c| !bidi::raises_level(BIDI.get(*c))));
+    for n in 0..chars.len().pow(4) {
+        let text = [0, 1, 2, 3].map(|place| chars[n / chars.len().pow(place) % chars.len()]);
+        let classes = text.map(|c| BIDI.get(c));
+        for given in [None, Some(Level::ltr())] {
+            let (base, levels) = bidi::levels(&classes, given, || text.into_iter());
+            assert_eq!(base, Level::ltr(), "{text:?}");
+            assert_eq!(levels, [Level::ltr(); 4], "{text:?}");
+        }
     }
 }
 
@@ -458,12 +491,12 @@ fn a_bracket_after_an_isolate_follows_the_last_letter_before_it() {
             [1, 2, 1, 3, 1, 1, 2, 1],
         ),
     ] {
-        let (_, runs) = bidi::level_runs(text);
+        let (_, runs) = bidi::level_runs(text, None);
         let level = |at: usize| runs.iter().find(|(range, _)| range.contains(&at));
         let found = text.char_indices().map(|(at, _)| level(at).unwrap().1);
         let found: Vec<u8> = found.map(Level::number).collect();
         assert_eq!(found, expected, "{text:?}");
-        let (_, old) = old_levels(text);
+        let (_, old) = old_levels(text, None);
         let old: Vec<u8> = text.char_indices().map(|(at, _)| old[at]).collect();
         assert_eq!(old, by_old, "{text:?}");
     }
@@ -531,7 +564,7 @@ fn long_repeated_text_takes_linear_time() {
         "\u{200b} ",
     ] {
         let text = piece.repeat(200_000 / piece.len());
-        assert!(!bidi::level_runs(&text).1.is_empty());
+        assert!(!bidi::level_runs(&text, None).1.is_empty());
         assert!(line_breaks(&text).count() > 0);
         assert!(graphemes(&text).count() > 0);
         assert!(words(&text).count() > 0);

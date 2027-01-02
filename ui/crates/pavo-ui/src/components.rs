@@ -31,7 +31,7 @@ use crate::components::kinds::virtual_list::VirtualList;
 use crate::components::kinds::window_buttons::WindowButton;
 use crate::engine::geometry::{Point, Size};
 use crate::engine::input::{CursorIcon, Key as InputKey, NamedKey};
-use crate::engine::text::{FontStyle, FontWeight, TextStyle};
+use crate::engine::text::{FontStyle, FontWeight, TextDirection, TextStyle};
 use crate::id::Key;
 use crate::layout_types::{Align, Insets, Justify, LayoutProps, Length};
 use crate::themes::{ColorRole, Typography};
@@ -97,13 +97,15 @@ pub struct StyleProps {
     pub wrap: bool,
     /// What a text of one line does when it is too wide (see [`Element::text_overflow`]).
     pub text_overflow: TextOverflow,
+    /// The reading direction of the text (see [`Element::text_direction`]).
+    pub text_direction: TextDirection,
     /// Disabled: painted dimmed and with no hover/pressed state layer.
     pub disabled: bool,
 }
 
 impl StyleProps {
-    /// Kiểu chữ của phần tử: kiểu của vai trò [`StyleProps::text`] trong `typography`, đè bằng độ đậm và kiểu nghiêng đã
-    /// đặt. Đo (`layouts`), vẽ (`widgets`) và khung ô nhập (`dispatch`) đều dựng kiểu chữ của phần tử ở đây, nên không lệch
+    /// Kiểu chữ của phần tử: kiểu của vai trò [`StyleProps::text`] trong `typography`, đè bằng độ đậm, kiểu nghiêng và
+    /// hướng chữ đã đặt. Đo (`layouts`), vẽ (`widgets`) và khung ô nhập (`dispatch`) đều dựng kiểu chữ của phần tử ở đây, nên không lệch
     /// nhau; trường mới đổi kiểu chữ thì thêm ở đây và ở nhánh `LAYOUT | PAINT` của `invalidation::classify_style`.
     pub(crate) fn text_style(&self, typography: &Typography) -> TextStyle {
         let mut style = typography.style_for(self.text);
@@ -113,7 +115,7 @@ impl StyleProps {
         if let Some(slant) = self.font_style {
             style = style.with_style(slant);
         }
-        style
+        style.with_direction(self.text_direction)
     }
 }
 
@@ -1415,6 +1417,36 @@ impl<Msg> Element<Msg> {
     #[must_use]
     pub fn text_overflow(mut self, overflow: TextOverflow) -> Self {
         self.style.text_overflow = overflow;
+        self
+    }
+
+    /// Experimental: Sets the direction in which the text is read; default [`TextDirection::Auto`], which follows the first
+    /// letter of each line of the text and changes nothing.
+    ///
+    /// Use it when the letters do not tell the direction: in a right-to-left interface, a label that starts with a number, a
+    /// file name or a brand still has to be read from the right.
+    ///
+    /// ```
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::engine::text::TextDirection;
+    ///
+    /// let label: Element<()> = Element::label("Pavo 2.0 יצא!").text_direction(TextDirection::Rtl);
+    /// assert_eq!(label.style_props().text_direction, TextDirection::Rtl);
+    /// ```
+    ///
+    /// - Works on labels, buttons, the labels of check boxes and switches, text inputs, text areas and [`RichText`]. Other kinds
+    ///   ignore it, and child elements do not inherit it.
+    /// - In a text input or a text area the placeholder, the caret, the selection and the arrow keys follow it too, see
+    ///   [`text_input`](crate::widgets::text_input).
+    /// - With [`TextDirection::Rtl`] a label that is wider than its text shows it at its right edge. Where a label or a button is
+    ///   too narrow, the start of the text stands at the right and the rest runs out at the left. With `Auto` a label without
+    ///   [`wrap`](Self::wrap) starts at its left edge, whatever its letters are.
+    /// - It moves no element: the order of the children of a row stays as it is.
+    /// - [`TextOverflow::Ellipsis`] still cuts the end of the text, which is at the left in right-to-left text.
+    /// - For text in a canvas, use [`TextStyle::with_direction`].
+    #[must_use]
+    pub fn text_direction(mut self, direction: TextDirection) -> Self {
+        self.style.text_direction = direction;
         self
     }
 

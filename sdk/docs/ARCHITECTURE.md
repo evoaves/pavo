@@ -164,6 +164,7 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `text::FontStyle` | `pavo::theme::FontStyle`, experimental | Argument of `Element::font_style` and `TextStyle::with_style` |
 | `text::TextStyle` | `pavo::theme::TextStyle`, experimental | What `Typography::style_for` returns, and the argument of `UiCx::measure_text`, `UiCx::cell_size`, `CanvasPaint::text_size` and `TextPrimitive::new`; a function of the application that takes a style has to name it |
 | `text::TextAlign` | `pavo::theme::TextAlign`, experimental | Argument of `TextStyle::with_align`, for a text with a width in a canvas |
+| `text::TextDirection` | `pavo::theme::TextDirection`, experimental | Argument of `Element::text_direction` and `TextStyle::with_direction` |
 | `graphics::effect::BoxShadow` | `pavo::theme::BoxShadow`, experimental | The two shadows of an `ElevationLevel`, which an application sets in `Theme::elevation` for a look of its own |
 | `Error` | `pavo::app::EngineError`, experimental. Also the content of `pavo::Error::Platform` | What the texture and font calls of `UiCx` and `decode_png` return, so an application can tell their failures apart; and the cause when an application cannot start, or the GPU fails |
 

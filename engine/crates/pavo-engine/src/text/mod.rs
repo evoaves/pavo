@@ -38,6 +38,7 @@ mod stroke;
 mod style;
 mod svg;
 mod typeset;
+mod visual;
 mod zoom;
 use cache::ScanResistantCache;
 pub use caret::{Affinity, CaretPosition};
@@ -61,7 +62,8 @@ pub use layout::{Span, TextLayout, TextLayoutError};
 pub(crate) use layout::{spans_for_draw, validate_spans};
 pub(crate) use raster::{GlyphBitmap, PlacedGlyph, Raster};
 pub use report::{GlyphReport, TextStats};
-pub use style::{FontStyle, FontWeight, MAX_FONT_DP, TextAlign, TextStyle};
+pub use style::{FontStyle, FontWeight, MAX_FONT_DP, TextAlign, TextDirection, TextStyle};
+pub use visual::{VisualOrder, VisualRun, visual_order};
 pub(crate) use zoom::{ExactGlyph, Stretch, any_size};
 
 /// The text system: the available fonts and the glyph rasterizer.

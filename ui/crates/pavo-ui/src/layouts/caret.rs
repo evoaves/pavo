@@ -182,10 +182,14 @@ pub(crate) fn grapheme_boundaries(text: &str) -> Vec<usize> {
 /// A tab is a segment of its own: it jumps to the next stop counted from the **start of the string**, the stop distance
 /// being the measured width of a lone tab (like the engine: each stop is 8 spaces).
 ///
+/// In text that reads from right to left, and in text with both directions, every x is a distance in reading order, as
+/// [`CaretMetrics::caret_positions`] asks. Inside a word of a script whose letters join, like Arabic, a prefix is measured
+/// with a joiner (U+200D) after it, so its last letter keeps its joined form.
+///
 /// Limitations: kerning between two segments (after whitespace, or between two 32-grapheme chunks of an unbroken string
-/// without whitespace) and between the two sides of the cursor is not accounted for; bidirectional text is not yet
-/// supported. `UiApp` uses the same splitting and remembers measured segment widths (by type style and text
-/// generation), so editing only re-measures new segments.
+/// without whitespace) and between the two sides of the cursor is not accounted for, so a position inside a ligature, like
+/// the Arabic lam-alef, is approximate. `UiApp` uses the same splitting and remembers measured segment widths (by type
+/// style and text generation), so editing only re-measures new segments.
 ///
 /// # Invalid `stops`
 ///
@@ -317,6 +321,12 @@ fn next_tab_stop(
     (next * stop).max(x)
 }
 
+/// Hai bên byte `at` của `text` là hai chữ của các bảng chữ nối nhau (khối Ả Rập, Syriac, N'Ko, Mandaic và các khối bổ sung).
+fn may_join(text: &str, at: usize) -> bool {
+    let joining = |c: char| ('\u{600}'..='\u{8ff}').contains(&c);
+    text[..at].ends_with(joining) && text[at..].starts_with(joining)
+}
+
 /// Bề rộng của `segment[..e]` cho mỗi `e` của `ends`, đẩy vào `out`.
 fn prefix_widths<M: TextMeasure + ?Sized>(
     measure: &mut M,
@@ -327,12 +337,19 @@ fn prefix_widths<M: TextMeasure + ?Sized>(
 ) {
     for &end in ends {
         let prefix = &segment[..end];
+        let mark = if prefix.ends_with(char::is_whitespace) {
+            Some("x")
+        } else if may_join(segment, end) {
+            // U+200D giữ dạng nối của chữ cuối: không có nó thì chữ mang dạng cuối từ, thường rộng hơn hẳn.
+            Some("\u{200d}")
+        } else {
+            None
+        };
         let width = if prefix.is_empty() {
             0.0
-        } else if prefix.ends_with(char::is_whitespace) {
-            const MARK: &str = "x";
-            let with_mark = measure.measure(&format!("{prefix}{MARK}"), style).width;
-            with_mark - measure.measure(MARK, style).width
+        } else if let Some(mark) = mark {
+            let with_mark = measure.measure(&format!("{prefix}{mark}"), style).width;
+            with_mark - measure.measure(mark, style).width
         } else {
             measure.measure(prefix, style).width
         };

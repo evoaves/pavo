@@ -5,6 +5,7 @@ use std::ops::Range;
 
 use super::shape::{Glyph, Run, shape_run};
 use super::{Line, Typesetter};
+use crate::text::TextDirection;
 use crate::text::font::FaceAttrs;
 use crate::text::fonts::Fonts;
 use crate::text::laid::Look;
@@ -52,7 +53,7 @@ pub(super) fn shape_line(
     line: &Line<'_>,
     glyphs: &mut Vec<Glyph>,
 ) -> ShapedLine {
-    let (rtl, levels) = level_runs(line.text);
+    let (rtl, levels) = level_runs(line.text, line.source.direction);
     let mut shaped = ShapedLine {
         rtl,
         runs: Vec::with_capacity(levels.len()),
@@ -89,19 +90,28 @@ pub(super) fn shape_line(
     shaped
 }
 
-/// Chỉ có chữ Latin, dấu của nó, chữ số và dấu câu thường: luôn là một đoạn trái sang phải và một hệ chữ.
+/// Chỉ có chữ Latin, dấu của nó, chữ số và dấu câu thường: một hệ chữ, và là một đoạn trái sang phải trừ khi dòng bị đặt phải
+/// sang trái.
 pub(super) fn is_latin(text: &str) -> bool {
     text.chars()
         .all(|c| matches!(c, '\0'..='\u{24f}' | '\u{300}'..='\u{36f}' | '\u{1e00}'..='\u{1eff}'))
 }
 
 /// Hướng của dòng, và các đoạn cùng mức BiDi theo thứ tự chữ.
-fn level_runs(text: &str) -> (bool, Vec<(Range<usize>, Level)>) {
-    if is_latin(text) {
+pub(in crate::text) fn level_runs(
+    text: &str,
+    direction: TextDirection,
+) -> (bool, Vec<(Range<usize>, Level)>) {
+    let base = match direction {
+        TextDirection::Auto => None,
+        TextDirection::Ltr => Some(Level::ltr()),
+        TextDirection::Rtl => Some(Level::rtl()),
+    };
+    if direction != TextDirection::Rtl && is_latin(text) {
         let whole = (!text.is_empty()).then_some((0..text.len(), Level::ltr()));
         return (false, whole.into_iter().collect());
     }
-    let (base, runs) = bidi::level_runs(text);
+    let (base, runs) = bidi::level_runs(text, base);
     (base.is_rtl(), runs)
 }
 

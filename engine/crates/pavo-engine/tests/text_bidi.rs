@@ -1,10 +1,10 @@
 //! BiDi (Auto) cho caret, hit_test và selection_rects, với font test Hebrew/Arabic (xem
 //! `tests/fonts/README.md`). Font nhúng, xác định, không GPU.
 //!
-//! Hướng `Ltr`/`Rtl` tường minh CHƯA hỗ trợ (không dùng hack LRM/RLM): hướng đoạn luôn là `Auto`.
+//! Ở đây hướng đoạn luôn là `Auto`; hướng `Ltr`/`Rtl` tường minh ở `tests/text_direction.rs`.
 
 use pavo_engine::geometry::{Point, Rect};
-use pavo_engine::text::{Affinity, FontFamily, TextLayout, TextStyle, TextSystem};
+use pavo_engine::text::{Affinity, FontFamily, TextDirection, TextLayout, TextStyle, TextSystem};
 use pavo_engine::text_index::next_grapheme;
 
 const HEBREW: &[u8] = include_bytes!("fonts/PavoTestHebrew.ttf");
@@ -351,10 +351,7 @@ fn mixed_paragraphs_keep_caret_and_selection_consistent_on_every_line() {
 }
 
 #[test]
-fn explicit_direction_is_not_exposed_yet() {
-    // Ghi nhận phạm vi: `TextStyle` không có trường hướng; hướng đoạn luôn là Auto. Nếu thêm API
-    // hướng thì test này và README/ADR phải cập nhật cùng lúc.
-    let style = TextStyle::new(16.0);
-    let rendered = format!("{style:?}");
-    assert!(!rendered.to_lowercase().contains("direction"), "{rendered}");
+fn the_direction_is_found_from_the_text_unless_the_app_sets_it() {
+    assert_eq!(TextStyle::new(16.0).direction, TextDirection::Auto);
+    assert_eq!(TextDirection::default(), TextDirection::Auto);
 }

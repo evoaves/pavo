@@ -120,7 +120,8 @@ pub(super) fn prepare<'a, Msg>(
             }
             let k = kind_layout(element.kind(), theme);
             let props = element.layout_props();
-            let text_style = element.style_props().text_style(&theme.typography);
+            let style = element.style_props();
+            let text_style = style.text_style(&theme.typography);
             let pad = effective_padding(element, theme);
             let floor = match k.rows {
                 Some(rows) => rows as f32 * line_height(&text_style) + pad.vertical(),

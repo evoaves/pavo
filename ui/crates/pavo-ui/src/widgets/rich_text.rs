@@ -66,13 +66,19 @@
 //! }
 //! ```
 //!
+//! # Direction
+//!
+//! [`Element::text_direction`](crate::components::Element::text_direction) sets the direction of every paragraph (the text
+//! between two `\n`). With `Auto`, the default, each paragraph takes the direction of its first strong letter. A paragraph
+//! that reads from right to left starts at the right edge, and words of the other direction keep their own order inside it.
+//! A selection follows the characters of the text, so on a line with both directions it can be drawn as separate boxes.
+//!
 //! # Limits
 //!
 //! - A selection stays inside one element.
 //! - Dragging past the edge of a scroll area does not scroll it.
 //! - The keyboard selects everything or nothing: there is no caret to move with Shift and the arrows.
-//! - A run cannot be a link; only the text of [`Element::markdown`](crate::widgets::markdown) has links. No text runs right
-//!   to left.
+//! - A run cannot be a link; only the text of [`Element::markdown`](crate::widgets::markdown) has links.
 //! - A tab is always one full tab stop wide.
 //! - Each run is drawn on its own, so inline code can sit slightly higher or lower than the text beside it.
 
@@ -135,7 +141,7 @@ pub(crate) fn paint(
             | SurfaceRole::SurfaceVariant => colors.selection,
         };
         for row in rows.clone() {
-            if let Some(mark) = layout.selection(row, &range) {
+            for mark in layout.selection(row, &range) {
                 // Mép ngang chung của hai dòng làm tròn như nhau: không hở, không chồng.
                 let y = painter.snap(origin.y + mark.origin.y);
                 let below = painter.snap(origin.y + mark.origin.y + mark.size.height);
@@ -158,7 +164,8 @@ pub(crate) fn paint(
         | SurfaceRole::SurfaceVariant => Some(ColorRole::Primary),
     };
     for row in rows {
-        let mut underlined = None;
+        // Một liên kết trên dòng trộn hai hướng có thể gồm nhiều mảnh không liền nhau.
+        let mut underlined = Vec::new();
         for fragment in layout.fragments(row) {
             let run = spec.runs.get(fragment.run);
             let look = run.map(|run| run.look).unwrap_or_default();
@@ -168,22 +175,23 @@ pub(crate) fn paint(
                 ..*ctx.style
             };
             if let Some(run) = run.filter(|run| run.look.link)
-                && underlined != Some(fragment.run)
-                && let Some(line) = layout.selection(row, &run.range)
+                && !underlined.contains(&fragment.run)
             {
-                underlined = Some(fragment.run);
-                let y = origin.y + line.origin.y + line.size.height / 2.0;
-                let y = y + fragment.style.size * UNDERLINE_RATIO;
-                painter.rect(RectPrimitive::new(
-                    Rect::new(
-                        Point::new(origin.x + line.origin.x, painter.snap(y)),
-                        Size::new(
-                            line.size.width,
-                            (1.0 / painter.scale).max(painter.snap(1.0)),
+                underlined.push(fragment.run);
+                for line in layout.selection(row, &run.range) {
+                    let y = origin.y + line.origin.y + line.size.height / 2.0;
+                    let y = y + fragment.style.size * UNDERLINE_RATIO;
+                    painter.rect(RectPrimitive::new(
+                        Rect::new(
+                            Point::new(origin.x + line.origin.x, painter.snap(y)),
+                            Size::new(
+                                line.size.width,
+                                (1.0 / painter.scale).max(painter.snap(1.0)),
+                            ),
                         ),
-                    ),
-                    painter.text_color_over(backdrop, &style),
-                ));
+                        painter.text_color_over(backdrop, &style),
+                    ));
+                }
             }
             painter.text(TextPrimitive::new(
                 Point::new(origin.x + fragment.origin.x, origin.y + fragment.origin.y),

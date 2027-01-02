@@ -65,7 +65,7 @@
 //! | `Popup.on_dismiss`, `Popup.initial_focus` | no bit (like `Modal`) |
 //! | `Canvas.paint_key`; `Canvas.focusable` (effective value: default from `on_event` already applied) | `PAINT` |
 //! | `Canvas.painter`, `Canvas.on_event` (different closure), `Canvas.cursor`, `Canvas.key_capture`, `Canvas.ime_cursor_area` | no bit (the painter reruns by K1–K8, not by closure; the other four fields are only used in dispatch) |
-//! | `StyleProps.text`, `font_weight`, `font_style`, `wrap`, `text_overflow` | `LAYOUT \| PAINT` |
+//! | `StyleProps.text`, `font_weight`, `font_style`, `wrap`, `text_overflow`, `text_direction` | `LAYOUT \| PAINT` |
 //! | `StyleProps.color`, `border`, `radius`, `elevation`, `tone`, `disabled`, `surface` | `PAINT` |
 //! | `InteractionProps.focusable`, `key_capture`, `cursor` | no bit (see the note below) |
 //! | `InteractionProps.focus_ring_hidden` | `PAINT` |
@@ -1672,6 +1672,7 @@ fn classify_style(old: &StyleProps, new: &StyleProps) -> Invalidation {
         tone: old_tone,
         wrap: old_wrap,
         text_overflow: old_text_overflow,
+        text_direction: old_text_direction,
         disabled: old_disabled,
     } = old;
     let StyleProps {
@@ -1686,6 +1687,7 @@ fn classify_style(old: &StyleProps, new: &StyleProps) -> Invalidation {
         tone: new_tone,
         wrap: new_wrap,
         text_overflow: new_text_overflow,
+        text_direction: new_text_direction,
         disabled: new_disabled,
     } = new;
     let mut bits = Invalidation::NONE;
@@ -1695,6 +1697,7 @@ fn classify_style(old: &StyleProps, new: &StyleProps) -> Invalidation {
         || old_font_style != new_font_style
         || old_wrap != new_wrap
         || old_text_overflow != new_text_overflow
+        || old_text_direction != new_text_direction
     {
         bits |= LAYOUT_PAINT;
     }
@@ -1937,7 +1940,7 @@ mod tests {
     use crate::engine::display_list::DisplayList;
     use crate::engine::geometry::{Point, Rect, Size};
     use crate::engine::input::CursorIcon;
-    use crate::engine::text::{FontStyle, FontWeight};
+    use crate::engine::text::{FontStyle, FontWeight, TextDirection};
     use crate::icons::Icon;
     use crate::layouts::{Align, Insets, Justify, Length};
     use crate::text_edit::TextEditState;
@@ -2644,7 +2647,7 @@ mod tests {
         }
     }
 
-    fn style_fields(style: &StyleProps) -> [&'static str; 12] {
+    fn style_fields(style: &StyleProps) -> [&'static str; 13] {
         let StyleProps {
             text: _,
             font_weight: _,
@@ -2657,6 +2660,7 @@ mod tests {
             tone: _,
             wrap: _,
             text_overflow: _,
+            text_direction: _,
             disabled: _,
         } = style;
         [
@@ -2671,6 +2675,7 @@ mod tests {
             "style.tone",
             "style.wrap",
             "style.text_overflow",
+            "style.text_direction",
             "style.disabled",
         ]
     }
@@ -3382,6 +3387,12 @@ mod tests {
                 "style.text_overflow",
                 base(),
                 base().text_overflow(TextOverflow::Ellipsis),
+                LAYOUT | PAINT,
+            ),
+            row(
+                "style.text_direction",
+                base(),
+                base().text_direction(TextDirection::Rtl),
                 LAYOUT | PAINT,
             ),
             row(

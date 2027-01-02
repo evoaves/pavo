@@ -1077,7 +1077,7 @@ impl Context<'_> {
 // PlatformEvent (đã #[non_exhaustive]): + MemoryPressure(MemoryPressure)
 ```
 
-Mọi mục công khai mới phải có `///` tiếng Anh (`missing_docs`), cập nhật `docs/SDK.md` và sinh lại `docs/CODEMAP.md`. Module `profile` và `memory` là dữ liệu thuần, không `wgpu`/`winit` (luật lớp, 1.7).
+Mọi mục công khai mới phải có `///` tiếng Anh (`missing_docs`) và cập nhật `docs/SDK.md`. Module `profile` và `memory` là dữ liệu thuần, không `wgpu`/`winit` (luật lớp, 1.7).
 
 ---
 
@@ -1115,7 +1115,7 @@ Mỗi mục trên phải có:
 
 **Mọi gói việc:**
 - Lệnh CI của repo tương ứng xanh. Engine: các lệnh ở `CONTRIBUTING.md` mục 2.
-- Cập nhật `docs/SDK.md` (engine), `docs/RELEASE_NOTES.md`, `docs/CODEMAP.md` sinh lại.
+- Cập nhật `docs/SDK.md` (engine), `docs/RELEASE_NOTES.md`.
 - Test GPU chạy tuần tự.
 - **Không bản tạm.**
 

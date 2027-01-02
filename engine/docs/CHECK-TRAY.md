@@ -15,7 +15,7 @@ Not checked yet:
 - whether a click on the icon brings the window to the front (W12);
 - the menu at a display scale of 150 % and 200 % (W13);
 - the application runs as administrator (W14);
-- the tray on Windows in versions 1.3.0, 1.4.0, 1.5.0, 1.6.0, 1.7.0, 1.7.1, 1.7.2, 1.8.0, 1.9.0, 1.10.0, 1.11.0, 1.12.0, 1.13.0, 1.14.0, 1.15.0 and 1.16.0: the results above are older;
+- the tray on Windows in versions 1.3.0, 1.4.0, 1.5.0, 1.6.0, 1.7.0, 1.7.1, 1.7.2, 1.8.0, 1.9.0, 1.10.0, 1.11.0, 1.12.0, 1.13.0, 1.14.0, 1.15.0, 1.16.0 and 1.17.0: the results above are older;
 - everything on Linux (L1 to L6). Since 1.3.0 the engine speaks D-Bus with its own code instead of `zbus`, so do all of these steps.
 
 The automated tests use a simulated Explorer and a simulated Linux desktop. Only a real tray shows whether the icon appears.

@@ -306,6 +306,7 @@ fn text_and_path_detail_names_are_the_upstream_items() {
     let _: fn(drawing::Span) -> engine::text::Span = |x| x;
     let _: fn(drawing::Zoom) -> engine::geometry::Zoom = |x| x;
     let _: fn(theme::TextAlign) -> engine::text::TextAlign = |x| x;
+    let _: fn(theme::TextDirection) -> engine::text::TextDirection = |x| x;
     let _: fn(theme::Density) -> pavo_ui::themes::Density = |x| x;
 
     /// A path that an application keeps in its state.
@@ -329,7 +330,8 @@ fn text_and_path_detail_names_are_the_upstream_items() {
 
     let centred = theme::TextStyle::new(14.0)
         .with_max_width(200.0)
-        .with_align(theme::TextAlign::Center);
+        .with_align(theme::TextAlign::Center)
+        .with_direction(theme::TextDirection::Ltr);
     let text = drawing::TextPrimitive::new(drawing::Point::new(0.0, 0.0), "12 km", red, centred)
         .with_spans(vec![drawing::Span::new(0..2).with_size(20.0)])
         .unwrap()
@@ -508,6 +510,7 @@ fn argument_names_are_the_upstream_items() {
         .key_capture(widgets::KeyCapture::NONE.with_tab(true))
         .press_keys(widgets::PressKeys::NONE.with_enter(true));
     let _: prelude::Element<u8> = prelude::label("").text_overflow(widgets::TextOverflow::Ellipsis);
+    let _: prelude::Element<u8> = prelude::label("").text_direction(theme::TextDirection::Rtl);
     let _ = widgets::TableCell::new("").text_overflow(widgets::TextOverflow::EllipsisStart);
     let _ = widgets::Modal::<u8>::new(prelude::label(""))
         .placement(widgets::Placement::TopCenter { offset: 48.0 });

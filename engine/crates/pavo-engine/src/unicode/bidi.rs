@@ -46,11 +46,16 @@ impl Level {
     }
 }
 
-/// Mức của dòng `text` (ký tự mạnh đầu tiên quyết định), và các đoạn cùng mức theo thứ tự chữ. Khoảng trắng ở cuối dòng và trước tab đã
-/// về mức của dòng (luật L1).
-pub(crate) fn level_runs(text: &str) -> (Level, Vec<(Range<usize>, Level)>) {
+/// Mức của dòng `text` (`base`, hoặc theo ký tự mạnh đầu tiên khi nó là `None`), và các đoạn cùng mức theo thứ tự chữ. Khoảng trắng ở
+/// cuối dòng và trước tab đã về mức của dòng (luật L1).
+pub(crate) fn level_runs(text: &str, base: Option<Level>) -> (Level, Vec<(Range<usize>, Level)>) {
+    // Ô nhập hỏi cả đoạn văn ở mỗi phím, nên chữ chỉ đọc từ trái sang phải (Hán, Hàn, Thái...) không đi qua mọi luật.
+    if base != Some(Level::rtl()) && !text.chars().any(|c| raises_level(BIDI.get(c))) {
+        let whole = (!text.is_empty()).then_some((0..text.len(), Level::ltr()));
+        return (Level::ltr(), whole.into_iter().collect());
+    }
     let classes: Vec<u8> = text.chars().map(|c| BIDI.get(c)).collect();
-    let (base, levels) = levels(&classes, None, || text.chars());
+    let (base, levels) = levels(&classes, base, || text.chars());
     let mut runs: Vec<(Range<usize>, Level)> = Vec::new();
     for ((at, c), level) in text.char_indices().zip(levels) {
         let end = at + c.len_utf8();
@@ -60,6 +65,26 @@ pub(crate) fn level_runs(text: &str) -> (Level, Vec<(Range<usize>, Level)>) {
         }
     }
     (base, runs)
+}
+
+/// Trong một dòng trái sang phải, chỉ ký tự của các lớp này đưa được nó hay chữ bên cạnh lên trên mức 0.
+pub(super) fn raises_level(class: u8) -> bool {
+    matches!(class, R | AL | AN | RLE | LRE | RLO | LRO | RLI | LRI | FSI)
+}
+
+/// Sắp `parts`, đang theo thứ tự chữ, theo thứ tự hiển thị từ trái sang phải (luật L2). `level_of` cho mức của một phần.
+pub(crate) fn to_visual_order<T>(parts: &mut [T], level_of: impl Fn(&T) -> Level) {
+    let number = |part: &T| level_of(part).number();
+    let highest = parts.iter().map(number).max().unwrap_or(0);
+    let lowest = parts.iter().map(number).min().unwrap_or(0);
+    // Dừng ở mức lẻ thấp nhất.
+    for level in (lowest | 1..=highest).rev() {
+        for part in parts.chunk_by_mut(|a, b| (number(a) >= level) == (number(b) >= level)) {
+            if number(&part[0]) >= level {
+                part.reverse();
+            }
+        }
+    }
 }
 
 /// Ký tự mà luật L1 coi là khoảng trắng cuối dòng. U+00A0 thì không.

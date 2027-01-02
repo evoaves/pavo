@@ -2,12 +2,12 @@
 
 use std::ops::Range;
 
-use super::TextAlign;
 use super::face::Family;
 use super::font::FaceAttrs;
 use super::footprint::heap;
 use super::glyph::LaidGlyph;
 use super::style::{line_height, wrap_limit};
+use super::{TextAlign, TextDirection};
 
 /// Kiểu của một khoảng chữ: họ font và mặt font đã chọn.
 #[derive(Clone, Copy)]
@@ -29,6 +29,7 @@ pub(super) struct Source<'a> {
     pub(super) size: f32,
     pub(super) max_width: Option<f32>,
     pub(super) align: TextAlign,
+    pub(super) direction: TextDirection,
     /// Kiểu của cả đoạn.
     pub(super) base: Look<'a>,
     /// Các khoảng có kiểu riêng, đã sắp và không chồng nhau. Span chỉ đổi màu không ở đây, nên không đổi được hình học.
@@ -251,7 +252,6 @@ pub(super) struct LaidLine<'a> {
     /// Chữ của cả dòng cứng.
     pub(super) text: &'a str,
     /// Hướng của dòng cứng.
-    #[cfg_attr(not(test), expect(dead_code, reason = "chỉ test đọc"))]
     pub(super) rtl: bool,
     pub(super) glyphs: LaidGlyphs<'a>,
     pub(super) top: f32,

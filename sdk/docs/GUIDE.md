@@ -51,7 +51,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.16.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.17.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -979,6 +979,33 @@ fn file(name: &str, path: &str) -> Element<()> {
 
 Not checked on a real window.
 
+### Right-to-left text
+
+Hebrew and Arabic are read from the right. Pavo sees it from the first letter of a line, so most text needs nothing. A text that
+starts with a brand, a file name or a number does not show its direction. Set it with `text_direction`:
+
+```rust
+use pavo::prelude::*;
+use pavo::theme::TextDirection;
+
+fn news() -> Element<()> {
+    label("Pavo 2.0 יצא!").text_direction(TextDirection::Rtl)
+}
+```
+
+- It decides the order of words, numbers and punctuation. The letters inside a word keep their own direction.
+- It works on labels, buttons, the labels of check boxes and switches, text fields and `RichText`. Child elements do not inherit
+  it.
+- In a text field the placeholder, the caret, the selection and the arrow keys follow it. With `Auto`, a `text_input` keeps its text
+  at the left edge and a `text_area` that wraps puts each right-to-left paragraph at the right edge. Set `Rtl` on a field for
+  Hebrew or Arabic, so that the text starts at the right while the field is still empty.
+- In a line with both directions, ← and → move the caret the way they point, and a selection can be drawn as separate boxes.
+- With `Rtl`, a label that is wider than its text shows the text at its right edge.
+- It does not turn the layout around: a `row` still starts at the left.
+- In a canvas, use `TextStyle::with_direction`.
+
+Checked with test fonts, not on a real window. Input methods were only simulated.
+
 ### Raised cards
 
 `Element::elevation` lifts an element above what is behind it. The element says how far, and the theme says what that looks
@@ -1551,7 +1578,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.16.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.17.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1615,7 +1642,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.16.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.17.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the

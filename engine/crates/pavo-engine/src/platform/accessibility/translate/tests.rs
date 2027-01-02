@@ -318,6 +318,38 @@ fn text_is_read_by_character_word_and_line() {
     assert_eq!(part(caret, caret.forward_to_character_end()), "i");
 }
 
+/// Ký tự đầu của đoạn phải sang trái nằm ở mép phải của khung, của các đoạn khác nằm ở mép trái.
+#[test]
+fn the_first_character_stands_where_the_direction_starts() {
+    use crate::text::TextDirection;
+    let first = |direction| {
+        let mut run = AccessTextRun::new();
+        for (at, width) in [(0.0, 8.0), (8.0, 10.0), (18.0, 12.0)] {
+            run.push(2, at, width);
+        }
+        let node = AccessNode::new(AccessRole::TextRun)
+            .with_value("שלו")
+            .with_bounds(Rect::new(Point::new(10.0, 0.0), Size::new(30.0, 20.0)))
+            .with_text_run(run.with_direction(direction));
+        let mut tree = AccessTree::new(ROOT, CHILD);
+        let window = AccessNode::new(AccessRole::Window).with_children(vec![CHILD]);
+        tree.push(ROOT, window);
+        let input = AccessNode::new(AccessRole::TextInput).with_children(vec![AccessNodeId(3)]);
+        tree.push(CHILD, input);
+        tree.push(AccessNodeId(3), node);
+        tree.check().unwrap();
+        let tree = Tree::new(whole(&tree, 1.0), true);
+        let start = tree.state().focus().unwrap().document_start();
+        let mut range = start.to_degenerate_range();
+        range.set_end(start.forward_to_character_end());
+        let boxes = range.bounding_boxes();
+        boxes.iter().map(|b| (b.x0, b.x1)).collect::<Vec<_>>()
+    };
+    assert_eq!(first(TextDirection::Auto), [(10.0, 18.0)]);
+    assert_eq!(first(TextDirection::Ltr), [(10.0, 18.0)]);
+    assert_eq!(first(TextDirection::Rtl), [(32.0, 40.0)]);
+}
+
 #[test]
 fn requests_become_engine_actions() {
     let request = |action, data| ActionRequest {

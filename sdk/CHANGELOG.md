@@ -2,6 +2,16 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.17.0 (2027-01-03)
+
+- **The direction of a text**, experimental: `Element::text_direction` for labels, buttons, the labels of check boxes and
+  switches, text fields and `RichText`, with `pavo::theme::TextDirection`: `Auto` follows the first letter as before, `Ltr` and `Rtl` set the direction. For text
+  in a canvas there is `TextStyle::with_direction`. The type is not in the prelude. See
+  [the guide](docs/GUIDE.md#right-to-left-text).
+- **One running copy also works with a very long home directory** on Linux and macOS, from pavo-engine.
+- **The caret, the selection and the mouse are right in Hebrew and Arabic text** in `TextInput`, `TextArea` and `RichText`, also
+  where it is mixed with Latin letters. Left-to-right text does not change. See the [release notes](../RELEASE_NOTES.md).
+
 ## 1.16.0 (2027-01-02)
 
 - **Names for arguments that an application could not write down**, all experimental. `pavo::drawing` has `Dash` (for

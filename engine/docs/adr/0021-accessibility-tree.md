@@ -184,7 +184,7 @@ AccessKit yêu cầu cây thật tới không muộn hơn lần làm tươi màn
 
 ### QĐ-10 — Ô nhập chữ
 
-- Mỗi dòng nhìn thấy là một `TextRun`: chữ, độ dài từng ký tự, vị trí, độ rộng, đầu từ. Vị trí lấy từ bảng điểm dừng con trỏ mà pavo-ui đã có (`CaretMetrics`), không dàn chữ lần nữa.
+- Mỗi dòng nhìn thấy là một `TextRun`: chữ, độ dài từng ký tự, vị trí, độ rộng, đầu từ. Vị trí lấy từ bảng điểm dừng con trỏ mà pavo-ui đã có (`CaretMetrics`), không dàn chữ lần nữa. Dòng trộn hai hướng là nhiều `TextRun` nối nhau theo thứ tự đọc, mỗi phần cùng hướng một cái (ADR 0016 QĐ-15).
 - "Ký tự" là grapheme, khớp cách con trỏ di chuyển. Grapheme dài hơn 255 byte được chia ở ranh giới `char` (F7).
 - Ranh giới từ phải trùng với Ctrl+mũi tên của pavo-ui, nếu không trình đọc đọc sai từ.
 - **Đang gõ dở (IME preedit):** giữ nguyên giá trị đã chốt trong cây tới khi chốt chữ. Bộ gõ sửa chữ bằng phím xoá, không qua IME, thì mỗi lần sửa là một lần đổi giá trị thường. Trình đọc đọc tiếng Việt khi gõ ra sao là **chưa biết**, phải kiểm tay.

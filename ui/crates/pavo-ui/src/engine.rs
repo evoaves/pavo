@@ -163,7 +163,8 @@ pub mod scheduler {
 pub mod text {
     pub use pavo_engine::text::{
         FontConfig, FontFace, FontFamily, FontFamilyInfo, FontId, FontStyle, FontWeight,
-        MAX_FONT_DP, Span, TextAlign, TextContrast, TextLayoutError, TextStyle, TextSystem,
+        MAX_FONT_DP, Span, TextAlign, TextContrast, TextDirection, TextLayoutError, TextStyle,
+        TextSystem,
     };
 }
 

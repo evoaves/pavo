@@ -66,8 +66,8 @@ pub(super) fn natural_heights<Msg>(
         };
         let own_h = match shapes.next_if(|&(at, _)| at == i) {
             Some((_, shape)) => {
-                let rich =
-                    RichLayout::new(shape, narrower.then_some(cw), old_rich.of(i, &ids[i].id));
+                let old = old_rich.of(i, &ids[i].id);
+                let rich = RichLayout::new(shape, narrower.then_some(cw), cw, old);
                 let height = sane(rich.height());
                 rich_layouts.push((i, rich));
                 height

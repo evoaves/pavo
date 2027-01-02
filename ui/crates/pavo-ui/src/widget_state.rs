@@ -48,7 +48,7 @@ pub struct WidgetState {
     /// building a frame.
     pub text_scroll_y: f32,
     /// `TextArea`'s own caret state (desired column, side of a soft break, the last bring-caret-into-view; see
-    /// [`AreaCaret`]); default for other widgets.
+    /// [`AreaCaret`]). `TextInput` uses only the side of the caret, in text with both directions; default for other widgets.
     pub area_caret: AreaCaret,
     /// Cỡ mọi ô (dp) của `split_pane` khi đang kéo, hoặc vừa phát mà app chưa dựng lại; `None`: theo cỡ của app. Chỉ
     /// `UiRuntime::set_split_sizes` đổi nó (H5).
@@ -99,8 +99,9 @@ impl RevealKey {
 }
 
 /// Experimental: The caret state private to [`TextArea`](crate::widgets::text_area::TextArea) between events
-/// (`WidgetState::area_caret`): the desired column of ↑/↓, the side of a soft line break, the last committed
-/// bring-caret-into-view. Opaque: only the widget reads and writes it. The desired column and side are tied to the
+/// (`WidgetState::area_caret`): the desired column of ↑/↓, the side of a soft line break or of a border between two
+/// directions, the last committed bring-caret-into-view. [`TextInput`](crate::widgets::text_input::TextInput) keeps the
+/// side of the caret here too. Opaque: only the widgets read and write it. The desired column and side are tied to the
 /// caret byte they were recorded for: if the caret changes by another path (app value change, `UiRuntime::state_mut`)
 /// they expire by themselves; non-finite values are ignored.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]

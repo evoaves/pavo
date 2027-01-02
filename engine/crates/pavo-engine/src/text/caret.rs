@@ -4,8 +4,8 @@
 //! Chỉ số là UTF-8 byte của chuỗi dựng layout và PHẢI nằm trên ranh giới grapheme; chỉ số sai là
 //! lỗi (`TextIndexError`), không kẹp. Toạ độ là dp, gốc ở góc trên-trái hộp chữ.
 //!
-//! BiDi: hướng đoạn là `Auto` (ký tự mạnh đầu tiên, do `crate::unicode::bidi`);
-//! hướng `Ltr`/`Rtl` tường minh chưa hỗ trợ (không dùng hack chèn LRM/RLM). Mỗi điểm dừng caret có HAI vị trí hiển thị: cạnh cuối của glyph đứng trước
+//! BiDi: hướng đoạn theo `TextStyle::direction` (`Auto`: ký tự mạnh đầu tiên của từng dòng cứng, do `crate::unicode::bidi`);
+//! chuỗi của app không bị thêm ký tự nào. Mỗi điểm dừng caret có HAI vị trí hiển thị: cạnh cuối của glyph đứng trước
 //! offset (`Upstream`) và cạnh đầu của glyph đứng sau (`Downstream`); chúng chỉ khác nhau ở ranh giới
 //! giữa hai đoạn khác hướng. `hit_test` trả đúng cặp (offset, affinity) của vị trí hiển thị gần nhất,
 //! và `selection_rects` ra nhiều đoạn khi vùng chọn logic bị tách trực quan.
@@ -228,14 +228,14 @@ impl<'a> RunIndex<'a> {
 }
 
 impl TextLayout {
-    /// x (px) của con trỏ trên một dòng cứng trống: mép canh lề, coi dòng là LTR vì không có ký tự
-    /// để dò hướng. Không có bề rộng để canh (mọi dòng đều trống và không có `max_width`) thì là 0.
-    fn empty_line_x(&self) -> f32 {
+    /// x (px) của con trỏ trên một dòng cứng trống có hướng `rtl`: mép canh lề. Không có ký tự để dò nên dòng chỉ là phải sang
+    /// trái khi app đặt hướng đó. Không có bề rộng để canh (mọi dòng đều trống và không có `max_width`) thì là 0.
+    fn empty_line_x(&self, rtl: bool) -> f32 {
         let width = self.laid.box_width().unwrap_or(0.0);
-        match self.laid.align() {
-            TextAlign::Center => width / 2.0,
-            TextAlign::Right | TextAlign::End => width,
-            TextAlign::Start | TextAlign::Left => 0.0,
+        match (self.laid.align(), rtl) {
+            (TextAlign::Center, _) => width / 2.0,
+            (TextAlign::Right, _) | (TextAlign::End, false) | (TextAlign::Start, true) => width,
+            (TextAlign::Left, _) | (TextAlign::Start, false) | (TextAlign::End, true) => 0.0,
         }
     }
 
@@ -284,7 +284,7 @@ impl TextLayout {
                 .iter()
                 .map(|&b| b - line_start)
                 .collect();
-            let index = RunIndex::new(run, &local, self.empty_line_x());
+            let index = RunIndex::new(run, &local, self.empty_line_x(run.rtl));
             let stops = boundaries[first..last]
                 .iter()
                 .map(|&b| {
@@ -454,7 +454,7 @@ impl TextLayout {
 }
 
 #[cfg(test)]
-mod direction_trial;
+mod direction_tests;
 
 #[cfg(test)]
 mod tests {

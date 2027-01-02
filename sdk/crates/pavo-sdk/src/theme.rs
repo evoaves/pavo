@@ -100,6 +100,12 @@ pub use pavo_ui::engine::text::TextStyle;
 #[doc(inline)]
 pub use pavo_ui::engine::text::TextAlign;
 
+/// **Experimental.** The direction in which a text is read: the argument of `Element::text_direction`, for a label or a button,
+/// and of [`TextStyle::with_direction`], for a [`TextPrimitive`](crate::drawing::TextPrimitive) in a canvas.
+// Defined by the engine, reached through pavo-ui.
+#[doc(inline)]
+pub use pavo_ui::engine::text::TextDirection;
+
 // `Element::elevation`: how far an element is raised. Experimental.
 #[doc(inline)]
 pub use pavo_ui::components::Elevation;

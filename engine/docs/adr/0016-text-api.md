@@ -333,7 +333,7 @@ impl TextStyle {
 impl Context<'_> { pub fn set_ime_allowed(&mut self, allowed: bool); }
 ```
 
-Mọi kiểu mới công khai phải có `///` tiếng Anh (lint `missing_docs`) và cập nhật `docs/SDK.md`, `docs/CODEMAP.md` (sinh lại).
+Mọi kiểu mới công khai phải có `///` tiếng Anh (lint `missing_docs`) và cập nhật `docs/SDK.md`.
 
 ---
 
@@ -388,7 +388,7 @@ let sp = Span::new(0..3).with_color(c);
 
 ## 6. Tiêu chí nghiệm thu
 
-Mọi gói việc: lệnh CI của repo xanh (`cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo check --workspace --locked`; `cargo test --workspace --locked`; `python -m unittest discover -s tools -p "test_*.py"`; `python tools/check_boundaries.py`; `python tools/generate_codemap.py --check`), cập nhật `docs/SDK.md`, `docs/RELEASE_NOTES.md`, `docs/CODEMAP.md`. Test GPU chạy tuần tự (một tiến trình GPU tại một thời điểm).
+Mọi gói việc: lệnh CI của repo xanh (`cargo fmt --check`; `cargo clippy --workspace --all-targets -- -D warnings`; `cargo check --workspace --locked`; `cargo test --workspace --locked`; `python -m unittest discover -s tools -p "test_*.py"`; `python tools/check_boundaries.py`), cập nhật `docs/SDK.md`, `docs/RELEASE_NOTES.md`. Test GPU chạy tuần tự (một tiến trình GPU tại một thời điểm).
 
 | Gói việc | Tiêu chí đo được |
 |---|---|
@@ -475,13 +475,13 @@ Toàn bộ ADR này được chấp nhận, kể cả quyết định giấy ph�
 
 ## 10. Canh lề và hướng đoạn
 
-**Trạng thái:** Chấp nhận — 2026-12-25. QĐ-14 đã có mã, nhãn Experimental (test: `tests/text_align.rs`, `tests/text_spans_render.rs`, test khoá, tỷ lệ lẻ, biên lớp và damage trong crate); QĐ-15 chưa, còn chờ cosmic-text. cosmic-text 0.19.0 đọc từ mã nguồn, chưa chạy thử.
+**Trạng thái:** Chấp nhận — 2026-12-25. QĐ-14 đã có mã, nhãn Experimental (test: `tests/text_align.rs`, `tests/text_spans_render.rs`, test khoá, tỷ lệ lẻ, biên lớp và damage trong crate). QĐ-15 đã có mã từ 2027-01-02, nhãn Experimental, làm bằng bộ dàn của engine (ADR 0034) nên không còn chờ cosmic-text.
 
 **Thay đổi phạm vi.** Mục 2 từng xếp "căn lề" và "hướng BiDi tường minh" vào phi mục tiêu. Sửa đổi này bỏ hai mục đó, vì:
 - Canh giữa và canh phải là nhu cầu thường gặp của UI. Ứng dụng tự dời `origin` thì chỉ đúng với chữ một dòng; chữ nhiều dòng phải tự tách và đo từng dòng.
 - cosmic-text đã canh được từng dòng (`BufferLine::set_align`), không cần đổi atlas hay rasterize.
 - `TextStyle` đã `#[non_exhaustive]` (QĐ-10), nên thêm trường không phá API.
-- Hướng tự dò sai với đoạn RTL mở đầu bằng chữ Latin. Mục này vẫn phải chờ cosmic-text (QĐ-15).
+- Hướng tự dò sai với đoạn RTL mở đầu bằng chữ Latin (QĐ-15).
 
 ### QĐ-14 — Canh lề: `TextAlign` (làm trước)
 
@@ -518,7 +518,7 @@ Giá trị nằm ở trường mới `TextStyle::align`, `pub` như các trườ
 |---|---|
 | `measure`, `TextLayout::size` | Không đổi: bề rộng vẫn là dòng dài nhất, ngắt dòng và chiều cao như cũ. Có `max_width` thì chữ có thể nằm ngoài khoảng `0..size().width`, như chữ RTL hiện nay; người gọi chừa chỗ theo `max_width`. |
 | Con trỏ, `hit_test`, vùng chọn | Dòng có glyph: tự đúng, vì toạ độ lấy từ glyph đã dàn. **Dòng trống: phải thêm mã.** `RunIndex::x_at` trả 0 khi dòng không có glyph; con trỏ phải nằm ở mép canh (`Right`: mép phải, `Center`: giữa). |
-| Dòng trống với `Start`/`End` | Không có ký tự để dò hướng nên là LTR: `Start` ở mép trái (như hiện nay), `End` ở mép phải. |
+| Dòng trống với `Start`/`End` | Không có ký tự để dò hướng nên là LTR: `Start` ở mép trái (như hiện nay), `End` ở mép phải. Đặt `Rtl` (QĐ-15) thì ngược lại. |
 | Bộ nhớ đệm bố cục | `align` phải vào `LayoutKey`, `Entry`, `hash_all` và `Entry::matches`. Thiếu ở phép so sánh thì trả nhầm bố cục của giá trị khác. Đổi canh lề là một mục mới và một lần shaping. |
 | Biên chữ của lớp (`gpu/layer_bounds.rs`) | `text_bounds` phải dùng mép thật của glyph: cách cũ `ox..ox + size.width` nới 1 em không phủ chữ canh giữa/phải trong `max_width`. Đã đổi. |
 
@@ -534,19 +534,35 @@ Giá trị nằm ở trường mới `TextStyle::align`, `pub` như các trườ
 7. Một test pixel cho chữ canh giữa và phải; `measure` và vẽ khớp nhau ở scale khác 1.
 8. Dòng rộng hơn `max_width`, và khoảng trắng cuối dòng (đã kiểm: dấu cách cuối dòng cứng có tính, như `measure`; dấu cách ở chỗ xuống dòng mềm không tính, dấu cách thêm ở đó tính khi còn vừa khung; đã ghi vào tài liệu của `TextAlign`).
 
-### QĐ-15 — Hướng đoạn: `TextDirection` (làm sau)
+### QĐ-15 — Hướng đoạn: `TextDirection`
 
 ```rust
-// ĐỀ XUẤT, chưa làm được với cosmic-text 0.19
+// Đã làm, nhãn Experimental
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[non_exhaustive]
 pub enum TextDirection { #[default] Auto, Ltr, Rtl }
-impl TextStyle { pub const fn with_direction(self, direction: TextDirection) -> Self; }
+
+impl TextStyle {
+    #[must_use]
+    pub const fn with_direction(self, direction: TextDirection) -> Self;
+}
 ```
 
-- **Điều kiện bắt đầu:** cosmic-text nhận mức đoạn từ ngoài. Bản 0.19.0 gọi `BidiInfo::new(line, None)` (`src/shape.rs:1348`). Hướng đi là gửi bản vá lên cosmic-text. Không thêm API trước, vì `Ltr`/`Rtl` khi đó không có tác dụng.
-- `Auto` giữ cách dò hiện nay: ký tự có hướng đầu tiên, riêng từng dòng cứng.
-- Khi có, hướng đặt tường minh quyết định `Start`/`End`, kể cả ở dòng trống, và cũng phải vào khoá bộ nhớ đệm. Nó đổi thứ tự hiển thị, nên phải kiểm lại con trỏ và vùng chọn với chữ lẫn hai hướng.
-- **Không chèn LRM/RLM** vào chuỗi: ký tự thêm vào làm lệch chỉ số byte của con trỏ, vùng chọn và span.
+- Giá trị nằm ở trường `TextStyle::direction`, áp cho cả đoạn chữ: mọi dòng cứng có cùng hướng. `TextStyle` là `#[non_exhaustive]` nên thêm trường không phá API.
+- `Auto` giữ cách dò cũ: ký tự có hướng đầu tiên, riêng từng dòng cứng. Kết quả và khoá bộ nhớ đệm của nó không đổi.
+- **Cách làm:** `unicode/bidi.rs` nhận mức đoạn từ ngoài (luật HL1 của UAX #9); `text/typeset/words.rs` đưa hướng vào đó. Ngắt dòng, canh lề và đặt glyph đã dùng hướng của dòng cứng. Chữ Latin đi đường tắt không dò hướng khi hướng là `Auto` hay `Ltr`; với `Rtl` nó qua bộ BiDi như chữ khác, vì dấu câu và số đổi chỗ.
+- **Canh lề:** hướng đã đặt quyết định `Start`/`End`, kể cả ở dòng trống. Dòng rộng hơn khung bám mép của hướng đó.
+- **Bộ nhớ đệm bố cục:** hướng nằm trong `LayoutKey`, `Entry`, giá trị băm và phép so sánh. Dữ liệu glyph giữ giữa các khung đi theo bố cục, nên cũng tách theo hướng.
+- **Không chèn LRM/RLM** vào chuỗi của ứng dụng: ký tự thêm vào làm lệch chỉ số byte của con trỏ, vùng chọn và span.
+- **Feature `legacy-text`:** cosmic-text 0.19.0 gọi `BidiInfo::new(line, None)` (`src/shape.rs:1348`) nên không nhận hướng. Lớp ngăn thêm LRM hay RLM cỡ 0 vào đầu bản sao của từng dòng mà nó đưa cho thư viện, rồi bỏ glyph của dấu và trừ lại độ dài; bên ngoài lớp này không thấy dấu. Kết quả được so với bộ dàn của engine.
+- **Trợ năng:** `AccessTextRun::with_direction` cho biết ký tự của đoạn đi từ mép phải. Ứng dụng đặt nó, vì engine không biết bố cục mà đoạn đó mô tả. `Auto` ở đây nghĩa là trái sang phải, như trước.
+
+**Ở `pavo-ui`:** `Element::text_direction` đưa hướng tới nhãn, nút, nhãn của ô chọn và công tắc, ô nhập một dòng, ô nhập nhiều dòng và `RichText`; cắt bằng "…" đo với cùng hướng.
+
+- **Con trỏ của ô nhập và `RichText`:** bảng vị trí con trỏ, kể cả ở trait công khai `CaretMetrics`, vẫn không giảm theo chỉ số byte, nhưng nay nó chỉ là bề rộng theo thứ tự đọc; dòng được ngắt trên nó. `layouts/visual.rs` đặt từng chữ cái lên màn hình theo thứ tự mà engine cho (`visual_order`, Experimental), nên `CaretMetrics` không đổi và bản đo của ứng dụng dùng tiếp được. Chỗ của con trỏ là (chỉ số, cạnh cuối của chữ trước hay cạnh đầu của chữ sau), như `Affinity` của `TextLayout`. Đoạn chỉ có chữ trái sang phải không qua lớp này.
+- **Giới hạn:** `pavo-ui` đo tiền tố, không đọc vị trí từ `TextLayout`. Trong một từ Ả Rập nó đo kèm U+200D để giữ dạng nối; chỗ giữa hai chữ vẫn chỉ gần đúng (font thử, cỡ 14: lệch nhiều nhất 1,4 dp, ở chữ ghép lam-alef).
+
+**Test:** `tests/text_direction.rs` (thứ tự hiển thị, canh lề, bấm chuột, pixel; Do Thái, Ả Rập, chữ trộn hai hướng, số, dấu câu); `src/text/caret/direction_tests.rs` (so với một phép tính độc lập: chèn dấu hướng vào bản sao rồi đổi chỉ số về); `src/unicode/tests.rs` (so mức với `unicode-bidi` khi có mức đoạn); `src/text/typeset/tests.rs` (so với `legacy-text`); khoá bộ nhớ đệm ở `src/text/cache_tests.rs`.
 
 ### 10.1 Phương án đã bỏ
 
@@ -556,11 +572,12 @@ impl TextStyle { pub const fn with_direction(self, direction: TextDirection) -> 
 - **Canh đều hai bên (`Justified`):** chưa có nhu cầu, và nó đổi khoảng cách từ cùng `line_w`. `#[non_exhaustive]` cho phép thêm sau.
 - **`size().width` bằng `max_width` khi có canh lề:** đổi nghĩa của `measure`, và làm số đo phụ thuộc canh lề.
 - **Làm hai API cùng lúc:** giữ `TextAlign` lại để chờ cosmic-text.
+- **Gửi bản vá lên cosmic-text để đặt hướng:** không cần nữa khi engine có bộ dàn riêng.
 
 ### 10.2 Câu hỏi đã quyết
 
 1. **Q14** Chấp nhận QĐ-14, gồm việc bỏ "căn lề" khỏi phi mục tiêu.
-2. **Q15** Chấp nhận hướng của QĐ-15 (chờ cosmic-text, không chèn LRM/RLM), gồm việc bỏ "hướng BiDi tường minh" khỏi phi mục tiêu.
+2. **Q15** Chấp nhận hướng của QĐ-15 (không chèn LRM/RLM vào chuỗi của ứng dụng), gồm việc bỏ "hướng BiDi tường minh" khỏi phi mục tiêu. Lúc quyết còn chờ cosmic-text; làm 2027-01-02 bằng bộ dàn của engine.
 
 ## 11. Clipboard của Linux không qua `arboard` (2027-01-01)
 
