@@ -1,8 +1,8 @@
 # Kiến trúc pavo-engine
 
 Tài liệu viết tay, không tự sinh. Nó cho cái nhìn tổng quan: các tầng, đường đi của MỘT khung từ ứng dụng tới GPU,
-vòng đời tài nguyên, ranh giới giữa các module và trạng thái tính năng. Chi tiết từng module (tệp, mục `pub`, phương
-thức, số test, shader) ở [`CODEMAP.md`](CODEMAP.md) (sinh từ mã). Cách dùng engine ở [`SDK.md`](SDK.md).
+vòng đời tài nguyên, ranh giới giữa các module và trạng thái tính năng. Chi tiết từng module đọc ở mã và rustdoc. Cách
+dùng engine ở [`SDK.md`](SDK.md).
 
 Mọi tên tệp và hàm dưới đây đã đối chiếu với mã khi viết. Đường dẫn tương đối `crates/pavo-engine/src/`. Mã đổi mà tài
 liệu này chưa đổi thì mã đúng: sửa tài liệu theo mã.
@@ -24,7 +24,7 @@ Kiểu `wgpu`/`winit` không lộ ở API công khai (mục 5).
 ## 2. Luồng một khung (sơ đồ)
 
 Sơ đồ dưới đây chỉ là LUỒNG CHỨC NĂNG của một khung (ai gọi ai, dữ liệu gì đi qua). Nó KHÔNG phải đồ thị phụ thuộc
-giữa các module; đồ thị phụ thuộc thật (cạnh `crate::x`) ở mục "Phụ thuộc" của từng module trong `CODEMAP.md`.
+giữa các module; đồ thị phụ thuộc thật (cạnh `crate::x`) do `tools/check_boundaries.py` đọc từ mã và kiểm.
 
 ```mermaid
 flowchart TD
@@ -151,8 +151,8 @@ Máy trạng thái của một lần thử (`PlanPhase::step`, `gpu/plan.rs`):
 
 Pipeline có biến thể theo số mẫu (1 hoặc 4) trong bảng `PerSamples` (`gpu/pipeline.rs`). Khung gặp lỗi GPU bỏ mọi
 pipeline tạo lười và mọi biến thể 4 mẫu (`Gpu::distrust_frame_resources`), khung sau tạo lại; biến thể 1 mẫu tạo cùng bộ
-vẽ (hình, chữ, chữ màu, ghép viewport) được giữ. Danh sách đầy đủ điểm vào
-`vs_`/`fs_` và mọi chỗ `include_str!` ở mục "Shader (WGSL)" của `CODEMAP.md`.
+vẽ (hình, chữ, chữ màu, ghép viewport) được giữ. Điểm vào `vs_`/`fs_`
+nằm trong các tệp `.wgsl`, được nạp bằng `include_str!`.
 
 ## 4. Vòng đời tài nguyên
 
@@ -295,8 +295,5 @@ Test tích hợp ở `crates/pavo-engine/tests/`, test đơn vị ở `src/`.
 
 ## 7. Giữ tài liệu đúng
 
-- `CODEMAP.md` và `CODEMAP.json` sinh bằng `python tools/generate_codemap.py`, kiểm bằng `--check`; không sửa tay. Thêm
-  tệp dưới `src/gpu/` thì xếp nó vào bảng `FILE_GROUPS` của bộ sinh, nếu không bộ sinh dừng. Thêm module cấp cao thì
-  thêm vào `MODULE_GROUPS` (test của bộ sinh đỏ nếu thiếu).
 - Tài liệu này viết tay: đổi luồng khung, chủ sở hữu tài nguyên, ranh giới hay trạng thái tính năng thì sửa mục tương
   ứng trong cùng thay đổi.

@@ -148,7 +148,6 @@ Before you build on it, read the known limits in the [release notes](../RELEASE_
 
 - [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md): architecture overview, a good first read (layers, the path of one frame from the app to the GPU, resource lifetimes, module boundaries, feature status). The text is in Vietnamese.
 - [`docs/SDK.md`](docs/SDK.md): how to use the engine (event loop, display list, headless and offscreen rendering, text, resource budgets, errors, known limits). The text is in Vietnamese.
-- [`docs/CODEMAP.md`](docs/CODEMAP.md): generated module map. The text is in Vietnamese.
 - API reference: `cargo doc -p pavo-engine --no-deps --open`.
 
 ## Development
@@ -163,7 +162,6 @@ cargo test --workspace --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
 python -m unittest discover -s tools -p "test_*.py"
 python tools/check_boundaries.py
-python tools/generate_codemap.py --check
 ```
 
 CI also runs `cargo-deny` (dependency advisories and licenses, configured in [`deny.toml`](deny.toml)) and a GPU job (`engine-gpu`) that runs the GPU integration tests and the headless example with `PAVO_REQUIRE_GPU=1` on Linux (lavapipe) and on Windows (WARP, D3D12); these are not part of the list above.

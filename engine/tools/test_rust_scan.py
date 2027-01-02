@@ -180,6 +180,11 @@ class CfgTest(unittest.TestCase):
         self.assertNotIn("crate::b", out)
         self.assertIn("crate::c", out)
 
+    def test_inner_cfg_test_of_an_impl_body_covers_the_body_only(self):
+        out = rs.strip_cfg_test(rs.mask("impl A {\n    #![cfg(test)]\n    fn t() { crate::x::f(); }\n}\nimpl B {\n    fn p() { crate::y::f(); }\n}\n"))
+        self.assertNotIn("crate::x", out)
+        self.assertIn("crate::y", out)
+
     def test_test_only_field_with_several_type_parameters(self):
         # hồi quy: `,` giữa hai tham số kiểu không kết thúc trường; trường production kế tiếp giữ
         cases = {
@@ -352,7 +357,6 @@ class ModTree(unittest.TestCase):
         with d:
             self.assertIn("gpu", c.modules)
             self.assertNotIn("local", c.modules)  # `mod` trong thân hàm không phải module cấp cao
-            self.assertEqual(c.modules["gpu"].visibility, "pub")
             self.assertIsNotNone(c.modules["gpu"].inline)
             self.assertEqual(c.file("gpu/inner/deep.rs").modpath, ["gpu", "inner", "deep"])
             self.assertEqual(c.module_of("gpu/inner/deep.rs"), "gpu")
@@ -386,7 +390,7 @@ class ModTree(unittest.TestCase):
             f = c.file("shared.rs")
             self.assertEqual([m.name for m in c.modules["a"].files], ["shared.rs"])
             self.assertEqual([m.name for m in c.modules["b"].files], ["shared.rs"])
-            self.assertEqual((f.class_in("a"), f.class_in("b")), ("production", "test-only"))
+            self.assertEqual(sorted((x.module, x.test_only) for x in f.contexts), [("a", False), ("b", True)])
             self.assertEqual((c.modules["a"].test_only, c.modules["b"].test_only), (False, True))
 
     def test_self_including_path_does_not_loop(self):
@@ -546,53 +550,6 @@ class Edges(unittest.TestCase):
     def test_sites_are_sorted_and_unique(self):
         e = self.edges({"a.rs": "use crate::b::{X, Y};\nfn f() { crate::b::g(); crate::b::h(); }\n", "b.rs": ""})
         self.assertEqual(e[("a", "b")], [("a.rs", 1), ("a.rs", 2)])
-
-
-class Items(unittest.TestCase):
-    def scan(self, text, test_only=False):
-        return rs.scan_file_items(text, file_test_only=test_only)
-
-    def test_top_level_items_with_line_and_visibility(self):
-        items, _ = self.scan("pub struct A;\n\npub(crate) fn b() {}\nfn private() {}\npub const fn c() {}\npub unsafe extern \"C\" fn d() {}\n")
-        got = [(i.kind, i.name, i.line, i.vis) for i in items]
-        self.assertEqual(got, [("struct", "A", 1, "pub"), ("fn", "b", 3, "pub(crate)"), ("fn", "c", 5, "pub"), ("fn", "d", 6, "pub")])
-
-    def test_nested_items_are_not_top_level(self):
-        items, _ = self.scan("pub mod m {\n    pub struct Inner;\n}\nfn f() {\n    pub struct Local;\n}\n")
-        self.assertEqual([(i.kind, i.name) for i in items], [("mod", "m")])
-
-    def test_pub_use_leaves(self):
-        items, _ = self.scan("pub use self::x::{A, b::C as D};\npub(crate) use y::E;\n")
-        self.assertEqual([(i.kind, i.name, i.line) for i in items], [("use", "A", 1), ("use", "D", 1), ("use", "E", 2)])
-
-    def test_methods_inherent_and_trait_separately(self):
-        text = (
-            "impl<T: Clone> Foo<T> {\n    pub fn new() -> Self { todo!() }\n    fn private(&self) {}\n    pub(crate) fn inner(&self) {}\n}\n"
-            "impl std::fmt::Display for Foo<u8> {\n    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { Ok(()) }\n}\n"
-        )
-        _, impls = self.scan(text)
-        self.assertEqual(len(impls), 2)
-        inh, tr = impls
-        self.assertEqual((inh.trait, inh.self_type, inh.line), (None, "Foo", 1))
-        self.assertEqual([(m.name, m.line, m.vis) for m in inh.methods], [("new", 2, "pub"), ("private", 3, ""), ("inner", 4, "pub(crate)")])
-        self.assertEqual((tr.trait, tr.self_type, tr.line), ("std::fmt::Display", "Foo", 6))
-        self.assertEqual([m.name for m in tr.methods], ["fmt"])
-
-    def test_test_only_classes(self):
-        text = "pub struct A;\n#[cfg(test)]\npub fn probe() {}\n#[doc(hidden)]\npub fn hidden() {}\nimpl A {\n    #[cfg(test)]\n    pub fn t(&self) {}\n    pub fn p(&self) {}\n}\n"
-        items, impls = self.scan(text)
-        self.assertEqual({i.name: i.cls for i in items}, {"A": "production", "probe": "test-only", "hidden": "experimental"})
-        self.assertEqual({m.name: m.cls for m in impls[0].methods}, {"t": "test-only", "p": "production"})
-        items, _ = self.scan("pub struct A;\n", test_only=True)
-        self.assertEqual(items[0].cls, "test-only")
-
-    def test_experimental_file_flag(self):
-        self.assertTrue(rs.doc_says_experimental(["Gì đó.", "", "Trạng thái: experimental"]))
-        self.assertFalse(rs.doc_says_experimental(["# Trạng thái", "Developer Preview"]))
-
-    def test_inner_cfg_test_of_an_impl_body_labels_its_methods(self):
-        _, impls = self.scan("impl A {\n    #![cfg(test)]\n    pub fn t(&self) {}\n}\nimpl B {\n    pub fn p(&self) {}\n}\n")
-        self.assertEqual([[m.cls for m in im.methods] for im in impls], [["test-only"], ["production"]])
 
 
 # ---------------------------------------------------------------------------------- mô hình tham chiếu ngẫu nhiên

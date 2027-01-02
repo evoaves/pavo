@@ -17,8 +17,7 @@ Tám kiểm tra:
   8. Thư viện chữ cũ (`cosmic_text`, `swash`, `zeno`) chỉ được nêu trong lớp ngăn của nó (`TEXT_BARRIERS`, ADR 0034), kể cả trong
      test, và lớp đó không đưa kiểu của thư viện ra dưới tên khác (xem `check_text_library`).
 
-Đồ thị module (kiểm tra 3 và 5) lấy từ `tools/rust_scan.py`; `tools/generate_codemap.py` dùng chung bộ quét nhưng ở
-chế độ thường, nên CODEMAP có thể ít cạnh hơn đồ thị bảo thủ ở đây (xem dưới). Cây module
+Đồ thị module (kiểm tra 3 và 5) lấy từ `tools/rust_scan.py` ở chế độ bảo thủ (xem dưới). Cây module
 theo `mod x;` từ `lib.rs` (`foo.rs` + thư mục `foo/`, `foo/mod.rs`, `#[path]`); cạnh qua `crate::x` (cả trong biểu thức),
 nhóm `use crate::{a, b::c}`, `super::`/`self::` quy về module cấp cao, bí danh `use .. as x`, `pub use`, tên re-export
 ở `lib.rs`, `$crate::x` viết sẵn trong macro, `mod x { }` nội tuyến ở `lib.rs`; bỏ comment, chuỗi, các phạm vi
@@ -54,7 +53,7 @@ from datetime import date
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rust_scan as rs  # noqa: E402  (bộ quét văn bản Rust và đồ thị module dùng chung với generate_codemap.py)
+import rust_scan as rs  # noqa: E402  (bộ quét văn bản Rust và đồ thị module)
 
 ENGINE = "pavo-engine"
 # Chỉ module này của pavo-engine được dùng API OS.

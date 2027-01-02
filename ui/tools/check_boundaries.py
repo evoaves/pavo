@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import rust_scan as rs  # noqa: E402  (bộ quét văn bản Rust và đồ thị module dùng chung với generate_codemap.py)
+import rust_scan as rs  # noqa: E402  (bộ quét văn bản Rust và đồ thị module)
 
 # Crate Pavo -> các crate Pavo nó được phép phụ thuộc.
 ALLOWED_CRATE_DEPS = {

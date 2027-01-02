@@ -12,7 +12,7 @@ Oracle mỗi mẫu:
   1. cạnh của cổng kiến trúc (`module_edges(conservative=True)`) ⊇ tập biết trước;
   2. ⊇ cạnh của bộ quét cũ (`old_module_edges`: `check_boundaries.py` ở origin/main chép nguyên văn) trên cùng cây,
      theo từng (module đích, dòng);
-  3. mẫu đúng ngữ pháp: parser chính xác (chế độ thường, dùng cho CODEMAP) cho ĐÚNG tập biết trước, thấy đủ số câu
+  3. mẫu đúng ngữ pháp: parser chính xác (chế độ thường) cho ĐÚNG tập biết trước, thấy đủ số câu
      và đọc trọn mọi câu (`ok`); mẫu hỏng: ít nhất một câu bị đánh dấu lỗi.
 `MUTANTS`: đột biến văn bản của `rust_scan.py` (thay một đoạn mã, nạp lại module); mỗi đột biến phải làm mô hình đỏ.
 """

@@ -121,7 +121,7 @@ fn pressing_the_button_counts() {
 
 ## What is in it
 
-The crate is `crates/pavo-ui`. Everything below is in the code at the current commit; [`docs/CODEMAP.md`](docs/CODEMAP.md) lists every module, public item and test file.
+The crate is `crates/pavo-ui`. Everything below is in the code at the current commit.
 
 - **Elements** (`components`): `Element<Msg>` is an immutable description of the tree, built with `Element::label`, `button`, `panel`, `row`, `column`, `stack`, `scroll_view` and `scroll_row`, plus one constructor per widget below. Each element carries layout properties (`width`, `height`, `fill`, `padding`, `gap`, `align`, `justify`, `min_size`, `max_size`), style properties (text role, font weight and italic style, colour role, surface, border, radius, button tone, wrapping, disabled) and interaction properties (focusable, key capture, cursor icon). Keys (`with_key`) give widgets a stable identity, so their state survives reordering.
 - **Widgets** (`widgets`), 26 modules:
@@ -217,14 +217,13 @@ Examples in [`crates/pavo-ui/examples`](crates/pavo-ui/examples):
 
 ## Documentation
 
-- [`docs/CODEMAP.md`](docs/CODEMAP.md): generated map of modules, public items, widgets, traits, tests and examples, with a machine-readable copy in [`docs/CODEMAP.json`](docs/CODEMAP.json). The text is in Vietnamese.
 - [`docs/research/`](docs/research): performance measurements of the UI (baseline and invalidation cost). The text is in Vietnamese.
 - API reference: `cargo doc -p pavo-ui --no-deps --open`. The doc comments of public items are in English.
 
 ## Layout of this directory
 
 - `crates/pavo-ui`: the library (`src/`), integration tests and golden files (`tests/`), examples (`examples/`).
-- `tools`: Python scripts (standard library only) that check architecture boundaries (`check_boundaries.py`), generate the code map (`generate_codemap.py`) and compare the public API between two commits (`api_surface.py`, `rustdoc_surface.py`), with their tests.
+- `tools`: Python scripts (standard library only) that check architecture boundaries (`check_boundaries.py`) and print the public API with its signatures, to compare two commits (`rustdoc_surface.py`), with their tests.
 - `docs`: see [Documentation](#documentation).
 - [`deny.toml`](deny.toml): `cargo-deny` configuration (advisories, licences, allowed sources).
 
@@ -243,14 +242,12 @@ cargo check --workspace --tests --target aarch64-apple-darwin --locked
 cargo test --workspace --locked
 python -m unittest discover -s tools -p "test_*.py"
 python tools/check_boundaries.py
-python tools/generate_codemap.py --check
 ```
 
 CI also runs `cargo-deny`, and a separate job (`ui-gpu`) runs the tests on lavapipe with `PAVO_REQUIRE_GPU=1`.
 
 Conventions (from [`CONTRIBUTING.md`](CONTRIBUTING.md)):
 
-- `docs/CODEMAP.md` and `docs/CODEMAP.json` are generated together by `tools/generate_codemap.py`. Do not edit them by hand: after changing modules, widgets, public items, traits, module docs, tests or examples, run `python tools/generate_codemap.py`, then `python tools/generate_codemap.py --check`, and commit both files.
 - `tools/rust_scan.py` and some other scripts are copied from pavo-engine, and a change on one side has to be carried to the other by hand.
 
 ## License

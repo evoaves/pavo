@@ -3,6 +3,7 @@
 ## Unreleased
 
 - The continuous integration now also runs, on macOS, the tests that need no GPU and no window. No window has been opened on macOS.
+- The generated code maps (`docs/CODEMAP.md` and `docs/CODEMAP.json` in `engine/` and `ui/`) and the scripts that only served them are removed.
 
 ## 1.16.0 (2027-01-02)
 
