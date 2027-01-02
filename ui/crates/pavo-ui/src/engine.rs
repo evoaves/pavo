@@ -35,10 +35,10 @@ pub mod file_dialog {
     pub use pavo_engine::file_dialog::{FileDialog, FileDialogError};
 }
 
-/// Opening a file in the application that the system uses for it. Needs the Cargo feature `open-file`.
+/// Opening a file in the application that the system uses for it, and a link in the browser. Needs the Cargo feature `open-file`.
 #[cfg(feature = "open-file")]
 pub mod open_file {
-    pub use pavo_engine::open_file::OpenFileError;
+    pub use pavo_engine::open_file::{OpenFileError, OpenLinkError, check_link};
 }
 
 /// Points, sizes and colours.

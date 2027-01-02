@@ -51,6 +51,7 @@
 //!
 //! `on_link` makes the message of a link from its target: **exactly the characters between the parentheses**, without a title. It
 //! is not checked, decoded or completed: a path, `#part` and `javascript:` arrive too, so look at the target before you open it.
+//! For web addresses `UiCx::open_in_browser` (Cargo feature `open-file`) does that and refuses everything else.
 //! `on_link` runs while `view` builds the element, once for each link, not when the link is pressed.
 //!
 //! Tab stops at each link and Enter or Space presses it. Screen readers announce links, and headings with their level. They read a
@@ -101,7 +102,6 @@ use crate::components::kinds::rich_text::{RichText, TextLink};
 use crate::components::{AccessibleHint, BorderRole, Element, ElementKind, SurfaceRole, TextRole};
 use crate::engine::geometry::Size;
 use crate::engine::text::FontWeight;
-use crate::icons;
 use crate::layout_types::{Align, Insets, Justify, Length};
 use crate::themes::ColorRole;
 
@@ -328,16 +328,14 @@ impl<Msg> Build<'_, Msg> {
     }
 
     fn code(&self, language: &str, text: &RichText) -> Element<Msg> {
-        let mut head = vec![
+        let copy = IconButton::copying(text.text.clone(), self.copy_label);
+        let head = vec![
             Element::label(language)
                 .text_role(TextRole::Caption)
                 .color(ColorRole::TextSecondary)
                 .width(Length::Fill(1.0)),
+            Element::icon_button(copy).tooltip(self.copy_label),
         ];
-        if let Some(icon) = icons::COPY.clone() {
-            let copy = IconButton::copying(icon, text.text.clone(), self.copy_label);
-            head.push(Element::icon_button(copy).tooltip(self.copy_label));
-        }
         let head = Element::row(head)
             .align(Align::Center)
             .padding(Insets::new(0.0, 0.0, 0.0, PAD));

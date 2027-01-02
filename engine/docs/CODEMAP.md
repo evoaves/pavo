@@ -1039,7 +1039,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/platform/notification.rs`: **Experimental.** Notifications of the system: a title and a text that appear on the desktop, also while the application has no window in front. Needs the Cargo feature `notifications`, which turns on `tray` too.
   - `src/platform/notification/rules.rs`: Luật thuần của thông báo: chữ nào được đưa cho hệ điều hành, và icon tạm nào còn ở khay Windows.
   - `src/platform/notification/tests.rs` (test-only): (test đơn vị)
-  - `src/platform/open_file.rs`: Mở một tệp bằng ứng dụng mặc định của hệ điều hành (ADR 0029). Mọi hàm ở đây, trừ [`absolute`], chạy ở luồng nền: ổ mạng, hộp hỏi của hệ thống và ứng dụng được mở đều có thể bắt chờ lâu.
+  - `src/platform/open_file.rs`: Mở một tệp bằng ứng dụng mặc định của hệ điều hành (ADR 0029), hay một liên kết bằng trình duyệt (ADR 0033). Mọi hàm ở đây, trừ [`absolute`], chạy ở luồng nền: ổ mạng, hộp hỏi của hệ thống và ứng dụng được mở đều có thể bắt chờ lâu.
   - `src/platform/open_file/command.rs`: Chạy một chương trình ngắn của hệ thống mà không để lại tiến trình xác sống, và không chờ mãi nếu nó không ngắn.
   - `src/platform/open_file/linux.rs`: Linux: `xdg-open` (ADR 0029 QĐ-3).
   - `src/platform/open_file/macos.rs`: macOS: chương trình `open` của hệ thống (ADR 0029 QĐ-4).
@@ -1104,7 +1104,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `ActivationHandler for Activation` (`src/platform/accessibility/windows.rs:14`): `request_initial_tree`
   - `ActionHandler for Actions` (`src/platform/accessibility/windows.rs:24`): `do_action`
   - `Drop for Alarm` (`src/platform/alarm.rs:119`): `drop`
-  - `Drop for Answer` (`src/platform/background.rs:157`): `drop`
+  - `Drop for Answer` (`src/platform/background.rs:188`): `drop`
   - `ClipboardBackend for UnavailableClipboard` (`src/platform/clipboard.rs:45`): `get_text`, `set_text`, `get_files`, `get_image`
   - `ClipboardBackend for ArboardBackend` (`src/platform/clipboard.rs:102`): `get_text`, `set_text`, `get_files`, `get_image`, `get_image`
   - `Default for LinuxClipboard` (`src/platform/clipboard_linux.rs:65`): `default`
@@ -1175,7 +1175,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `FrameWindow for Window` (`src/platform/window_frame.rs:56`): `drag`, `drag_resize`, `minimize`, `unminimize`, `focus`, `has_focus`, `set_attention`, `set_maximized`, `is_maximized`, `is_minimized`, `set_visible`, `is_visible`, `inner_size`, `show_menu`, `leave_modal`
 - Phụ thuộc: `accessibility`, `block_on`, `error`, `geometry`, `gpu`, `graphics`, `memory`, `profile`, `resource`, `runtime`, `text`, `time`
 - Được dùng bởi: (không module nào trong crate)
-- Test đơn vị trong module (`#[test]`): 707
+- Test đơn vị trong module (`#[test]`): 716
 - Test tích hợp (`tests/`):
   - `alpha_pixels.rs` (theo import; 11 test)
   - `api_hygiene.rs` (theo import; 18 test)
@@ -1294,7 +1294,7 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `src/runtime/input.rs`: Raw input in Pavo's own types (`winit` is not exposed). Positions and scroll deltas are in dp.
   - `src/runtime/loop_state.rs`: Trạng thái vòng lặp (khi nào xin khung mới), lệnh của ứng dụng và hẹn giờ đến hạn. Không biết `winit`: test bằng bộ đếm khung mà không cần cửa sổ.
   - `src/runtime/mod.rs`: (gốc module, mô tả ở trên)
-  - `src/runtime/open_file.rs`: Opening a file in the application that the operating system uses for it: why it did not happen. Ask with [`Context::open_with_default_app`](crate::platform::Context::open_with_default_app). Needs the Cargo feature `open-file`. **Experimental.**
+  - `src/runtime/open_file.rs`: Opening a file in the application that the operating system uses for it, and a link in the browser: why it did not happen. Ask with [`Context::open_with_default_app`](crate::platform::Context::open_with_default_app) and [`Context::open_in_browser`](crate::platform::Context::open_in_browser). Needs the Cargo feature `open-file`. **Experimental.**
   - `src/runtime/resources.rs`: `ResourceService`: seam giữa `Context` và bộ vẽ giữ texture của ứng dụng. Chỉ kiểu dữ liệu thuần, không biết GPU: `gpu` (đường cửa sổ) và `headless` cài trait này. Lưới 3D (ADR 0020 QĐ-4) đi cùng đường.
   - `src/runtime/resources/tests.rs` (test-only): (test đơn vị)
   - `src/runtime/scheduler.rs`: One-shot timers by deadline. Pure `std`, knows nothing about winit; used only on the loop thread.
@@ -1307,9 +1307,9 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `HeldTree` (`src/runtime/accessibility.rs:16`): `replace` L18, `tree` L35
   - `EventOrigin` (`src/runtime/clipboard.rs:200`): `of` L202
   - `Context` (`src/runtime/context.rs:78`): `new` L80, `service` L113, `into_commands` L123
-  - `Context` (`src/runtime/context.rs:132`): `request_redraw` L134, `proxy` L140, `request_redraw_after` L146, `request_redraw_at` L151, `set_timer_after` L156, `set_timer_at` L161, `cancel_timer` L167, `set_redraw_mode` L172, `safe_area_insets` L188, `system_theme` L202, `window_material` L216, `has_window` L222, `can_hide_window` L230, `accessibility_active` L242, `set_accessibility_tree` L290, `resource_stats` L301, `set_budget` L308, `create_texture` L349, `update_texture` L378, `destroy_texture` L408, `create_quads` L432, `update_quads` L444, `set_quad_colors` L455, `set_quad_edges` L473, `destroy_quads` L484, `quad_group_status` L512, `texture_info` L529, `texture_status` L547, `create_mesh` L594, `destroy_mesh` L607, `mesh_status` L618, `max_texture_dimension` L635, `create_texture_blocking` L659, `update_texture_blocking` L696, `frame_stats` L713, `frame_attempt_id` L721, `set_profile_level` L727, `exit` L732, `draw` L740, `clear` L745, `set_cursor` L750, `set_title` L768, `window_command` L779, `set_ime_cursor_area` L792, `set_ime_allowed` L824, `set_clipboard_text` L844, `request_clipboard_text` L916, `request_clipboard_files` L960, `request_clipboard_image` L1027, `open_file_dialog` L1078, `open_with_default_app` L1156, `measure_text` L1172, `layout_text` L1191, `load_font` L1210, `font_by_name` L1217, `system_font` L1252, `font_families` L1275, `find_font` L1282, `is_monospace` L1288, `set_generic` L1294, `set_font_config` L1300, `text_generation` L1331, `register_cache` L1431, `unregister_cache` L1437, `set_cache_weight` L1443, `try_reserve` L1448, `release` L1453, `report_cache` L1458, `cache_quota` L1463, `memory_profile` L1468, `set_memory_profile` L1476, `memory_pressure` L1481, `memory_stats` L1486
+  - `Context` (`src/runtime/context.rs:132`): `request_redraw` L134, `proxy` L140, `request_redraw_after` L146, `request_redraw_at` L151, `set_timer_after` L156, `set_timer_at` L161, `cancel_timer` L167, `set_redraw_mode` L172, `safe_area_insets` L188, `system_theme` L202, `window_material` L216, `has_window` L222, `can_hide_window` L230, `accessibility_active` L242, `set_accessibility_tree` L290, `resource_stats` L301, `set_budget` L308, `create_texture` L349, `update_texture` L378, `destroy_texture` L408, `create_quads` L432, `update_quads` L444, `set_quad_colors` L455, `set_quad_edges` L473, `destroy_quads` L484, `quad_group_status` L512, `texture_info` L529, `texture_status` L547, `create_mesh` L594, `destroy_mesh` L607, `mesh_status` L618, `max_texture_dimension` L635, `create_texture_blocking` L659, `update_texture_blocking` L696, `frame_stats` L713, `frame_attempt_id` L721, `set_profile_level` L727, `exit` L732, `draw` L740, `clear` L745, `set_cursor` L750, `set_title` L768, `window_command` L779, `set_ime_cursor_area` L792, `set_ime_allowed` L824, `set_clipboard_text` L844, `request_clipboard_text` L916, `request_clipboard_files` L960, `request_clipboard_image` L1027, `open_file_dialog` L1078, `open_with_default_app` L1156, `open_in_browser` L1222, `measure_text` L1240, `layout_text` L1259, `load_font` L1278, `font_by_name` L1285, `system_font` L1320, `font_families` L1343, `find_font` L1350, `is_monospace` L1356, `set_generic` L1362, `set_font_config` L1368, `text_generation` L1399, `register_cache` L1499, `unregister_cache` L1505, `set_cache_weight` L1511, `try_reserve` L1516, `release` L1521, `report_cache` L1526, `cache_quota` L1531, `memory_profile` L1536, `set_memory_profile` L1544, `memory_pressure` L1549, `memory_stats` L1554
   - `WindowConfig` (`src/runtime/event.rs:129`): `new` L142, `with_title` L160, `with_size` L170, `with_msaa` L191, `with_frame` L207, `with_min_size` L232, `with_resizable` L256, `with_icon` L284, `with_pinch` L307, `with_app_id` L332, `with_material` L384, `check` L390
-  - `PlatformEvent` (`src/runtime/event.rs:1127`): `key` L1171, `key_with_physical` L1205, `resized` L1234, `safe_area_changed` L1248, `system_theme_changed` L1261, `pointer_moved` L1277, `pointer_button` L1295, `scroll` L1320, `ime_preedit` L1335, `texture_status` L1352, `pinch` L1370, `files_hovered` L1387, `files_dropped` L1400, `accessibility_action` L1414, `with_text` L1440
+  - `PlatformEvent` (`src/runtime/event.rs:1148`): `key` L1192, `key_with_physical` L1226, `resized` L1255, `safe_area_changed` L1269, `system_theme_changed` L1282, `pointer_moved` L1298, `pointer_button` L1316, `scroll` L1341, `ime_preedit` L1356, `texture_status` L1373, `pinch` L1391, `files_hovered` L1408, `files_dropped` L1421, `accessibility_action` L1435, `link_opened` L1451, `with_text` L1477
   - `FileDialog` (`src/runtime/file_dialog.rs:50`): `open_file` L62, `open_files` L67, `open_folder` L72, `save_file` L78, `with_title` L83, `with_directory` L89, `with_file_name` L95, `with_filter` L103
   - `FrameOutcome` (`src/runtime/frame.rs:54`): `wants_redraw` L56, `into_failure` L61, `should_report` L66
   - `GpuRecovery` (`src/runtime/gpu_recovery.rs:63`): `lost` L65, `next_attempt` L83, `due` L95, `restored` L110, `failed` L123, `abandon` L143, `nudge` L155, `suspend` L162, `is_suspended` L167, `resume` L173
@@ -1318,6 +1318,8 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `PhysicalKey` (`src/runtime/input.rs:625`): `us_layout_for_char` L629, `for_named` L690, `guess_from_logical` L745
   - `TextDedup` (`src/runtime/input.rs:857`): `accept_key` L858, `accept_ime` L862, `key_released` L867, `may_drop_key_text` L874
   - `LoopState` (`src/runtime/loop_state.rs:102`): `apply` L105, `admit_redraw` L127, `frame_attempted` L143, `frame_refused` L161, `app_released` L208, `set_window_size` L217, `surface_renewed` L245, `held_until` L252, `take_held_redraw` L257, `leave` L264, `is_leaving` L269, `has_exited` L274, `is_continuous` L278, `wants_continuous_frame` L282, `set_surface_stalled` L291, `is_hidden` L296, `set_occluded` L302, `set_minimized` L315, `set_withdrawn` L322, `is_withdrawn` L332, `set_suspended` L338, `is_suspended` L348, `memory_pressure` L363, `hidden_wakeup` L376, `alarm_deadline` L386, `sync_hidden` L430
+  - `Commands` (`src/runtime/loop_state.rs:507`): `openings` L509
+  - `OpenLinkError` (`src/runtime/open_file.rs:131`): `from_opening` L132
   - `Scheduler` (`src/runtime/scheduler.rs:30`): `new` L32, `after` L37, `at` L45, `cancel` L59, `next_deadline` L78, `peek` L84, `pop_next` L95, `issued` L103, `take_due` L108, `len` L125, `is_empty` L130
   - `Timers` (`src/runtime/scheduler.rs:151`): `after` L152, `at` L163, `cancel` L169, `next_deadline` L174, `peek` L179, `pop_next` L184, `issued` L190, `take_due` L196, `fire` L201
   - `Proxy` (`src/runtime/scheduler.rs:257`): `new` L258, `wake` L339, `request_redraw` L344, `device_lost` L349, `gpu_done` L355, `accessibility` L361, `answered` L366, `stop` L373, `stop_requested` L387, `take` L392, `close` L405
@@ -1331,13 +1333,15 @@ Không thiếu `//!` trong các tệp được kiểm.
   - `std::error::Error for FileDialogError` (`src/runtime/file_dialog.rs:153`): (không có `fn`)
   - `fmt::Display for OpenFileError` (`src/runtime/open_file.rs:43`): `fmt`
   - `std::error::Error for OpenFileError` (`src/runtime/open_file.rs:57`): (không có `fn`)
+  - `fmt::Display for OpenLinkError` (`src/runtime/open_file.rs:107`): `fmt`
+  - `std::error::Error for OpenLinkError` (`src/runtime/open_file.rs:128`): (không có `fn`)
   - `Shareable for T` (`src/runtime/resources.rs:17`): (không có `fn`)
   - `Shareable for T` (`src/runtime/resources.rs:22`): (không có `fn`)
   - `ResourceService for LostGpu` (`src/runtime/resources.rs:136`): `create_texture`, `update_texture`, `destroy_texture`, `texture_info`, `texture_status`, `max_texture_dimension`, `create_quads`, `update_quads`, `set_quad_colors`, `set_quad_edges`, `destroy_quads`, `quad_group_status`, `create_texture_blocking`, `update_texture_blocking`, `create_mesh`, `destroy_mesh`, `mesh_status`
   - `std::fmt::Debug for Proxy` (`src/runtime/scheduler.rs:240`): `fmt`
 - Phụ thuộc: `accessibility`, `display_list`, `error`, `geometry`, `graphics`, `memory`, `profile`, `resource`, `text`, `time`
 - Được dùng bởi: `gpu`, `headless`, `offscreen`, `platform`
-- Test đơn vị trong module (`#[test]`): 111
+- Test đơn vị trong module (`#[test]`): 120
 - Test tích hợp (`tests/`):
   - `api_hygiene.rs` (theo import; 18 test)
   - `headless.rs` (theo import; 8 test)

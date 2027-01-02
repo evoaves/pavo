@@ -10,6 +10,8 @@ use crate::icons::{Icon, PathIcon};
 pub(crate) enum ButtonIcon {
     BuiltIn(Icon),
     Path(PathIcon),
+    /// Hình của nút chép (`icons::COPY`).
+    Copy,
 }
 
 /// Experimental: A button that shows only an icon; pass it to
@@ -51,12 +53,29 @@ impl<Msg> IconButton<Msg> {
         }
     }
 
-    /// Nút chép `text`.
-    pub(crate) fn copying(icon: PathIcon, text: Arc<str>, name: impl Into<String>) -> Self {
+    /// Experimental: A button with two sheets of paper that puts `text` on the clipboard when it is pressed, the same one as on a code
+    /// block of [`Element::markdown`](crate::components::Element::markdown). The application receives no message. `name` is that of
+    /// [`IconButton::new`], for example "Copy the answer". The type of the message can be any.
+    ///
+    /// `text` is copied into the button for each `view`, unless it is an `Arc<str>` that the application keeps.
+    ///
+    /// ```
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::widgets::icon_button::IconButton;
+    /// use pavo_ui::widgets::markdown::Markdown;
+    ///
+    /// fn copy_answer<Msg>(answer: &Markdown) -> Element<Msg> {
+    ///     // The Markdown as it was written, not only what shows.
+    ///     let copy = IconButton::copying(answer.text(), "Copy the answer");
+    ///     Element::icon_button(copy).with_key("copy").tooltip("Copy the answer")
+    /// }
+    /// ```
+    #[must_use]
+    pub fn copying(text: impl Into<Arc<str>>, name: impl Into<String>) -> Self {
         Self {
-            icon: ButtonIcon::Path(icon),
+            icon: ButtonIcon::Copy,
             name: name.into(),
-            on_press: Press::Copy(text),
+            on_press: Press::Copy(text.into()),
         }
     }
 

@@ -18,7 +18,7 @@ use crate::runtime::input::{
     ButtonState, Key, Modifiers, PhysicalKey, PinchPhase, PointerButton, ScrollDelta,
 };
 #[cfg(feature = "open-file")]
-use crate::runtime::open_file::OpenFileError;
+use crate::runtime::open_file::{OpenFileError, OpenLinkError};
 use crate::runtime::scheduler::TimerId;
 use crate::runtime::window::{SystemTheme, WindowFrame, WindowMaterial};
 
@@ -461,6 +461,8 @@ impl WindowConfig {
 ///         PlatformEvent::GpuUnavailable(_) => {}
 ///         PlatformEvent::AccessibilityRequested => {}
 ///         PlatformEvent::AccessibilityAction { .. } => {}
+/// #       #[cfg(feature = "open-file")]
+///         PlatformEvent::LinkOpened { .. } => {}
 ///     }
 /// }
 /// ```
@@ -1122,6 +1124,25 @@ pub enum PlatformEvent {
         /// What to do with it.
         action: AccessAction,
     },
+    /// **Experimental.** Answer to [`Context::open_in_browser`]: whether the system took the link. Headless never sends it, but a script
+    /// can contain it. `Debug` prints the link: do not log the event.
+    ///
+    /// The variant is `#[non_exhaustive]`: outside the crate, build it with `PlatformEvent::link_opened` and end patterns with
+    /// `..`, so that a later field does not break your code.
+    ///
+    /// ```compile_fail,E0639
+    /// use pavo_engine::platform::PlatformEvent;
+    ///
+    /// let _ = PlatformEvent::LinkOpened { url: String::new(), result: Ok(()) };
+    /// ```
+    #[cfg(feature = "open-file")]
+    #[non_exhaustive]
+    LinkOpened {
+        /// The link exactly as it was given in the request.
+        url: String,
+        /// `Ok`: the system accepted the link. That is no promise that the page shows.
+        result: Result<(), OpenLinkError>,
+    },
 }
 
 impl PlatformEvent {
@@ -1413,6 +1434,22 @@ impl PlatformEvent {
     #[must_use]
     pub const fn accessibility_action(target: AccessNodeId, action: AccessAction) -> Self {
         Self::AccessibilityAction { target, action }
+    }
+
+    /// Builds a [`PlatformEvent::LinkOpened`] outside the crate, for tests and headless scripts. Needs the Cargo feature `open-file`.
+    ///
+    /// ```
+    /// use pavo_engine::open_file::OpenLinkError;
+    /// use pavo_engine::platform::PlatformEvent;
+    ///
+    /// let answer = Err(OpenLinkError::NoApplication);
+    /// let event = PlatformEvent::link_opened("https://example.com".into(), answer);
+    /// assert!(matches!(event, PlatformEvent::LinkOpened { result: Err(_), .. }));
+    /// ```
+    #[cfg(feature = "open-file")]
+    #[must_use]
+    pub const fn link_opened(url: String, result: Result<(), OpenLinkError>) -> Self {
+        Self::LinkOpened { url, result }
     }
 
     /// Sets the `text` of a [`PlatformEvent::Key`] event (the text the press produces, see that field) on a synthetic

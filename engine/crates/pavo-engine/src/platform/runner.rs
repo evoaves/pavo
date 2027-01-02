@@ -568,6 +568,9 @@ impl<A: App> Runner<A> {
             for path in std::mem::take(&mut commands.open_files) {
                 self.background.open_file(path);
             }
+            for url in std::mem::take(&mut commands.open_links) {
+                self.background.open_link(url);
+            }
         }
         let render = settle(is_redraw_event, &mut commands);
         self.loop_state.app_released(&commands);

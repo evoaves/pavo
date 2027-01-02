@@ -1,4 +1,4 @@
-//! Mở một tệp bằng ứng dụng mặc định của hệ điều hành (ADR 0029). Mọi hàm ở đây, trừ [`absolute`], chạy ở luồng nền: ổ mạng, hộp hỏi của
+//! Mở một tệp bằng ứng dụng mặc định của hệ điều hành (ADR 0029), hay một liên kết bằng trình duyệt (ADR 0033). Mọi hàm ở đây, trừ [`absolute`], chạy ở luồng nền: ổ mạng, hộp hỏi của
 //! hệ thống và ứng dụng được mở đều có thể bắt chờ lâu.
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -22,7 +22,7 @@ use crate::runtime::open_file::OpenFileError;
 /// Nền này mở được tệp hay không; không thì `Context::open_with_default_app` trả `Unsupported`.
 pub(super) const SUPPORTED: bool = cfg!(any(windows, target_os = "linux", target_os = "macos"));
 
-/// Số tệp đang mở cùng lúc: mỗi tệp giữ một luồng.
+/// Số tệp và liên kết đang mở cùng lúc: mỗi cái giữ một luồng.
 pub(super) const LIMIT: usize = 8;
 
 pub(super) type Outcome = Result<(), OpenFileError>;
@@ -48,6 +48,21 @@ pub(super) fn open(path: &Path, tell: Tell) {
     windows::open(path, tell);
     #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
     tell(Err(OpenFileError::Unsupported));
+}
+
+/// Mở `url` (đã qua `check_link`) bằng trình duyệt rồi gọi `tell`. Chặn luồng gọi nó.
+pub(super) fn open_link(url: &str, tell: Tell) {
+    #[cfg(target_os = "linux")]
+    linux::open_link(url, tell);
+    #[cfg(target_os = "macos")]
+    macos::open_link(url, tell);
+    #[cfg(windows)]
+    windows::open_link(url, tell);
+    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    {
+        let _ = url;
+        tell(Err(OpenFileError::Unsupported));
+    }
 }
 
 /// `path` là một tệp đang có.

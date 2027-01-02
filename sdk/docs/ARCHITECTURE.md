@@ -118,6 +118,7 @@ The SDK exposes these engine types. The list is kept short and explicit.
 | `file_dialog::FileDialog` | `pavo::app::FileDialog`, experimental, feature `file-dialog` | Argument of `UiCx::open_file_dialog` |
 | `file_dialog::FileDialogError` | `pavo::app::FileDialogError`, experimental, feature `file-dialog` | What `PlatformEvent::FileDialogClosed` holds; the application tells a cancelled dialog from one that did not open |
 | `open_file::OpenFileError` | `pavo::app::OpenFileError`, experimental, feature `open-file` | What `UiCx::open_with_default_app` returns and `PlatformEvent::FileOpened` holds; the application tells a missing application from a missing file |
+| `open_file::OpenLinkError` | `pavo::app::OpenLinkError`, experimental, feature `open-file` | What `UiCx::open_in_browser` returns and `PlatformEvent::LinkOpened` holds; the application tells a target that is no web address from a system without a browser |
 | `platform::instance::Launch` | `pavo::app::Launch`, experimental, feature `single-instance` | Argument of the closure of `Application::single_instance`; the message of the application holds it |
 | `platform::instance::InstanceError` | `pavo::app::InstanceError`, experimental, feature `single-instance` | What `Error::SingleInstance` holds; the application tells a copy that hangs from a mistake in the id |
 | `platform::tray::TrayError` | `pavo::tray::TrayError`, experimental, feature `tray` | What `TrayStatus::Failed` and `Error::Tray` hold. The icon, its menu and its status are types of pavo-ui |

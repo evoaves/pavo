@@ -471,6 +471,16 @@ where
         self
     }
 
+    /// Experimental: [`FakeHost::refuse_open_link`]. Needs the Cargo feature `open-file`.
+    #[cfg(feature = "open-file")]
+    pub fn refuse_open_link(
+        &mut self,
+        error: Option<crate::engine::open_file::OpenLinkError>,
+    ) -> &mut Self {
+        self.host.refuse_open_link(error);
+        self
+    }
+
     /// Experimental: Clicks the icon in the fake tray. Needs the Cargo feature `tray`.
     ///
     /// # Panics

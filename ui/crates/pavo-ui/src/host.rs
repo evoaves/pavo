@@ -17,7 +17,7 @@ use crate::engine::graphics::texture::TextureHandle;
 use crate::engine::graphics::{MeshData, MeshHandle, MeshStatus};
 use crate::engine::input::CursorIcon;
 #[cfg(feature = "open-file")]
-use crate::engine::open_file::OpenFileError;
+use crate::engine::open_file::{OpenFileError, OpenLinkError};
 #[cfg(feature = "notifications")]
 use crate::engine::platform::notification::{
     Notification, NotificationError, NotificationEvent, Notifier,
@@ -177,6 +177,19 @@ pub trait UiHost {
     fn open_with_default_app(&mut self, path: std::path::PathBuf) -> Result<(), OpenFileError> {
         let _ = path;
         Err(OpenFileError::Unsupported)
+    }
+    /// Experimental: Opens `url` in the browser after the current event, like the engine's `Context::open_in_browser`. Only links that
+    /// [`check_link`](crate::engine::open_file::check_link) accepts may be opened: a host that does not pass the call on to another one
+    /// calls that function. `Ok`: exactly one `PlatformEvent::LinkOpened` with this link follows. A host that wraps another one must
+    /// forward this method. Needs the Cargo feature `open-file`.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is opened and no event follows. Default: `Err(OpenLinkError::Unsupported)`.
+    #[cfg(feature = "open-file")]
+    fn open_in_browser(&mut self, url: String) -> Result<(), OpenLinkError> {
+        let _ = url;
+        Err(OpenLinkError::Unsupported)
     }
     /// Turns IME on or off for the window (the engine's `Context::set_ime_allowed`). `UiApp` turns it off when a
     /// field's composing session is interrupted (focus change, mouse click, field removed) so the operating system
@@ -473,6 +486,10 @@ impl UiHost for Context<'_> {
     #[cfg(feature = "open-file")]
     fn open_with_default_app(&mut self, path: std::path::PathBuf) -> Result<(), OpenFileError> {
         Context::open_with_default_app(self, path)
+    }
+    #[cfg(feature = "open-file")]
+    fn open_in_browser(&mut self, url: String) -> Result<(), OpenLinkError> {
+        Context::open_in_browser(self, url)
     }
     fn set_ime_allowed(&mut self, allowed: bool) {
         Context::set_ime_allowed(self, allowed);

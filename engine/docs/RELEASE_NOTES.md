@@ -1,6 +1,11 @@
-# Pavo Engine `1.12.0` (phát hành 2027-01-02): giới hạn đã biết
+# Pavo Engine `1.13.0` (phát hành 2027-01-02): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.13.0 (2027-01-02)
+
+- **Mở liên kết bằng trình duyệt** (cờ `open-file`, Experimental): `Context::open_in_browser` nhận liên kết `http://` hay `https://` và trả lời bằng `PlatformEvent::LinkOpened`. Dùng được cho liên kết trong nội dung không tin được: mọi thứ khác, và liên kết có khoảng trắng, ký tự điều khiển, ký tự đảo chiều chữ hay không hiện gì, dấu `"`, tên người dùng (`https://bank.example@other.example/`) hay tên máy viết trá hình, bị từ chối bằng `OpenLinkError` nêu lý do, không được sửa. `open_file::check_link` là phép kiểm đó. Không thêm gói hay mã `unsafe` nào: đi cùng đường với `open_with_default_app`, và dùng chung tám chỗ với nó. **Mức đã kiểm:** test tự động với hệ thống giả; chưa mở trình duyệt thật nào ([`CHECK-OPEN-FILE.md`](CHECK-OPEN-FILE.md)).
+- `pavo-ui` và SDK: `UiCx::open_in_browser`, nút chép `IconButton::copying` (Experimental), và `WidgetId` chia sẻ đường dẫn của nó.
 
 ## 1.12.0 (2027-01-02)
 

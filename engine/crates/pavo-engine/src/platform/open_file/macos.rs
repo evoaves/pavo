@@ -18,6 +18,22 @@ pub(super) fn open(path: &Path, tell: Tell) {
     );
 }
 
+#[cfg(target_os = "macos")]
+pub(super) fn open_link(url: &str, tell: Tell) {
+    open_link_with(
+        Command::new("/usr/bin/open"),
+        url,
+        Duration::from_secs(5),
+        tell,
+    );
+}
+
+/// `open` mở một tệp có tên như vậy trước khi hiểu chữ là địa chỉ, nên nó đứng ở `/`, nơi không ứng dụng nào đặt được thư mục `https:`.
+fn open_link_with(mut command: Command, url: &str, patience: Duration, tell: Tell) {
+    command.current_dir("/");
+    open_with(command, Path::new(url), patience, tell);
+}
+
 fn open_with(mut command: Command, path: &Path, patience: Duration, tell: Tell) {
     let outcome = match run(command.arg(path), Keep::Errors, patience) {
         Ok(Ran::Running(mut child)) => {
@@ -95,5 +111,30 @@ mod tests {
         );
         assert!(matches!(named, Err(OpenFileError::Failed(_))));
         assert!(matches!(outcome("exit 7"), Err(OpenFileError::Failed(why)) if why.contains('7')));
+    }
+
+    /// `open` tìm một tệp cùng tên trước khi hiểu chữ là địa chỉ: ở `/` không ai đặt được một thư mục `https:`.
+    #[test]
+    fn open_gets_a_link_as_it_is_and_looks_for_no_file() {
+        let outcome = |script: &str| {
+            let mut command = Command::new("sh");
+            command.args(["-c", script]);
+            let (sender, answer) = channel();
+            open_link_with(
+                command,
+                "https://a.b/$(exit 9)?c='d'&e",
+                Duration::from_secs(20),
+                Box::new(move |outcome| sender.send(outcome).unwrap()),
+            );
+            answer.try_recv().expect("phải có đúng một câu trả lời")
+        };
+        let same =
+            r#"[ "$#" = 0 ] && [ "$0" = "https://a.b/\$(exit 9)?c='d'&e" ] && [ "$(pwd)" = / ]"#;
+        assert_eq!(outcome(same), Ok(()));
+        assert_eq!(
+            outcome("echo \"No application knows how to open URL $0\" >&2; exit 1"),
+            Err(OpenFileError::NoApplication)
+        );
+        assert!(matches!(outcome("exit 7"), Err(OpenFileError::Failed(_))));
     }
 }

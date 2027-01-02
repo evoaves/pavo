@@ -15,7 +15,8 @@
 //! [`PlatformEvent::ClipboardText`]; [`UiCx::request_clipboard_files`] and [`UiCx::request_clipboard_image`], both
 //! experimental, with [`PlatformEvent::ClipboardFiles`] and [`PlatformEvent::ClipboardImage`]. With the Cargo feature
 //! `file-dialog`, `UiCx::open_file_dialog` is answered with `PlatformEvent::FileDialogClosed`. With `open-file`,
-//! `UiCx::open_with_default_app` is answered with `PlatformEvent::FileOpened`. None of these events draws a frame: call [`UiCx::request_redraw`] when the state
+//! `UiCx::open_with_default_app` is answered with `PlatformEvent::FileOpened`, and `UiCx::open_in_browser` with
+//! `PlatformEvent::LinkOpened`. None of these events draws a frame: call [`UiCx::request_redraw`] when the state
 //! changed. The example `todo` does all of it.
 //!
 //! An application that draws its own title bar opens its window with [`Application::frame`].
@@ -192,6 +193,15 @@ pub use pavo_ui::engine::file_dialog::FileDialogError;
 #[cfg(feature = "open-file")]
 #[doc(inline)]
 pub use pavo_ui::engine::open_file::OpenFileError;
+/// **Experimental.** Why a link was not opened in the browser: what [`UiCx::open_in_browser`] returns and
+/// [`PlatformEvent::LinkOpened`] holds. It is `non_exhaustive`, so a `match` needs an arm for other reasons. Needs the Cargo
+/// feature `open-file`.
+///
+/// Only `http://` and `https://` are opened. The example `markdown` opens the links of an answer.
+// An application tells "this is no web address" from "there is no browser" by it. Defined by the engine, reached through pavo-ui.
+#[cfg(feature = "open-file")]
+#[doc(inline)]
+pub use pavo_ui::engine::open_file::OpenLinkError;
 
 /// **Experimental.** Why the application could not be kept to one copy: what [`Error::SingleInstance`] holds. It is
 /// `non_exhaustive`, so a `match` needs an arm for other reasons. Needs the Cargo feature `single-instance`.

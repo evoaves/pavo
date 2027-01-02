@@ -228,6 +228,39 @@ fn a_screen_reader_finds_it_by_its_name_and_does_not_repeat_the_tooltip() {
     assert_eq!(node.description(), Some("Reads the folder again"));
 }
 
+/// Nút chép: chữ vào clipboard nguyên vẹn bằng chuột, phím và trình đọc màn hình; app không nhận message nào.
+#[test]
+fn a_copying_one_copies_its_text_and_sends_nothing() {
+    let text = "## Xong\n\n- `a`  \n";
+    let copy = move || {
+        let button = IconButton::copying(text, "Copy the answer");
+        assert_eq!(button.name(), "Copy the answer");
+        Element::icon_button(button).with_key("it")
+    };
+    let mut h = start(copy);
+    assert_eq!(h.host().clipboard(), None, "chưa ai bấm");
+    h.click(&it());
+    assert_eq!(h.host().clipboard(), Some(text));
+    assert_eq!(paths(&mut h).len(), 1, "có hình");
+
+    let mut h = start(copy);
+    h.key(NamedKey::Tab).key(NamedKey::Enter);
+    assert_eq!(h.host().clipboard(), Some(text));
+
+    let mut h = start(copy);
+    let (id, _) = h
+        .accessible(AccessRole::Button, "Copy the answer")
+        .expect("nút");
+    h.accessibility_action(id, AccessAction::Press);
+    assert_eq!(h.host().clipboard(), Some(text));
+    assert_eq!(h.app().presses, 0);
+
+    let mut h = start(move || copy().disabled(true));
+    let at = rect(&h).origin;
+    h.click_at(Point::new(at.x + 5.0, at.y + 5.0));
+    assert_eq!(h.host().clipboard(), None);
+}
+
 #[test]
 fn a_path_icon_with_a_broken_box_draws_nothing() {
     for side in [0.0, -1.0, f32::NAN, f32::INFINITY] {

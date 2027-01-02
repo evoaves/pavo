@@ -494,10 +494,21 @@ pub(crate) struct Commands {
     /// Các tệp phải mở bằng ứng dụng khác sau sự kiện này (`Context::open_with_default_app`).
     #[cfg(feature = "open-file")]
     pub(crate) open_files: Vec<std::path::PathBuf>,
+    /// Các liên kết phải mở bằng trình duyệt sau sự kiện này (`Context::open_in_browser`), đã qua `check_link`.
+    #[cfg(feature = "open-file")]
+    pub(crate) open_links: Vec<String>,
     /// Lệnh cửa sổ (`Context::window_command`, lần gọi cuối thắng).
     pub(crate) window: Option<WindowCommand>,
     /// Cây trợ năng mới (`Context::set_accessibility_tree`, lần gọi cuối thắng), đã kiểm. `Debug` không in nội dung.
     pub(crate) accessibility_tree: Option<AccessTree>,
+}
+
+#[cfg(feature = "open-file")]
+impl Commands {
+    /// Số tệp và liên kết phải mở sau sự kiện này: chúng dùng chung số chỗ.
+    pub(crate) fn openings(&self) -> usize {
+        self.open_files.len() + self.open_links.len()
+    }
 }
 
 /// Quyết định có vẽ khung theo lệnh của ứng dụng không, và chuẩn hoá lệnh. Trả về `true` nếu phải

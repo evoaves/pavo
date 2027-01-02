@@ -203,8 +203,9 @@ impl SegmentRole {
     }
 }
 
-/// Băm 64 bit của `WidgetId` (O(độ sâu)): tính **một lần** mỗi đời nút, lúc `reconcile` cấp `NodeId`, rồi giữ trong
-/// nút. Ổn định trong một tiến trình (`DefaultHasher::new` có khoá cố định); không hứa ổn định giữa các phiên bản Rust.
+/// Băm 64 bit của `WidgetId` (O(1): id đã giữ sẵn băm của đường dẫn): tính một lần mỗi đời nút, lúc `reconcile` cấp
+/// `NodeId`, rồi giữ trong nút. Ổn định trong một tiến trình (`DefaultHasher::new` có khoá cố định, băm giữ trong id có
+/// khoá ngẫu nhiên của tiến trình); không ổn định giữa các tiến trình.
 pub(crate) fn widget_hash(id: &WidgetId) -> u64 {
     let mut hasher = std::hash::DefaultHasher::new();
     id.hash(&mut hasher);

@@ -944,6 +944,42 @@ fn a_link_of_the_conversation_shows_its_target() {
     assert!(painted(&mut ui).contains(target));
 }
 
+/// The button of a message copies all of its Markdown.
+#[test]
+fn a_whole_answer_of_the_conversation_can_be_copied() {
+    let app = markdown::Conversation::new();
+    let mut ui = Harness::new(app, Size::new(480.0, 1200.0));
+    let buttons = inside(&ui, &WidgetId::root(), "icon_button");
+    let answer = buttons.iter().rfind(|id| id.to_string().contains("copy"));
+    let answer = answer.expect("the button of the answer").clone();
+    ui.click(&answer);
+    assert_eq!(ui.host().clipboard(), Some(markdown::ANSWER));
+}
+
+/// A web address goes to the browser, a path of the project does not.
+#[cfg(feature = "open-file")]
+#[test]
+fn only_web_links_of_the_conversation_are_opened() {
+    use pavo::app::OpenLinkError;
+
+    let app = markdown::Conversation::new();
+    let mut ui = Harness::new(app, Size::new(480.0, 1200.0));
+    let links = inside(&ui, &WidgetId::root(), "text_link");
+    ui.click(&links[0]);
+    assert!(ui.host().opened_links().is_empty());
+    assert_eq!(ui.app().note, OpenLinkError::NotWeb.to_string());
+
+    ui.click(&links[1]);
+    let page = "https://example.com/setup";
+    assert_eq!(ui.host().opened_links(), [page]);
+    assert_eq!(ui.app().link.as_deref(), Some(page));
+    let error = OpenLinkError::NoApplication;
+    let text = error.to_string();
+    ui.send(PlatformEvent::link_opened(page.to_owned(), Err(error)));
+    assert_eq!(ui.app().note, text);
+    assert!(painted(&mut ui).contains(&text));
+}
+
 /// Dragging a file onto a folder, the menu that does the same with the keyboard, and Escape.
 #[test]
 fn a_file_of_the_tree_moves_to_another_folder() {

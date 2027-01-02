@@ -18,7 +18,7 @@ use pavo_ui::engine::graphics::texture::TextureHandle;
 use pavo_ui::engine::graphics::{MeshData, MeshHandle, MeshStatus};
 use pavo_ui::engine::input::{ButtonState, CursorIcon, Key, Modifiers, NamedKey, PointerButton};
 #[cfg(feature = "open-file")]
-use pavo_ui::engine::open_file::OpenFileError;
+use pavo_ui::engine::open_file::{OpenFileError, OpenLinkError};
 #[cfg(feature = "notifications")]
 use pavo_ui::engine::platform::notification::NotificationError;
 #[cfg(feature = "tray")]
@@ -187,6 +187,11 @@ impl UiHost for Host {
     #[cfg(feature = "open-file")]
     fn open_with_default_app(&mut self, path: std::path::PathBuf) -> Result<(), OpenFileError> {
         self.inner.open_with_default_app(path)
+    }
+
+    #[cfg(feature = "open-file")]
+    fn open_in_browser(&mut self, url: String) -> Result<(), OpenLinkError> {
+        self.inner.open_in_browser(url)
     }
 
     fn set_ime_allowed(&mut self, allowed: bool) {

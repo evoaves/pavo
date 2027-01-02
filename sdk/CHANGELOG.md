@@ -2,6 +2,19 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.13.0 (2027-01-02)
+
+- **Opening a link in the browser**, experimental, behind the Cargo feature `open-file`: `UiCx::open_in_browser` opens a link that
+  starts with `http://` or `https://` and refuses everything else, so it can take the links of a text that you do not trust.
+  `PlatformEvent::LinkOpened` says what became of it. New name: `pavo::app::OpenLinkError`. In a test, `FakeHost::opened_links` lists
+  what was asked for, and `Harness::refuse_open_link` is a system that cannot do it. Not tried with a real browser. See
+  [the guide](docs/GUIDE.md#opening-a-link-in-the-browser) and the example `markdown`.
+- **A button that copies a text**, experimental: `IconButton::copying`, the button of the code blocks in Markdown, for example to copy a
+  whole answer. See [the guide](docs/GUIDE.md#buttons-with-only-an-icon).
+- **`WidgetId` shares its path**: cloning and hashing an id no longer grow with its depth. No change of the API. See the
+  [release notes](../RELEASE_NOTES.md#unreleased).
+- The guide has a section [Build settings](docs/GUIDE.md#build-settings).
+
 ## 1.12.0 (2027-01-02)
 
 An application that compiles with 1.11.0 compiles with this version.

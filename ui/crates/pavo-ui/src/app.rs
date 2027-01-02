@@ -1013,6 +1013,81 @@ impl UiCx<'_> {
     ) -> Result<(), crate::engine::open_file::OpenFileError> {
         self.host.open_with_default_app(path.into())
     }
+
+    /// Experimental: Opens `url` in the browser of the user, after the current event ([`UiHost::open_in_browser`]). Needs the Cargo
+    /// feature `open-file`, which is off by default.
+    ///
+    /// Made for the links of a text that you did not write, such as [`Element::markdown`](crate::components::Element::markdown): only
+    /// `http://` and `https://` are opened, so a link cannot open a file, run a program or reach another application by an address of its
+    /// own. A link with a space, a quotation mark or another character that no address contains, or with a user name as in
+    /// `https://bank.example@other.example/`, is refused and not repaired; the rules are those of [`check_link`](crate::engine::open_file::check_link). Pavo opens a link only when your application calls this.
+    ///
+    /// **The page can still be a bad one.** Call this when the user pressed the link, and show the whole target if the text comes from a
+    /// stranger.
+    ///
+    /// `Ok(())`: exactly one `PlatformEvent::LinkOpened` with the same link arrives at [`Ui::on_platform_event`]. Its `Ok` means that the
+    /// system took the link, not that the page shows. The window does not wait. [`exit`](Self::exit) in the same event drops the request.
+    ///
+    /// # Errors
+    ///
+    /// Nothing is opened and no event follows: the link breaks a rule (the same on every system and in tests),
+    /// [`OpenLinkError::Unsupported`](crate::engine::open_file::OpenLinkError::Unsupported) where there is no such service (headless, web,
+    /// Android, iOS, or the trait default), or [`OpenLinkError::Busy`](crate::engine::open_file::OpenLinkError::Busy) while eight files and
+    /// links are being opened.
+    ///
+    /// ```
+    /// use pavo_ui::app::UiCx;
+    /// use pavo_ui::components::Element;
+    /// use pavo_ui::engine::platform::PlatformEvent;
+    /// use pavo_ui::runtime::{EventFlow, Ui};
+    /// use pavo_ui::widgets::markdown::Markdown;
+    ///
+    /// struct Reply {
+    ///     text: Markdown,
+    ///     status: String,
+    /// }
+    ///
+    /// #[derive(Clone)]
+    /// struct Link(String);
+    ///
+    /// impl Ui for Reply {
+    ///     type Msg = Link;
+    ///
+    ///     fn update(&mut self, _: Link) {} // handled in `on_message`
+    ///
+    ///     fn on_message(&mut self, Link(target): Link, cx: &mut UiCx<'_>) {
+    ///         self.status = match cx.open_in_browser(&target) {
+    ///             Ok(()) => target,
+    ///             Err(error) => format!("{target}: {error}"),
+    ///         };
+    ///     }
+    ///
+    ///     fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+    ///         let PlatformEvent::LinkOpened { url, result, .. } = event else {
+    ///             return EventFlow::Continue;
+    ///         };
+    ///         if let Err(error) = result {
+    ///             self.status = format!("{url}: {error}");
+    ///             cx.request_redraw();
+    ///         }
+    ///         EventFlow::Handled
+    ///     }
+    ///
+    ///     fn view(&self) -> Element<Link> {
+    ///         Element::column(vec![
+    ///             Element::markdown(&self.text, Link),
+    ///             Element::label(self.status.clone()),
+    ///         ])
+    ///     }
+    /// }
+    /// ```
+    #[cfg(feature = "open-file")]
+    pub fn open_in_browser(
+        &mut self,
+        url: impl Into<String>,
+    ) -> Result<(), crate::engine::open_file::OpenLinkError> {
+        self.host.open_in_browser(url.into())
+    }
 }
 
 // ---------------------------------------------------------------------------------------------

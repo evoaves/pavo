@@ -6,7 +6,7 @@ The SDK is the single entry point for application developers. It sits on top of
 [pavo-ui](../ui/README.md) (widgets, layout, themes, interaction), which sits on top of
 [pavo-engine](../engine/README.md) (GPU rendering, platform, runtime).
 
-**Status: 1.12.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
+**Status: 1.13.0.** The API follows Semantic Versioning, also where the documentation says "experimental" (see
 [API-POLICY.md](API-POLICY.md#versioning)). Nothing is on crates.io. The SDK
 offers a curated prelude, the first part of the fluent API (constructors, text roles, button tones and layout helpers) and the first part
 of the application facade (window, title, shortcuts, start and close, error reports, several screens, the theme of the
@@ -16,8 +16,8 @@ clipboard of an operating system, except that a screenshot was pasted on one Win
 ([how to use them](docs/GUIDE.md#choosing-files-and-folders)), the icon in the system tray behind `tray`
 ([how to use it](docs/GUIDE.md#an-icon-in-the-system-tray)), notifications of the system behind `notifications`
 ([how to use them](docs/GUIDE.md#a-notification-of-the-system)), one running copy behind `single-instance`
-([how to use it](docs/GUIDE.md#one-running-copy)), and opening a file in the default application, not released yet, behind `open-file`
-([how to use it](docs/GUIDE.md#opening-a-file-in-another-application)). See [ROADMAP.md](ROADMAP.md).
+([how to use it](docs/GUIDE.md#one-running-copy)), and opening a file in the default application or a link in the browser behind `open-file`
+([files](docs/GUIDE.md#opening-a-file-in-another-application), [links](docs/GUIDE.md#opening-a-link-in-the-browser)). See [ROADMAP.md](ROADMAP.md).
 
 ## Requirements
 
@@ -34,7 +34,7 @@ Add the SDK from the repository. It is the only dependency that you need:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
 ```
 
 The package is called `pavo-sdk`. The library inside it is called `pavo`, so that is the name you write in code:
@@ -107,7 +107,7 @@ In the directory `sdk` of a copy of this repository, for example `cargo run -p p
 | [`model`](crates/pavo-sdk/examples/model.rs) | A cube and a ball in 3D with a picture on them, which the user turns and zooms |
 | [`files`](crates/pavo-sdk/examples/files.rs) | A table of 5000 files with columns that the user sizes and sorts, beside a pane with details |
 | [`chat`](crates/pavo-sdk/examples/chat.rs) | Messages of different heights that stay at the newest one, text that can be selected, a context menu and a tooltip |
-| [`markdown`](crates/pavo-sdk/examples/markdown.rs) | A conversation in Markdown whose newest answer arrives in parts, with links, code blocks and a table |
+| [`markdown`](crates/pavo-sdk/examples/markdown.rs) | A conversation in Markdown whose newest answer arrives in parts, with links, code blocks, a table and a button that copies a message; with `--features open-file` its web links open in the browser |
 | [`workspace`](crates/pavo-sdk/examples/workspace.rs) | Panels in tabs that the user drags, splits and closes, and a layout that is saved and reset |
 | [`open`](crates/pavo-sdk/examples/open.rs) | A button that opens a film or a document in the application of the system for it, and refuses every kind that is not in its list; run it with `--features open-file` |
 | [`tray`](crates/pavo-sdk/examples/tray.rs) | A timer whose window hides in the system tray; run it with `--features tray` |
@@ -461,8 +461,8 @@ fn show_latest(cx: &mut UiCx<'_>) {
   [the guide](docs/GUIDE.md#markdown).
 - `on_press` makes a whole `row` or `column` act as one button, and `selected` shows the choice; see
   [the guide](docs/GUIDE.md#rows-that-act-as-buttons).
-- `Element::icon_button` is a button that shows only an icon, one of `Icon` or a path of your own; see
-  [the guide](docs/GUIDE.md#buttons-with-only-an-icon).
+- `Element::icon_button` is a button that shows only an icon, one of `Icon` or a path of your own, and `IconButton::copying` one
+  that copies a text; see [the guide](docs/GUIDE.md#buttons-with-only-an-icon).
 - `Element::on_drag` (or `on_drag_filter_map`, which sends a message only when you want one) lets the user drag an
   element, and `Element::drop_target` marks where to. `ListItem::on_drag` and `TableRow::on_drag` do it for a row of a list or
   a table; see [the guide](docs/GUIDE.md#dragging-an-element).

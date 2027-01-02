@@ -19,6 +19,7 @@ checked it in a real window yet.
 - [Outside the view](#outside-the-view): timers, threads and the clipboard
 - [Test your application](#test-your-application)
 - [A release for Windows](#a-release-for-windows)
+- [Build settings](#build-settings)
 - [When something goes wrong](#when-something-goes-wrong)
 
 ## Before you start
@@ -50,7 +51,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -650,6 +651,8 @@ fn tools(check: &PathIcon) -> Element<Msg> {
 - The icon has the colour of a text in the same place, so it follows the theme. `Element::color` gives it another one.
 - The edges of a path are jagged without [`Msaa::Auto`](../README.md#drawing-of-your-own), which costs memory of the GPU.
 - Give it a tooltip with the same words, for users who see the icon and do not know it.
+- `IconButton::copying(text, "Copy the answer")` is a button that copies `text`. It has its own icon and sends no message. Keep a long
+  text that is no `Markdown` as an `Arc<str>` in the state: a `String` is copied for each `view`.
 
 The example `tree` has both kinds. Pressing an icon button was tried with a mouse in a real window, on one Windows 11 machine.
 The keyboard, touch and a screen reader were not tried there.
@@ -843,11 +846,12 @@ impl Ui for Answer {
   horizontal rules, tables as on GitHub and links. An image shows its alternative text and HTML shows as it is written. Other
   parts of Markdown, such as `~~strikethrough~~` and task lists, show as they are written too.
 - **The target of a link is not checked.** It can be a path, a page or anything else that the author of the text wrote. Look at
-  it before you open it.
+  it before you open it. For pages, [`cx.open_in_browser`](#opening-a-link-in-the-browser) does that.
 - A link is pressed with the mouse or with Tab and Enter, and a screen reader announces it. Tab goes past blocks without a link.
   Screen readers and Tab go through a table column by column.
 - A code block has a button that copies it. `Markdown::with_copy_label` names it in the language of the application. Long lines
   and wide tables scroll sideways.
+- `Element::icon_button(IconButton::copying(text.text(), "Copy the answer"))` copies the whole Markdown, as it was written.
 - The user can select text inside one block, not across blocks.
 - While a text arrives, a code block without its closing fence is already a code block, and `**bold` without its end is bold.
   **Call `finish` after the last part**, also when the answer was cut off: marks that were never closed, as in `2**10`, then show
@@ -1366,7 +1370,7 @@ impl Ui for Viewer {
 
 - **Every call that returns `Ok` is answered once**, with the same path. `Ok` in the answer means that the system took the file, not
   that the other application can show it. If your application closes before the answer, the file may not open.
-- A call that returns an error gets no event: `Unsupported` where there is no such service, `Busy` while eight files are being opened.
+- A call that returns an error gets no event: `Unsupported` where there is no such service, `Busy` while eight files and links are being opened.
 - The path must be that of an existing file. An address such as `https://...` is `NotFound`, and a folder is refused. There is no way
   to pass arguments.
 - The window never waits, even when the system asks the user something.
@@ -1379,6 +1383,80 @@ impl Ui for Viewer {
   Nothing real was opened on Linux or macOS.
 
 The example [`open`](../crates/pavo-sdk/examples/open.rs) is complete.
+
+### Opening a link in the browser
+
+The Cargo feature `open-file` also has `cx.open_in_browser(url)`, experimental. It is made for the links of a text that you did not
+write, such as an answer in a chat:
+
+```rust
+# #[cfg(feature = "open-file")]
+# mod link {
+use pavo::app::{EventFlow, OpenLinkError, PlatformEvent, UiCx};
+use pavo::prelude::*;
+use pavo::widgets::Markdown;
+
+struct Answer {
+    text: Markdown,
+    status: String,
+}
+
+#[derive(Clone)]
+struct Link(String);
+
+impl Ui for Answer {
+    type Msg = Link;
+
+    fn update(&mut self, _: Link) {} // handled in `on_message`
+
+    fn on_message(&mut self, Link(target): Link, cx: &mut UiCx<'_>) {
+        self.status = match cx.open_in_browser(&target) {
+            Ok(()) => target,
+            Err(OpenLinkError::NotWeb) => format!("{target} is not a page"),
+            Err(error) => format!("{target}: {error}"),
+        };
+    }
+
+    fn on_platform_event(&mut self, event: &PlatformEvent, cx: &mut UiCx<'_>) -> EventFlow {
+        let PlatformEvent::LinkOpened { url, result, .. } = event else {
+            return EventFlow::Continue;
+        };
+        if let Err(error) = result {
+            self.status = format!("{url}: {error}");
+            cx.request_redraw();
+        }
+        EventFlow::Handled
+    }
+
+    fn view(&self) -> Element<Link> {
+        column([
+            Element::markdown(&self.text, Link),
+            label(self.status.clone()),
+        ])
+    }
+}
+# }
+```
+
+- **Only `http://` and `https://` are opened**, in capital or small letters. A path, `file:`, `javascript:` or the address of another
+  application is `NotWeb`.
+- **A link is refused, not repaired**, when it contains a space, a control character, a character that changes the direction of text
+  or does not show, or one of `"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|` and `}`. In an address they are written as `%20`, `%22` and so
+  on. It is also refused without the name of a computer, and when it is longer than 2048 bytes.
+- **A link that hides its computer is refused.** `https://bank.example@other.example/` leads to `other.example`, so an `@` before the
+  path is `UserName`; `https://example.com/@user` is fine. The name of a computer has letters and digits of any alphabet, `-`, `.` and
+  `_`, but no `%`, no symbols and no full-width characters.
+- **The page can still be a bad one.** What a link says and where it leads are two things, and letters of other alphabets can look like
+  Latin ones. Show the whole target, and open a link only when the user pressed it. Pavo never opens one by itself.
+- Every call that returns `Ok` is answered once, with the same link. `Ok` in the answer means that the system took the link, not that the
+  page shows. The window never waits.
+- The user can have chosen another application than a browser for web addresses, and that one opens then.
+- In a test nothing opens. Look at `host().opened_links()` and answer with `ui.send(PlatformEvent::link_opened(url, result))`. Links are
+  checked as in a window. `Harness::refuse_open_link` is a system that cannot do it.
+- Not tried with a real browser on any system.
+
+The example [`markdown`](../crates/pavo-sdk/examples/markdown.rs) opens the links of a conversation when it runs with
+`--features open-file`.
 
 ### Asking for attention
 
@@ -1394,7 +1472,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1458,7 +1536,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the
@@ -1874,6 +1952,53 @@ Two more things before you hand the program to others:
 
   This needs cargo 1.101 or newer. It does not hide a path that the code puts in itself, for example with
   `env!("CARGO_MANIFEST_DIR")`: search the finished program for your user name.
+
+## Build settings
+
+Cargo takes the profiles from the `Cargo.toml` at the root of **your** workspace, not from a dependency, so Pavo cannot set
+them for you. Both blocks below are optional. The numbers were measured with Pavo 1.11.0 on Linux, on one application (a list
+of 10,000 rows, a search field, an editor of 40 lines and 6 buttons). Expect other numbers on your machine and application;
+Windows and macOS were not measured.
+
+**A smaller program to hand out:**
+
+```toml
+[profile.release]
+lto = "fat"
+codegen-units = 1
+strip = true
+```
+
+| Release profile | Size of the program |
+|---|---|
+| Cargo's default | 21.2 MB |
+| `strip = true` | 15.9 MB |
+| `lto = "fat"`, `codegen-units = 1`, `strip = true` | 12.7 MB |
+
+The price:
+
+- A clean release build took about 2.6 times as long with `lto = "fat"` and `codegen-units = 1`. The rebuild after a change to
+  your code was not measured with them; expect it to be slower too, because the whole program is optimised again.
+- `strip = true` removes the names of functions, so the backtrace of a crash no longer says where it happened. Keep an
+  unstripped build of what you hand out if you need to read such a report.
+- No clear gain in the time of a frame was measured. These settings are for the size.
+
+`lto = "thin"` was measured too: it took longer to build and the stripped program was not smaller.
+
+**Faster development builds:**
+
+```toml
+[profile.dev]
+debug = "line-tables-only"
+```
+
+A clean build took 69 s instead of 115 s, and the `target` directory had 1.4 GB instead of 2.3 GB (one build each). The
+rebuild after a change took as long as before. The price: a backtrace still names files and lines, but a debugger can no
+longer show the values of variables. Remove the line when you need a debugger.
+
+**Do not set `panic = "abort"`**, although it makes the program smaller. The engine catches a panic of the graphics driver
+when it gives GPU resources back, for example after the device was lost. With `abort` nothing can be caught, and such a panic
+ends your whole application.
 
 ## When something goes wrong
 

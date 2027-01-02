@@ -19,6 +19,7 @@
 //! - **The name is required** and is not shown. A screen reader says it; add [`Element::tooltip`] with the same words for
 //!   everyone else (the screen reader does not repeat them).
 //! - For an icon of its own the application passes a [`PathIcon`](crate::icons::PathIcon) to [`IconButton::with_path`].
+//! - [`IconButton::copying`] is a button that copies a text, with its own icon and without a message.
 //!
 //! # Size and painting
 //!
@@ -35,6 +36,7 @@ use crate::components::kinds::icon_button::ButtonIcon;
 use crate::components::{Element, ElementKind};
 use crate::engine::display_list::RectPrimitive;
 use crate::engine::geometry::{Point, Rect, Size};
+use crate::icons::COPY;
 use crate::painter::{NodeCtx, Painter, corner_radius, has_area};
 
 pub use crate::components::kinds::icon_button::IconButton;
@@ -68,12 +70,12 @@ pub(crate) fn paint<Msg>(painter: &mut Painter<'_>, ctx: &NodeCtx<'_>, button: &
         Size::new(side, side),
     );
     let color = painter.text_color(ctx);
-    match &button.icon {
-        ButtonIcon::BuiltIn(icon) => paint_icon(painter, *icon, square, color),
-        ButtonIcon::Path(icon) => {
-            if let Some(path) = icon.place(square, color, painter.scale) {
-                painter.path(path);
-            }
-        }
+    let icon = match &button.icon {
+        ButtonIcon::BuiltIn(icon) => return paint_icon(painter, *icon, square, color),
+        ButtonIcon::Path(icon) => Some(icon),
+        ButtonIcon::Copy => COPY.as_ref(),
+    };
+    if let Some(path) = icon.and_then(|icon| icon.place(square, color, painter.scale)) {
+        painter.path(path);
     }
 }

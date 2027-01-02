@@ -4,7 +4,7 @@ Hướng dẫn cho người đóng góp vào workspace `engine/`. Câu ngắn, l
 
 ## 1. Bối cảnh
 
-- Một workspace, một crate: `crates/pavo-engine` (version `1.12.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
+- Một workspace, một crate: `crates/pavo-engine` (version `1.13.0`, edition 2024, `MIT OR Apache-2.0`, `publish = false`).
 - Engine là nền tảng runtime và đồ họa 2D dùng chung (wgpu, winit, cosmic-text). Không biết widget.
 - Quan hệ một chiều: `pavo-ui` phụ thuộc engine, không ngược lại.
 - `docs/ARCHITECTURE.md` là tổng quan viết tay: các tầng, đường đi một khung, vòng đời tài nguyên, ranh giới, trạng thái tính năng.
@@ -51,7 +51,7 @@ cargo test -p pavo-engine --locked --features notifications --test notification_
 
 Kiểm tay: `docs/CHECK-NOTIFICATIONS.md`.
 
-Cờ `open-file` (mở tệp bằng ứng dụng mặc định, ADR 0029) cũng tắt mặc định. Test của nó không mở ứng dụng nào:
+Cờ `open-file` (mở tệp bằng ứng dụng mặc định, ADR 0029; mở liên kết bằng trình duyệt, ADR 0033) cũng tắt mặc định. Test của nó không mở ứng dụng nào:
 
 ```sh
 cargo clippy --workspace --all-targets --locked --features pavo-engine/open-file -- -D warnings
@@ -121,7 +121,7 @@ cargo run -p pavo-engine --locked --example runtime_headless -- --software --che
 - `OffscreenConfig`, `HeadlessConfig`, `WindowConfig`, `ResourceBudget`, `ResourceStats`, `Diagnostics` là `#[non_exhaustive]`: ngoài crate dựng bằng `new`/`with_*`/`default()`, không dùng struct literal.
 - `TrayConfig`, `TrayEvent` (cả từng biến thể) và `TrayError` (cờ `tray`) cũng `#[non_exhaustive]`: dựng cấu hình bằng `new`/`with_*`.
 - `Notification`, `NotificationEvent` (cả từng biến thể) và `NotificationError` (cờ `notifications`) cũng `#[non_exhaustive]`: dựng thông báo bằng `new`/`with_*`, sự kiện bằng `sent`/`failed`/`clicked`.
-- `OpenFileError` (cờ `open-file`) cũng `#[non_exhaustive]`. `PlatformEvent::FileOpened` thì không: test của ứng dụng dựng nó bằng struct literal.
+- `OpenFileError`, `OpenLinkError` (cờ `open-file`) cũng `#[non_exhaustive]`. `PlatformEvent::FileOpened` thì không: test của ứng dụng dựng nó bằng struct literal. `PlatformEvent::LinkOpened` thì có, và được dựng bằng `PlatformEvent::link_opened`.
 - `Claim`, `Launch` và `InstanceError` (cờ `single-instance`) cũng `#[non_exhaustive]`: dựng `Launch` bằng `new`.
 - `TextureInfo` là `#[non_exhaustive]` và chỉ để đọc (do `texture_info` trả về). `GlyphReport`, `TextStats` cũng vậy (do `TextSystem` trả về); cần dựng ngoài crate thì `default()` rồi gán trường.
 - Ví dụ mở cửa sổ hoặc cần GPU trong rustdoc phải là ` ```no_run `; `cargo test --workspace` chạy doctest ở nơi không có GPU và không có màn hình.

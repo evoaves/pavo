@@ -1,10 +1,51 @@
 # Release notes
 
+## 1.13.0 (2027-01-02)
+
+A web link can be opened in the browser, an application can show the button that copies a text, and a frame of the interface takes less time. An application that compiles with 1.12.0 compiles with this version. **Opening a link was not tried with a real browser on any system.**
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.13.0" }
+```
+
+### Added
+
+- **Opening a link in the browser** (experimental), behind the Cargo feature `open-file` of `pavo-engine`, `pavo-ui` and the SDK, which is off by default: `open_in_browser(url)` on `UiCx` and on the `Context` of the engine. The answer is `PlatformEvent::LinkOpened`. It is made for the links of a text that the application did not write, such as an answer in a chat ([guide](sdk/docs/GUIDE.md#opening-a-link-in-the-browser), example `markdown`).
+  - Only links that start with `http://` or `https://` and name a computer are opened, so a link cannot open a file, run a program or reach another application by an address of its own.
+  - A link with white space, a control character, a character that changes the direction of text or does not show, or one of `"`, `<`, `>`, `\`, `^`, `` ` ``, `{`, `|` and `}` is refused, and so is one of more than 2048 bytes. `OpenLinkError` says why. Nothing is repaired.
+  - A link that hides which computer it leads to is refused: one with a user name, as in `https://bank.example@other.example/`, and one with `%`, a symbol or a full-width character in the name of the computer. An `@` in the path or after a `?` is fine.
+  - The library never opens a link by itself. An accepted link can still lead to a bad page, so show the whole target.
+  - No new dependency and no new `unsafe` code: it uses what opens a file, and shares its limit of eight requests at a time. Tested with simulated systems only, never with a real browser.
+  - In a test, `FakeHost::opened_links` lists what was asked for, after the same check as in a window, and `Harness::refuse_open_link` is a system that cannot do it.
+- **A button that copies a text** (`pavo-ui` and the SDK, experimental): `IconButton::copying(text, name)` is the button of the code blocks in Markdown, for example to copy a whole answer. It has its own icon and sends no message. ([guide](sdk/docs/GUIDE.md#buttons-with-only-an-icon))
+
+### Changed
+
+- **`WidgetId` shares its path** (`pavo-ui` and the SDK): a clone of a `WidgetId` or of a `Key` no longer copies the path or the text, and hashing an id costs the same at every depth. The API is the same, and so are equality, the order of keys and the `Debug` and `Display` forms. A `std::hash::Hasher` now receives one stored 64-bit value for an id, which differs between processes; do not store a hash of a `WidgetId`. On an application with a list of 10,000 rows, a search field, an editor of 40 lines and 6 buttons, the time of a frame without a window (median, release build, Linux) fell from 0.165 to 0.115 ms while scrolling and from 0.27 to 0.16 ms while typing. A real window was not measured for this version of the change.
+
+### Documentation
+
+- The guide has a section [Build settings](sdk/docs/GUIDE.md#build-settings) for the `Cargo.toml` of an application: a smaller release program, faster development builds, and why not to set `panic = "abort"`.
+
+### Known limits
+
+- Opening a link was tested with simulated systems; on Windows one test also reads addresses with the shell of the system. No real browser was opened, and the macOS code was only compiled.
+- A link has at most 2048 bytes. A space or `|` must be percent-encoded, and a computer name with an emoji or a symbol must be written in its `xn--` form.
+- Letters in a computer name that only look like Latin letters are accepted: show the whole target to the user.
+- The system opens a link with the application the user set for `http` and `https`, which may not be a browser. Files and links share eight requests at a time.
+- The copy button does not tell the application that it was pressed.
+- The limits of [1.12.0](#1120-2027-01-02) and before still apply, except where this version says otherwise.
+
 ## 1.12.0 (2027-01-02)
 
 Text in Markdown can be shown, also while it is still arriving. An application that compiles with 1.11.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -35,7 +76,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
 
 A row of a `ListView`, a `VirtualList` or a `Table` can be dragged. An application that compiles with 1.10.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -58,7 +99,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
 
 File dialogs on Linux and Windows no longer use `rfd`: the engine opens them with its own code. An application that compiles with 1.9.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -89,7 +130,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
 
 Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -128,7 +169,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -159,7 +200,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -186,7 +227,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -211,7 +252,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 
@@ -261,7 +302,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-8).
+What was not tried is under [Known limits](#known-limits-9).
 
 ### Use it
 
@@ -322,7 +363,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-9).
+What was not tried is under [Known limits](#known-limits-10).
 
 ### Use it
 
@@ -376,7 +417,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-10).
+What was not tried is under [Known limits](#known-limits-11).
 
 ### Use it
 
@@ -420,7 +461,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-11).
+What was not tried is under [Known limits](#known-limits-12).
 
 ### Use it
 

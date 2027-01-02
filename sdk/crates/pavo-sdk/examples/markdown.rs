@@ -1,9 +1,10 @@
 //! A conversation in Markdown whose newest answer arrives in small parts.
 //!
-//! Links, code blocks with a button that copies them, and a table that scrolls sideways when the window is narrow. Nothing is
-//! sent or opened: a timer plays the other side, and the target of a pressed link shows below the messages.
+//! Links, code blocks with a button that copies them, a button that copies a whole answer, and a table that scrolls sideways when
+//! the window is narrow. Nothing is sent: a timer plays the other side. The target of a pressed link shows below the messages, and
+//! with the feature `open-file` a web address opens in the browser.
 //!
-//! Run: `cargo run -p pavo-sdk --example markdown`.
+//! Run: `cargo run -p pavo-sdk --features open-file --example markdown`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -11,7 +12,7 @@ use std::time::Duration;
 use pavo::app::{EventFlow, PlatformEvent, TimerId, UiCx, WidgetId};
 use pavo::prelude::*;
 use pavo::theme::SurfaceRole;
-use pavo::widgets::{Markdown, RowHeight, TextInput, VirtualList, VirtualRow};
+use pavo::widgets::{IconButton, Markdown, RowHeight, TextInput, VirtualList, VirtualRow};
 
 /// What the other side answers.
 pub const ANSWER: &str = r#"## Trying the project
@@ -75,6 +76,8 @@ pub struct Conversation {
     pub draft: String,
     /// The target of the last link that was pressed.
     pub link: Option<String>,
+    /// What became of that link.
+    pub note: String,
     /// What has not arrived yet of the answer.
     rest: &'static str,
     timer: Option<TimerId>,
@@ -87,6 +90,7 @@ impl Conversation {
             messages: Arc::default(),
             draft: String::new(),
             link: None,
+            note: String::new(),
             rest: "",
             timer: None,
         };
@@ -147,13 +151,37 @@ fn bubble(message: &Message) -> Element<Msg> {
     } else {
         ("Ada", SurfaceRole::Surface)
     };
+    // Copies the Markdown as it was written. The button does it by itself, without a message.
+    let copy = IconButton::copying(message.text.text(), "Copy the message");
     column([
-        label(name).caption(),
+        row([
+            label(name).caption().fill_width(),
+            Element::icon_button(copy)
+                .tooltip("Copy the message")
+                .with_key("copy"),
+        ])
+        .fill_width(),
         Element::markdown(&message.text, Msg::Link).with_key("text"),
     ])
     .surface(surface)
     .gap(8.0)
     .padding(Insets::all(12.0))
+}
+
+/// Opens a pressed link in the browser. The text comes from the other side, so the target can be anything: only web addresses are
+/// opened, and the reason for a refusal shows. An application that also knows other targets, such as the files of a project, looks
+/// at those first.
+#[cfg(feature = "open-file")]
+fn open(target: &str, cx: &mut UiCx<'_>) -> String {
+    match cx.open_in_browser(target) {
+        Ok(()) => "opened in the browser".to_owned(),
+        Err(error) => error.to_string(),
+    }
+}
+
+#[cfg(not(feature = "open-file"))]
+fn open(_: &str, _: &mut UiCx<'_>) -> String {
+    "not opened, because the feature `open-file` is off".to_owned()
 }
 
 impl Ui for Conversation {
@@ -176,8 +204,10 @@ impl Ui for Conversation {
                 self.timer = cx.set_timer_after(PAUSE).ok();
                 cx.scroll_to_end(&WidgetId::from_keys(["chat"]));
             }
-            // A real application looks at the target first and then decides: a file of the project, a page, or nothing.
-            Msg::Link(target) => self.link = Some(target),
+            Msg::Link(target) => {
+                self.note = open(&target, cx);
+                self.link = Some(target);
+            }
         }
     }
 
@@ -186,6 +216,15 @@ impl Ui for Conversation {
             PlatformEvent::Timer(id) if Some(*id) == self.timer => {
                 self.receive(cx);
                 cx.request_redraw();
+                EventFlow::Handled
+            }
+            // The system took the link, or says why not.
+            #[cfg(feature = "open-file")]
+            PlatformEvent::LinkOpened { result, .. } => {
+                if let Err(error) = result {
+                    self.note = error.to_string();
+                    cx.request_redraw();
+                }
                 EventFlow::Handled
             }
             _ => EventFlow::Continue,
@@ -198,7 +237,8 @@ impl Ui for Conversation {
             .on_submit(Msg::Send);
         let mut page = vec![self.list().with_key("chat")];
         if let Some(target) = &self.link {
-            page.push(label(format!("Link: {target}")).caption().wrap(true));
+            let text = format!("{target}: {}", self.note);
+            page.push(label(text).caption().wrap(true));
         }
         page.push(
             row([

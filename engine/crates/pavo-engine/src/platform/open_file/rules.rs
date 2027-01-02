@@ -17,6 +17,17 @@ pub(super) fn open(
     shell(&plain, folder(&plain)).map_err(|code| reason(code, still_there))
 }
 
+/// Mở `url`, đã qua `check_link`, bằng cùng `shell` với tệp: nó đổi chữ thành một mục của shell, nên không dòng lệnh nào được dựng
+/// ở đây và không tệp nào được tìm.
+pub(super) fn open_link(
+    url: &str,
+    shell: impl FnOnce(&[u16], Option<&[u16]>) -> Result<(), i32>,
+) -> Outcome {
+    let units: Vec<u16> = url.encode_utf16().collect();
+    // Không có tệp nào để thiếu: thứ không thấy là trình duyệt đã đăng ký.
+    shell(&units, None).map_err(|code| reason(code, || true))
+}
+
 const SLASH: u16 = b'\\' as u16;
 
 /// Thư mục làm việc dài hơn thì `CreateProcess` từ chối (`MAX_PATH` trừ chỗ cho một tên 8.3).
@@ -217,6 +228,30 @@ mod tests {
             r"C:\dir\nul.txt",
         ] {
             assert!(asked(path).is_some(), "{path}");
+        }
+    }
+
+    /// Shell nhận nguyên địa chỉ, không kèm thư mục làm việc.
+    #[test]
+    fn a_link_reaches_the_shell_as_it_is() {
+        let url = "HTTPS://ví-dụ.vn/%22a%TEMP%?b=c&d#e";
+        let mut asked = None;
+        let outcome = open_link(url, |text, folder| {
+            asked = Some((String::from_utf16(text).unwrap(), folder.is_some()));
+            Ok(())
+        });
+        assert_eq!(outcome, Ok(()));
+        assert_eq!(asked, Some((url.to_owned(), false)));
+    }
+
+    #[test]
+    fn a_link_without_a_browser_says_so() {
+        let failure = |code: u32| open_link("https://a", |_, _| Err(code as i32)).unwrap_err();
+        for code in [1155, 2, 3] {
+            assert_eq!(failure(code), OpenFileError::NoApplication);
+        }
+        for code in [1223, 0x8007_0002, 0x8000_4005] {
+            assert!(matches!(failure(code), OpenFileError::Failed(_)));
         }
     }
 

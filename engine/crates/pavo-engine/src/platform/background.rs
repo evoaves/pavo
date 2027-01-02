@@ -12,7 +12,7 @@ use crate::runtime::event::PlatformEvent;
 #[cfg(feature = "file-dialog")]
 use crate::runtime::file_dialog::FileDialogError;
 #[cfg(feature = "open-file")]
-use crate::runtime::open_file::OpenFileError;
+use crate::runtime::open_file::{OpenFileError, OpenLinkError};
 use crate::runtime::scheduler::Proxy;
 
 /// Các việc nền của một cửa sổ; mỗi loại nhiều nhất một việc một lúc, trừ mở tệp (`open_file::LIMIT`).
@@ -23,7 +23,7 @@ pub(super) struct Background {
     image_pending: bool,
     #[cfg(feature = "file-dialog")]
     dialog_open: bool,
-    /// Số tệp đang mở mà ứng dụng chưa nhận câu trả lời.
+    /// Số tệp và liên kết đang mở mà ứng dụng chưa nhận câu trả lời.
     #[cfg(feature = "open-file")]
     opening: usize,
 }
@@ -111,6 +111,35 @@ impl Background {
         });
     }
 
+    /// Mở `url` bằng trình duyệt; kết quả là `LinkOpened`.
+    #[cfg(feature = "open-file")]
+    pub(super) fn open_link(&mut self, url: String) {
+        self.open_link_with(url, open_file::open_link);
+    }
+
+    /// Như `open_file_with`; `open` nhận nguyên địa chỉ.
+    #[cfg(feature = "open-file")]
+    fn open_link_with(
+        &mut self,
+        url: String,
+        open: impl FnOnce(&str, open_file::Tell) + Send + 'static,
+    ) {
+        self.opening += 1;
+        let lost = PlatformEvent::LinkOpened {
+            url: url.clone(),
+            result: Err(OpenLinkError::Failed("it could not be tried".into())),
+        };
+        self.start_telling(lost, move |mut answer| {
+            let link = url.clone();
+            let tell: open_file::Tell = Box::new(move |result| {
+                let result = result.map_err(OpenLinkError::from_opening);
+                answer.event = Some(PlatformEvent::LinkOpened { url, result });
+                drop(answer);
+            });
+            open(&link, tell);
+        });
+    }
+
     /// Chạy `work` ở luồng mới. `lost` là câu trả lời khi `work` không chạy hết: hệ điều hành không cho thêm luồng, hoặc panic.
     fn start(&self, lost: PlatformEvent, work: impl FnOnce() -> PlatformEvent + Send + 'static) {
         self.start_telling(lost, move |mut answer| {
@@ -140,7 +169,9 @@ impl Background {
             #[cfg(feature = "file-dialog")]
             PlatformEvent::FileDialogClosed(_) => self.dialog_open = false,
             #[cfg(feature = "open-file")]
-            PlatformEvent::FileOpened { .. } => self.opening = self.opening.saturating_sub(1),
+            PlatformEvent::FileOpened { .. } | PlatformEvent::LinkOpened { .. } => {
+                self.opening = self.opening.saturating_sub(1);
+            }
             _ => {}
         }
         Some(event)
@@ -318,6 +349,110 @@ mod tests {
         );
         assert_eq!(background.open_slots(), SLOTS);
         assert_eq!(background.take(), None);
+    }
+
+    /// Liên kết chiếm chỗ như tệp, chạy ở luồng khác, và được trả lời đúng một lần, kể cả khi việc mở hỏng.
+    #[cfg(feature = "open-file")]
+    #[test]
+    fn a_link_is_opened_on_another_thread_and_answered_once() {
+        let (mut background, _proxy, bell) = background();
+        let url = "https://example.com/?a=b";
+        let here = std::thread::current().id();
+        let wanted = [
+            (Ok(()), Ok(())),
+            (
+                Err(OpenFileError::NoApplication),
+                Err(OpenLinkError::NoApplication),
+            ),
+        ];
+        for (told, answer) in wanted {
+            background.open_link_with(url.into(), move |link, tell| {
+                assert_ne!(std::thread::current().id(), here);
+                assert_eq!(link, url);
+                tell(told);
+            });
+            assert_eq!(background.open_slots(), SLOTS.map(|slots| slots - 1));
+            wait(&bell);
+            let event = PlatformEvent::link_opened(url.into(), answer);
+            assert_eq!(background.take(), Some(event));
+            assert_eq!(background.open_slots(), SLOTS);
+            background.proxy.take();
+        }
+        background.open_link_with(url.into(), |_, _| panic!("cố ý"));
+        wait(&bell);
+        let event = background.take();
+        assert!(
+            matches!(
+                event,
+                Some(PlatformEvent::LinkOpened {
+                    result: Err(OpenLinkError::Failed(_)),
+                    ..
+                })
+            ),
+            "{event:?}"
+        );
+        assert_eq!(background.open_slots(), SLOTS);
+        assert_eq!(background.take(), None);
+    }
+
+    /// Tám lời gọi cùng lúc, xen tệp với liên kết: mỗi cái được trả lời đúng một lần bằng đúng loại của nó, và mọi chỗ được trả lại.
+    /// Ba lượt liền, nên một chỗ bị mất sẽ lộ ra. Lượt cuối đóng cửa sổ khi chưa cái nào xong: không luồng nào kẹt hay panic.
+    #[cfg(feature = "open-file")]
+    #[test]
+    fn a_burst_of_files_and_links_is_answered_and_survives_a_closed_window() {
+        let (mut background, _proxy, _bell) = background();
+        for closed in [false, false, true] {
+            let (done, finished) = channel();
+            let gate = std::sync::Arc::new(std::sync::Barrier::new(open_file::LIMIT + 1));
+            for i in 0..open_file::LIMIT {
+                let (gate, done) = (gate.clone(), done.clone());
+                let open = move |tell: open_file::Tell| {
+                    gate.wait();
+                    tell(Ok(()));
+                    done.send(()).unwrap();
+                };
+                if i % 2 == 0 {
+                    background.open_link_with(format!("https://a/{i}"), move |_, tell| open(tell));
+                } else {
+                    background.open_file_with(i.to_string().into(), move |_, tell| open(tell));
+                }
+            }
+            assert_eq!(background.open_slots(), SLOTS.map(|_| 0));
+            if closed {
+                background = self::background().0;
+            }
+            gate.wait();
+            for _ in 0..open_file::LIMIT {
+                finished.recv_timeout(Duration::from_secs(20)).unwrap();
+            }
+            let mut answers = Vec::new();
+            while let Some(event) = background.take() {
+                answers.push(match event {
+                    PlatformEvent::LinkOpened { url, result } => (url, result.is_ok()),
+                    PlatformEvent::FileOpened { path, result } => {
+                        (path.display().to_string(), result.is_ok())
+                    }
+                    other => panic!("{other:?}"),
+                });
+            }
+            answers.sort();
+            let wanted = [
+                "1",
+                "3",
+                "5",
+                "7",
+                "https://a/0",
+                "https://a/2",
+                "https://a/4",
+                "https://a/6",
+            ];
+            let mut wanted = wanted.map(|name| (name.to_owned(), true)).to_vec();
+            if closed {
+                wanted.clear();
+            }
+            assert_eq!(answers, wanted);
+            assert_eq!(background.open_slots(), SLOTS);
+        }
     }
 
     /// Không có câu trả lời thì ứng dụng chờ mãi và không dán được ảnh nào nữa.

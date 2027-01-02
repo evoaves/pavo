@@ -80,8 +80,8 @@ fn terminated(text: &[u16]) -> Vec<u16> {
 /// Mở `file` như khi người dùng bấm đúp vào nó. Lỗi là mã của Win32 hay một `HRESULT`. Chặn luồng gọi nó, kể cả khi Windows hỏi
 /// người dùng.
 ///
-/// Shell nhận một mục (PIDL) chứ không phải chữ: nó không tìm tệp khác tên gần giống (`a` thành `a.exe`), không hiểu chữ thành URL, và
-/// mở được đường dẫn dài hơn 260 đơn vị.
+/// Shell nhận một mục (PIDL) chứ không phải chữ: nó không tìm tệp khác tên gần giống (`a` thành `a.exe`), và mở được đường dẫn dài hơn
+/// 260 đơn vị. `file` là một đường dẫn tuyệt đối hay một địa chỉ `http`, `https`; `rules.rs` lo việc đó.
 pub(super) fn open(file: &[u16], folder: Option<&[u16]>) -> Result<(), i32> {
     // Khai trước `item`, nên bị thả sau nó.
     let _com = Com::start()?;
@@ -103,4 +103,19 @@ pub(super) fn open(file: &[u16], folder: Option<&[u16]>) -> Result<(), i32> {
     }
     // SAFETY: hàm chỉ đọc mã lỗi của luồng này. Gọi ngay sau `ShellExecuteExW`, trước mọi lời gọi khác.
     Err(unsafe { GetLastError() } as i32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Shell thật đọc được địa chỉ thành một mục. Chỉ đọc: không có gì được mở.
+    #[test]
+    fn the_shell_reads_a_web_address() {
+        let _com = Com::start().unwrap();
+        for url in ["https://example.com/a?b=c#d", "HTTP://example.com"] {
+            let units: Vec<u16> = url.encode_utf16().collect();
+            assert!(Item::parse(&terminated(&units)).is_ok(), "{url}");
+        }
+    }
 }

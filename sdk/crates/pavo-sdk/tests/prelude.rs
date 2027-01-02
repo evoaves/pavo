@@ -457,6 +457,9 @@ fn open_file_names_are_the_upstream_items() {
     let _: fn(app::OpenFileError) -> engine::open_file::OpenFileError = |x| x;
     let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> Result<(), app::OpenFileError> =
         |cx| cx.open_with_default_app("film.mp4");
+    let _: fn(app::OpenLinkError) -> engine::open_file::OpenLinkError = |x| x;
+    let _: for<'a, 'b> fn(&'a mut app::UiCx<'b>) -> Result<(), app::OpenLinkError> =
+        |cx| cx.open_in_browser("https://example.com");
 }
 
 /// The names behind the feature `notifications`.

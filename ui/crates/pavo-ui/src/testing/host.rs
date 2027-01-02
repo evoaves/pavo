@@ -20,7 +20,7 @@ use crate::engine::graphics::texture::TextureHandle;
 use crate::engine::graphics::{MeshData, MeshHandle, MeshStatus};
 use crate::engine::input::CursorIcon;
 #[cfg(feature = "open-file")]
-use crate::engine::open_file::OpenFileError;
+use crate::engine::open_file::{OpenFileError, OpenLinkError, check_link};
 #[cfg(feature = "notifications")]
 use crate::engine::platform::notification::{Notification, NotificationError, NotificationEvent};
 #[cfg(feature = "tray")]
@@ -143,6 +143,11 @@ pub struct FakeHost {
     opened_files: Vec<PathBuf>,
     #[cfg(feature = "open-file")]
     refuses_open_file: Option<OpenFileError>,
+    /// Như hai trường trên, cho liên kết.
+    #[cfg(feature = "open-file")]
+    opened_links: Vec<String>,
+    #[cfg(feature = "open-file")]
+    refuses_open_link: Option<OpenLinkError>,
     can_hide_window: bool,
     window_hidden: bool,
     #[cfg(feature = "tray")]
@@ -323,6 +328,10 @@ impl FakeHost {
             opened_files: Vec::new(),
             #[cfg(feature = "open-file")]
             refuses_open_file: None,
+            #[cfg(feature = "open-file")]
+            opened_links: Vec::new(),
+            #[cfg(feature = "open-file")]
+            refuses_open_link: None,
             can_hide_window: true,
             window_hidden: false,
             #[cfg(feature = "tray")]
@@ -563,6 +572,22 @@ impl FakeHost {
     #[cfg(feature = "open-file")]
     pub fn refuse_open_file(&mut self, error: Option<OpenFileError>) {
         self.refuses_open_file = error;
+    }
+
+    /// Experimental: Every link that [`UiHost::open_in_browser`] accepted, the oldest first. Nothing is opened. Links are checked as in a
+    /// window, so one that breaks the rules is refused here too. A test answers with `PlatformEvent::link_opened`, for example through
+    /// [`Harness::send`](crate::testing::Harness::send). As in [`opened_files`](Self::opened_files), a later `exit` removes nothing.
+    /// Needs the Cargo feature `open-file`.
+    #[cfg(feature = "open-file")]
+    pub fn opened_links(&self) -> &[String] {
+        &self.opened_links
+    }
+
+    /// Experimental: Makes [`UiHost::open_in_browser`] fail with `error` for links that keep the rules, like a system that cannot do it
+    /// (`OpenLinkError::Unsupported`); `None` (the default) lets it work. Needs the Cargo feature `open-file`.
+    #[cfg(feature = "open-file")]
+    pub fn refuse_open_link(&mut self, error: Option<OpenLinkError>) {
+        self.refuses_open_link = error;
     }
 
     /// Experimental: Sets the value of [`UiHost::can_hide_window`] (default `true`); `false` is a desktop with Wayland.
@@ -1097,6 +1122,18 @@ impl UiHost for FakeHost {
             Some(error) => Err(error.clone()),
             None => {
                 self.opened_files.push(path);
+                Ok(())
+            }
+        }
+    }
+
+    #[cfg(feature = "open-file")]
+    fn open_in_browser(&mut self, url: String) -> Result<(), OpenLinkError> {
+        check_link(&url)?;
+        match &self.refuses_open_link {
+            Some(error) => Err(error.clone()),
+            None => {
+                self.opened_links.push(url);
                 Ok(())
             }
         }

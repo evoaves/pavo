@@ -1029,6 +1029,38 @@ fn files_are_accepted_up_to_the_free_places() {
     );
 }
 
+/// Liên kết và tệp dùng chung số chỗ. Liên kết sai bị từ chối trước mọi thứ khác, và không thành lệnh.
+#[cfg(feature = "open-file")]
+#[test]
+fn links_are_checked_and_share_the_places_of_files() {
+    use crate::runtime::open_file::{OpenFileError, OpenLinkError};
+
+    let mut text = TextSystem::deterministic();
+    let (mut timers, mut memory) = (Timers::default(), MemoryLedger::new());
+    let proxy = Proxy::new(NoWaker);
+    let mut ctx = Context::new(&mut text, &mut memory, &mut timers, &proxy, Instant::now());
+    let link = "https://example.com/a";
+    assert_eq!(ctx.open_in_browser(link), Err(OpenLinkError::Unsupported));
+    for slots in [None, Some(3)] {
+        ctx.open_slots = slots;
+        for refused in ["file:///a", "a.exe", "https://a\" --x", "https://"] {
+            let answer = ctx.open_in_browser(refused);
+            assert!(
+                !matches!(answer, Ok(()) | Err(OpenLinkError::Unsupported)),
+                "{refused}: {answer:?}"
+            );
+        }
+    }
+    assert!(ctx.commands.open_links.is_empty());
+    assert_eq!(ctx.open_in_browser(link), Ok(()));
+    assert_eq!(ctx.open_with_default_app("a"), Ok(()));
+    assert_eq!(ctx.open_in_browser("HTTP://b"), Ok(()));
+    assert_eq!(ctx.open_in_browser(link), Err(OpenLinkError::Busy));
+    assert_eq!(ctx.open_with_default_app("b"), Err(OpenFileError::Busy));
+    assert_eq!(ctx.commands.open_links, [link, "HTTP://b"]);
+    assert_eq!(ctx.commands.open_files.len(), 1);
+}
+
 /// Ảnh có sẵn thì chép ngay nhưng không trả lời ngay; bị từ chối thì trả lời sau văn bản và tệp; đã `exit` thì không đọc.
 #[test]
 fn an_image_becomes_a_job_and_a_refusal_an_event() {

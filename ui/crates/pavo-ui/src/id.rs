@@ -5,15 +5,19 @@
 //! [`crate::runtime`].
 
 use std::fmt;
+use std::hash::{BuildHasher, Hash, Hasher, RandomState};
+use std::sync::{Arc, OnceLock};
 
 /// Experimental: An explicit key the user gives a widget, unique within the same parent.
+///
+/// A clone shares the text.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Key(String);
+pub struct Key(Arc<str>);
 
 impl Key {
     /// Experimental: Creates a key from any string (including empty).
     pub fn new(key: impl Into<String>) -> Self {
-        Self(key.into())
+        Self(key.into().into())
     }
 
     /// Experimental: The key's content.
@@ -30,7 +34,7 @@ impl From<&str> for Key {
 
 impl From<String> for Key {
     fn from(key: String) -> Self {
-        Self(key)
+        Self::new(key)
     }
 }
 
@@ -48,9 +52,46 @@ pub enum Segment {
 ///
 /// Two `WidgetId`s are equal if and only if they have the same path. A keyed segment and a positional segment never
 /// collide (key `"0"` differs from position `0`).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+///
+/// A clone shares the path, and hashing costs the same at every depth.
+#[derive(Clone, Default)]
 pub struct WidgetId {
-    path: Vec<Segment>,
+    path: Arc<[Segment]>,
+    /// [`chain`] of every segment from the root, which is 0. Equal paths give equal values; the reverse does not
+    /// hold, so equality compares the paths too.
+    hash: u64,
+}
+
+/// The hash of a path from the hash of its parent and its last segment. The seed is random for each process, as in a
+/// `HashMap`, so keys that come from outside cannot be chosen to collide.
+fn chain(parent: u64, segment: &Segment) -> u64 {
+    static SEED: OnceLock<RandomState> = OnceLock::new();
+    SEED.get_or_init(RandomState::new)
+        .hash_one((parent, segment))
+}
+
+impl PartialEq for WidgetId {
+    fn eq(&self, other: &Self) -> bool {
+        // Different hashes prove different paths. `Arc` compares a shared path by its address first.
+        self.hash == other.hash && self.path == other.path
+    }
+}
+
+impl Eq for WidgetId {}
+
+impl Hash for WidgetId {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        state.write_u64(self.hash);
+    }
+}
+
+impl fmt::Debug for WidgetId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The stored hash is not part of the value, and differs between processes.
+        f.debug_struct("WidgetId")
+            .field("path", &self.path)
+            .finish()
+    }
 }
 
 impl WidgetId {
@@ -84,10 +125,14 @@ impl WidgetId {
     }
 
     fn child(&self, segment: Segment) -> Self {
-        let mut path = Vec::with_capacity(self.path.len() + 1);
-        path.extend(self.path.iter().cloned());
-        path.push(segment);
-        Self { path }
+        let hash = chain(self.hash, &segment);
+        let path = self
+            .path
+            .iter()
+            .cloned()
+            .chain(std::iter::once(segment))
+            .collect();
+        Self { path, hash }
     }
 
     /// Experimental: The path from the root.
@@ -109,7 +154,8 @@ impl WidgetId {
     pub fn parent(&self) -> Option<Self> {
         let (_, rest) = self.path.split_last()?;
         Some(Self {
-            path: rest.to_vec(),
+            path: rest.into(),
+            hash: rest.iter().fold(0, chain),
         })
     }
 
@@ -125,7 +171,7 @@ impl fmt::Display for WidgetId {
         if self.path.is_empty() {
             return f.write_str("/");
         }
-        for segment in &self.path {
+        for segment in self.path.iter() {
             match segment {
                 Segment::Keyed(key) => write!(f, "/@{}", key.as_str())?,
                 Segment::Positional(i) => write!(f, "/#{i}")?,
@@ -223,5 +269,179 @@ mod tests {
         set.insert(WidgetId::root().positional_child(0));
         assert!(set.contains(&WidgetId::root().positional_child(0)));
         assert!(!set.contains(&WidgetId::root().positional_child(1)));
+    }
+
+    #[test]
+    fn cloning_an_id_shares_its_path() {
+        let id = WidgetId::from_keys(["main", "list"]).positional_child(7);
+        let copy = id.clone();
+        assert!(std::ptr::eq(id.path().as_ptr(), copy.path().as_ptr()));
+    }
+
+    #[test]
+    fn cloning_a_key_and_making_a_child_share_the_key_text() {
+        let key = Key::new("main");
+        assert!(std::ptr::eq(key.as_str(), key.clone().as_str()));
+
+        let parent = WidgetId::root().keyed_child(key);
+        let child = parent.positional_child(0);
+        let (Segment::Keyed(a), Segment::Keyed(b)) = (&parent.path()[0], &child.path()[0]) else {
+            panic!("keyed segments expected");
+        };
+        assert!(std::ptr::eq(a.as_str(), b.as_str()));
+    }
+
+    /// Records every byte a `Hash` implementation writes.
+    #[derive(Default)]
+    struct Written(Vec<u8>);
+
+    impl Hasher for Written {
+        fn finish(&self) -> u64 {
+            0
+        }
+
+        fn write(&mut self, bytes: &[u8]) {
+            self.0.extend_from_slice(bytes);
+        }
+    }
+
+    fn written(id: &WidgetId) -> Vec<u8> {
+        let mut hasher = Written::default();
+        id.hash(&mut hasher);
+        hasher.0
+    }
+
+    #[test]
+    fn hashing_writes_one_stored_word_whatever_the_depth() {
+        let mut id = WidgetId::root();
+        for depth in 0..20 {
+            assert_eq!(written(&id).len(), 8, "depth {depth}");
+            id = id.keyed_child(Key::new("a long key, longer than eight bytes"));
+        }
+    }
+
+    #[test]
+    fn a_hash_collision_does_not_make_two_ids_equal() {
+        let a = WidgetId::from_keys(["a"]);
+        let b = WidgetId {
+            path: WidgetId::from_keys(["b"]).path,
+            hash: a.hash,
+        };
+        assert_ne!(a, b);
+        assert!(!HashSet::from([a]).contains(&b));
+    }
+
+    /// The representation before paths were shared, with the same type names and derives: the reference for
+    /// equality, order of keys, `Debug` and the path operations.
+    mod before {
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub struct Key(pub String);
+
+        #[derive(Debug, Clone, PartialEq, Eq, Hash)]
+        pub enum Segment {
+            Keyed(Key),
+            Positional(usize),
+        }
+
+        #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
+        pub struct WidgetId {
+            pub path: Vec<Segment>,
+        }
+    }
+
+    /// xorshift64*: repeatable random data without a dependency.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            (self.0.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 33) as usize % n
+        }
+    }
+
+    /// Few different segments and short paths, so equal ids and ancestors happen often.
+    const KEYS: [&str; 8] = ["", "a", "b", "aa", "ab", "0", "a/@b", "ü"];
+
+    fn random_pair(rng: &mut Rng) -> (WidgetId, before::WidgetId) {
+        let mut id = WidgetId::root();
+        let mut old = before::WidgetId::default();
+        for _ in 0..rng.below(4) {
+            if rng.below(2) == 0 {
+                let key = KEYS[rng.below(KEYS.len())];
+                id = id.keyed_child(Key::new(key));
+                old.path
+                    .push(before::Segment::Keyed(before::Key(key.into())));
+            } else {
+                let index = rng.below(3);
+                id = id.positional_child(index);
+                old.path.push(before::Segment::Positional(index));
+            }
+        }
+        (id, old)
+    }
+
+    #[test]
+    fn random_ids_behave_like_the_former_representation() {
+        let mut rng = Rng(0x9E37_79B9_7F4A_7C15);
+        let ids: Vec<_> = (0..600).map(|_| random_pair(&mut rng)).collect();
+        let set: HashSet<WidgetId> = ids.iter().map(|(id, _)| id.clone()).collect();
+        let old_set: HashSet<before::WidgetId> = ids.iter().map(|(_, old)| old.clone()).collect();
+        assert_eq!(set.len(), old_set.len());
+
+        for (id, old) in &ids {
+            assert_eq!(format!("{id:?}"), format!("{old:?}"));
+            assert_eq!(format!("{id:#?}"), format!("{old:#?}"));
+            assert_eq!(id.depth(), old.path.len());
+            assert_eq!(id.is_root(), old.path.is_empty());
+
+            // A parent is the same value as one built step by step, and hashes like it.
+            let built = old.path.split_last().map(|(_, rest)| {
+                rest.iter().fold(WidgetId::root(), |id, s| match s {
+                    before::Segment::Keyed(k) => id.keyed_child(Key::new(k.0.as_str())),
+                    before::Segment::Positional(i) => id.positional_child(*i),
+                })
+            });
+            assert_eq!(id.parent(), built);
+            if let (Some(a), Some(b)) = (id.parent(), built) {
+                assert_eq!(written(&a), written(&b));
+                assert!(
+                    set.contains(&a)
+                        == old_set.contains(&before::WidgetId {
+                            path: old.path[..old.path.len() - 1].to_vec(),
+                        })
+                );
+            }
+        }
+
+        let (mut equal, mut descendants) = (0, 0);
+        for (a, old_a) in &ids {
+            for (b, old_b) in &ids {
+                assert_eq!(a == b, old_a == old_b, "{a} and {b}");
+                if a == b {
+                    equal += 1;
+                    assert_eq!(written(a), written(b), "{a}");
+                }
+                let descends =
+                    old_a.path.len() > old_b.path.len() && old_a.path.starts_with(&old_b.path);
+                assert_eq!(a.is_descendant_of(b), descends, "{a} under {b}");
+                descendants += usize::from(descends);
+            }
+        }
+        assert!(equal > ids.len(), "the data has too few equal ids");
+        assert!(descendants > 0, "the data has no descendants");
+    }
+
+    #[test]
+    fn keys_keep_their_order_and_debug_form() {
+        for a in KEYS {
+            for b in KEYS {
+                assert_eq!(Key::new(a).cmp(&Key::new(b)), a.cmp(b));
+                assert_eq!(Key::new(a) == Key::new(b), a == b);
+            }
+            let old = before::Key(a.into());
+            assert_eq!(format!("{:?}", Key::new(a)), format!("{old:?}"));
+        }
     }
 }

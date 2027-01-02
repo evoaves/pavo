@@ -4,7 +4,7 @@ Status: **checked in part**, 2027-01-01, on one Windows 11 machine with version 
 missing file answered with an error, and a file with an unknown ending was handed to Windows (W1: `Ok(())`). Nothing
 else was checked, on any system. The automated tests use a simulated shell of Windows and simulated programs for Linux and
 macOS, and open nothing. Do these steps after a change to `platform/open_file.rs` or a file below it. The design is in
-[ADR 0029](adr/0029-open-file.md).
+[ADR 0029](adr/0029-open-file.md). Opening a link in the browser is at the end; **no step of that part was done yet**.
 
 Run in the directory `engine`, with the path of a file:
 
@@ -61,3 +61,27 @@ Write down the system, its version, the desktop (Linux), and the result of each 
 | # | Do | Expect |
 |---|---|---|
 | M1 | A file with an unknown ending | `Err(NoApplication)`. If it is `Failed`, write down the text |
+
+## A link in the browser
+
+The design is in [ADR 0033](adr/0033-open-in-browser.md). Run in the directory `sdk`:
+
+```sh
+cargo run -p pavo-sdk --features open-file --example markdown
+```
+
+Press the links of the answer. The line below the messages says what became of the last one. For another link, change `ANSWER` in the
+example.
+
+| # | Do | Expect |
+|---|---|---|
+| B1 | Press `https://example.com/setup` | The page opens in the default browser, in front, with exactly this address. The line says "opened in the browser" |
+| B2 | Press "the guide" | Nothing opens. The line says that the link does not start with `http://` or `https://` |
+| B3 | B1 with the browser closed, and with it open | Both open the page. The window of the example can be moved all the time |
+| B4 | A link `https://example.com/?a=%22%20--x&b='$(x)'%TEMP%#c` | The address in the browser is the same, letter by letter |
+| B5 | A link `HTTPS://EXAMPLE.COM/` | The page opens |
+| B6 | A link `https://vi.wikipedia.org/wiki/Việt_Nam` | The page opens |
+| B7 | Linux: a `PATH` without `xdg-open` | The line says that this system cannot do it |
+| B8 | Linux: a session with a window manager only | The page opens, and the browser stays when the example closes |
+| B9 | Windows: take the default application for `https` away, or use a new user without one | Either Windows asks, or the line says that the system has no browser. Write down which |
+| B10 | A link `https://example.com@example.org/`, then `https://example.com/@user` | The first opens nothing, and the line says that the link has a user name. The second opens |

@@ -6,7 +6,7 @@
 //!
 //! # Status
 //!
-//! Version 1.12.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
+//! Version 1.13.0. Since 1.0 the API follows Semantic Versioning; not published on crates.io yet (`publish = false`).
 //! Known limits and how far they have been checked: `docs/RELEASE_NOTES.md`.
 //!
 //! # Module map
@@ -38,7 +38,7 @@
 //! - `file_dialog` (Cargo feature `file-dialog`): the file selection dialogs of the operating system
 //!   (`Context::open_file_dialog`).
 //! - `open_file` (Cargo feature `open-file`): why a file was not opened in the application of the system for it
-//!   (`Context::open_with_default_app`).
+//!   (`Context::open_with_default_app`), or a link in the browser (`Context::open_in_browser`).
 //! - [`Error`]: the common error of the engine.
 //!
 //! # Quick start

@@ -193,6 +193,7 @@ vẽ (hình, chữ, chữ màu, ghép viewport) được giữ. Danh sách đầ
   (`linux/zenity.rs`). Windows đổi yêu cầu ở `file_dialog/windows.rs` và gọi COM ở `windows/win32.rs`. macOS dùng `rfd` (`with_rfd.rs`).
 - Mở tệp bằng ứng dụng mặc định (Experimental, cờ `open-file`, ADR 0029): `platform/open_file.rs` chạy ở luồng của `platform/background.rs`. Luật thuần của Windows
   ở `open_file/rules.rs`, lời gọi Win32 ở `open_file/windows/win32.rs`; Linux và macOS chạy một chương trình của hệ thống (`open_file/command.rs`).
+  Mở liên kết bằng trình duyệt (ADR 0033) đi cùng đường đó; luật nhận liên kết là `check_link` ở `runtime/open_file.rs`.
 - Kéo thả tệp (Experimental): `platform/file_drop.rs` gom các sự kiện từng tệp của winit; `Runner` phát danh sách trước sự kiện kế tiếp của
   cửa sổ hoặc ở `about_to_wait`.
 - Cửa sổ ẩn (thu nhỏ, bị che): `LoopState::admit_redraw` giữ mọi lời xin khung (app, bộ vẽ, hẹn giờ, `Proxy`) thành một, trả lại
@@ -286,6 +287,7 @@ Test tích hợp ở `crates/pavo-engine/tests/`, test đơn vị ở `src/`.
 | Thông báo của hệ thống | Experimental, cờ `notifications` | Windows (mới biên dịch và thử với Explorer giả) và Linux (mới chạy với máy chủ giả); `Sent` không có nghĩa người dùng đã thấy | `src/platform/notification/tests.rs`, `src/platform/notification/rules.rs`, `tests/notification_dbus.rs`; ADR 0028; SDK "Thông báo của hệ thống"; `docs/CHECK-NOTIFICATIONS.md` |
 | Chỉ một bản chạy | Experimental, cờ `single-instance` | Windows, Linux, macOS; mới chạy trên Linux, không có cửa sổ thật | `src/platform/instance/tests.rs`, `tests/single_instance.rs`; ADR 0027; SDK "Chỉ một bản chạy" |
 | Mở tệp bằng ứng dụng mặc định | Experimental, cờ `open-file` | Windows, Linux, macOS; mới thử với hệ thống giả, chưa mở ứng dụng thật nào; không lọc loại tệp | `src/platform/open_file/tests.rs`, `rules.rs`, `linux.rs`, `macos.rs` cạnh đó; ADR 0029; SDK "Mở tệp bằng ứng dụng mặc định"; `docs/CHECK-OPEN-FILE.md` |
+| Mở liên kết bằng trình duyệt | Experimental, cờ `open-file` | Windows, Linux, macOS; chỉ `http` và `https`; mới thử với hệ thống giả, chưa mở trình duyệt thật nào | Test trong `src/runtime/open_file.rs` và các tệp của dòng trên; ADR 0033; SDK "Mở liên kết bằng trình duyệt"; `docs/CHECK-OPEN-FILE.md` |
 | Trợ năng | Hoạt động (Windows), chưa nghe thử bằng trình đọc màn hình | Dữ liệu và phép kiểm ở `accessibility`, bộ nối AccessKit ở `platform/accessibility`; nền khác: không bật (ADR 0021) | `headless/accessibility_tests.rs`, `platform/accessibility/translate/tests.rs`, `tools/accessibility/`; SDK "Trợ năng" |
 | Bề mặt `PostMultiplied` | Một phần | Pass cuối `unpremultiply.wgsl`; mới kiểm trên texture đại diện, chưa xem trên cửa sổ thật | `src/gpu/window_msaa_tests.rs`, test trong `src/gpu/unpremultiply.rs` |
 | Web (`wasm32`) | Experimental, mới thử trên Windows: khởi tạo và cảnh đầu trong Chrome, bản đồ và gỡ trong Edge | `platform::run_on_canvas` (WebGPU trên canvas), `platform::stop_on_canvas` (gỡ, mới thử trong Edge chạy ẩn); CI chỉ `cargo check`; `platform::run`, `OffscreenRenderer::new`, headless thời gian thật trả lỗi trên `wasm32` | job `wasm` của CI; SDK mục 9; ví dụ `web_canvas`, `web_map` |

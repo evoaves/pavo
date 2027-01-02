@@ -1,6 +1,6 @@
 # Hướng dẫn dùng SDK: pavo-engine
 
-Tài liệu cho người dùng crate `pavo-engine` (`1.12.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
+Tài liệu cho người dùng crate `pavo-engine` (`1.13.0`; `publish = false`). Đọc giới hạn đã biết ở [`RELEASE_NOTES.md`](RELEASE_NOTES.md) trước. Từ 1.0, API theo Semantic Versioning. Engine không biết widget; lớp UI (`pavo-ui`) nằm trên nó. Các câu "chưa thử", "chưa kiểm" tính tới 2026-12-27.
 Tên mục trong tài liệu này khớp mã trong `crates/pavo-engine/src`. Rustdoc đầy đủ: `cargo doc -p pavo-engine --no-deps --open`. Bản đồ module: [`CODEMAP.md`](CODEMAP.md).
 
 Khối mã có dòng `use pavo_engine::...` biên dịch được khi chép vào một dự án; khối có `?` mà không có `fn` thì đặt trong một hàm trả `Result<(), pavo_engine::Error>`. Khối không có dòng đó là đoạn trích, chỉ để đọc.
@@ -101,6 +101,7 @@ Phương thức của `Context`:
 | `request_clipboard_image(limits)` | **Experimental**, Windows, Linux và macOS. Xin ảnh trên clipboard; ảnh đến SAU bằng `PlatformEvent::ClipboardImage`, vì được giải mã ở luồng khác. Xem "Clipboard" dưới. |
 | `open_file_dialog(dialog)` | **Experimental**, cần Cargo feature `file-dialog`. Mở hộp thoại chọn tệp của hệ điều hành; `true` thì có đúng một `PlatformEvent::FileDialogClosed` theo sau. Xem "Hộp thoại chọn tệp" dưới. |
 | `open_with_default_app(path)` | **Experimental**, cần Cargo feature `open-file`. Mở một tệp bằng ứng dụng mặc định của hệ điều hành; `Ok` thì có đúng một `PlatformEvent::FileOpened` theo sau. **Tệp chương trình sẽ được chạy.** Xem "Mở tệp bằng ứng dụng mặc định" dưới. |
+| `open_in_browser(url)` | **Experimental**, cần Cargo feature `open-file`. Mở một liên kết `http://` hay `https://` bằng trình duyệt; `Ok` thì có đúng một `PlatformEvent::LinkOpened` theo sau. Xem "Mở liên kết bằng trình duyệt" dưới. |
 | `accessibility_active()` | **Experimental.** Có trình đọc màn hình (hay chương trình UI Automation khác) đã hỏi cửa sổ này chưa. Chưa thì đừng dựng cây. Xem "Trợ năng" dưới. |
 | `set_accessibility_tree(tree)` | **Experimental.** Đưa cây trợ năng, thay cả cây trước; lệnh hoãn, lần gọi cuối thắng; `Err(InvalidAccessibilityTree)` ngay nếu cây sai và cây cũ giữ nguyên; chưa bật thì bỏ qua và trả `Ok`. |
 | `measure_text(text, &style)` | Kích thước (dp) của chữ khi dàn theo `style`. |
@@ -421,12 +422,31 @@ PlatformEvent::FileOpened { path, result: Err(error) } => { /* NotFound, Failed(
 ```
 
 - Chỉ nhận đường dẫn của một tệp đang có. URL bị coi là tên tệp nên ra `NotFound`; thư mục bị từ chối; không có tham số.
-- Không chặn vòng lặp. Tối đa tám tệp đang mở cùng lúc, quá thì `Busy`. Thoát trước khi có câu trả lời thì tệp có thể không mở.
+- Không chặn vòng lặp. Tối đa tám tệp và liên kết đang mở cùng lúc, quá thì `Busy`. Thoát trước khi có câu trả lời thì tệp có thể không mở.
 - `Ok` là hệ thống đã nhận, không phải ứng dụng kia đã hiện được tệp.
 - Windows: `ShellExecuteExW`. Không biết loại tệp thì Windows có thể tự hỏi người dùng, và đó cũng là `Ok`. Nhận đường dẫn dài và dạng `\\?\`, trừ tên mà shell hiểu thành tên khác (tệp hay thư mục kết thúc bằng dấu chấm hoặc dấu cách, tên thiết bị ở dạng `\\?\`): `Failed`. Ứng dụng được mở có đọc nổi đường dẫn dài không là việc của nó.
 - Linux: `xdg-open`; không có nó thì `Unsupported`. Nó còn chạy sau 5 giây thì coi là đã mở. Đường dẫn có ký tự xuống dòng hay dấu `\`: `Failed`, vì `xdg-open` có thể hiểu thành tệp khác. macOS: `/usr/bin/open`.
 - Headless, web, Android, iOS: `Unsupported`. Kịch bản headless chứa được `FileOpened`.
 - **Mức đã kiểm:** test tự động với hệ thống giả; mã Windows mới được biên dịch, mã riêng của macOS thì chưa. Chưa mở ứng dụng thật nào. Các bước: [`CHECK-OPEN-FILE.md`](CHECK-OPEN-FILE.md).
+
+### Mở liên kết bằng trình duyệt (Experimental)
+
+Cùng Cargo feature `open-file`. Dùng được cho liên kết trong nội dung không tin được, như một câu trả lời chat:
+
+```rust
+// Trong `App::event`, khi người dùng bấm vào liên kết (đầy đủ ở doctest của `Context::open_in_browser`).
+if let Err(error) = ctx.open_in_browser(&target) { /* bị từ chối, Unsupported hay Busy; không có sự kiện */ }
+// Sau đó, đúng một lần cho mỗi lời gọi trả `Ok`:
+PlatformEvent::LinkOpened { result: Err(error), .. } => { /* NoApplication, Failed(lý do) */ }
+```
+
+- **Chỉ `http://` và `https://`**, chữ hoa hay thường, có tên máy, tối đa 2048 byte. Mọi thứ khác là lỗi nêu lý do: `NotWeb`, `NoHost`, `TooLong`, hay `Character(ký tự)` khi có khoảng trắng, ký tự điều khiển, ký tự đảo chiều chữ hay không hiện gì, hoặc một trong `"<>\^{|}` và dấu huyền ngược. Engine không sửa và không mã hoá hộ.
+- **Phần trước đường dẫn phải nói rõ máy nào:** `https://bank.example@other.example/` mở `other.example`, nên `@` ở đó là `UserName` (sau tên máy thì `@` là ký tự thường). Tên máy chỉ có chữ, số, `-`, `.`, `_`, không có `%`, ký hiệu hay chữ toàn hình; cổng phải là số.
+- Liên kết sai bị từ chối như nhau trên mọi nền, kể cả headless. `open_file::check_link` là chính phép kiểm đó, cho ứng dụng muốn biết trước.
+- **Trang được mở vẫn có thể xấu.** Chỉ gọi khi người dùng bấm, và hiện cả đích: chữ của liên kết và nơi nó dẫn tới là hai thứ, và chữ của bảng chữ cái khác có thể trông như chữ Latin.
+- Không chặn vòng lặp. Tệp và liên kết dùng chung tám chỗ. `Ok` là hệ thống đã nhận liên kết, không phải trang đã hiện. Nếu người dùng hay hệ thống đã chọn một ứng dụng khác cho địa chỉ web thì ứng dụng đó mở ra.
+- Windows: `ShellExecuteExW`; Linux: `xdg-open`, không có nó thì `Unsupported`; macOS: `/usr/bin/open`. Headless, web, Android, iOS: `Unsupported`. Kịch bản headless chứa được `PlatformEvent::link_opened(url, result)`.
+- **Mức đã kiểm:** test tự động với hệ thống giả. Chưa mở trình duyệt thật nào. Các bước: [`CHECK-OPEN-FILE.md`](CHECK-OPEN-FILE.md).
 
 ### Chỉ một bản chạy (Experimental)
 

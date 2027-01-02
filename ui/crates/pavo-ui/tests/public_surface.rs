@@ -4,7 +4,7 @@ use std::fs;
 use std::path::Path;
 
 /// The functions that are re-exported. Any other name in lower case would be a module.
-const FUNCTIONS: [&str; 7] = [
+const FUNCTIONS: [&str; 8] = [
     "run",
     "run_on_canvas",
     "stop_on_canvas",
@@ -12,6 +12,7 @@ const FUNCTIONS: [&str; 7] = [
     "decode_jpeg",
     "decode_jpeg_upright",
     "claim",
+    "check_link",
 ];
 
 fn source(name: &str) -> String {

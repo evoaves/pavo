@@ -1103,7 +1103,7 @@ impl Context<'_> {
     /// `Ok(())`: the request is taken, and exactly one [`PlatformEvent::FileOpened`](crate::platform::PlatformEvent::FileOpened) with the
     /// same path follows. `Err`: nothing happens and no event follows.
     /// [`Unsupported`](crate::runtime::open_file::OpenFileError::Unsupported) is for headless, the web, Android, iOS and other systems;
-    /// [`Busy`](crate::runtime::open_file::OpenFileError::Busy) is for a ninth file while eight are being opened. Calling
+    /// [`Busy`](crate::runtime::open_file::OpenFileError::Busy) is for a ninth request while eight files and links are being opened. Calling
     /// [`exit`](Self::exit) in the same event drops the request, and if the application exits before the answer, the file may not open.
     ///
     /// `path` is the path of an existing file. A relative one starts at the current directory of the process. An address such as
@@ -1160,10 +1160,78 @@ impl Context<'_> {
         use crate::runtime::open_file::OpenFileError;
 
         let slots = self.open_slots.ok_or(OpenFileError::Unsupported)?;
-        if self.commands.open_files.len() >= slots {
+        if self.commands.openings() >= slots {
             return Err(OpenFileError::Busy);
         }
         self.commands.open_files.push(path.into());
+        Ok(())
+    }
+
+    /// **Experimental.** Opens `url` in the browser of the user, after the current event. Needs the Cargo feature `open-file`.
+    ///
+    /// Only links that start with `http://` or `https://` are opened, so a link from a text that you do not trust cannot open a file, run
+    /// a program or reach another application by an address of its own. A link with a character that no address contains, or with a
+    /// user name as in `https://bank.example@other.example/`, is refused and not repaired: [`check_link`](crate::runtime::open_file::check_link) has the rules. The engine opens a link only when the application
+    /// calls this function.
+    ///
+    /// **The page can still be a bad one.** Call it when the user pressed the link, not when a text arrives, and show the whole target if the
+    /// text comes from a stranger: what a link says and where it leads are two things.
+    ///
+    /// # Answer
+    ///
+    /// `Ok(())`: the request is taken, and exactly one [`PlatformEvent::LinkOpened`](crate::platform::PlatformEvent::LinkOpened) with the
+    /// same link follows. `Err`: nothing happens and no event follows. A link that breaks the rules is refused on every system, also
+    /// headless. [`Unsupported`](crate::runtime::open_file::OpenLinkError::Unsupported) is for headless, the web, Android, iOS and other
+    /// systems; [`Busy`](crate::runtime::open_file::OpenLinkError::Busy) is for a ninth request while eight files and links are being opened.
+    /// Calling [`exit`](Self::exit) in the same event drops the request, and if the application exits before the answer, the page may not
+    /// open.
+    ///
+    /// The event loop never waits. The system gets the link as it is, through what
+    /// [`open_with_default_app`](Self::open_with_default_app) uses: `ShellExecuteExW` on Windows, `xdg-open` on Linux and `/usr/bin/open` on
+    /// macOS. The user or the system can have chosen another application than a browser for web addresses or for some of them, and that
+    /// one opens then. Not yet tried with a real browser on any system.
+    ///
+    /// ```no_run
+    /// use pavo_engine::input::{ButtonState, Key};
+    /// use pavo_engine::open_file::OpenLinkError;
+    /// use pavo_engine::platform::{App, Context, PlatformEvent};
+    ///
+    /// struct Help;
+    /// impl App for Help {
+    ///     fn event(&mut self, event: PlatformEvent, ctx: &mut Context) {
+    ///         match event {
+    ///             PlatformEvent::Key { key: Key::Character(c), state: ButtonState::Pressed, .. } if c == "h" => {
+    ///                 if let Err(error) = ctx.open_in_browser("https://example.com/help") {
+    ///                     eprintln!("{error}");
+    ///                 }
+    ///             }
+    ///             PlatformEvent::LinkOpened { result: Err(OpenLinkError::NoApplication), .. } => {
+    ///                 eprintln!("install a browser first");
+    ///             }
+    ///             PlatformEvent::LinkOpened { result: Err(error), .. } => eprintln!("{error}"),
+    ///             _ => {}
+    ///         }
+    ///     }
+    /// }
+    /// ```
+    ///
+    /// # Errors
+    ///
+    /// Those of [`check_link`](crate::runtime::open_file::check_link), then `Unsupported` and `Busy`.
+    #[cfg(feature = "open-file")]
+    pub fn open_in_browser(
+        &mut self,
+        url: impl Into<String>,
+    ) -> Result<(), crate::runtime::open_file::OpenLinkError> {
+        use crate::runtime::open_file::{OpenLinkError, check_link};
+
+        let url = url.into();
+        check_link(&url)?;
+        let slots = self.open_slots.ok_or(OpenLinkError::Unsupported)?;
+        if self.commands.openings() >= slots {
+            return Err(OpenLinkError::Busy);
+        }
+        self.commands.open_links.push(url);
         Ok(())
     }
 

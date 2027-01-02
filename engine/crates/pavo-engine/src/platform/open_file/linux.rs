@@ -44,7 +44,21 @@ pub(super) fn open(path: &Path, tell: Tell) {
     XDG.open(path, tell);
 }
 
+pub(super) fn open_link(url: &str, tell: Tell) {
+    XDG.open_link(url, tell);
+}
+
 impl Tools {
+    /// `url` đã qua `check_link`, nên không có gì mà đoạn shell của `xdg-open` hiểu khác đi. Đứng ở `/`: không thư mục nào của ứng dụng
+    /// bị hiểu thành `https:`.
+    fn open_link(&self, url: &str, tell: Tell) {
+        let secure = url.as_bytes().get(4).is_some_and(|byte| *byte != b':');
+        let kind = if secure { "https" } else { "http" };
+        let mut command = self.open.on(url);
+        command.current_dir("/");
+        self.start(command, || Some(format!("x-scheme-handler/{kind}")), tell);
+    }
+
     fn open(&self, path: &Path, tell: Tell) {
         // `xdg-open` là một đoạn shell: nó xét từng dòng của tên để tìm URL, và có lúc cho tên đi qua `echo`, mà `echo` của `dash` hiểu
         // dấu chéo ngược. Khi đó nó mở một tệp khác.
@@ -58,7 +72,12 @@ impl Tools {
                 "xdg-open cannot open a path with a line break or a backslash".into(),
             )));
         }
-        let outcome = match run(&mut self.open.on(path), Keep::Nothing, self.patience) {
+        self.start(self.open.on(path), || self.kind_of(path), tell);
+    }
+
+    /// Chạy `command`, là `xdg-open`. `kind` cho kiểu MIME của thứ được mở, chỉ được hỏi khi không mở được.
+    fn start(&self, mut command: Command, kind: impl FnOnce() -> Option<String>, tell: Tell) {
+        let outcome = match run(&mut command, Keep::Nothing, self.patience) {
             // Không có desktop thì `xdg-open` tự chạy ứng dụng, và chỉ kết thúc cùng nó.
             Ok(Ran::Running(mut child)) => {
                 tell(Ok(()));
@@ -69,7 +88,9 @@ impl Tools {
                 Some(0) => Ok(()),
                 Some(2) => Err(OpenFileError::NotFound),
                 // Cả 3 và 4 đều có thể là một ứng dụng đã chạy rồi hỏng.
-                _ if self.has_no_application(path) => Err(OpenFileError::NoApplication),
+                _ if kind().is_some_and(|kind| self.has_no_application(&kind)) => {
+                    Err(OpenFileError::NoApplication)
+                }
                 _ => Err(OpenFileError::Failed(format!("xdg-open: {status}"))),
             },
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
@@ -80,16 +101,17 @@ impl Tools {
         tell(outcome);
     }
 
-    /// Hệ thống biết kiểu của tệp và nói rõ là không có ứng dụng nào cho kiểu đó.
-    fn has_no_application(&self, path: &Path) -> bool {
-        let Some((_, kind)) = self.ask(self.kind.on(path)).filter(|(code, _)| *code == 0) else {
-            return false;
-        };
+    /// Kiểu MIME của tệp, nếu hệ thống biết.
+    fn kind_of(&self, path: &Path) -> Option<String> {
+        let (code, kind) = self.ask(self.kind.on(path))?;
+        (code == 0 && !kind.is_empty()).then_some(kind)
+    }
+
+    /// Hệ thống nói rõ là không có ứng dụng nào cho kiểu đó.
+    fn has_no_application(&self, kind: &str) -> bool {
         // Một số bản `xdg-mime` trả 4 khi không tìm thấy.
-        !kind.is_empty()
-            && self
-                .ask(self.default.on(kind))
-                .is_some_and(|(code, name)| [0, 4].contains(&code) && name.is_empty())
+        self.ask(self.default.on(kind))
+            .is_some_and(|(code, name)| [0, 4].contains(&code) && name.is_empty())
     }
 
     /// Mã thoát và chữ mà `command` in ra; `None` nếu không có đủ cả hai.
@@ -247,6 +269,54 @@ mod tests {
         let mut missing = tools(&[]);
         missing.open = Tool("pavo-no-program", &[]);
         assert_eq!(outcome(&missing, "/a"), Err(OpenFileError::Unsupported));
+    }
+
+    fn link_outcome(tools: &Tools, url: &str) -> Outcome {
+        let (sender, answer) = channel();
+        tools.open_link(url, Box::new(move |outcome| sender.send(outcome).unwrap()));
+        answer.try_recv().expect("phải có đúng một câu trả lời")
+    }
+
+    /// Một tham số, nguyên văn, và từ `/`: không thư mục nào của ứng dụng bị hiểu thành `https:`.
+    #[test]
+    fn a_link_arrives_as_it_is() {
+        let same = tools(&[
+            "-c",
+            r#"[ "$#" = 0 ] && [ "$0" = "https://a.b/\$(exit 9)?c='d'&e=%22;*#f" ] && [ "$(pwd)" = / ] || exit 1"#,
+        ]);
+        let url = "https://a.b/$(exit 9)?c='d'&e=%22;*#f";
+        assert_eq!(link_outcome(&same, url), Ok(()));
+        assert_ne!(link_outcome(&same, "https://a.b/"), Ok(()));
+    }
+
+    /// Hỏi ứng dụng cho `http` hay `https`, không hỏi kiểu của tệp.
+    #[test]
+    fn a_link_without_a_browser_says_so() {
+        for (url, scheme) in [("https://a", "https"), ("HTTP://a", "http")] {
+            let mut none = tools(&["-c", "exit 3"]);
+            none.kind = Tool("pavo-no-program", &[]);
+            assert!(matches!(
+                link_outcome(&none, url),
+                Err(OpenFileError::Failed(why)) if why.contains('3')
+            ));
+            none.default = match scheme {
+                "https" => Tool(
+                    "sh",
+                    &["-c", r#"[ "$0" = x-scheme-handler/https ] || echo sai"#],
+                ),
+                _ => Tool(
+                    "sh",
+                    &["-c", r#"[ "$0" = x-scheme-handler/http ] || echo sai"#],
+                ),
+            };
+            assert_eq!(link_outcome(&none, url), Err(OpenFileError::NoApplication));
+        }
+        let mut missing = tools(&[]);
+        missing.open = Tool("pavo-no-program", &[]);
+        assert_eq!(
+            link_outcome(&missing, "https://a"),
+            Err(OpenFileError::Unsupported)
+        );
     }
 
     /// Không có desktop thì `xdg-open` tự chạy ứng dụng và chỉ kết thúc cùng nó.

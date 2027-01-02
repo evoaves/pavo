@@ -10,7 +10,7 @@ Where it sits:
 
 ## Status
 
-Version `1.12.0` (tag `v1.12.0`), on pavo-engine `1.12.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.13.0` (tag `v1.13.0`), on pavo-engine `1.13.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 
@@ -39,7 +39,7 @@ The Cargo feature `file-dialog`, off by default, adds `UiCx::open_file_dialog`: 
 
 The Cargo feature `tray`, off by default, adds an icon in the system tray, described by `Ui::tray`, and `UiCx::hide_to_tray`, which hides the window while the desktop shows the icon. The window opens by itself when the icon goes away. See the module `pavo_ui::tray` for what works on which system. Not checked with a real tray.
 
-The Cargo feature `open-file`, off by default, adds `UiCx::open_with_default_app`: it opens an existing file in the application that the system uses for it. Opening a program runs it, and Pavo does not look at the kind of the file, so the application needs a list of the kinds that it opens. Not checked with a real application.
+The Cargo feature `open-file`, off by default, adds `UiCx::open_with_default_app`: it opens an existing file in the application that the system uses for it. Opening a program runs it, and Pavo does not look at the kind of the file, so the application needs a list of the kinds that it opens. Not checked with a real application. The same feature adds `UiCx::open_in_browser`, which opens a link that starts with `http://` or `https://` and refuses everything else, for the links of a text that the application does not trust. Not checked with a real browser.
 
 The Cargo feature `notifications`, off by default, adds `UiCx::notify`, which sends a notification of the system, and `Ui::on_notification`, which hears what became of it. Windows and Linux only; see the module `pavo_ui::notifications`. Not checked with a real notification.
 
@@ -147,7 +147,7 @@ The crate is `crates/pavo-ui`. Everything below is in the code at the current co
   - context menus: `Element::on_context_menu` on any element, and on the rows of lists and tables, sends a message with the position of a right click, or of the ContextMenu key or Shift+F10; the application opens a `Menu` there;
   - pressable rows: `Element::on_press` makes a whole `row` or `column` act as one button (mouse, Enter, Space, screen reader; `Element::press_keys` chooses the keys and lets the others through to the application), and `Element::selected` gives it the selection background; a button inside keeps its own clicks;
   - dragging: `Element::on_drag` tells the application where the pointer is while the user drags an element and when the user lets go, and which element marked with `Element::drop_target` is under it; Escape, a lost window focus and a cancelled touch cancel it; `Element::on_drag_filter_map` does the same and lets the application send no message, so `view` is not built again, while the place to drop stays; `ListItem::on_drag` and `TableRow::on_drag` make a row of a list, a virtual list or a table draggable, and the drag goes on when the row is scrolled away;
-  - `icon_button`: `IconButton`, a button that shows only an icon, with a required name for screen readers; the icon is one of `Icon` or a path of the application (`PathIcon`);
+  - `icon_button`: `IconButton`, a button that shows only an icon, with a required name for screen readers; the icon is one of `Icon` or a path of the application (`PathIcon`); `IconButton::copying` copies a text;
   - title bars that the application draws: `Element::window_drag` makes a `row` or `column` move, maximize and show the menu of the window, and `window_buttons` (`WindowButtons`) adds the minimize, maximize and close buttons with names for screen readers; both work under an open `Modal`, and the close button asks the application like the system does; empty on macOS, where the system keeps its buttons;
   - `tooltip`: `Element::tooltip` on any element, a short text shown next to it after the pointer rests on it or Tab focuses it; it takes no focus and blocks no click;
   - `select`: `Select`, a button that shows the current value and opens a menu to change it (also with the Down key); the application keeps the value;
