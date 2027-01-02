@@ -24,6 +24,19 @@ pub(crate) struct RunLook {
     pub(crate) italic: bool,
     pub(crate) code: bool,
     pub(crate) color: Option<ColorRole>,
+    /// Chữ của một liên kết: màu `primary` (trừ trên nền đó) và gạch chân. Phần bấm được là phần tử con [`TextLink`].
+    pub(crate) link: bool,
+}
+
+/// Experimental: A link inside a [`RichText`]: data of [`ElementKind::TextLink`](crate::components::ElementKind::TextLink),
+/// built by [`Element::markdown`](crate::components::Element::markdown).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TextLink<Msg> {
+    /// Khoảng byte trong chữ của phần tử cha.
+    pub(crate) range: Range<usize>,
+    /// Chữ của liên kết, cho trình đọc màn hình.
+    pub(crate) name: String,
+    pub(crate) on_press: Msg,
 }
 
 impl RunLook {
@@ -99,8 +112,12 @@ pub(crate) struct Run {
 #[must_use]
 pub struct RichText {
     pub(crate) text: Arc<str>,
-    pub(crate) runs: Vec<Run>,
+    pub(crate) runs: Arc<[Run]>,
     pub(crate) selectable: bool,
+    /// Chữ là một tiêu đề, mức 1 tới 6: chỉ trình đọc màn hình dùng.
+    pub(crate) heading: Option<u8>,
+    /// Tab dừng ở phần tử; `false`: chỉ nhấp mới đưa focus tới nó.
+    pub(crate) tab_stop: bool,
 }
 
 impl RichText {
@@ -133,8 +150,10 @@ impl RichText {
         }
         Self {
             text: text.into(),
-            runs: kept,
+            runs: kept.into(),
             selectable: true,
+            heading: None,
+            tab_stop: true,
         }
     }
 

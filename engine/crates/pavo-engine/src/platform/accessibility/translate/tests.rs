@@ -57,9 +57,11 @@ fn name(node: NodeRef<'_>) -> Option<String> {
     }
 }
 
-const ROLES: [(AccessRole, Role); 29] = [
+const ROLES: [(AccessRole, Role); 31] = [
     (AccessRole::Window, Role::Window),
     (AccessRole::Label, Role::Label),
+    (AccessRole::Heading, Role::Heading),
+    (AccessRole::Link, Role::Link),
     (AccessRole::Button, Role::Button),
     (AccessRole::CheckBox, Role::CheckBox),
     (AccessRole::Switch, Role::Switch),
@@ -155,6 +157,25 @@ fn a_menu_item_can_be_pressed() {
         .with_name("Mở")
         .with_action(AccessActionKind::Press);
     assert!(read(item, |node| node.is_invocable(&common_filter)));
+}
+
+#[test]
+fn a_link_inside_a_text_can_be_pressed_and_a_heading_has_a_level() {
+    let link = AccessNode::new(AccessRole::Link)
+        .with_name("a")
+        .with_action(AccessActionKind::Press)
+        .with_action(AccessActionKind::Focus);
+    let mut tree = AccessTree::new(ROOT, ROOT);
+    let text = AccessNode::new(AccessRole::Label).with_name("xem a");
+    tree.push(ROOT, text.with_children(vec![CHILD]));
+    tree.push(CHILD, link);
+    let tree = Tree::new(whole(&tree, 1.0), true);
+    let root = tree.state().root();
+    let link = root.filtered_children(&common_filter).next().unwrap();
+    assert!(link.is_invocable(&common_filter) && link.is_focusable(&common_filter));
+
+    let heading = AccessNode::new(AccessRole::Heading).with_level(2);
+    assert_eq!(read(heading, |n| n.data().level()), Some(2));
 }
 
 #[test]

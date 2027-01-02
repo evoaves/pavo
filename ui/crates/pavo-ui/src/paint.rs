@@ -526,6 +526,8 @@ fn paint_into<'p, Msg>(
                     None
                 }
                 ElementKind::RichText(spec) => rich_text::paint(&mut painter, &ctx, spec, state),
+                // `RichText` vẽ chữ của liên kết; ở đây chỉ có vòng focus.
+                ElementKind::TextLink(_) => None,
                 ElementKind::Checkbox(spec) => {
                     checkbox::paint(&mut painter, &ctx, spec);
                     None
@@ -828,7 +830,8 @@ fn default_radius<Msg>(element: &Element<Msg>, theme: &Theme) -> f32 {
         | ElementKind::RadioGroup(_)
         | ElementKind::Radio(_)
         | ElementKind::Slider(_)
-        | ElementKind::IconButton(_) => theme.radius.small,
+        | ElementKind::IconButton(_)
+        | ElementKind::TextLink(_) => theme.radius.small,
         ElementKind::Label { .. }
         | ElementKind::RichText(_)
         | ElementKind::Canvas { .. }

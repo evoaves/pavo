@@ -1,10 +1,41 @@
 # Release notes
 
+## 1.12.0 (2027-01-02)
+
+Text in Markdown can be shown, also while it is still arriving. An application that compiles with 1.11.0 compiles with this version. **This version was not tried by hand.**
+
+What was not tried is under [Known limits](#known-limits).
+
+### Use it
+
+```toml
+[dependencies]
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
+```
+
+### Added
+
+- **Markdown** (`pavo-ui` and the SDK, experimental): `Element::markdown` shows a `Markdown`, which the application keeps in its state. It reads headings, paragraphs, bold, italic, inline code, code blocks, nested lists, quotes, horizontal rules, tables as on GitHub and links, with code of its own and no new dependency. ([guide](sdk/docs/GUIDE.md#markdown), example `markdown`)
+  - `Markdown::push_str` adds text that arrives in parts and reads only the last block again. A code block whose fence is not closed yet is already a code block, and bold text without its end is bold. `Markdown::finish` says that the text is complete: marks that were never closed then show as they are written.
+  - Links are pressed with the mouse, or with Tab and Enter, and the application receives the target **exactly as written**. Nothing is checked, opened or loaded by the library. Images show their alternative text and HTML shows as it is written.
+  - Code blocks have a button that copies them. Code blocks and wide tables scroll sideways. Text can be selected inside one block.
+  - In a `VirtualList`, messages out of view have no elements and no layout.
+- **Headings and links for screen readers** (`pavo-engine` and `pavo-ui`, experimental): `AccessRole::Heading`, `AccessRole::Link` and `AccessNode::with_level`. So far only `Element::markdown` uses them.
+- **Finding text in a test** (`pavo-ui`, experimental): `Harness::accessible_text` finds the innermost element whose text contains a given part, for example a paragraph or a link inside Markdown. It needs `HarnessBuilder::accessibility(true)`.
+
+### Known limits
+
+- Markdown was tested without a window only, with simulated input: it was not tried with a mouse, a keyboard or a screen reader in a real window.
+- A selection stays inside one block and cannot start on a link. Tab does not stop at blocks of text, so selecting needs a mouse.
+- Reference links, footnotes, strikethrough, task lists and HTML entities show as they are written, and indenting does not make a code block. Code has no colours, and a table cell is one line. Screen readers and Tab go through a table column by column.
+- A new part costs more the longer the message in view is: on two desktops 1.3 and 1.6 ms of CPU time for a short message at the end of 2000, and 12 and 20 ms for one of 30 KB.
+- The limits of [1.11.0](#1110-2027-01-02) and before still apply, except where this version says otherwise.
+
 ## 1.11.0 (2027-01-02)
 
 A row of a `ListView`, a `VirtualList` or a `Table` can be dragged. An application that compiles with 1.10.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits).
+What was not tried is under [Known limits](#known-limits-1).
 
 ### Use it
 
@@ -27,7 +58,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
 
 File dialogs on Linux and Windows no longer use `rfd`: the engine opens them with its own code. An application that compiles with 1.9.0 compiles with this version. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-1).
+What was not tried is under [Known limits](#known-limits-2).
 
 ### Use it
 
@@ -58,7 +89,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.10.0" }
 
 Copying and pasting on Linux and Windows no longer use `arboard`: the engine does them with its own code. An application that compiles with 1.8.0 compiles with this version. One that depends on `arboard` only to get the clipboard of Wayland can drop that: see below. **This version was not tried by hand.**
 
-What was not tried is under [Known limits](#known-limits-2).
+What was not tried is under [Known limits](#known-limits-3).
 
 ### Use it
 
@@ -97,7 +128,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.9.0" }
 
 Nine crates less: PNG images are read and written by code of the engine. Nothing is new to use, and an application that compiles with 1.7.2 compiles with this version. Written PNG files have other bytes than before, with the same pixels.
 
-What was not tried is under [Known limits](#known-limits-3).
+What was not tried is under [Known limits](#known-limits-4).
 
 ### Use it
 
@@ -128,7 +159,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.8.0" }
 
 One more dependency less, and a fix for keys on Android. Nothing is new to use, and an application that compiles with 1.7.1 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-4).
+What was not tried is under [Known limits](#known-limits-5).
 
 ### Use it
 
@@ -155,7 +186,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.2" }
 
 One dependency less. Nothing is new to use, and an application that compiles with 1.7.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-5).
+What was not tried is under [Known limits](#known-limits-6).
 
 ### Use it
 
@@ -180,7 +211,7 @@ pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.7.1" }
 
 JPEG images, 3D models in a `Canvas`, opening a file in the default application, and colours of their own for dividers and scrollbars. An application that compiles with 1.6.0 compiles with this version.
 
-What was not tried is under [Known limits](#known-limits-6).
+What was not tried is under [Known limits](#known-limits-7).
 
 ### Use it
 
@@ -230,7 +261,7 @@ Notifications of the system and a list of fonts for a font picker, both new in `
 - sending a notification of the system and seeing it;
 - dragging an element onto two targets.
 
-What was not tried is under [Known limits](#known-limits-7).
+What was not tried is under [Known limits](#known-limits-8).
 
 ### Use it
 
@@ -291,7 +322,7 @@ Every new name is experimental.
 
 In the same application, driven by a script: a second start while the window was hidden in the tray showed it again.
 
-What was not tried is under [Known limits](#known-limits-8).
+What was not tried is under [Known limits](#known-limits-9).
 
 ### Use it
 
@@ -345,7 +376,7 @@ Every new name is experimental.
 
 In a second application on Windows 11, with keys sent by a program to a real window: the ring after the Tab key, and a row with `press_keys` for Enter only, which Enter pressed and the space did not.
 
-What was not tried is under [Known limits](#known-limits-9).
+What was not tried is under [Known limits](#known-limits-10).
 
 ### Use it
 
@@ -389,7 +420,7 @@ Every new name is experimental.
 - choosing a folder, several files and a place to save in the dialogs of the system;
 - pasting a screenshot made with Win+Shift+S.
 
-What was not tried is under [Known limits](#known-limits-10).
+What was not tried is under [Known limits](#known-limits-11).
 
 ### Use it
 

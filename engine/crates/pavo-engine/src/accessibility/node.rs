@@ -35,6 +35,7 @@ pub struct AccessNode {
     pub(super) expanded: Option<bool>,
     pub(super) position_in_set: Option<usize>,
     pub(super) set_size: Option<usize>,
+    pub(super) level: Option<usize>,
     /// Bit `1 << loại` cho mỗi hành động node khai.
     pub(super) actions: u16,
     pub(super) text_run: Option<AccessTextRun>,
@@ -63,6 +64,7 @@ impl AccessNode {
             expanded: None,
             position_in_set: None,
             set_size: None,
+            level: None,
             actions: 0,
             text_run: None,
             text_selection: None,
@@ -181,6 +183,13 @@ impl AccessNode {
     #[must_use]
     pub const fn with_set_size(mut self, size: usize) -> Self {
         self.set_size = Some(size);
+        self
+    }
+
+    /// Sets the level of a [`AccessRole::Heading`]: 1 is the highest, 6 the lowest.
+    #[must_use]
+    pub const fn with_level(mut self, level: usize) -> Self {
+        self.level = Some(level);
         self
     }
 
@@ -306,6 +315,12 @@ impl AccessNode {
     #[must_use]
     pub const fn set_size(&self) -> Option<usize> {
         self.set_size
+    }
+
+    /// The level of a heading.
+    #[must_use]
+    pub const fn level(&self) -> Option<usize> {
+        self.level
     }
 
     /// `true` when the node declares this action.

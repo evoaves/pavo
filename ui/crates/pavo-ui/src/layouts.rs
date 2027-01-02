@@ -308,6 +308,8 @@ pub struct LayoutNode {
     pub(crate) slides: bool,
     /// Các dòng chữ của `RichText`; `None` với mọi node khác.
     pub(crate) rich: Option<Arc<RichLayout>>,
+    /// Các mảnh (mỗi dòng một mảnh) của `TextLink` trong chữ của cha; `rect` là bao hộp của chúng. `None` với mọi node khác.
+    pub(crate) parts: Option<Arc<[Rect]>>,
 }
 
 impl LayoutNode {
@@ -333,6 +335,7 @@ impl LayoutNode {
             columns: None,
             slides: false,
             rich: None,
+            parts: None,
         }
     }
 
@@ -772,6 +775,8 @@ fn kind_layout<'a, Msg>(kind: &'a ElementKind<Msg>, theme: &Theme) -> KindLayout
             wrap: true,
             ..base
         },
+        // Không chiếm chỗ: `place` đặt nó lên phần chữ của nó.
+        ElementKind::TextLink(_) => base,
         ElementKind::Image(image) => KindLayout {
             image: Some(image.source.natural_size()),
             ..base

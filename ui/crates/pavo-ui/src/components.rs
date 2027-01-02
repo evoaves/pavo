@@ -20,7 +20,7 @@ use crate::components::kinds::modal::Placement;
 use crate::components::kinds::popup::Anchor;
 use crate::components::kinds::progress::ProgressBar;
 use crate::components::kinds::radio::{Radio, RadioSpec};
-use crate::components::kinds::rich_text::RichText;
+use crate::components::kinds::rich_text::{RichText, TextLink};
 use crate::components::kinds::slider::Slider;
 use crate::components::kinds::split::{SplitAxis, SplitSpec};
 use crate::components::kinds::switch::Switch;
@@ -240,6 +240,9 @@ pub enum ElementKind<Msg> {
     /// Experimental: One of the minimize, maximize and close buttons of the window (see
     /// [`crate::widgets::window_buttons`]): a leaf element; built with [`Element::window_buttons`].
     WindowButton(WindowButton),
+    /// Experimental: A link inside an [`ElementKind::RichText`], its parent: it takes the place of its part of the text.
+    /// Built by [`Element::markdown`](crate::widgets::markdown); anywhere else it has no area.
+    TextLink(TextLink<Msg>),
 }
 
 /// Dữ liệu của phần tử mà chỉ trình đọc màn hình dùng.
@@ -298,6 +301,7 @@ impl<Msg> ElementKind<Msg> {
             Self::RichText(_) => "rich_text",
             Self::IconButton(_) => "icon_button",
             Self::WindowButton(_) => "window_button",
+            Self::TextLink(_) => "text_link",
         }
     }
 }
@@ -1257,7 +1261,8 @@ impl<Msg> Element<Msg> {
                 | ElementKind::Checkbox(_)
                 | ElementKind::Switch(_)
                 | ElementKind::Slider(_)
-                | ElementKind::IconButton(_) => true,
+                | ElementKind::IconButton(_)
+                | ElementKind::TextLink(_) => true,
                 // Mặc định của canvas: `Canvas::focusable`, không đặt thì theo có bộ nhận sự kiện hay không.
                 ElementKind::Canvas { canvas } => canvas.is_focusable(),
                 // Nhóm rỗng không có gì để focus.

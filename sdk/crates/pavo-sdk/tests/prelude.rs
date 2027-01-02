@@ -285,6 +285,18 @@ fn rich_text_names_are_the_upstream_items() {
     let _ = widgets::Element::<u8>::rich_text(text);
 }
 
+/// The name for `Element::markdown`.
+#[test]
+fn markdown_is_the_upstream_item() {
+    use pavo::widgets;
+
+    let _: fn(widgets::Markdown) -> pavo_ui::widgets::markdown::Markdown = |x| x;
+    let mut text = widgets::Markdown::new("See [the guide]").with_copy_label("Copy this");
+    text.push_str("(docs/GUIDE.md)");
+    assert_eq!(text.text(), "See [the guide](docs/GUIDE.md)");
+    let _ = widgets::Element::<String>::markdown(&text, |target| target);
+}
+
 /// The names for `Element::menu`.
 #[test]
 fn menu_names_are_the_upstream_items() {

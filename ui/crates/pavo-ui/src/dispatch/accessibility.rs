@@ -2,7 +2,7 @@
 
 use super::{
     Behavior, Env, InputIndex, InputNode, activation_messages, apply_tab_response, is_text_editor,
-    radio_click, set_active_row, slider, split, user_focus_visible, window,
+    perform, radio_click, set_active_row, slider, split, user_focus_visible,
 };
 use crate::engine::accessibility::AccessAction;
 use crate::id::{Key, WidgetId};
@@ -78,7 +78,7 @@ pub(crate) fn act<Msg: Clone>(
                     Behavior::Button { .. } | Behavior::Checkbox { .. }
                 ) =>
             {
-                window::activate(env, node);
+                perform(env, node);
                 activation_messages(node)
             }
             AccessAction::SetNumericValue(value) => match behavior {

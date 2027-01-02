@@ -153,7 +153,7 @@ impl PathIcon {
 
 /// Hình của icon dựng sẵn, dựng **một lần** để engine giữ được lưới của nó. `None` không xảy ra (toạ độ là hằng số hợp lệ;
 /// test vẽ mọi icon), nhưng thư viện không panic vì một icon.
-type Shape = LazyLock<Option<PathIcon>>;
+pub(crate) type Shape = LazyLock<Option<PathIcon>>;
 
 static FOLDER: Shape = LazyLock::new(|| {
     let mut path = PathBuilder::new();
@@ -229,6 +229,21 @@ static GIT: Shape = LazyLock::new(|| {
             Point::new(8.5, 8.5),
         )
         .line_to(Point::new(5.25, 8.5));
+    outline(&path)
+});
+
+/// Hai tờ giấy: tờ trước, và phần của tờ sau không bị nó che. Của nút chép, không phải một [`Icon`].
+pub(crate) static COPY: Shape = LazyLock::new(|| {
+    let mut path = PathBuilder::new();
+    polygon(
+        &mut path,
+        &[(5.75, 5.75), (13.25, 5.75), (13.25, 13.25), (5.75, 13.25)],
+    );
+    path.move_to(Point::new(4.0, 10.25))
+        .line_to(Point::new(2.75, 10.25))
+        .line_to(Point::new(2.75, 2.75))
+        .line_to(Point::new(10.25, 2.75))
+        .line_to(Point::new(10.25, 4.0));
     outline(&path)
 });
 

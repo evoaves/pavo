@@ -406,6 +406,7 @@ use std::time::Duration;
 use crate::callback::Callback;
 use crate::components::kinds::dock::DockParts;
 use crate::components::kinds::drag::DragReport;
+use crate::components::kinds::icon_button::Press;
 use crate::components::kinds::radio::{RadioKey, RadioSpec};
 use crate::components::kinds::slider::Slider;
 use crate::components::kinds::split::{SplitAxis, SplitSpec};
@@ -545,10 +546,18 @@ fn behavior_of<Msg: Clone>(element: &Element<Msg>) -> Behavior<Msg> {
             keys: None,
         },
         ElementKind::IconButton(button) => Behavior::Button {
-            on_press: Some(button.on_press.clone()),
+            on_press: match &button.on_press {
+                Press::Send(message) => Some(message.clone()),
+                // `perform` chép.
+                Press::Copy(_) => None,
+            },
             keys: None,
         },
-        // Không có thông điệp: `window::activate` làm việc của nó.
+        ElementKind::TextLink(link) => Behavior::Button {
+            on_press: Some(link.on_press.clone()),
+            keys: None,
+        },
+        // Không có thông điệp: `perform` làm việc của nó.
         ElementKind::WindowButton(_) => Behavior::Button {
             on_press: None,
             keys: None,
@@ -658,6 +667,13 @@ pub(crate) struct InputNode<Msg> {
     dock: Option<DockFrame>,
     /// Các dòng chữ của `RichText` (từ layout của cùng khung); `None` với widget khác.
     rich: Option<Arc<RichLayout>>,
+    /// Các mảnh của một liên kết trong chữ ([`LayoutNode::parts`](crate::layouts::LayoutNode)): vùng bấm là chúng, không phải
+    /// cả `rect`.
+    parts: Option<Arc<[Rect]>>,
+    /// Tab dừng ở nút (khi `focusable`).
+    tab_stop: bool,
+    /// Chữ mà nút chép khi được bấm.
+    copies: Option<Arc<str>>,
     /// ↓ kích hoạt nút như Enter (nút của `Select`).
     down_activates: bool,
     /// Đăng ký menu ngữ cảnh ([`context_menu`]).
@@ -695,12 +711,21 @@ fn hit_rect(rect: Rect, clip: Option<Rect>) -> Rect {
 
 impl<Msg> InputNode<Msg> {
     /// Vùng mà hit-test coi là của nút này ([`hit_rect`] trên `rect` và `clip` của chỉ mục).
+    /// Với một liên kết là mảnh đầu còn thấy của nó.
     fn effective_hit_rect(&self) -> Rect {
-        hit_rect(self.rect, self.clip)
+        let parts = self.parts.iter().flat_map(|parts| parts.iter());
+        let part = parts
+            .map(|&part| hit_rect(part, self.clip))
+            .find(|part| part.size.width > 0.0 && part.size.height > 0.0);
+        part.unwrap_or_else(|| hit_rect(self.rect, self.clip))
     }
 
     fn contains(&self, p: Point) -> bool {
-        self.effective_hit_rect().contains(p)
+        hit_rect(self.rect, self.clip).contains(p)
+            && self
+                .parts
+                .as_ref()
+                .is_none_or(|parts| parts.iter().any(|part| part.contains(p)))
     }
 }
 
@@ -848,14 +873,14 @@ fn scan<Msg: Clone>(
             })
         });
         voids.push(void);
-        let ((rect, content), clip, empty, scroll, (divided, dock, rich), painted) =
+        let ((rect, content), clip, empty, scroll, (divided, dock, rich, parts), painted) =
             layout.get(&id).map_or(
                 (
                     Default::default(),
                     None,
                     false,
                     None,
-                    (None, None, None),
+                    (None, None, None, None),
                     false,
                 ),
                 |node| {
@@ -877,7 +902,12 @@ fn scan<Msg: Clone>(
                         clip,
                         empty,
                         node.scroll,
-                        (node.split.clone(), node.dock, node.rich.clone()),
+                        (
+                            node.split.clone(),
+                            node.dock,
+                            node.rich.clone(),
+                            node.parts.clone(),
+                        ),
                         crate::painter::visible(node),
                     )
                 },
@@ -995,6 +1025,15 @@ fn scan<Msg: Clone>(
             split: divided,
             dock,
             rich,
+            parts,
+            tab_stop: !matches!(element.kind(), ElementKind::RichText(rich) if !rich.tab_stop),
+            copies: match element.kind() {
+                ElementKind::IconButton(button) => match &button.on_press {
+                    Press::Copy(text) => Some(text.clone()),
+                    Press::Send(_) => None,
+                },
+                _ => None,
+            },
             down_activates: element.down_activates(),
             on_context_menu: element.context_menu().cloned(),
             on_drag,
@@ -1027,7 +1066,11 @@ fn focus_order<Msg>(nodes: &[InputNode<Msg>], scope: Option<&Range<usize>>) -> F
     } else {
         Vec::new()
     };
-    FocusIndex::new(order).with_hidden(hidden)
+    let passed = focusable().enumerate().filter(|(_, node)| !node.tab_stop);
+    let passed = passed.map(|(at, _)| at).collect();
+    FocusIndex::new(order)
+        .with_hidden(hidden)
+        .with_passed(passed)
 }
 
 /// Các widget của [`focus_order`] nằm trong hàng của một danh sách (widget trong ô): (thứ tự trong đó, danh sách, khoá của hàng).
@@ -2587,7 +2630,7 @@ fn release<Msg: Clone>(
         }
     };
     if let Some(node) = clicked {
-        window::activate(env, node);
+        perform(env, node);
     }
     let activated = match clicked {
         None => Vec::new(),
@@ -2843,6 +2886,15 @@ pub(crate) fn settle_tabs<Msg>(
         }
         let strip = bar.strip(node.rect, scroll, theme, scale);
         runtime.set_scroll_offset(&node.id, strip.reveal(selected));
+    }
+}
+
+/// Việc mà thư viện tự làm khi `node` được bấm (chuột, phím, trình đọc): nút của cửa sổ, nút chép.
+fn perform<Msg>(env: &mut Env<'_, Msg>, node: &InputNode<Msg>) {
+    window::activate(env, node);
+    if let Some(text) = node.copies.as_ref().filter(|_| !node.disabled) {
+        // Clipboard không dùng được thì không còn gì để làm, như khi chép chữ đã chọn.
+        let _ = env.host.set_clipboard_text(text.to_string());
     }
 }
 
@@ -3729,8 +3781,11 @@ fn key_action<Msg: Clone>(
             .map(|key| radio_key(env, node, spec, key))
             .unwrap_or_default(),
         Behavior::Slider(spec) => slider::key(env, node, spec, key),
-        Behavior::Button { .. }
-        | Behavior::Checkbox { .. }
+        Behavior::Button { .. } => {
+            perform(env, node);
+            activation_messages(node)
+        }
+        Behavior::Checkbox { .. }
         | Behavior::Radio
         | Behavior::RichText
         | Behavior::Modal { .. }
@@ -4823,6 +4878,9 @@ mod tests {
             split: None,
             dock: None,
             rich: None,
+            parts: None,
+            tab_stop: true,
+            copies: None,
             down_activates: false,
             on_context_menu: None,
             on_drag: None,

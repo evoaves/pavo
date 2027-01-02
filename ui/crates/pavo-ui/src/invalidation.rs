@@ -135,7 +135,10 @@
 //! | `Slider`: value (already clamped, never `NaN`), `min`, `max` | `PAINT` |
 //! | `Slider.step`, `Slider.on_change`: different closure | no bit (only dispatch reads them) |
 //! | `RichText`: text, where runs start and end, weight, italic, code | `LAYOUT \| PAINT` |
-//! | `RichText`: colors of the runs, `selectable` | `PAINT` |
+//! | `RichText`: colors of the runs and which of them are links, `selectable` | `PAINT` |
+//! | `RichText`: the level of a heading, whether Tab stops at it | no bit (screen readers and dispatch read them) |
+//! | `TextLink`: its place in the text of the parent | `LAYOUT \| PAINT` |
+//! | `TextLink`: the name, `on_press` (different `Msg` value) | no bit (screen readers and dispatch read them) |
 //! | `WidgetState.rich_text` (the selection) | `PAINT` |
 //! | `Image.source`: pixel size, `region`, `density` | `LAYOUT \| PAINT` |
 //! | `Image`: texture handle, `fit`, `sampling`, `opacity` | `PAINT` |
@@ -302,7 +305,7 @@ use crate::components::kinds::modal::Placement;
 use crate::components::kinds::popup::Anchor;
 use crate::components::kinds::progress::ProgressBar;
 use crate::components::kinds::radio::{Radio, RadioSpec};
-use crate::components::kinds::rich_text::{RichText, Run, RunLook};
+use crate::components::kinds::rich_text::{RichText, Run, RunLook, TextLink};
 use crate::components::kinds::slider::Slider;
 use crate::components::kinds::split::{PaneFact, SplitAxis, SplitSpec};
 use crate::components::kinds::switch::Switch;
@@ -522,6 +525,8 @@ struct KindFacts<'a, Msg> {
     rich: Option<&'a RichText>,
     /// Hình của nút icon; đổi ⇒ `PAINT` (cỡ của nút không theo hình).
     icon: Option<&'a ButtonIcon>,
+    /// Đoạn chữ của một liên kết trong chữ của cha; đổi ⇒ `LAYOUT | PAINT`.
+    link: Option<&'a std::ops::Range<usize>>,
 }
 
 fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
@@ -546,6 +551,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: None,
+            link: None,
         },
         ElementKind::Button { label, on_press } => KindFacts {
             text: Some(label),
@@ -567,6 +573,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: None,
+            link: None,
         },
         // `name` chỉ trình đọc đọc, `on_press` chỉ dispatch.
         ElementKind::IconButton(IconButton {
@@ -593,6 +600,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: Some(icon),
+            link: None,
         },
         // Hình và tên theo trạng thái phóng to, `UiApp::seal_invalidation` lo; tên chỉ trình đọc đọc.
         ElementKind::WindowButton(WindowButton {
@@ -619,6 +627,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: None,
+            link: None,
         },
         ElementKind::TabBar(bar) => KindFacts {
             text: None,
@@ -640,6 +649,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: None,
+            link: None,
         },
         ElementKind::ListEntry(entry) => KindFacts {
             text: None,
@@ -661,6 +671,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: None,
+            link: None,
         },
         ElementKind::Panel
         | ElementKind::Row
@@ -689,6 +700,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: None,
+            link: None,
         },
         ElementKind::Modal {
             // Chỉ dùng khi nhấp scrim hoặc Esc (chỉ mục input dựng lại mỗi khung, không so giá trị `Msg`); layout và
@@ -718,6 +730,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: None,
+            link: None,
         },
         ElementKind::Popup {
             anchor,
@@ -745,6 +758,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: Some((anchor, *match_width)),
             rich: None,
             icon: None,
+            link: None,
         },
         ElementKind::Canvas { canvas } => {
             // Destructure đủ: thêm trường vào `Canvas` thì phải quyết nó vào ô nào. `painter` và `on_event` là
@@ -780,6 +794,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::TextInput(input) => {
@@ -817,6 +832,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::TextArea(area) => {
@@ -860,6 +876,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::SplitPane(spec) => {
@@ -890,6 +907,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::Splitter(axis) => KindFacts {
@@ -912,6 +930,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: None,
             icon: None,
+            link: None,
         },
         ElementKind::Checkbox(checkbox) => {
             // Destructure đủ: thêm trường vào `Checkbox` thì phải quyết nó vào ô nào. `on_toggle` chỉ dispatch đọc.
@@ -940,6 +959,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::Switch(switch) => {
@@ -969,6 +989,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::ProgressBar(progress) => {
@@ -993,6 +1014,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::RadioGroup(spec) => {
@@ -1022,6 +1044,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::Radio(radio) => {
@@ -1046,6 +1069,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::RichText(rich) => KindFacts {
@@ -1068,7 +1092,38 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
             popup: None,
             rich: Some(rich),
             icon: None,
+            link: None,
         },
+        ElementKind::TextLink(link) => {
+            // `name` chỉ trình đọc đọc, `on_press` chỉ dispatch.
+            let TextLink {
+                range,
+                name: _,
+                on_press: _,
+            } = link;
+            KindFacts {
+                text: None,
+                pressable: None,
+                placement: None,
+                scrim: None,
+                paint_key: None,
+                focusable: None,
+                tab_bar: None,
+                input_text: None,
+                list_entry: None,
+                virtual_list: None,
+                split: None,
+                dock: None,
+                splitter: None,
+                control: None,
+                area: None,
+                image: None,
+                popup: None,
+                rich: None,
+                icon: None,
+                link: Some(range),
+            }
+        }
         ElementKind::Slider(slider) => {
             // Vẽ đọc giá trị **đã kẹp** (nên không bao giờ `NaN`) và khoảng; `step` và `on_change` chỉ dispatch đọc.
             let Slider {
@@ -1098,6 +1153,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::Dock(parts) => {
@@ -1127,6 +1183,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::VirtualList(list) => {
@@ -1161,6 +1218,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
             }
         }
         ElementKind::Image(image) => {
@@ -1197,6 +1255,7 @@ fn kind_facts<Msg>(kind: &ElementKind<Msg>) -> KindFacts<'_, Msg> {
                 popup: None,
                 rich: None,
                 icon: None,
+                link: None,
                 image: Some(ImageFacts {
                     texture: *texture,
                     size: (*width, *height),
@@ -1271,7 +1330,7 @@ fn classify_kind<Msg>(old: &ElementKind<Msg>, new: &ElementKind<Msg>) -> Invalid
     if let (Some(old), Some(new)) = (old.list_entry, new.list_entry) {
         bits |= classify_list_entry(old, new);
     }
-    if old.virtual_list != new.virtual_list {
+    if old.virtual_list != new.virtual_list || old.link != new.link {
         bits |= LAYOUT_PAINT;
     }
     if old.split != new.split {
@@ -1315,11 +1374,16 @@ fn classify_rich_text(old: &RichText, new: &RichText) -> Invalidation {
         text: old_text,
         runs: old_runs,
         selectable: old_selectable,
+        // Chỉ trình đọc và dispatch đọc hai trường này.
+        heading: _,
+        tab_stop: _,
     } = old;
     let RichText {
         text: new_text,
         runs: new_runs,
         selectable: new_selectable,
+        heading: _,
+        tab_stop: _,
     } = new;
     let measured = |run: &Run| {
         let Run { range, look } = run;
@@ -1328,6 +1392,7 @@ fn classify_rich_text(old: &RichText, new: &RichText) -> Invalidation {
             italic,
             code,
             color: _,
+            link: _,
         } = *look;
         (range.clone(), weight, italic, code)
     };
@@ -2110,6 +2175,14 @@ mod tests {
         Element::icon_button(IconButton::new(icon, name, msg))
     }
 
+    fn text_link(range: std::ops::Range<usize>, name: &str, on_press: Msg) -> El {
+        Element::new(ElementKind::TextLink(TextLink {
+            range,
+            name: name.into(),
+            on_press,
+        }))
+    }
+
     fn window_button(name: &str, maximized_name: &str) -> El {
         window_button_of(WindowButtonPart::Maximize, name, maximized_name)
     }
@@ -2156,6 +2229,7 @@ mod tests {
             popup("a", |p| p),
             icon_button(Icon::Reload, "a", Msg::A),
             window_button("a", "b"),
+            text_link(0..1, "a", Msg::A),
         ]
     }
 
@@ -2519,13 +2593,26 @@ mod tests {
                     text: _,
                     runs: _,
                     selectable: _,
+                    heading: _,
+                    tab_stop: _,
                 } = rich;
                 &[
                     "kind.rich_text.text",
                     "kind.rich_text.runs",
                     "kind.rich_text.selectable",
+                    "kind.rich_text.heading",
+                    "kind.rich_text.tab_stop",
                 ]
             }
+            ElementKind::TextLink(TextLink {
+                range: _,
+                name: _,
+                on_press: _,
+            }) => &[
+                "kind.text_link.range",
+                "kind.text_link.name",
+                "kind.text_link.on_press",
+            ],
             ElementKind::Checkbox(checkbox) => {
                 let Checkbox {
                     label: _,
@@ -4006,6 +4093,48 @@ mod tests {
         Element::switch(Switch::new(label, on, on_toggle))
     }
 
+    fn text_link_rows() -> Vec<Row> {
+        let base = || text_link(0..1, "a", Msg::A);
+        let as_heading = |level, tab_stop| {
+            let mut rich = RichText::new(["x"]);
+            (rich.heading, rich.tab_stop) = (level, tab_stop);
+            Element::rich_text(rich)
+        };
+        let text = || as_heading(None, true);
+        vec![
+            row(
+                "kind.text_link.range",
+                base(),
+                text_link(0..2, "a", Msg::A),
+                LAYOUT_PAINT,
+            ),
+            row(
+                "kind.text_link.name",
+                base(),
+                text_link(0..1, "b", Msg::A),
+                NONE,
+            ),
+            row(
+                "kind.text_link.on_press",
+                base(),
+                text_link(0..1, "a", Msg::B),
+                NONE,
+            ),
+            row(
+                "kind.rich_text.heading",
+                text(),
+                as_heading(Some(1), true),
+                NONE,
+            ),
+            row(
+                "kind.rich_text.tab_stop",
+                text(),
+                as_heading(None, false),
+                NONE,
+            ),
+        ]
+    }
+
     fn window_button_rows() -> Vec<Row> {
         let base = || window_button("a", "b");
         let close = window_button_of(WindowButtonPart::Close, "a", "b");
@@ -4292,6 +4421,7 @@ mod tests {
         rows.extend(switch_rows());
         rows.extend(icon_button_rows());
         rows.extend(window_button_rows());
+        rows.extend(text_link_rows());
         rows.extend(progress_rows());
         rows.extend(radio_rows());
         rows.extend(slider_rows());
@@ -4417,7 +4547,7 @@ mod tests {
     #[test]
     fn changing_the_kind_of_any_variant_is_structure_only() {
         let all = samples();
-        assert_eq!(all.len(), 31, "mỗi biến thể ElementKind một mẫu");
+        assert_eq!(all.len(), 32, "mỗi biến thể ElementKind một mẫu");
         for (i, a) in all.iter().enumerate() {
             for (j, b) in all.iter().enumerate() {
                 let expect = if i == j { NONE } else { STRUCTURE };

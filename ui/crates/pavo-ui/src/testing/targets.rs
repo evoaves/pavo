@@ -46,7 +46,8 @@ pub struct TargetIssue {
 /// operation that needs no dragging is the app's job.
 ///
 /// **Text in a line is exempt** (WCAG 2.5.8 "inline"): a [`RichText`](crate::widgets::rich_text::RichText) is as tall as
-/// its lines, and is only reported when no part of it can be reached.
+/// its lines, and is only reported when no part of it can be reached. So is a link of
+/// [`Element::markdown`](crate::widgets::markdown).
 ///
 /// Returns the offending widgets in input order; an id not in the frame is reported with size `0 x 0`, a widget with
 /// an empty area with one dimension 0 (`Harness::interactive_ids` already drops widgets with an empty area since they
@@ -58,14 +59,18 @@ where
     audit(
         |id| app.effective_hit_rect(id),
         |id| app.splitter_axis(id),
-        |id| app.layout().get(id).is_some_and(|node| node.rich.is_some()),
+        |id| {
+            app.layout()
+                .get(id)
+                .is_some_and(|node| node.rich.is_some() || node.parts.is_some())
+        },
         interactive,
         min,
     )
 }
 
 /// Phần thuần của [`audit_targets`]: `region` trả vùng hit-test của một id (`None`: không có trong khung), `splitter` trả trục nếu
-/// id là vạch của `split_pane`, `inline`: id là chữ của `RichText`.
+/// id là vạch của `split_pane`, `inline`: id là chữ của `RichText` hay liên kết trong đó.
 fn audit(
     region: impl Fn(&WidgetId) -> Option<Rect>,
     splitter: impl Fn(&WidgetId) -> Option<SplitAxis>,

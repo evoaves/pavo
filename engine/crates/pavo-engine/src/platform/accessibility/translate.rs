@@ -42,6 +42,8 @@ const fn role(role: AccessRole) -> Role {
     match role {
         AccessRole::Window => Role::Window,
         AccessRole::Label => Role::Label,
+        AccessRole::Heading => Role::Heading,
+        AccessRole::Link => Role::Link,
         AccessRole::Button => Role::Button,
         AccessRole::CheckBox => Role::CheckBox,
         AccessRole::Switch => Role::Switch,
@@ -160,6 +162,9 @@ fn node(from: &AccessNode, previous: Option<&AccessNodeId>) -> Node {
     }
     if let Some(size) = from.set_size() {
         node.set_size_of_set(size);
+    }
+    if let Some(level) = from.level() {
+        node.set_level(level);
     }
     for (kind, action) in ACTIONS {
         if from.supports(kind) {

@@ -2,7 +2,7 @@
 
 A native graphics and application stack in Rust: a GPU engine, a declarative UI framework and an SDK for building applications, in one repository. It is built on [wgpu](https://wgpu.rs), [winit](https://github.com/rust-windowing/winit) and [cosmic-text](https://github.com/pop-os/cosmic-text).
 
-Version 1.11.0 is the latest release: a row of a list or a table can be dragged. Neither this, nor the file dialogs of version 1.10.0, nor the copying and pasting of version 1.9.0 was tried by hand. Version 1.7 added JPEG images, 3D models in a `Canvas` and opening a file in the default application, tried in part on one Windows 11 machine. Version 1.6 added notifications of the system behind a Cargo feature, a list of fonts for a font picker and faster large paths, tried in part on one Windows 11 machine. Version 1.5 added an icon in the system tray and one running copy to `pavo-ui` and the SDK, both behind Cargo features, and pasting images on Linux and macOS, tried in part on one Windows 11 machine. Version 1.4 added title bars that the application draws with less code, text shortened with "…", the size of a text and a choice of the keys that press a row. Parts of it were tried on Windows 11. Version 1.3 added rows and columns that act as one button, buttons with only an icon, and dragging an element. Their basic use with a mouse was tried on one Windows 11 machine. Version 1.2 added file dialogs, pasted files and images, and Mica and Acrylic to both. Version 1.1 added screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
+Version 1.12.0 is the latest release: text in Markdown can be shown, also while it is still arriving. Neither this, nor the dragging of a row of version 1.11.0, nor the file dialogs of version 1.10.0, nor the copying and pasting of version 1.9.0 was tried by hand. Version 1.7 added JPEG images, 3D models in a `Canvas` and opening a file in the default application, tried in part on one Windows 11 machine. Version 1.6 added notifications of the system behind a Cargo feature, a list of fonts for a font picker and faster large paths, tried in part on one Windows 11 machine. Version 1.5 added an icon in the system tray and one running copy to `pavo-ui` and the SDK, both behind Cargo features, and pasting images on Linux and macOS, tried in part on one Windows 11 machine. Version 1.4 added title bars that the application draws with less code, text shortened with "…", the size of a text and a choice of the keys that press a row. Parts of it were tried on Windows 11. Version 1.3 added rows and columns that act as one button, buttons with only an icon, and dragging an element. Their basic use with a mouse was tried on one Windows 11 machine. Version 1.2 added file dialogs, pasted files and images, and Mica and Acrylic to both. Version 1.1 added screen reader support on Windows and, in `pavo-engine`, file dialogs, pasting images, a tray icon and Mica/Acrylic. Read the [release notes and known limits](RELEASE_NOTES.md) before you build on it. Nothing is published to crates.io.
 
 ## Gallery
 
@@ -77,7 +77,7 @@ Each directory is a Cargo workspace of its own, with its own `Cargo.lock`. There
 
 **UI**
 
-Widgets: `button`, `canvas`, `checkbox`, `dock`, `icon_button`, `image`, `label`, `list`, `menu`, `modal`, `panel`, `popup`, `progress`, `radio`, `rich_text`, `scroll`, `select`, `slider`, `split`, `switch`, `table`, `tabs`, `text_area`, `text_input`, `tooltip`, `virtual_list`, `window_buttons`, with light and dark themes.
+Widgets: `button`, `canvas`, `checkbox`, `dock`, `icon_button`, `image`, `label`, `list`, `markdown`, `menu`, `modal`, `panel`, `popup`, `progress`, `radio`, `rich_text`, `scroll`, `select`, `slider`, `split`, `switch`, `table`, `tabs`, `text_area`, `text_input`, `tooltip`, `virtual_list`, `window_buttons`, with light and dark themes.
 
 **SDK**
 
@@ -110,7 +110,7 @@ Create a project with `cargo new` and add the SDK to its `Cargo.toml`. It brings
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
 ```
 
 ```rust

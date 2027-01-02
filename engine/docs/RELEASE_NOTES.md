@@ -1,6 +1,10 @@
-# Pavo Engine `1.11.0` (phát hành 2027-01-02): giới hạn đã biết
+# Pavo Engine `1.12.0` (phát hành 2027-01-02): giới hạn đã biết
 
 Ghi chú phát hành chung: [`RELEASE_NOTES.md`](../../RELEASE_NOTES.md) ở gốc repo. Cách dùng: [`SDK.md`](SDK.md). Các câu "chưa thử", "chưa kiểm" tính tới 2027-01-01. "Chạy bằng script" nghĩa là một chương trình thao tác thay người, không phải người đã kiểm.
+
+## 1.12.0 (2027-01-02)
+
+Thêm vai `AccessRole::Heading`, `AccessRole::Link` và `AccessNode::with_level` cho trình đọc màn hình (Experimental; hiện chỉ `Element::markdown` của `pavo-ui` dùng). `pavo-ui` và SDK (Experimental): hiện chữ Markdown bằng `Element::markdown`, cả khi chữ đang tới; liên kết đưa nguyên đích cho ứng dụng. **Mức đã kiểm:** test tự động không mở cửa sổ; chưa thử tay.
 
 ## 1.11.0 (2027-01-02)
 

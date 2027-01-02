@@ -2,6 +2,14 @@
 
 The versions of pavo-ui and pavo-engine that belong to each release are in [API-POLICY.md](API-POLICY.md#compatibility).
 
+## 1.12.0 (2027-01-02)
+
+An application that compiles with 1.11.0 compiles with this version.
+
+- **Markdown**, experimental: `Element::markdown` shows a `pavo::widgets::Markdown`, with links, tables and code blocks that
+  the user can copy. The text can grow while it arrives (`Markdown::push_str`, then `Markdown::finish`), and the application receives the target of a
+  pressed link. Tested without a window only. See [the guide](docs/GUIDE.md#markdown) and the example `markdown`.
+
 ## 1.11.0 (2027-01-02)
 
 An application that compiles with 1.10.0 compiles with this version.

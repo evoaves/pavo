@@ -314,6 +314,25 @@ where
             .expect("the UI has not sent an accessibility tree yet")
     }
 
+    /// Experimental: The innermost node whose name contains `text`, the first one in reading order: a paragraph, a heading, a
+    /// link or a code block of [`Element::markdown`](crate::widgets::markdown), a label, a button. Click it with
+    /// [`Harness::click_at`] and its [`bounds`](AccessNode::bounds).
+    pub fn accessible_text(&self, text: &str) -> Option<(AccessNodeId, &AccessNode)> {
+        let tree = self.accessibility_tree();
+        let mut stack = vec![tree.root()];
+        let mut found = None;
+        while let Some(id) = stack.pop() {
+            let Some(node) = tree.node(id) else { continue };
+            if node.name().is_some_and(|name| name.contains(text)) {
+                found = Some((id, node));
+                // Chỉ còn tìm bên trong nó.
+                stack.clear();
+            }
+            stack.extend(node.children().iter().rev());
+        }
+        found
+    }
+
     /// Experimental: The first node with `role` and `name` in reading order.
     pub fn accessible(&self, role: AccessRole, name: &str) -> Option<(AccessNodeId, &AccessNode)> {
         let tree = self.accessibility_tree();

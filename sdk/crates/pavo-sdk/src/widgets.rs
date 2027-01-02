@@ -161,6 +161,10 @@ pub use pavo_ui::widgets::rich_text::RichText;
 #[doc(inline)]
 pub use pavo_ui::widgets::rich_text::TextRun;
 
+// The argument of `Element::markdown`, a text in Markdown that was read once and can grow. Experimental.
+#[doc(inline)]
+pub use pavo_ui::widgets::markdown::Markdown;
+
 // The argument of `Element::menu`, a list of commands such as the context menu that `Element::on_context_menu` asks for:
 // its items, and the point or the widget next to which it opens. Experimental.
 #[doc(inline)]

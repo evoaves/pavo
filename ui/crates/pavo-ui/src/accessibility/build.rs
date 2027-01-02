@@ -331,7 +331,19 @@ impl<Msg> Builder<'_, Msg> {
                 (self.named(AccessRole::Label, element, text), false)
             }
             ElementKind::RichText(rich) => {
-                (self.named(AccessRole::Label, element, rich.text()), false)
+                let role = match rich.heading {
+                    Some(_) => AccessRole::Heading,
+                    None => AccessRole::Label,
+                };
+                let node = self.named(role, element, rich.text());
+                let node = match rich.heading {
+                    Some(level) => node.with_level(usize::from(level)),
+                    None => node,
+                };
+                (node, false)
+            }
+            ElementKind::TextLink(link) => {
+                (self.named(AccessRole::Link, element, &link.name), true)
             }
             ElementKind::Button { label, .. } => {
                 if let Some(AccessibleHint::Choice(value)) = hint {

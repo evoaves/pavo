@@ -107,6 +107,9 @@
 //! and that the user can select and copy. Layout places its lines (`layouts/rich.rs`), so painting and hit-testing read
 //! the same lines; the selection is in `WidgetState`.
 //!
+//! [`markdown`] is a Markdown text as elements ([`Markdown`](markdown::Markdown)): a reader of its own that reads only the end
+//! of a growing text again, and elements built from the widgets here. A link is a `text_link` node, child of its `rich_text`.
+//!
 //! [`drag`] is dragging an element of the app: properties of `Element`, not an `ElementKind`. `dispatch::drag` decides when
 //! it starts and ends and what is under the pointer; the file here has the contract with the app.
 //!
@@ -126,6 +129,7 @@ pub mod icon_button;
 pub mod image;
 pub mod label;
 pub mod list;
+pub mod markdown;
 pub mod menu;
 pub mod modal;
 pub mod panel;

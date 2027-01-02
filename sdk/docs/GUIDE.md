@@ -50,7 +50,7 @@ this:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0" }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0" }
 ```
 
 The package is `pavo-sdk`, and the name in code is `pavo`. A later 1.x release does not break your program:
@@ -800,6 +800,69 @@ fn view(files: &Arc<[Arc<str>]>) -> Element<Msg> {
 Dragging a file onto a folder was tried with a mouse in a real window, on one Windows 11 machine. Escape and Alt+Tab during a
 drag, and a real finger, were not tried there. Dragging a row of a list was tested without a window only.
 
+### Markdown
+
+`Element::markdown` shows a text in Markdown: an answer in a chat, release notes, a page of help. Keep a `Markdown` in the
+state for each text. It reads the text once, `push_str` adds what arrives later, and `finish` says that nothing more comes:
+
+```rust
+use pavo::prelude::*;
+use pavo::widgets::Markdown;
+
+#[derive(Clone)]
+enum Msg {
+    Received(String),
+    Complete,
+    Link(String),
+}
+
+#[derive(Default)]
+struct Answer {
+    text: Markdown,
+}
+
+impl Ui for Answer {
+    type Msg = Msg;
+
+    fn update(&mut self, msg: Msg) {
+        match msg {
+            Msg::Received(part) => self.text.push_str(&part),
+            Msg::Complete => self.text.finish(),
+            // "src/main.rs#L10" or "https://...", as written. Nothing is opened by itself.
+            Msg::Link(target) => println!("{target}"),
+        }
+    }
+
+    fn view(&self) -> Element<Msg> {
+        Element::scroll_view(vec![Element::markdown(&self.text, Msg::Link)]).fill()
+    }
+}
+```
+
+- It reads headings, paragraphs, bold, italic, inline code, code blocks with a fence, lists with lists inside, quotes,
+  horizontal rules, tables as on GitHub and links. An image shows its alternative text and HTML shows as it is written. Other
+  parts of Markdown, such as `~~strikethrough~~` and task lists, show as they are written too.
+- **The target of a link is not checked.** It can be a path, a page or anything else that the author of the text wrote. Look at
+  it before you open it.
+- A link is pressed with the mouse or with Tab and Enter, and a screen reader announces it. Tab goes past blocks without a link.
+  Screen readers and Tab go through a table column by column.
+- A code block has a button that copies it. `Markdown::with_copy_label` names it in the language of the application. Long lines
+  and wide tables scroll sideways.
+- The user can select text inside one block, not across blocks.
+- While a text arrives, a code block without its closing fence is already a code block, and `**bold` without its end is bold.
+  **Call `finish` after the last part**, also when the answer was cut off: marks that were never closed, as in `2**10`, then show
+  as they are written. Without it, the end of a complete text can look wrong or lack characters. `Markdown::new` takes a complete
+  text and needs no `finish`.
+- **Cost:** `push_str` reads only the last block again, not the whole text. `Element::markdown` makes the elements of the whole
+  text in each `view`. Put a long conversation in a `VirtualList` as in
+  [Chats and logs](../README.md#chats-and-logs), with `VirtualRow::content(key, Element::markdown(..))`: messages out of view then
+  cost nothing. A very long message in view does: on two desktops a new part took 12 and 20 ms while a message of 30 KB grew, and
+  1.3 and 1.6 ms for a short one. When parts arrive faster than that, add several at once.
+- In a test, `Harness::accessible_text("part of the text")` finds the block or the link with that text. It needs a harness made with
+  `Harness::builder(app, size).accessibility(true)`.
+
+The example `markdown` shows an answer that arrives in parts. Not checked on a real window or with a screen reader.
+
 ### Text that is too long
 
 A label without `wrap` is drawn whole, also where it does not fit. `text_overflow` shortens it with "…":
@@ -1331,7 +1394,7 @@ behind a Cargo feature, because the engine needs `unsafe` code for it on Windows
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0", features = ["single-instance"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0", features = ["single-instance"] }
 ```
 
 Give the application an id and a message that holds a `Launch`:
@@ -1395,7 +1458,7 @@ This is experimental and behind a Cargo feature that is off by default:
 
 ```toml
 [dependencies]
-pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.11.0", features = ["tray"] }
+pavo-sdk = { git = "https://github.com/evoaves/pavo", tag = "v1.12.0", features = ["tray"] }
 ```
 
 `Ui::tray` describes the icon from the state, like `view` describes the window. Closing the window can then hide it, while the

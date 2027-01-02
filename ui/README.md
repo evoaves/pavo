@@ -10,7 +10,7 @@ Where it sits:
 
 ## Status
 
-Version `1.11.0` (tag `v1.11.0`), on pavo-engine `1.11.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
+Version `1.12.0` (tag `v1.12.0`), on pavo-engine `1.12.0`. The main limits are in the [release notes](../RELEASE_NOTES.md). The API follows Semantic Versioning ([policy](../sdk/API-POLICY.md#versioning)). Most items are documented as experimental: little tried, but covered by the same promise. It is **not published to crates.io** (`publish = false`), and the crate name has not been checked for availability or trademark conflicts, so nothing here promises a published name.
 
 ## Requirements
 
@@ -124,9 +124,10 @@ fn pressing_the_button_counts() {
 The crate is `crates/pavo-ui`. Everything below is in the code at the current commit; [`docs/CODEMAP.md`](docs/CODEMAP.md) lists every module, public item and test file.
 
 - **Elements** (`components`): `Element<Msg>` is an immutable description of the tree, built with `Element::label`, `button`, `panel`, `row`, `column`, `stack`, `scroll_view` and `scroll_row`, plus one constructor per widget below. Each element carries layout properties (`width`, `height`, `fill`, `padding`, `gap`, `align`, `justify`, `min_size`, `max_size`), style properties (text role, font weight and italic style, colour role, surface, border, radius, button tone, wrapping, disabled) and interaction properties (focusable, key capture, cursor icon). Keys (`with_key`) give widgets a stable identity, so their state survives reordering.
-- **Widgets** (`widgets`), 25 modules:
+- **Widgets** (`widgets`), 26 modules:
   - `button`, `label`, `panel`: painting of buttons, labels and container backgrounds and borders (`Panel`, `Row`, `Column`, `Stack`, `ScrollView`);
   - `rich_text`: `RichText`, a text of bold, italic, code and coloured runs that wrap as one paragraph; the user selects it with the mouse (drag, double and triple click, Shift+click) and copies it with `Ctrl+C`, and the application adds a context menu with `UiCx::selected_text`;
+  - `markdown`: `Markdown`, a text in Markdown shown as headings, paragraphs, lists, quotes, tables, links and code blocks that the user can copy; it can grow while it arrives, and the application receives the target of a pressed link and decides what to do with it;
   - `checkbox`: `Checkbox`, a box with a one-line label that is unchecked, checked or mixed, toggled by a click or Space; the application keeps the state;
   - `switch`: `Switch`, an on/off switch with a one-line label, for settings that take effect at once; same keys as `Checkbox`;
   - `progress`: `ProgressBar`, a determinate progress bar from 0 to 1; it takes no input;
@@ -194,7 +195,8 @@ Examples in [`crates/pavo-ui/examples`](crates/pavo-ui/examples):
 - `Switch` has no animation and keeps its label on one line. `ProgressBar` is determinate only: there is no animated form for work of unknown length. `RadioGroup` lays its options out in a column only and cannot disable a single option. `Slider` is horizontal only, has one thumb and draws no tick marks.
 - `Popup`, `Menu` and `Select`: the overlay must be the last child of the root `Stack`, not a child of the widget it belongs to, and it finds that widget by key, so the key should be unique in the tree. There are no submenus, and no shortcuts shown in items. Typing a letter goes to the next item that starts with it; letters typed in a row do not form a word, and Vietnamese diacritics must match. A right click outside an open menu does nothing: it neither closes the menu nor opens another one. The arrow on a `Select` button is a character (`▾`), so it depends on the fonts of the machine.
 - Tooltips hold plain text in one style, with a fixed delay of 500 ms. Rows of `ListView`, `VirtualList` and `Table` cannot have their own (a widget in a table cell can), and touch users do not see them.
-- `RichText`: a selection stays inside one element, dragging does not scroll, and the keyboard selects everything or nothing. Runs are not links. Inline code can sit slightly higher or lower than the text beside it. Not checked in a real window.
+- `RichText`: a selection stays inside one element, dragging does not scroll, and the keyboard selects everything or nothing. Runs are not links: those come only from `Element::markdown`. Inline code can sit slightly higher or lower than the text beside it. Not checked in a real window.
+- `Markdown`: a selection stays inside one block and cannot start on a link, Tab does not stop at blocks of text, and a table cell is one line. Reference links, footnotes, strikethrough, task lists, HTML entities and indented code blocks are not read, and code has no colours. Screen readers and Tab go through a table column by column. The focus ring of a link on two lines surrounds both lines. Not checked in a real window or with a screen reader.
 - `Image` draws textures that the application creates and destroys; it does not load files, cache or animate. An image shown at less than half its size is aliased, because the engine has no mipmaps.
 - Undo in `TextInput` and `TextArea` keeps at most 256 steps and 2 MiB of text per field. The history is cleared when the application sets a `value` other than the text of the field, so a field whose application rewrites every change (for example to upper case) has nothing to undo. There is no way yet to trigger undo from outside the field, such as from a menu.
 - A masked `TextInput` draws one `•` per character, so the number of characters shows. It has no undo, copy or cut, and the window's input method is off while it has the focus, so a password cannot be composed with one. The text itself stays in ordinary memory: the application receives it through `on_change`, and it is not wiped when dropped.

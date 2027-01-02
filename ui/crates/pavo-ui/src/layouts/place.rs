@@ -1,6 +1,7 @@
 //! Bước cuối của `layout`: từ cỡ và vị trí mà bốn lượt đã tính tới các [`LayoutNode`] (snap vào pixel vật lý, dời theo độ lệch
 //! cuộn, đặt popup cạnh neo, cắt theo tổ tiên).
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use super::dock::Docked;
@@ -120,6 +121,14 @@ impl<Msg> Solved<'_, '_, Msg> {
             if let Some(popup_shift) = self.popup_shift(rects, &nodes, i, rect) {
                 child_shift[i] = popup_shift;
             }
+            let parts = match (flat[i].0.kind(), parent) {
+                (ElementKind::TextLink(link), Some(p)) => link_parts(&nodes[p], &link.range, scale),
+                _ => None,
+            };
+            let (rect, content) = match &parts {
+                Some(parts) => (bounds(parts), bounds(parts)),
+                None => (rect, content),
+            };
             let inherited = parent.map_or(self.clip, |p| nodes[p].clip);
             let clip = if it.clips {
                 Some(inherited.map_or(rect, |c| intersect(c, rect)))
@@ -165,6 +174,7 @@ impl<Msg> Solved<'_, '_, Msg> {
                 rich: rich_layouts
                     .pop_if(|(at, _)| *at == i)
                     .map(|(_, rich)| rich),
+                parts,
             });
         }
         nodes
@@ -402,6 +412,25 @@ fn table_columns<Msg>(
             })
         })
         .collect()
+}
+
+/// Các mảnh của đoạn chữ `range` trong `text` (node của `RichText`), đã snap. `None` khi `text` không có chữ.
+fn link_parts(text: &LayoutNode, range: &Range<usize>, scale: f32) -> Option<Arc<[Rect]>> {
+    let parts = text.rich.as_ref()?.parts(range);
+    let parts = parts.map(|part| snap_rect(translate(part, text.content.origin), scale));
+    Some(parts.collect())
+}
+
+/// Hình chữ nhật nhỏ nhất chứa `parts`; rỗng khi không có gì.
+fn bounds(parts: &[Rect]) -> Rect {
+    let union = parts.iter().copied().reduce(|a, b| {
+        let left = a.origin.x.min(b.origin.x);
+        let top = a.origin.y.min(b.origin.y);
+        let right = (a.origin.x + a.size.width).max(b.origin.x + b.size.width);
+        let bottom = (a.origin.y + a.size.height).max(b.origin.y + b.size.height);
+        Rect::new(Point::new(left, top), Size::new(right - left, bottom - top))
+    });
+    union.unwrap_or_default()
 }
 
 /// Tịnh tiến `r`.

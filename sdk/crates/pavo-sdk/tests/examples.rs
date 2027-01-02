@@ -30,6 +30,9 @@ mod fonts;
 #[allow(dead_code)]
 #[path = "../examples/form.rs"]
 mod form;
+#[allow(dead_code)]
+#[path = "../examples/markdown.rs"]
+mod markdown;
 #[cfg(feature = "open-file")]
 #[allow(dead_code)]
 #[path = "../examples/open.rs"]
@@ -905,6 +908,40 @@ fn a_button_of_the_chat_has_a_tooltip() {
     assert!(!painted(&mut ui).contains(tooltip), "without waiting");
     ui.advance(Duration::from_secs(1));
     assert!(painted(&mut ui).contains(tooltip), "{}", painted(&mut ui));
+}
+
+/// The answer comes in parts that cut the Markdown anywhere, and ends as the text that was sent.
+#[test]
+fn a_markdown_answer_arrives_in_parts() {
+    let app = markdown::Conversation::new();
+    let mut ui = Harness::new(app, Size::new(480.0, 640.0));
+    ui.click(&find(&ui, "draft"))
+        .type_text("How?")
+        .key(NamedKey::Enter);
+    let newest = |ui: &Harness<markdown::Conversation>| {
+        let messages = &ui.app().messages;
+        assert_eq!(messages.len(), 4);
+        messages[3].text.text().to_owned()
+    };
+    let first = newest(&ui);
+    ui.advance(Duration::from_secs(1));
+    let later = newest(&ui);
+    assert!(later.len() > first.len() && later.len() < markdown::ANSWER.len());
+    assert_eq!(ui.ui_app().last_error(), None);
+    ui.advance(Duration::from_secs(20));
+    assert_eq!(newest(&ui), markdown::ANSWER);
+    assert!(painted(&mut ui).contains("Ask if something is missing."));
+}
+
+#[test]
+fn a_link_of_the_conversation_shows_its_target() {
+    let app = markdown::Conversation::new();
+    let mut ui = Harness::new(app, Size::new(480.0, 1200.0));
+    let link = inside(&ui, &WidgetId::root(), "text_link")[0].clone();
+    ui.click(&link);
+    let target = "docs/GUIDE.md#before-you-start";
+    assert_eq!(ui.app().link.as_deref(), Some(target));
+    assert!(painted(&mut ui).contains(target));
 }
 
 /// Dragging a file onto a folder, the menu that does the same with the keyboard, and Escape.

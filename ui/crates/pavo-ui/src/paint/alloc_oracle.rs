@@ -197,6 +197,7 @@ fn legacy_paint_into<Msg>(
                     None
                 }
                 ElementKind::RichText(spec) => rich_text::paint(painter, &ctx, spec, state),
+                ElementKind::TextLink(_) => None,
                 ElementKind::Checkbox(spec) => {
                     checkbox::paint(painter, &ctx, spec);
                     None

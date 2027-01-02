@@ -71,7 +71,8 @@
 //! - A selection stays inside one element.
 //! - Dragging past the edge of a scroll area does not scroll it.
 //! - The keyboard selects everything or nothing: there is no caret to move with Shift and the arrows.
-//! - Runs are not links and cannot be clicked. No text runs right to left.
+//! - A run cannot be a link; only the text of [`Element::markdown`](crate::widgets::markdown) has links. No text runs right
+//!   to left.
 //! - A tab is always one full tab stop wide.
 //! - Each run is drawn on its own, so inline code can sit slightly higher or lower than the text beside it.
 
@@ -79,11 +80,12 @@ use crate::components::{Element, ElementKind, StyleProps, SurfaceRole};
 use crate::engine::display_list::{RectPrimitive, TextPrimitive};
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::painter::{NodeCtx, Painter, has_area, scale_alpha};
+use crate::themes::ColorRole;
 use crate::widget_state::WidgetState;
 use crate::widget_state::rich_text::TextSelection;
 use crate::widgets::panel;
 
-pub use crate::components::kinds::rich_text::{RichText, TextRun};
+pub use crate::components::kinds::rich_text::{RichText, TextLink, TextRun};
 
 impl<Msg> Element<Msg> {
     /// Experimental: Text made of styled runs that the user can select and copy (see [`crate::widgets::rich_text`]).
@@ -92,6 +94,9 @@ impl<Msg> Element<Msg> {
         Self::new(ElementKind::RichText(text))
     }
 }
+
+/// Từ giữa dòng xuống gạch chân của liên kết, so với cỡ chữ: dưới đường chân chữ, qua phần đuôi của `g`, `y`.
+const UNDERLINE_RATIO: f32 = 0.48;
 
 /// Vẽ nền (nếu có), vùng chọn rồi chữ, theo các dòng mà layout đã dựng; trả nền đã vẽ như `panel::paint_surface`. Chỉ các dòng
 /// thấy được mới có lệnh vẽ.
@@ -144,13 +149,42 @@ pub(crate) fn paint(
             }
         }
     }
+    // Trên nền `primary` liên kết giữ màu của chữ quanh nó, chỉ còn gạch chân.
+    let link_color = match backdrop {
+        SurfaceRole::Primary | SurfaceRole::Selection => None,
+        SurfaceRole::None
+        | SurfaceRole::Background
+        | SurfaceRole::Surface
+        | SurfaceRole::SurfaceVariant => Some(ColorRole::Primary),
+    };
     for row in rows {
+        let mut underlined = None;
         for fragment in layout.fragments(row) {
-            let look = spec.runs.get(fragment.run).map(|run| run.look);
+            let run = spec.runs.get(fragment.run);
+            let look = run.map(|run| run.look).unwrap_or_default();
+            let own = if look.link { link_color } else { None };
             let style = StyleProps {
-                color: look.and_then(|look| look.color).or(ctx.style.color),
+                color: look.color.or(own).or(ctx.style.color),
                 ..*ctx.style
             };
+            if let Some(run) = run.filter(|run| run.look.link)
+                && underlined != Some(fragment.run)
+                && let Some(line) = layout.selection(row, &run.range)
+            {
+                underlined = Some(fragment.run);
+                let y = origin.y + line.origin.y + line.size.height / 2.0;
+                let y = y + fragment.style.size * UNDERLINE_RATIO;
+                painter.rect(RectPrimitive::new(
+                    Rect::new(
+                        Point::new(origin.x + line.origin.x, painter.snap(y)),
+                        Size::new(
+                            line.size.width,
+                            (1.0 / painter.scale).max(painter.snap(1.0)),
+                        ),
+                    ),
+                    painter.text_color_over(backdrop, &style),
+                ));
+            }
             painter.text(TextPrimitive::new(
                 Point::new(origin.x + fragment.origin.x, origin.y + fragment.origin.y),
                 fragment.text,

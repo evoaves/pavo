@@ -363,6 +363,8 @@ pub(crate) struct FocusIndex {
     /// Cùng thứ tự với `order`: widget không có vùng thấy được ở khung đó (đã cuộn khuất). Rỗng khi không widget nào khuất,
     /// để khung thường không cấp phát.
     hidden: Vec<bool>,
+    /// Chỉ số trong `order` của các widget chỉ focus được bằng chuột và trình đọc: Tab đi qua chúng. Tăng dần.
+    passed: Vec<usize>,
 }
 
 impl FocusIndex {
@@ -374,6 +376,7 @@ impl FocusIndex {
             order,
             rows,
             hidden,
+            passed: Vec::new(),
         }
     }
 
@@ -382,8 +385,16 @@ impl FocusIndex {
         Self { rows, ..self }
     }
 
-    /// Tab dừng được ở `order[at]`: nó không nằm trong hàng nào, hay `active(danh sách, khoá hàng)`.
+    /// Ghi các widget mà Tab đi qua (xem `passed`; tăng dần).
+    pub fn with_passed(self, passed: Vec<usize>) -> Self {
+        Self { passed, ..self }
+    }
+
+    /// Tab dừng được ở `order[at]`: nó không thuộc `passed`, không nằm trong hàng nào, hay `active(danh sách, khoá hàng)`.
     fn stops_at(&self, at: usize, active: impl Fn(&WidgetId, &WidgetKey) -> bool) -> bool {
+        if self.passed.binary_search(&at).is_ok() {
+            return false;
+        }
         let found = self.rows.binary_search_by_key(&at, |row| row.0);
         found.map_or(true, |i| active(&self.rows[i].1, &self.rows[i].2))
     }
@@ -415,6 +426,13 @@ impl FocusIndex {
         let rows = part.rows.into_iter();
         let rows = rows.map(|(i, list, row)| (at.start + i, list, row));
         drop(self.rows.splice(first..last, rows));
+        let first = self.passed.partition_point(|&i| i < at.start);
+        let last = self.passed.partition_point(|&i| i < at.end);
+        for i in &mut self.passed[last..] {
+            *i = *i - at.len() + new;
+        }
+        let passed = part.passed.into_iter().map(|i| at.start + i);
+        drop(self.passed.splice(first..last, passed));
         drop(self.order.splice(at, part.order));
     }
 

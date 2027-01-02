@@ -10,7 +10,7 @@
 use std::ops::Range;
 use std::sync::Arc;
 
-use crate::components::kinds::rich_text::RichText;
+use crate::components::kinds::rich_text::{RichText, Run};
 use crate::components::kinds::text_area::Wrap;
 use crate::engine::geometry::{Point, Rect, Size};
 use crate::engine::text::{FontFamily, TextStyle};
@@ -79,6 +79,9 @@ pub(crate) struct RichShape {
     text: Arc<str>,
     paras: Vec<Para>,
     line_height: f32,
+    /// Đầu vào của lần đo, để nhận ra cùng một chữ mà không so gì.
+    runs: Arc<[Run]>,
+    fonts: (TextStyle, FontFamily),
 }
 
 /// Các đoạn của `spec` chạm đoạn văn `range`.
@@ -151,6 +154,13 @@ impl RichShape {
         metrics: &mut dyn LayoutText,
         previous: Option<&Arc<Self>>,
     ) -> Arc<Self> {
+        if let Some(old) = previous
+            && Arc::ptr_eq(&old.text, &spec.text)
+            && Arc::ptr_eq(&old.runs, &spec.runs)
+            && old.fonts == (*base, mono)
+        {
+            return old.clone();
+        }
         let style = |run: usize| {
             let look = spec.runs[run].look;
             let mut style = base.with_style(look.slant(base.style));
@@ -206,6 +216,8 @@ impl RichShape {
                 text: spec.text.clone(),
                 paras,
                 line_height,
+                runs: spec.runs.clone(),
+                fonts: (*base, mono),
             }),
         }
     }
@@ -392,6 +404,19 @@ impl RichLayout {
             Point::new(left, row as f32 * height),
             Size::new(right - left, height),
         ))
+    }
+
+    /// Vùng của chữ `range` trên từng dòng của nó, trên xuống dưới.
+    pub(crate) fn parts(&self, range: &Range<usize>) -> impl Iterator<Item = Rect> {
+        let start = |line: &Line| self.para(line).range.start + line.range.start;
+        let first = self
+            .lines
+            .partition_point(|line| start(line) <= range.start)
+            .saturating_sub(1);
+        let last = self.lines.partition_point(|line| start(line) < range.end);
+        (first..last)
+            .filter_map(|row| self.selection(row, range))
+            .filter(|part| part.size.width > 0.0)
     }
 
     /// Các mảnh chữ của dòng `row`, trái sang phải.

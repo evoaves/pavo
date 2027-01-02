@@ -402,6 +402,8 @@ Bảng QĐ-8 thiếu các widget sau. Bổ sung:
 | `Slider` | `Slider` | tên ứng dụng đặt | Giá trị số, nhỏ nhất, lớn nhất, bước; `SetNumericValue` | A5 |
 | `ProgressBar` | `ProgressIndicator` | tên ứng dụng đặt | Giá trị số, chỉ đọc | A5 |
 | `Element::tooltip` | không có node | — | Chữ thành **mô tả** của phần tử mang nó, kể cả khi chưa hiện | A3 |
+| Tiêu đề của `Element::markdown` | `Heading` | chữ | Cấp 1–6 (`AccessNode::with_level`) | [ADR 0032](0032-markdown.md) |
+| Liên kết trong `RichText` của `Element::markdown` | `Link`, con của đoạn chữ | chữ của liên kết | Nhấn, focus | [ADR 0032](0032-markdown.md) |
 
 - **Vì sao `Popup` và `Menu` phải ở A3:** mở ra là focus vào bên trong. Thiếu node thì trình đọc mất focus, tệ hơn là đọc thiếu tên. `Slider` và `ProgressBar` ở A5, nhưng từ A3 đã có node `Group` mang tên, cùng quy tắc với Q4.
 - **`match` trên `ElementKind` là chưa đủ.** `Menu` dựng từ `Popup`, `ScrollView` và `List`; nút của `Select` là một `Button` thường. Nhìn `ElementKind` không phân biệt được chúng. pavo-ui cần một **vai trò gắn thêm** trên `Element`, chỉ dùng trong crate, do `Element::menu`, `Select::button` và `Select::menu` đặt.

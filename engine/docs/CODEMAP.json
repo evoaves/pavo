@@ -57,7 +57,7 @@
         {
           "class": "production",
           "kind": "struct",
-          "line": 232,
+          "line": 236,
           "name": "AccessTree",
           "path": "src/accessibility.rs",
           "vis": "pub"
@@ -65,7 +65,7 @@
         {
           "class": "production",
           "kind": "enum",
-          "line": 160,
+          "line": 164,
           "name": "AccessAction",
           "path": "src/accessibility.rs",
           "vis": "pub"
@@ -73,7 +73,7 @@
         {
           "class": "production",
           "kind": "enum",
-          "line": 205,
+          "line": 209,
           "name": "AccessActionKind",
           "path": "src/accessibility.rs",
           "vis": "pub"
@@ -89,7 +89,7 @@
         {
           "class": "production",
           "kind": "enum",
-          "line": 132,
+          "line": 136,
           "name": "AccessToggle",
           "path": "src/accessibility.rs",
           "vis": "pub"
@@ -207,11 +207,11 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 179,
+          "line": 183,
           "methods": [
             {
               "class": "production",
-              "line": 182,
+              "line": 186,
               "name": "kind",
               "vis": "pub"
             }
@@ -223,47 +223,47 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 240,
+          "line": 244,
           "methods": [
             {
               "class": "production",
-              "line": 243,
+              "line": 247,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 253,
+              "line": 257,
               "name": "push",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 261,
+              "line": 265,
               "name": "root",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 267,
+              "line": 271,
               "name": "focus",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 273,
+              "line": 277,
               "name": "node",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 279,
+              "line": 283,
               "name": "len",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 285,
+              "line": 289,
               "name": "is_empty",
               "vis": "pub"
             }
@@ -291,245 +291,257 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 44,
+          "line": 45,
           "methods": [
             {
               "class": "production",
-              "line": 47,
+              "line": 48,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 74,
+              "line": 76,
               "name": "with_name",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 81,
+              "line": 83,
               "name": "with_description",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 88,
+              "line": 90,
               "name": "with_value",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 95,
+              "line": 97,
               "name": "with_placeholder",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 102,
+              "line": 104,
               "name": "with_numeric_value",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 109,
+              "line": 111,
               "name": "with_numeric_step",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 116,
+              "line": 118,
               "name": "with_bounds",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 123,
+              "line": 125,
               "name": "with_children",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 130,
+              "line": 132,
               "name": "with_disabled",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 137,
+              "line": 139,
               "name": "with_read_only",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 144,
+              "line": 146,
               "name": "with_modal",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 153,
+              "line": 155,
               "name": "with_selected",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 160,
+              "line": 162,
               "name": "with_toggled",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 167,
+              "line": 169,
               "name": "with_expanded",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 175,
+              "line": 177,
               "name": "with_position_in_set",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 182,
+              "line": 184,
               "name": "with_set_size",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 190,
+              "line": 191,
+              "name": "with_level",
+              "vis": "pub"
+            },
+            {
+              "class": "production",
+              "line": 199,
               "name": "with_action",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 197,
+              "line": 206,
               "name": "with_text_run",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 204,
+              "line": 213,
               "name": "with_text_selection",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 211,
+              "line": 220,
               "name": "role",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 217,
+              "line": 226,
               "name": "name",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 223,
+              "line": 232,
               "name": "description",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 229,
+              "line": 238,
               "name": "value",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 235,
+              "line": 244,
               "name": "placeholder",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 241,
+              "line": 250,
               "name": "numeric_value",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 247,
+              "line": 256,
               "name": "numeric_step",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 253,
+              "line": 262,
               "name": "bounds",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 259,
+              "line": 268,
               "name": "children",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 265,
+              "line": 274,
               "name": "is_disabled",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 271,
+              "line": 280,
               "name": "is_read_only",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 277,
+              "line": 286,
               "name": "is_modal",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 283,
+              "line": 292,
               "name": "selected",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 289,
+              "line": 298,
               "name": "toggled",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 295,
+              "line": 304,
               "name": "expanded",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 301,
+              "line": 310,
               "name": "position_in_set",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 307,
+              "line": 316,
               "name": "set_size",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 313,
+              "line": 322,
+              "name": "level",
+              "vis": "pub"
+            },
+            {
+              "class": "production",
+              "line": 328,
               "name": "supports",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 319,
+              "line": 334,
               "name": "text_run",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 325,
+              "line": 340,
               "name": "text_selection",
               "vis": "pub"
             }
@@ -541,71 +553,71 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 407,
+          "line": 422,
           "methods": [
             {
               "class": "production",
-              "line": 410,
+              "line": 425,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 421,
+              "line": 436,
               "name": "push",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 429,
+              "line": 444,
               "name": "with_word_starts",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 436,
+              "line": 451,
               "name": "with_next_on_line",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 443,
+              "line": 458,
               "name": "len",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 449,
+              "line": 464,
               "name": "is_empty",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 455,
+              "line": 470,
               "name": "character_lengths",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 461,
+              "line": 476,
               "name": "character_positions",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 467,
+              "line": 482,
               "name": "character_widths",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 473,
+              "line": 488,
               "name": "word_starts",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 479,
+              "line": 494,
               "name": "next_on_line",
               "vis": "pub"
             }
@@ -617,11 +629,11 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 501,
+          "line": 516,
           "methods": [
             {
               "class": "production",
-              "line": 504,
+              "line": 519,
               "name": "new",
               "vis": "pub"
             }
@@ -633,17 +645,17 @@
         {
           "class": "production",
           "impl": "inherent",
-          "line": 518,
+          "line": 533,
           "methods": [
             {
               "class": "production",
-              "line": 521,
+              "line": 536,
               "name": "new",
               "vis": "pub"
             },
             {
               "class": "production",
-              "line": 527,
+              "line": 542,
               "name": "caret",
               "vis": "pub"
             }
@@ -655,11 +667,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 196,
+          "line": 200,
           "methods": [
             {
               "class": "production",
-              "line": 197,
+              "line": 201,
               "name": "fmt",
               "vis": ""
             }
@@ -671,11 +683,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 296,
+          "line": 300,
           "methods": [
             {
               "class": "production",
-              "line": 297,
+              "line": 301,
               "name": "fmt",
               "vis": ""
             }
@@ -687,11 +699,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 358,
+          "line": 373,
           "methods": [
             {
               "class": "production",
-              "line": 359,
+              "line": 374,
               "name": "fmt",
               "vis": ""
             }
@@ -703,11 +715,11 @@
         {
           "class": "production",
           "impl": "trait",
-          "line": 484,
+          "line": 499,
           "methods": [
             {
               "class": "production",
-              "line": 485,
+              "line": 500,
               "name": "fmt",
               "vis": ""
             }
@@ -18446,7 +18458,7 @@
             "tests": 22
           }
         ],
-        "unit": 706
+        "unit": 707
       },
       "used_by": [],
       "visibility": "pub"
@@ -24518,7 +24530,7 @@
       ]
     }
   ],
-  "src_tests": 3385,
+  "src_tests": 3386,
   "unmatched_integration_tests": [
     {
       "file": "tests/model_viewer.rs",
